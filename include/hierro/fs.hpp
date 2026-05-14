@@ -7,7 +7,7 @@
 
 namespace hierro {
 
-static absl::StatusOr<std::vector<char>>
+[[maybe_unused]] static absl::StatusOr<std::vector<char>>
 read_to_bytes(const std::string& filename) {
   std::ifstream file(filename, std::ios::ate | std::ios::binary);
 

@@ -11,9 +11,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 26)
 
 # enable LTO on release
-# if(CMAKE_BUILD_TYPE MATCHES 'Release')
-#   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
-# endif()
+if(CMAKE_BUILD_TYPE MATCHES 'Release')
+  set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
+endif()
 
 # Source Files
 # -----------------------------------------------------------------------------
@@ -28,21 +28,20 @@ target_include_directories(${NAME} PUBLIC include/)
 # -----------------------------------------------------------------------------
 # target_link_options(${NAME} PRIVATE -static-libgcc -static-libstdc++)
 # target_compile_definitions(${NAME} PRIVATE WLR_USE_UNSTABLE)
+target_compile_options(${NAME} PRIVATE -Wall -Wextra
+-Wno-unused-parameter -Wno-array-bounds -fno-exceptions)
 
 string(TOUPPER "${NAME}" UPPER_NAME)
 string(REPLACE "-" "_" UPPER_NAME ${UPPER_NAME})
 set(VERSION_MACRO_NAME "${UPPER_NAME}_PROJECT_VERSION")
-target_compile_definitions(${NAME} PRIVATE ${VERSION_MACRO_NAME}="${VERSION}")
 
-# Dependencies
-# -----------------------------------------------------------------------------
-# add third party dependencies here
+target_compile_definitions(${NAME} PUBLIC
+  ${VERSION_MACRO_NAME}="${VERSION}"
+  VULKAN_HPP_NO_EXCEPTIONS
+  GLM_FORCE_DEPTH_ZERO_TO_ONE
+  GLM_ENABLE_EXPERIMENTAL
+)
 
-# subdirectory example:
-# add_subdirectory(./vendor/hierro2d-cpp)
-# target_link_libraries(${NAME} PRIVATE hierro)
-
-# pkg-config example:
 find_package(PkgConfig REQUIRED)
 
 function(target_add_dependence target pkgname)
@@ -55,13 +54,19 @@ target_add_dependence(${NAME} vulkan)
 target_add_dependence(${NAME} glfw3)
 target_add_dependence(${NAME} absl_status)
 target_add_dependence(${NAME} absl_statusor)
+target_add_dependence(${NAME} absl_flat_hash_map)
 
-# fetch_content example:
-# include(FetchContent)
-# FetchContent_Declare(
-# "hierro"
-# GIT_REPOSITORY https://github.com/levinion/hierro
-# GIT_TAG main
-# )
-# FetchContent_MakeAvailable("hierro")
-# target_link_libraries(${NAME} PRIVATE hierro)
+
+find_package(glm REQUIRED)
+target_link_libraries(${NAME} PRIVATE glm::glm)
+
+
+include(cmake/CPM.cmake)
+CPMAddPackage("gh:levinion/stb_image#main")
+target_link_libraries(${NAME} PRIVATE stb_image)
+
+CPMAddPackage("gh:tinyobjloader/tinyobjloader#release")
+target_link_libraries(${NAME} PRIVATE tinyobjloader)
+
+CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
+target_link_libraries(${NAME} PRIVATE VulkanMemoryAllocator)
