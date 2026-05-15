@@ -175,6 +175,9 @@ absl::Status Renderer::create_logical_device() {
     vk::PhysicalDeviceVulkan11Features().setShaderDrawParameters(vk::True),
     vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT().setExtendedDynamicState(
       vk::True
+    ),
+    vk::PhysicalDeviceBufferDeviceAddressFeatures().setBufferDeviceAddress(
+      vk::True
     )
   };
 
@@ -287,7 +290,7 @@ void Renderer::transition_image_layout(
 }
 
 absl::Status Renderer::transition_image_layout(
-  vk::raii::Image& image,
+  vk::Image image,
   vk::ImageLayout old_layout,
   vk::ImageLayout new_layout,
   uint32_t mip_levels
@@ -677,6 +680,7 @@ absl::Status Renderer::init_vulkan() {
   RETURN_IF_ERROR(this->init_surface());
   RETURN_IF_ERROR(this->pick_physical_device());
   RETURN_IF_ERROR(this->create_logical_device());
+  RETURN_IF_ERROR(this->init_vma());
   RETURN_IF_ERROR(this->create_swap_chain());
   RETURN_IF_ERROR(this->create_image_views());
   RETURN_IF_ERROR(this->create_descriptor_set_layout());
@@ -717,7 +721,7 @@ void Renderer::record_command_buffer(uint32_t image_index) {
   );
 
   this->transition_image_layout(
-    *this->depth_image.image,
+    this->depth_image->image,
     vk::ImageLayout::eUndefined,
     vk::ImageLayout::eDepthAttachmentOptimal,
     vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
@@ -783,10 +787,10 @@ void Renderer::record_command_buffer(uint32_t image_index) {
     vk::Rect2D(vk::Offset2D(0, 0), this->swap_chain_extent)
   );
 
-  command_buffer.bindVertexBuffers(0, *this->vertex_buffer.buffer, { 0 });
+  command_buffer.bindVertexBuffers(0, this->vertex_buffer->buffer, { 0 });
 
   command_buffer
-    .bindIndexBuffer(*this->index_buffer.buffer, 0, vk::IndexType::eUint16);
+    .bindIndexBuffer(this->index_buffer->buffer, 0, vk::IndexType::eUint16);
 
   command_buffer.bindDescriptorSets(
     vk::PipelineBindPoint::eGraphics,
@@ -972,9 +976,7 @@ absl::Status Renderer::create_vertex_buffer() {
       vk::MemoryPropertyFlagBits::eHostVisible
     )
   );
-  RETURN_IF_ERROR(staging_buffer.map(buffer_size));
-  staging_buffer.write(vertices.data(), buffer_size);
-  staging_buffer.unmap();
+  staging_buffer->write(vertices.data(), buffer_size);
 
   ASSIGN_OR_RETURN(
     this->vertex_buffer,
@@ -986,7 +988,11 @@ absl::Status Renderer::create_vertex_buffer() {
     )
   );
 
-  return this->copy_buffer(staging_buffer, this->vertex_buffer, buffer_size);
+  return this->copy_buffer(
+    staging_buffer->buffer,
+    this->vertex_buffer->buffer,
+    buffer_size
+  );
 }
 
 absl::StatusOr<uint32_t> Renderer::find_memory_type(
@@ -1007,43 +1013,22 @@ absl::StatusOr<uint32_t> Renderer::find_memory_type(
   return absl::InternalError("failed to find suitable memory type!");
 }
 
-absl::StatusOr<Buffer> Renderer::create_buffer(
+absl::StatusOr<std::unique_ptr<Buffer>> Renderer::create_buffer(
   vk::DeviceSize size,
   vk::BufferUsageFlags usage,
   vk::MemoryPropertyFlags properties
 ) {
-  Buffer buffer;
-
   auto buffer_info =
     vk::BufferCreateInfo().setSize(size).setUsage(usage).setSharingMode(
       vk::SharingMode::eExclusive
     );
-  VK_ASSIGN_OR_RETURN(buffer.buffer, device.createBuffer(buffer_info));
 
-  // allocte memory
-  auto mem_requirements = buffer.buffer.getMemoryRequirements();
-  ASSIGN_OR_RETURN(
-    auto mem_type_index,
-    this->find_memory_type(mem_requirements.memoryTypeBits, properties)
-  );
-
-  auto memory_allocate_info = vk::MemoryAllocateInfo()
-                                .setAllocationSize(mem_requirements.size)
-                                .setMemoryTypeIndex(mem_type_index);
-
-  VK_ASSIGN_OR_RETURN(
-    buffer.memory,
-    this->device.allocateMemory(memory_allocate_info)
-  );
-
-  buffer.buffer.bindMemory(buffer.memory, 0);
-
-  return buffer;
+  return Buffer::init(this->allocator, buffer_info);
 }
 
 absl::Status Renderer::copy_buffer(
-  Buffer& src_buffer,
-  Buffer& dst_buffer,
+  vk::Buffer src_buffer,
+  vk::Buffer dst_buffer,
   vk::DeviceSize size
 ) {
   ASSIGN_OR_RETURN(
@@ -1052,8 +1037,8 @@ absl::Status Renderer::copy_buffer(
   );
 
   command_copy_buffer.copyBuffer(
-    *src_buffer.buffer,
-    *dst_buffer.buffer,
+    src_buffer,
+    dst_buffer,
     vk::BufferCopy().setSrcOffset(0).setSrcOffset(0).setSize(size)
   );
 
@@ -1072,9 +1057,7 @@ absl::Status Renderer::create_index_buffer() {
       vk::MemoryPropertyFlagBits::eHostVisible
     )
   );
-  RETURN_IF_ERROR(staging_buffer.map(buffer_size));
-  staging_buffer.write(indices.data(), buffer_size);
-  staging_buffer.unmap();
+  staging_buffer->write(indices.data(), buffer_size);
 
   ASSIGN_OR_RETURN(
     this->index_buffer,
@@ -1086,7 +1069,11 @@ absl::Status Renderer::create_index_buffer() {
     )
   );
 
-  return this->copy_buffer(staging_buffer, this->index_buffer, buffer_size);
+  return this->copy_buffer(
+    staging_buffer->buffer,
+    this->index_buffer->buffer,
+    buffer_size
+  );
 }
 
 absl::Status Renderer::create_descriptor_set_layout() {
@@ -1127,7 +1114,6 @@ absl::Status Renderer::create_uniform_buffers() {
           | vk::MemoryPropertyFlagBits::eHostCoherent
       )
     );
-    RETURN_IF_ERROR(buffer.map(buffer_size));
     this->uniform_buffers.emplace_back(std::move(buffer));
   }
   return absl::OkStatus();
@@ -1162,7 +1148,7 @@ absl::Status Renderer::update_uniform_buffer(uint32_t current_image) {
   );
   // y = -y
   ubo.proj[1][1] *= -1;
-  this->uniform_buffers[current_image].write(&ubo, sizeof(ubo));
+  this->uniform_buffers[current_image]->write(&ubo, sizeof(ubo));
 
   return absl::OkStatus();
 }
@@ -1206,7 +1192,7 @@ absl::Status Renderer::create_descriptor_sets() {
 
   for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
     auto buffer_info = vk::DescriptorBufferInfo()
-                         .setBuffer(this->uniform_buffers[i].buffer)
+                         .setBuffer(this->uniform_buffers[i]->buffer)
                          .setOffset(0)
                          .setRange(sizeof(UniformBufferObject));
     auto image_info =
@@ -1267,9 +1253,7 @@ absl::Status Renderer::create_texture_image() {
     )
   );
 
-  RETURN_IF_ERROR(staging_buffer.map(image_size));
-  staging_buffer.write(pixels, image_size);
-  staging_buffer.unmap();
+  staging_buffer->write(pixels, image_size);
 
   stbi_image_free(pixels);
 
@@ -1290,15 +1274,15 @@ absl::Status Renderer::create_texture_image() {
 
   ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
   RETURN_IF_ERROR(this->transition_image_layout(
-    texture_image.image,
+    texture_image->image,
     vk::ImageLayout::eUndefined,
     vk::ImageLayout::eTransferDstOptimal,
     this->mip_levels
   ));
   RETURN_IF_ERROR(this->copy_buffer_to_image(
     command_buffer,
-    staging_buffer.buffer,
-    texture_image.image,
+    staging_buffer->buffer,
+    texture_image->image,
     tex_width,
     tex_height
   ));
@@ -1310,7 +1294,7 @@ absl::Status Renderer::create_texture_image() {
   // );
 
   RETURN_IF_ERROR(this->generate_mipmaps(
-    this->texture_image.image,
+    this->texture_image->image,
     vk::Format::eR8G8B8A8Srgb,
     tex_width,
     tex_height,
@@ -1321,7 +1305,7 @@ absl::Status Renderer::create_texture_image() {
   return absl::OkStatus();
 }
 
-absl::StatusOr<Image> Renderer::create_image(
+absl::StatusOr<std::unique_ptr<Image>> Renderer::create_image(
   uint32_t width,
   uint32_t height,
   vk::Format format,
@@ -1342,26 +1326,7 @@ absl::StatusOr<Image> Renderer::create_image(
                       .setMipLevels(mip_levels)
                       .setSamples(num_samples);
 
-  VK_ASSIGN_OR_RETURN(auto image, this->device.createImage(image_info));
-  auto mem_requirements = image.getMemoryRequirements();
-
-  ASSIGN_OR_RETURN(
-    auto mem_type_index,
-    this->find_memory_type(mem_requirements.memoryTypeBits, properties)
-  );
-
-  auto memory_info = vk::MemoryAllocateInfo()
-                       .setAllocationSize(mem_requirements.size)
-                       .setMemoryTypeIndex(mem_type_index);
-
-  VK_ASSIGN_OR_RETURN(
-    auto image_memory,
-    this->device.allocateMemory(memory_info)
-  );
-
-  image.bindMemory(image_memory, 0);
-
-  return Image { .image = std::move(image), .memory = std::move(image_memory) };
+  return Image::init(this->allocator, image_info);
 }
 
 absl::StatusOr<vk::raii::CommandBuffer> Renderer::begin_single_time_commands() {
@@ -1401,8 +1366,8 @@ void Renderer::end_single_time_commands(
 
 absl::Status Renderer::copy_buffer_to_image(
   vk::raii::CommandBuffer& command_buffer,
-  vk::raii::Buffer& buffer,
-  vk::raii::Image& image,
+  vk::Buffer buffer,
+  vk::Image image,
   uint32_t width,
   uint32_t height
 ) {
@@ -1433,7 +1398,7 @@ absl::Status Renderer::create_texture_image_view() {
   ASSIGN_OR_RETURN(
     this->texture_image_view,
     this->create_image_view(
-      this->texture_image.image,
+      this->texture_image->image,
       vk::Format::eR8G8B8A8Srgb,
       vk::ImageAspectFlagBits::eColor,
       this->mip_levels
@@ -1503,7 +1468,7 @@ absl::Status Renderer::create_depth_resources() {
   ASSIGN_OR_RETURN(
     this->depth_image_view,
     this->create_image_view(
-      this->depth_image.image,
+      this->depth_image->image,
       depth_format,
       vk::ImageAspectFlagBits::eDepth,
       this->mip_levels
@@ -1549,7 +1514,7 @@ absl::Status Renderer::load_model() {
 }
 
 absl::Status Renderer::generate_mipmaps(
-  vk::raii::Image& image,
+  vk::Image image,
   vk::Format image_format,
   int32_t tex_width,
   int32_t tex_height,
@@ -1713,13 +1678,18 @@ absl::Status Renderer::create_color_resources() {
   ASSIGN_OR_RETURN(
     this->color_image_view,
     this->create_image_view(
-      this->color_image.image,
+      this->color_image->image,
       color_format,
       vk::ImageAspectFlagBits::eColor,
       1
     )
   );
 
+  return absl::OkStatus();
+}
+
+absl::Status Renderer::init_vma() {
+  ASSIGN_OR_RETURN(this->allocator, Allocator::init(this));
   return absl::OkStatus();
 }
 } // namespace hierro

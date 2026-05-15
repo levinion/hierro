@@ -13,6 +13,7 @@
 #include <absl/container/flat_hash_map.h>
 #include <tiny_obj_loader.h>
 #include <glm/gtx/hash.hpp>
+#include <vk_mem_alloc.h>
 
 namespace hierro {
 
@@ -55,57 +56,119 @@ struct Vertex {
   }
 };
 
-struct Buffer {
-  vk::raii::Buffer buffer = VK_NULL_HANDLE;
-  vk::raii::DeviceMemory memory = VK_NULL_HANDLE;
-  void* data = nullptr;
-  bool mapped = false;
+class Renderer;
 
-  absl::Status map(size_t size) {
-    VK_ASSIGN_OR_RETURN(this->data, this->memory.mapMemory(0, size));
-    return absl::OkStatus();
+struct Allocator {
+  VmaAllocator allocator = nullptr;
+  static absl::StatusOr<std::shared_ptr<Allocator>> init(Renderer* renderer);
+
+  ~Allocator() {
+    vmaDestroyAllocator(this->allocator);
+  };
+};
+
+struct Buffer {
+  std::shared_ptr<Allocator> allocator;
+  vk::Buffer buffer = nullptr;
+  VmaAllocation allocation = nullptr;
+  VmaAllocationInfo* alloc_info = nullptr;
+
+  static absl::StatusOr<std::unique_ptr<Buffer>> init(
+    std::shared_ptr<Allocator> allocator,
+    const VkBufferCreateInfo* buffer_info
+  ) {
+    auto buffer = std::make_unique<Buffer>();
+    buffer->allocator = allocator;
+    buffer->alloc_info = new VmaAllocationInfo();
+
+    auto alloc_info = VmaAllocationCreateInfo();
+    alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
+      | VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT
+      | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
+
+    auto vk_buffer = VkBuffer();
+
+    auto result = vmaCreateBuffer(
+      allocator->allocator,
+      buffer_info,
+      &alloc_info,
+      &vk_buffer,
+      &buffer->allocation,
+      buffer->alloc_info
+    );
+
+    if (result != VK_SUCCESS) {
+      return absl::InternalError("failed to alloc buffer");
+    }
+
+    buffer->buffer = vk::Buffer(vk_buffer);
+
+    return buffer;
   }
 
   void write(const void* data, size_t size) {
-    memcpy(this->data, data, size);
+    memcpy(this->alloc_info->pMappedData, data, size);
   }
 
-  void unmap() {
-    this->memory.unmapMemory();
-  }
-
-  void reset() {
-    this->buffer = nullptr;
-    this->memory = nullptr;
-    this->mapped = false;
-    this->data = nullptr;
+  ~Buffer() {
+    if (this->buffer)
+      vmaDestroyBuffer(
+        this->allocator->allocator,
+        this->buffer,
+        this->allocation
+      );
+    if (this->alloc_info)
+      delete this->alloc_info;
   }
 };
 
 struct Image {
-  vk::raii::Image image = VK_NULL_HANDLE;
-  vk::raii::DeviceMemory memory = VK_NULL_HANDLE;
-  void* data = nullptr;
-  bool mapped = false;
+  vk::Image image = nullptr;
+  std::shared_ptr<Allocator> allocator = nullptr;
+  VmaAllocation allocation = nullptr;
+  VmaAllocationInfo* alloc_info = nullptr;
 
-  absl::Status map(size_t size) {
-    VK_ASSIGN_OR_RETURN(this->data, this->memory.mapMemory(0, size));
-    return absl::OkStatus();
+  static absl::StatusOr<std::unique_ptr<Image>> init(
+    std::shared_ptr<Allocator> allocator,
+    const VkImageCreateInfo* image_info
+  ) {
+    auto image = std::make_unique<Image>();
+    image->allocator = allocator;
+
+    auto alloc_info = VmaAllocationCreateInfo();
+    alloc_info.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
+
+    VkImage vk_image;
+
+    auto result = vmaCreateImage(
+      allocator->allocator,
+      image_info,
+      &alloc_info,
+      &vk_image,
+      &image->allocation,
+      image->alloc_info
+    );
+
+    if (result != VK_SUCCESS) {
+      return absl::InternalError("failed to alloc image");
+    }
+
+    image->image = vk::Image(vk_image);
+
+    return image;
   }
 
-  void write(const void* data, size_t size) {
-    memcpy(this->data, data, size);
-  }
-
-  void unmap() {
-    this->memory.unmapMemory();
-  }
-
-  void reset() {
-    this->image = nullptr;
-    this->memory = nullptr;
-    this->mapped = false;
-    this->data = nullptr;
+  ~Image() {
+    if (this->image)
+      vmaDestroyImage(
+        this->allocator->allocator,
+        this->image,
+        this->allocation
+      );
+    if (this->alloc_info)
+      delete this->alloc_info;
   }
 };
 

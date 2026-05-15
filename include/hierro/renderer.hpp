@@ -12,6 +12,7 @@
 #include <absl/container/flat_hash_map.h>
 #include <glm/gtx/hash.hpp>
 #include "hierro/resource.hpp"
+#include <vk_mem_alloc.h>
 
 namespace hierro {
 
@@ -21,7 +22,12 @@ class Renderer {
 public:
   absl::Status run();
   absl::Status init();
+
   bool framebuffer_resized = false;
+
+  vk::raii::Instance instance = nullptr;
+  vk::raii::PhysicalDevice physical_device = nullptr;
+  vk::raii::Device device = nullptr;
 
 private:
   absl::StatusOr<bool> is_device_suitable(vk::raii::PhysicalDevice& device);
@@ -32,7 +38,7 @@ private:
   absl::StatusOr<vk::raii::ShaderModule>
   create_shader_module(const std::vector<char>& code);
   absl::Status transition_image_layout(
-    vk::raii::Image& image,
+    vk::Image image,
     vk::ImageLayout old_layout,
     vk::ImageLayout new_layout,
     uint32_t mip_levels
@@ -53,6 +59,7 @@ private:
   absl::Status create_vulkan_instance();
   absl::Status pick_physical_device();
   absl::Status create_logical_device();
+  absl::Status init_vma();
   absl::Status create_swap_chain();
   absl::Status create_image_views();
   absl::Status create_descriptor_set_layout();
@@ -73,7 +80,7 @@ private:
   absl::Status create_sync_objects();
 
   absl::Status generate_mipmaps(
-    vk::raii::Image& image,
+    vk::Image image,
     vk::Format image_format,
     int32_t tex_width,
     int32_t tex_height,
@@ -98,13 +105,13 @@ private:
   absl::StatusOr<uint32_t>
   find_memory_type(uint32_t type_filter, vk::MemoryPropertyFlags properties);
 
-  absl::StatusOr<Buffer> create_buffer(
+  absl::StatusOr<std::unique_ptr<Buffer>> create_buffer(
     vk::DeviceSize size,
     vk::BufferUsageFlags usage,
     vk::MemoryPropertyFlags properties
   );
 
-  absl::StatusOr<Image> create_image(
+  absl::StatusOr<std::unique_ptr<Image>> create_image(
     uint32_t width,
     uint32_t height,
     vk::Format format,
@@ -115,13 +122,16 @@ private:
     vk::SampleCountFlagBits num_samples
   );
 
-  absl::Status
-  copy_buffer(Buffer& src_buffer, Buffer& dst_buffer, vk::DeviceSize size);
+  absl::Status copy_buffer(
+    vk::Buffer src_buffer,
+    vk::Buffer dst_buffer,
+    vk::DeviceSize size
+  );
 
   absl::Status copy_buffer_to_image(
     vk::raii::CommandBuffer& command_buffer,
-    vk::raii::Buffer& buffer,
-    vk::raii::Image& image,
+    vk::Buffer buffer,
+    vk::Image image,
     uint32_t width,
     uint32_t height
   );
@@ -135,9 +145,6 @@ private:
 
   GLFWwindow* window;
   vk::raii::Context context;
-  vk::raii::Instance instance = nullptr;
-  vk::raii::PhysicalDevice physical_device = nullptr;
-  vk::raii::Device device = nullptr;
   vk::raii::Queue queue = nullptr;
   uint32_t queue_index = ~0;
   vk::raii::SurfaceKHR surface = nullptr;
@@ -158,21 +165,21 @@ private:
   std::vector<vk::raii::Semaphore> render_finished_semaphores;
   std::vector<vk::raii::Fence> in_flight_fences;
 
-  Buffer vertex_buffer;
-  Buffer index_buffer;
-  std::vector<Buffer> uniform_buffers;
+  std::unique_ptr<Buffer> vertex_buffer;
+  std::unique_ptr<Buffer> index_buffer;
+  std::vector<std::unique_ptr<Buffer>> uniform_buffers;
 
   vk::raii::DescriptorPool descriptor_pool = nullptr;
   std::vector<vk::raii::DescriptorSet> descriptor_sets;
 
-  Image texture_image;
+  std::unique_ptr<Image> texture_image;
   vk::raii::ImageView texture_image_view = nullptr;
   vk::raii::Sampler texture_sampler = nullptr;
 
-  Image depth_image;
+  std::unique_ptr<Image> depth_image;
   vk::raii::ImageView depth_image_view = nullptr;
 
-  Image color_image;
+  std::unique_ptr<Image> color_image;
   vk::raii::ImageView color_image_view = nullptr;
 
   std::vector<Vertex> vertices;
@@ -183,5 +190,7 @@ private:
   vk::SampleCountFlagBits msaa_samples = vk::SampleCountFlagBits::e1;
 
   uint32_t frame_index = 0;
+
+  std::shared_ptr<Allocator> allocator = nullptr;
 };
 } // namespace hierro

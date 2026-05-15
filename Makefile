@@ -1,5 +1,5 @@
 BUILD_TYPE ?= Release
-PROJECT_NAME := $(shell cat build/CMakeCache.txt | grep CMAKE_PROJECT_NAME | cut -d '=' -f 2) 
+PROJECT_NAME = $(shell cat build/CMakeCache.txt | grep CMAKE_PROJECT_NAME | cut -d '=' -f 2) 
 
 SHADER_SOURCE_DIR = assets/shaders
 SHADER_DIST_DIR = dist/shaders
