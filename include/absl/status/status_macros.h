@@ -59,3 +59,27 @@
 
 // Internal helper for stringifying macro values.
 #define _PREDICT_FALSE(x) (__builtin_expect(false || (x), false))
+
+#define EXIT_IF_ERROR(expr) \
+  do { \
+    /* Using _status below to avoid capture problems if expr is "status". */ \
+    const absl::Status _status = (expr); \
+    if (_PREDICT_FALSE(!_status.ok())) { \
+      std::println("{}", _status.ToString()); \
+      exit(1); \
+    } \
+  } while (0)
+
+#define ASSIGN_OR_EXIT(lhs, rexpr) \
+  STATUS_MACROS_IMPL_ASSIGN_OR_RETURN_( \
+    STATUS_MACROS_IMPL_CONCAT_(_status_or_value, __LINE__), \
+    lhs, \
+    rexpr, \
+    std::println( \
+      "{}", \
+      STATUS_MACROS_IMPL_CONCAT_(_status_or_value, __LINE__) \
+        .status() \
+        .ToString() \
+    ); \
+    exit(1); \
+  )

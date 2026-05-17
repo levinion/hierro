@@ -1,35 +1,17 @@
-#include "hierro/renderer.hpp"
+#include "hierro/renderer/renderer.hpp"
 #include "hierro/fs.hpp"
+#include "hierro/status.hpp" // IWYU pragma: keep
+#include "hierro/renderer/model.hpp"
+#include "hierro/renderer/ubo.hpp"
+#include "hierro/app/app.hpp"
 
 namespace hierro {
 
-absl::Status Renderer::init() {
-  RETURN_IF_ERROR(this->init_vulkan());
-  return absl::OkStatus();
-}
-
-absl::Status Renderer::run() {
-  RETURN_IF_ERROR(this->init());
-  while (!glfwWindowShouldClose(window)) {
-    glfwPollEvents();
-    auto _ = this->draw_frame();
-  }
-  this->device.waitIdle();
-  RETURN_IF_ERROR(this->cleanup());
-  return absl::OkStatus();
-}
-
-std::vector<const char*> get_required_instance_extensions() {
-  uint32_t glfw_extension_count = 0;
-  auto glfw_extensions =
-    glfwGetRequiredInstanceExtensions(&glfw_extension_count);
-
-  std::vector extensions(
-    glfw_extensions,
-    glfw_extensions + glfw_extension_count
-  );
-
-  return extensions;
+absl::StatusOr<std::unique_ptr<Renderer>> Renderer::init(Application* app) {
+  auto renderer = std::make_unique<Renderer>();
+  renderer->app = app;
+  RETURN_IF_ERROR(renderer->init_vulkan());
+  return renderer;
 }
 
 std::vector<const char*> get_required_instance_layers() {
@@ -69,7 +51,7 @@ absl::Status Renderer::pick_physical_device() {
 
 absl::Status Renderer::create_vulkan_instance() {
   auto app_info = vk::ApplicationInfo()
-                    .setPApplicationName("Hello Vulkan")
+                    .setPApplicationName("Hello Hierro")
                     .setApiVersion(VK_MAKE_VERSION(1, 0, 0))
                     .setPEngineName("Hierro")
                     .setEngineVersion(VK_MAKE_VERSION(1, 0, 0))
@@ -83,8 +65,8 @@ absl::Status Renderer::create_vulkan_instance() {
     context.enumerateInstanceLayerProperties()
   );
   auto unsupported_layer_it = std::ranges::find_if(layers, [&](auto& layer) {
-    return std::ranges::none_of(layer_properties, [&](auto& layerProperty) {
-      return strcmp(layerProperty.layerName, layer) == 0;
+    return std::ranges::none_of(layer_properties, [&](auto& layer_property) {
+      return strcmp(layer_property.layerName, layer) == 0;
     });
   });
   if (unsupported_layer_it != layers.end()) {
@@ -93,20 +75,20 @@ absl::Status Renderer::create_vulkan_instance() {
     );
   }
 
-  auto extensions = get_required_instance_extensions();
+  auto extensions = this->app->window->get_extensions();
   // Check if the required extensions are supported by the Vulkan implementation.
 
   VK_ASSIGN_OR_RETURN(
     auto extension_properties,
-    context.enumerateInstanceExtensionProperties()
+    this->context.enumerateInstanceExtensionProperties()
   );
   auto unsupported_property_it = std::ranges::find_if(
     extensions,
     [&extension_properties](auto const& extension) {
       return std::ranges::none_of(
         extension_properties,
-        [&](auto const& extensionProperty) {
-          return strcmp(extensionProperty.extensionName, extension) == 0;
+        [&](auto const& extension_property) {
+          return strcmp(extension_property.extensionName, extension) == 0;
         }
       );
     }
@@ -178,6 +160,9 @@ absl::Status Renderer::create_logical_device() {
     ),
     vk::PhysicalDeviceBufferDeviceAddressFeatures().setBufferDeviceAddress(
       vk::True
+    ),
+    vk::PhysicalDeviceUnifiedImageLayoutsFeaturesKHR().setUnifiedImageLayouts(
+      vk::True
     )
   };
 
@@ -199,60 +184,6 @@ absl::Status Renderer::create_logical_device() {
   this->queue = this->device.getQueue(this->queue_index, 0);
 
   return absl::OkStatus();
-}
-
-vk::SurfaceFormatKHR choose_swap_surface_format(
-  std::vector<vk::SurfaceFormatKHR>& available_formats
-) {
-  const auto formatIt =
-    std::ranges::find_if(available_formats, [](const auto& format) {
-      return format.format == vk::Format::eB8G8R8A8Srgb
-        && format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
-    });
-  return formatIt != available_formats.end() ? *formatIt : available_formats[0];
-}
-
-vk::PresentModeKHR choose_swap_present_mode(
-  std::vector<vk::PresentModeKHR> const& available_present_modes
-) {
-  return vk::PresentModeKHR::eFifo;
-}
-
-vk::Extent2D choose_swap_extent(
-  GLFWwindow* window,
-  vk::SurfaceCapabilitiesKHR const& capabilities
-) {
-  if (
-    capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max()
-  ) {
-    return capabilities.currentExtent;
-  }
-  int width, height;
-  glfwGetFramebufferSize(window, &width, &height);
-
-  return { std::clamp<uint32_t>(
-             width,
-             capabilities.minImageExtent.width,
-             capabilities.maxImageExtent.width
-           ),
-           std::clamp<uint32_t>(
-             height,
-             capabilities.minImageExtent.height,
-             capabilities.maxImageExtent.height
-           ) };
-}
-
-uint32_t choose_swap_min_image_count(
-  vk::SurfaceCapabilitiesKHR const& surface_capabilities
-) {
-  auto min_image_count = std::max(3u, surface_capabilities.minImageCount);
-  if (
-    (0 < surface_capabilities.maxImageCount)
-    && (surface_capabilities.maxImageCount < min_image_count)
-  ) {
-    min_image_count = surface_capabilities.maxImageCount;
-  }
-  return min_image_count;
 }
 
 void Renderer::transition_image_layout(
@@ -346,54 +277,6 @@ absl::Status Renderer::transition_image_layout(
   return absl::OkStatus();
 }
 
-absl::Status Renderer::create_swap_chain() {
-  VK_ASSIGN_OR_RETURN(
-    auto surface_capabilities,
-    this->physical_device.getSurfaceCapabilitiesKHR(this->surface)
-  );
-  // choose extent
-  this->swap_chain_extent =
-    choose_swap_extent(this->window, surface_capabilities);
-  // choose min image count
-  auto min_image_count = choose_swap_min_image_count(surface_capabilities);
-  // choose format
-  VK_ASSIGN_OR_RETURN(
-    auto available_formats,
-    this->physical_device.getSurfaceFormatsKHR(this->surface)
-  );
-  this->swap_chain_surface_format =
-    choose_swap_surface_format(available_formats);
-
-  VK_ASSIGN_OR_RETURN(
-    auto available_present_modes,
-    this->physical_device.getSurfacePresentModesKHR(*surface)
-  );
-
-  auto swap_chain_create_info =
-    vk::SwapchainCreateInfoKHR()
-      .setSurface(this->surface)
-      .setMinImageCount(min_image_count)
-      .setImageFormat(swap_chain_surface_format.format)
-      .setImageColorSpace(swap_chain_surface_format.colorSpace)
-      .setImageExtent(swap_chain_extent)
-      .setImageArrayLayers(1)
-      .setImageUsage(vk::ImageUsageFlagBits::eColorAttachment)
-      .setImageSharingMode(vk::SharingMode::eExclusive)
-      .setPreTransform(surface_capabilities.currentTransform)
-      .setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eOpaque)
-      .setClipped(true)
-      .setPresentMode(choose_swap_present_mode(available_present_modes))
-      .setOldSwapchain(nullptr);
-
-  VK_ASSIGN_OR_RETURN(
-    this->swap_chain,
-    this->device.createSwapchainKHR(swap_chain_create_info)
-  );
-  VK_ASSIGN_OR_RETURN(this->swap_chain_images, this->swap_chain.getImages());
-
-  return absl::OkStatus();
-}
-
 absl::StatusOr<bool>
 Renderer::is_device_suitable(vk::raii::PhysicalDevice& device) {
   // Check if the physicalDevice supports the Vulkan 1.3 API version
@@ -401,9 +284,9 @@ Renderer::is_device_suitable(vk::raii::PhysicalDevice& device) {
     device.getProperties().apiVersion >= VK_API_VERSION_1_3;
 
   // Check if any of the queue families support graphics operations
-  auto queueFamilies = device.getQueueFamilyProperties();
+  auto queue_families = device.getQueueFamilyProperties();
   auto supports_graphics =
-    std::ranges::any_of(queueFamilies, [](auto const& qfp) {
+    std::ranges::any_of(queue_families, [](auto const& qfp) {
       return !!(qfp.queueFlags & vk::QueueFlagBits::eGraphics);
     });
 
@@ -447,23 +330,6 @@ Renderer::is_device_suitable(vk::raii::PhysicalDevice& device) {
   // Return true if the physicalDevice meets all the criteria
   return supportsVulkan1_3 && supports_graphics
     && supports_all_required_extensions && supports_required_features;
-}
-
-absl::Status Renderer::create_image_views() {
-  this->swap_chain_image_views.reserve(this->swap_chain_images.size());
-  for (auto& image : this->swap_chain_images) {
-    ASSIGN_OR_RETURN(
-      auto image_view,
-      this->create_image_view(
-        image,
-        this->swap_chain_surface_format.format,
-        vk::ImageAspectFlagBits::eColor,
-        1
-      )
-    );
-    this->swap_chain_image_views.emplace_back(std::move(image_view));
-  }
-  return absl::OkStatus();
 }
 
 absl::Status Renderer::create_graphics_pipeline() {
@@ -594,7 +460,7 @@ absl::Status Renderer::create_graphics_pipeline() {
   auto pipeline_rendering_create_info =
     vk::PipelineRenderingCreateInfo()
       .setColorAttachmentCount(1)
-      .setPColorAttachmentFormats(&swap_chain_surface_format.format)
+      .setPColorAttachmentFormats(&this->swapchain->surface_format.format)
       .setDepthAttachmentFormat(depth_format);
 
   vk::StructureChain<
@@ -641,7 +507,7 @@ absl::Status Renderer::create_command_buffers() {
 }
 
 absl::Status Renderer::create_sync_objects() {
-  for (size_t i = 0; i < this->swap_chain_images.size(); i++) {
+  for (size_t i = 0; i < this->swapchain->images.size(); i++) {
     VK_ASSIGN_OR_RETURN(
       auto render_finished_semaphore,
       device.createSemaphore(vk::SemaphoreCreateInfo())
@@ -674,15 +540,12 @@ absl::Status Renderer::create_sync_objects() {
 }
 
 absl::Status Renderer::init_vulkan() {
-  this->init_window();
-
   RETURN_IF_ERROR(this->create_vulkan_instance());
   RETURN_IF_ERROR(this->init_surface());
   RETURN_IF_ERROR(this->pick_physical_device());
   RETURN_IF_ERROR(this->create_logical_device());
-  RETURN_IF_ERROR(this->init_vma());
-  RETURN_IF_ERROR(this->create_swap_chain());
-  RETURN_IF_ERROR(this->create_image_views());
+  ASSIGN_OR_RETURN(this->allocator, Allocator::init(this));
+  ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(this));
   RETURN_IF_ERROR(this->create_descriptor_set_layout());
   RETURN_IF_ERROR(this->create_graphics_pipeline());
   RETURN_IF_ERROR(this->create_command_pool());
@@ -710,7 +573,7 @@ void Renderer::record_command_buffer(uint32_t image_index) {
 
   // Before starting rendering, transition the swapchain image to vk::ImageLayout::eColorAttachmentOptimal
   this->transition_image_layout(
-    this->swap_chain_images[image_index],
+    this->swapchain->images[image_index],
     vk::ImageLayout::eUndefined,
     vk::ImageLayout::eColorAttachmentOptimal,
     {}, // srcAccessMask (no need to wait for previous operations)
@@ -743,7 +606,7 @@ void Renderer::record_command_buffer(uint32_t image_index) {
       .setImageView(this->color_image_view)
       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
       .setResolveMode(vk::ResolveModeFlagBits::eAverage)
-      .setResolveImageView(this->swap_chain_image_views[image_index])
+      .setResolveImageView(this->swapchain->image_views[image_index])
       .setResolveImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
       .setLoadOp(vk::AttachmentLoadOp::eClear)
       .setStoreOp(vk::AttachmentStoreOp::eStore)
@@ -759,7 +622,7 @@ void Renderer::record_command_buffer(uint32_t image_index) {
 
   auto rendering_info =
     vk::RenderingInfo()
-      .setRenderArea(vk::Rect2D({ 0, 0 }, this->swap_chain_extent))
+      .setRenderArea(vk::Rect2D({ 0, 0 }, this->swapchain->extent))
       .setLayerCount(1)
       .setColorAttachments(color_attachment_info)
       .setPDepthAttachment(&depth_attachment_info);
@@ -776,15 +639,15 @@ void Renderer::record_command_buffer(uint32_t image_index) {
     vk::Viewport(
       0.0f,
       0.0f,
-      static_cast<float>(this->swap_chain_extent.width),
-      static_cast<float>(this->swap_chain_extent.height),
+      static_cast<float>(this->swapchain->extent.width),
+      static_cast<float>(this->swapchain->extent.height),
       0.0f,
       1.0f
     )
   );
   command_buffer.setScissor(
     0,
-    vk::Rect2D(vk::Offset2D(0, 0), this->swap_chain_extent)
+    vk::Rect2D(vk::Offset2D(0, 0), this->swapchain->extent)
   );
 
   command_buffer.bindVertexBuffers(0, this->vertex_buffer->buffer, { 0 });
@@ -806,7 +669,7 @@ void Renderer::record_command_buffer(uint32_t image_index) {
 
   // After rendering, transition the swapchain image to vk::ImageLayout::ePresentSrcKHR
   transition_image_layout(
-    this->swap_chain_images[image_index],
+    this->swapchain->images[image_index],
     vk::ImageLayout::eColorAttachmentOptimal,
     vk::ImageLayout::ePresentSrcKHR,
     vk::AccessFlagBits2::eColorAttachmentWrite, // srcAccessMask
@@ -833,35 +696,11 @@ Renderer::create_shader_module(const std::vector<char>& code) {
 }
 
 absl::Status Renderer::init_surface() {
-  VkSurfaceKHR _surface;
-  if (
-    glfwCreateWindowSurface(*this->instance, this->window, nullptr, &_surface)
-    != 0
-  ) {
-    return absl::InternalError("failed to create window surface!");
-  }
-  this->surface = vk::raii::SurfaceKHR(instance, _surface);
-  return absl::OkStatus();
-}
-
-void Renderer::init_window() {
-  glfwInit();
-
-  glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-  glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-
-  constexpr uint32_t WIDTH = 800;
-  constexpr uint32_t HEIGHT = 600;
-
-  this->window = glfwCreateWindow(WIDTH, HEIGHT, "Hierro", nullptr, nullptr);
-  glfwSetWindowUserPointer(this->window, this);
-  glfwSetFramebufferSizeCallback(
-    this->window,
-    [](GLFWwindow* window, int width, int height) {
-      auto app = reinterpret_cast<Renderer*>(glfwGetWindowUserPointer(window));
-      app->framebuffer_resized = true;
-    }
+  ASSIGN_OR_RETURN(
+    this->surface,
+    this->app->window->create_surface(this->instance)
   );
+  return absl::OkStatus();
 }
 
 absl::Status Renderer::draw_frame() {
@@ -874,7 +713,7 @@ absl::Status Renderer::draw_frame() {
     return absl::InternalError("failed to wait for fence!");
   }
 
-  auto [result, image_index] = this->swap_chain.acquireNextImage(
+  auto [result, image_index] = this->swapchain->swapchain.acquireNextImage(
     UINT64_MAX,
     *this->present_complete_semaphores[this->frame_index],
     nullptr
@@ -916,10 +755,10 @@ absl::Status Renderer::draw_frame() {
       .setWaitSemaphoreCount(1)
       .setWaitSemaphores(*this->render_finished_semaphores[image_index])
       .setSwapchainCount(1)
-      .setSwapchains(*this->swap_chain)
+      .setSwapchains(*this->swapchain->swapchain)
       .setPImageIndices(&image_index);
 
-  result = queue.presentKHR(present_info);
+  result = this->queue.presentKHR(present_info);
 
   if (
     (result == vk::Result::eSuboptimalKHR)
@@ -938,29 +777,16 @@ absl::Status Renderer::draw_frame() {
 }
 
 absl::Status Renderer::cleanup() {
-  RETURN_IF_ERROR(this->cleanup_swap_chain());
-  glfwDestroyWindow(window);
-  glfwTerminate();
-  return absl::OkStatus();
-}
-
-absl::Status Renderer::cleanup_swap_chain() {
-  this->swap_chain_image_views.clear();
-  this->swap_chain = nullptr;
+  this->device.waitIdle();
+  this->swapchain.reset();
   return absl::OkStatus();
 }
 
 absl::Status Renderer::recreate_swap_chain() {
-  int width = 0, height = 0;
-  glfwGetFramebufferSize(window, &width, &height);
-  while (width == 0 || height == 0) {
-    glfwGetFramebufferSize(window, &width, &height);
-    glfwWaitEvents();
-  }
+  auto _ = this->app->window->get_frame_buffer_size();
   this->device.waitIdle();
-  RETURN_IF_ERROR(this->cleanup_swap_chain());
-  RETURN_IF_ERROR(this->create_swap_chain());
-  RETURN_IF_ERROR(this->create_image_views());
+  this->swapchain = nullptr;
+  ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(this));
   RETURN_IF_ERROR(this->create_depth_resources());
   RETURN_IF_ERROR(this->create_color_resources());
   return absl::OkStatus();
@@ -1141,8 +967,8 @@ absl::Status Renderer::update_uniform_buffer(uint32_t current_image) {
   );
   ubo.proj = glm::perspective(
     glm::radians(45.0f),
-    static_cast<float>(this->swap_chain_extent.width)
-      / static_cast<float>(this->swap_chain_extent.height),
+    static_cast<float>(this->swapchain->extent.width)
+      / static_cast<float>(this->swapchain->extent.height),
     0.1f,
     10.0f
   );
@@ -1455,8 +1281,8 @@ absl::Status Renderer::create_depth_resources() {
   ASSIGN_OR_RETURN(
     this->depth_image,
     this->create_image(
-      this->swap_chain_extent.width,
-      this->swap_chain_extent.height,
+      this->swapchain->extent.width,
+      this->swapchain->extent.height,
       depth_format,
       vk::ImageTiling::eOptimal,
       vk::ImageUsageFlagBits::eDepthStencilAttachment,
@@ -1659,13 +1485,13 @@ vk::SampleCountFlagBits Renderer::get_max_usable_sample_count() {
 }
 
 absl::Status Renderer::create_color_resources() {
-  vk::Format color_format = this->swap_chain_surface_format.format;
+  vk::Format color_format = this->swapchain->surface_format.format;
 
   ASSIGN_OR_RETURN(
     this->color_image,
     this->create_image(
-      this->swap_chain_extent.width,
-      this->swap_chain_extent.height,
+      this->swapchain->extent.width,
+      this->swapchain->extent.height,
       color_format,
       vk::ImageTiling::eOptimal,
       vk::ImageUsageFlagBits::eTransientAttachment
@@ -1685,11 +1511,6 @@ absl::Status Renderer::create_color_resources() {
     )
   );
 
-  return absl::OkStatus();
-}
-
-absl::Status Renderer::init_vma() {
-  ASSIGN_OR_RETURN(this->allocator, Allocator::init(this));
   return absl::OkStatus();
 }
 } // namespace hierro

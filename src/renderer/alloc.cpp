@@ -1,5 +1,5 @@
-#include "hierro/resource.hpp"
-#include "hierro/renderer.hpp"
+#include "hierro/renderer/alloc.hpp"
+#include "hierro/renderer/renderer.hpp"
 #include <vulkan/vulkan.hpp>
 
 namespace hierro {
@@ -20,6 +20,14 @@ absl::StatusOr<std::shared_ptr<Allocator>> Allocator::init(Renderer* renderer) {
     return absl::InternalError("failed to init VMA");
   }
   return alloc;
+}
+
+void Allocator::destroy(vk::Buffer buffer, VmaAllocation allocation) {
+  vmaDestroyBuffer(this->allocator, buffer, allocation);
+}
+
+void Allocator::destroy(vk::Image image, VmaAllocation allocation) {
+  vmaDestroyImage(this->allocator, image, allocation);
 }
 
 } // namespace hierro

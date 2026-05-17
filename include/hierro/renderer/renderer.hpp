@@ -1,9 +1,9 @@
 #pragma once
 
-#include <absl/status/status.h>
-#include <absl/status/statusor.h>
-#include <absl/status/status_macros.h>
-#include <absl/status/vk_status_macros.h>
+#include "hierro/renderer/buffer.hpp"
+#include "hierro/renderer/image.hpp"
+#include "hierro/renderer/swapchain.hpp"
+#include "hierro/renderer/vertex.hpp"
 #include <vulkan/vulkan_raii.hpp>
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
@@ -11,17 +11,17 @@
 #include <stb/stb_image.h>
 #include <absl/container/flat_hash_map.h>
 #include <glm/gtx/hash.hpp>
-#include "hierro/resource.hpp"
 #include <vk_mem_alloc.h>
 
 namespace hierro {
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
+class Application;
+
 class Renderer {
 public:
-  absl::Status run();
-  absl::Status init();
+  static absl::StatusOr<std::unique_ptr<Renderer>> init(Application* app);
 
   bool framebuffer_resized = false;
 
@@ -29,11 +29,9 @@ public:
   vk::raii::PhysicalDevice physical_device = nullptr;
   vk::raii::Device device = nullptr;
 
-private:
   absl::StatusOr<bool> is_device_suitable(vk::raii::PhysicalDevice& device);
   absl::Status init_vulkan();
   absl::Status init_surface();
-  void init_window();
   absl::Status cleanup();
   absl::StatusOr<vk::raii::ShaderModule>
   create_shader_module(const std::vector<char>& code);
@@ -59,9 +57,6 @@ private:
   absl::Status create_vulkan_instance();
   absl::Status pick_physical_device();
   absl::Status create_logical_device();
-  absl::Status init_vma();
-  absl::Status create_swap_chain();
-  absl::Status create_image_views();
   absl::Status create_descriptor_set_layout();
   absl::Status create_graphics_pipeline();
   absl::Status create_command_pool();
@@ -92,7 +87,6 @@ private:
 
   absl::Status update_uniform_buffer(uint32_t current_image);
 
-  absl::Status cleanup_swap_chain();
   absl::Status recreate_swap_chain();
 
   absl::StatusOr<vk::raii::ImageView> create_image_view(
@@ -143,16 +137,12 @@ private:
     vk::KHRSynchronization2ExtensionName
   };
 
-  GLFWwindow* window;
+  Application* app = nullptr;
+
   vk::raii::Context context;
   vk::raii::Queue queue = nullptr;
   uint32_t queue_index = ~0;
   vk::raii::SurfaceKHR surface = nullptr;
-  vk::raii::SwapchainKHR swap_chain = nullptr;
-  std::vector<vk::Image> swap_chain_images;
-  vk::Extent2D swap_chain_extent;
-  vk::SurfaceFormatKHR swap_chain_surface_format;
-  std::vector<vk::raii::ImageView> swap_chain_image_views;
 
   vk::raii::DescriptorSetLayout descriptor_set_layout = nullptr;
   vk::raii::PipelineLayout pipeline_layout = nullptr;
@@ -192,5 +182,7 @@ private:
   uint32_t frame_index = 0;
 
   std::shared_ptr<Allocator> allocator = nullptr;
+
+  std::unique_ptr<Swapchain> swapchain;
 };
 } // namespace hierro
