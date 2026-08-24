@@ -3,6 +3,7 @@
 #include <absl/status/statusor.h>
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
+#include "hierro/renderer/image.hpp"
 
 namespace hierro {
 
@@ -10,19 +11,19 @@ class Renderer;
 
 class Swapchain {
 public:
+  Swapchain(Renderer* renderer) : renderer(renderer) {}
+
   static absl::StatusOr<std::unique_ptr<Swapchain>> init(Renderer* renderer);
 
   vk::raii::SwapchainKHR swapchain = nullptr;
   Renderer* renderer;
 
-  std::vector<vk::Image> images;
-  std::vector<vk::raii::ImageView> image_views;
+  std::vector<std::unique_ptr<Image>> images;
   vk::Extent2D extent;
   vk::SurfaceFormatKHR surface_format;
 
 private:
   absl::Status init();
-  absl::Status create_image_views();
 
   vk::PresentModeKHR choose_present_mode(
     std::vector<vk::PresentModeKHR> const& available_present_modes

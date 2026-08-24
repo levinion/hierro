@@ -1,14 +1,15 @@
 #include "hierro/renderer/buffer.hpp"
+#include "hierro/renderer/renderer.hpp"
 
 namespace hierro {
 
-absl::StatusOr<std::unique_ptr<Buffer>> Buffer::init(
-  std::shared_ptr<Allocator> allocator,
-  const VkBufferCreateInfo* buffer_info
-) {
-  auto buffer = std::make_unique<Buffer>();
-  buffer->allocator = allocator;
-  buffer->alloc_info = new VmaAllocationInfo();
+Buffer::Buffer(Renderer* renderer) :
+  renderer(renderer),
+  allocator(renderer->allocator) {}
+
+absl::StatusOr<std::unique_ptr<Buffer>>
+Buffer::init(Renderer* renderer, vk::BufferCreateInfo info) {
+  auto buffer = std::make_unique<Buffer>(renderer);
 
   auto alloc_info = VmaAllocationCreateInfo();
   alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
@@ -19,12 +20,12 @@ absl::StatusOr<std::unique_ptr<Buffer>> Buffer::init(
   auto vk_buffer = VkBuffer();
 
   auto result = vmaCreateBuffer(
-    allocator->allocator,
-    buffer_info,
+    buffer->allocator->allocator,
+    info,
     &alloc_info,
     &vk_buffer,
     &buffer->allocation,
-    buffer->alloc_info
+    &buffer->alloc_info
   );
 
   if (result != VK_SUCCESS) {
@@ -37,13 +38,29 @@ absl::StatusOr<std::unique_ptr<Buffer>> Buffer::init(
 }
 
 void Buffer::write(const void* data, size_t size) {
-  memcpy(this->alloc_info->pMappedData, data, size);
+  memcpy(this->alloc_info.pMappedData, data, size);
 }
 
 Buffer::~Buffer() {
-  if (this->buffer)
-    this->allocator->destroy(this->buffer, this->allocation);
-  if (this->alloc_info)
-    delete this->alloc_info;
+  if (this->buffer && this->allocator)
+    vmaDestroyBuffer(
+      this->allocator->allocator,
+      this->buffer,
+      this->allocation
+    );
 }
+
+vk::DeviceAddress Buffer::get_address() {
+  auto address_info = vk::BufferDeviceAddressInfo().setBuffer(this->buffer);
+  return this->renderer->device->device.getBufferAddress(address_info);
+}
+
+vk::DeviceSize Buffer::get_size() {
+  return this->alloc_info.size;
+}
+
+uint8_t* Buffer::get_mapped_data() {
+  return static_cast<uint8_t*>(this->alloc_info.pMappedData);
+}
+
 }; // namespace hierro

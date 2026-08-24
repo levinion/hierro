@@ -65,7 +65,7 @@
     /* Using _status below to avoid capture problems if expr is "status". */ \
     const absl::Status _status = (expr); \
     if (_PREDICT_FALSE(!_status.ok())) { \
-      std::println("{}", _status.ToString()); \
+      spdlog::error("{}", _status.ToString()); \
       exit(1); \
     } \
   } while (0)

@@ -1,9 +1,82 @@
 #include "hierro/renderer/swapchain.hpp"
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
-#include "hierro/app/app.hpp"
 
 namespace hierro {
+
+absl::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(Renderer* renderer) {
+  auto swapchain = std::make_unique<Swapchain>(renderer);
+  RETURN_IF_ERROR(swapchain->init());
+  return swapchain;
+}
+
+absl::Status Swapchain::init() {
+  VK_ASSIGN_OR_RETURN(
+    auto surface_capabilities,
+    renderer->device->physical_device.getSurfaceCapabilitiesKHR(
+      renderer->surface
+    )
+  );
+
+  this->extent = this->choose_extent(surface_capabilities);
+
+  auto min_image_count = this->choose_min_image_count(surface_capabilities);
+
+  VK_ASSIGN_OR_RETURN(
+    auto available_formats,
+    renderer->device->physical_device.getSurfaceFormatsKHR(renderer->surface)
+  );
+  this->surface_format = this->choose_surface_format(available_formats);
+
+  VK_ASSIGN_OR_RETURN(
+    auto available_present_modes,
+    renderer->device->physical_device.getSurfacePresentModesKHR(
+      *renderer->surface
+    )
+  );
+
+  auto present_mode = this->choose_present_mode(available_present_modes);
+
+  auto swap_chain_create_info =
+    vk::SwapchainCreateInfoKHR()
+      .setSurface(renderer->surface)
+      .setMinImageCount(min_image_count)
+      .setImageFormat(this->surface_format.format)
+      .setImageColorSpace(this->surface_format.colorSpace)
+      .setImageExtent(this->extent)
+      .setImageArrayLayers(1)
+      .setImageUsage(vk::ImageUsageFlagBits::eColorAttachment)
+      .setImageSharingMode(vk::SharingMode::eExclusive)
+      .setPreTransform(surface_capabilities.currentTransform)
+      .setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eOpaque)
+      .setClipped(true)
+      .setPresentMode(present_mode)
+      .setOldSwapchain(nullptr);
+
+  VK_ASSIGN_OR_RETURN(
+    this->swapchain,
+    renderer->device->device.createSwapchainKHR(swap_chain_create_info)
+  );
+
+  VK_ASSIGN_OR_RETURN(auto images_, this->swapchain.getImages());
+  for (auto&& image_ : images_) {
+    ASSIGN_OR_RETURN(
+      auto image,
+      Image::init(
+        this->renderer,
+        std::move(image_),
+        vk::ImageViewCreateInfo()
+          .setViewType(vk::ImageViewType::e2D)
+          .setImage(image_)
+          .setFormat(this->surface_format.format)
+          .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 })
+      )
+    );
+    this->images.emplace_back(std::move(image));
+  }
+
+  return absl::OkStatus();
+}
 
 vk::PresentModeKHR Swapchain::choose_present_mode(
   std::vector<vk::PresentModeKHR> const& available_present_modes
@@ -13,12 +86,10 @@ vk::PresentModeKHR Swapchain::choose_present_mode(
 
 vk::Extent2D
 Swapchain::choose_extent(vk::SurfaceCapabilitiesKHR const& capabilities) {
-  if (
-    capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max()
-  ) {
+  if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
     return capabilities.currentExtent;
-  }
-  auto [width, height] = this->renderer->app->window->get_frame_buffer_size();
+
+  auto [width, height] = this->renderer->window->get_frame_buffer_size();
 
   return { std::clamp<uint32_t>(
              width,
@@ -55,80 +126,6 @@ uint32_t Swapchain::choose_min_image_count(
     min_image_count = surface_capabilities.maxImageCount;
   }
   return min_image_count;
-}
-
-absl::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(Renderer* renderer) {
-  auto swapchain = std::make_unique<Swapchain>();
-  swapchain->renderer = renderer;
-  RETURN_IF_ERROR(swapchain->init());
-  return swapchain;
-}
-
-absl::Status Swapchain::init() {
-  VK_ASSIGN_OR_RETURN(
-    auto surface_capabilities,
-    renderer->physical_device.getSurfaceCapabilitiesKHR(renderer->surface)
-  );
-
-  this->extent = this->choose_extent(surface_capabilities);
-
-  auto min_image_count = this->choose_min_image_count(surface_capabilities);
-
-  VK_ASSIGN_OR_RETURN(
-    auto available_formats,
-    renderer->physical_device.getSurfaceFormatsKHR(renderer->surface)
-  );
-  this->surface_format = this->choose_surface_format(available_formats);
-
-  VK_ASSIGN_OR_RETURN(
-    auto available_present_modes,
-    renderer->physical_device.getSurfacePresentModesKHR(*renderer->surface)
-  );
-
-  auto present_mode = this->choose_present_mode(available_present_modes);
-
-  auto swap_chain_create_info =
-    vk::SwapchainCreateInfoKHR()
-      .setSurface(renderer->surface)
-      .setMinImageCount(min_image_count)
-      .setImageFormat(this->surface_format.format)
-      .setImageColorSpace(this->surface_format.colorSpace)
-      .setImageExtent(this->extent)
-      .setImageArrayLayers(1)
-      .setImageUsage(vk::ImageUsageFlagBits::eColorAttachment)
-      .setImageSharingMode(vk::SharingMode::eExclusive)
-      .setPreTransform(surface_capabilities.currentTransform)
-      .setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eOpaque)
-      .setClipped(true)
-      .setPresentMode(present_mode)
-      .setOldSwapchain(nullptr);
-
-  VK_ASSIGN_OR_RETURN(
-    this->swapchain,
-    renderer->device.createSwapchainKHR(swap_chain_create_info)
-  );
-  VK_ASSIGN_OR_RETURN(this->images, this->swapchain.getImages());
-
-  RETURN_IF_ERROR(this->create_image_views());
-
-  return absl::OkStatus();
-}
-
-absl::Status Swapchain::create_image_views() {
-  this->image_views.reserve(this->images.size());
-  for (auto& image : this->images) {
-    ASSIGN_OR_RETURN(
-      auto image_view,
-      this->renderer->create_image_view(
-        image,
-        this->surface_format.format,
-        vk::ImageAspectFlagBits::eColor,
-        1
-      )
-    );
-    this->image_views.emplace_back(std::move(image_view));
-  }
-  return absl::OkStatus();
 }
 
 } // namespace hierro

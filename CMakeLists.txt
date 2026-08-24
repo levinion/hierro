@@ -12,7 +12,7 @@ set(CMAKE_CXX_STANDARD 26)
 
 # enable LTO on release
 if(CMAKE_BUILD_TYPE MATCHES 'Release')
-  set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
+	set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
 endif()
 
 # Source Files
@@ -36,19 +36,20 @@ string(REPLACE "-" "_" UPPER_NAME ${UPPER_NAME})
 set(VERSION_MACRO_NAME "${UPPER_NAME}_PROJECT_VERSION")
 
 target_compile_definitions(${NAME} PRIVATE
-  ${VERSION_MACRO_NAME}="${VERSION}"
-  VULKAN_HPP_NO_EXCEPTIONS
-  GLM_FORCE_DEPTH_ZERO_TO_ONE
-  GLM_ENABLE_EXPERIMENTAL
-  GLFW_INCLUDE_VULKAN
+		${VERSION_MACRO_NAME}="${VERSION}"
+		VULKAN_HPP_NO_EXCEPTIONS
+		GLM_FORCE_DEPTH_ZERO_TO_ONE
+		GLM_ENABLE_EXPERIMENTAL
+		GLFW_INCLUDE_VULKAN
+		SPDLOG_NO_EXCEPTIONS
 )
 
 find_package(PkgConfig REQUIRED)
 
 function(target_add_dependence target pkgname)
-  pkg_check_modules(${pkgname} REQUIRED ${pkgname})
-  target_link_libraries(${target} PRIVATE ${${pkgname}_LIBRARIES})
-  target_include_directories(${target} PRIVATE ${${pkgname}_INCLUDE_DIRS})
+	pkg_check_modules(${pkgname} REQUIRED ${pkgname})
+	target_link_libraries(${target} PRIVATE ${${pkgname}_LIBRARIES})
+	target_include_directories(${target} PRIVATE ${${pkgname}_INCLUDE_DIRS})
 endfunction()
 
 target_add_dependence(${NAME} vulkan)
@@ -56,6 +57,7 @@ target_add_dependence(${NAME} glfw3)
 target_add_dependence(${NAME} absl_status)
 target_add_dependence(${NAME} absl_statusor)
 target_add_dependence(${NAME} absl_flat_hash_map)
+target_add_dependence(${NAME} spdlog)
 
 
 find_package(glm REQUIRED)

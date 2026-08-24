@@ -6,15 +6,22 @@
 
 namespace hierro {
 class Renderer;
+class Buffer;
+class Image;
 
-struct Allocator {
-  VmaAllocator allocator = nullptr;
+class Allocator {
+public:
+  Allocator(Renderer* renderer) : renderer(renderer) {}
+
   static absl::StatusOr<std::shared_ptr<Allocator>> init(Renderer* renderer);
-  void destroy(vk::Buffer buffer, VmaAllocation allocation);
-  void destroy(vk::Image image, VmaAllocation allocation);
 
   ~Allocator() {
     vmaDestroyAllocator(this->allocator);
   };
+
+  VmaAllocator allocator = nullptr;
+
+private:
+  Renderer* renderer;
 };
 } // namespace hierro

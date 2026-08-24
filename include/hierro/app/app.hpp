@@ -9,11 +9,9 @@ namespace hierro {
 class Application {
 public:
   std::unique_ptr<Window> window;
-
-  absl::Status run();
-
   std::unique_ptr<Renderer> renderer;
 
   static absl::StatusOr<std::unique_ptr<Application>> init();
+  absl::Status run();
 };
 } // namespace hierro

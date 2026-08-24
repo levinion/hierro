@@ -6,12 +6,11 @@
 namespace hierro {
 std::unique_ptr<Window> Window::init(Application* app) {
   auto window = std::make_unique<Window>();
-  window->app = app;
 
   glfwInit();
 
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-  glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+  glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
 
   constexpr uint32_t WIDTH = 800;
   constexpr uint32_t HEIGHT = 600;
@@ -38,7 +37,7 @@ bool Window::poll() {
   return true;
 }
 
-void Window::destroy() {
+Window::~Window() {
   glfwDestroyWindow(this->window);
   glfwTerminate();
 }

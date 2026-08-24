@@ -1,13 +1,16 @@
 #include "hierro/renderer/image.hpp"
+#include "hierro/renderer/renderer.hpp"
+#include "hierro/status.hpp"
 
 namespace hierro {
 
-absl::StatusOr<std::unique_ptr<Image>> Image::init(
-  std::shared_ptr<Allocator> allocator,
-  const VkImageCreateInfo* image_info
-) {
-  auto image = std::make_unique<Image>();
-  image->allocator = allocator;
+Image::Image(Renderer* renderer) :
+  renderer(renderer),
+  allocator(renderer->allocator) {}
+
+absl::StatusOr<std::unique_ptr<Image>>
+Image::init(Renderer* renderer, vk::ImageCreateInfo info) {
+  auto image = std::make_unique<Image>(renderer);
 
   auto alloc_info = VmaAllocationCreateInfo();
   alloc_info.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
@@ -16,12 +19,12 @@ absl::StatusOr<std::unique_ptr<Image>> Image::init(
   VkImage vk_image;
 
   auto result = vmaCreateImage(
-    allocator->allocator,
-    image_info,
+    image->allocator->allocator,
+    info,
     &alloc_info,
     &vk_image,
     &image->allocation,
-    image->alloc_info
+    &image->alloc_info
   );
 
   if (result != VK_SUCCESS) {
@@ -30,14 +33,50 @@ absl::StatusOr<std::unique_ptr<Image>> Image::init(
 
   image->image = vk::Image(vk_image);
 
+  // get aspect_flags from usage
+  vk::ImageAspectFlags aspect_flags = vk::ImageAspectFlagBits::eColor;
+  if (
+    (info.usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)
+    || info.format == vk::Format::eD32Sfloat
+    || info.format == vk::Format::eD24UnormS8Uint
+  ) {
+    aspect_flags = vk::ImageAspectFlagBits::eDepth;
+  }
+
+  image->image_view_info =
+    vk::ImageViewCreateInfo()
+      .setImage(image->image)
+      .setViewType(vk::ImageViewType::e2D)
+      .setFormat(info.format)
+      .setSubresourceRange({ aspect_flags, 0, info.mipLevels, 0, 1 });
+
+  VK_ASSIGN_OR_RETURN(
+    image->image_view,
+    renderer->device->device.createImageView(image->image_view_info)
+  );
+
   return image;
 }
 
+absl::StatusOr<std::unique_ptr<Image>> Image::init(
+  Renderer* renderer,
+  vk::Image&& image,
+  vk::ImageViewCreateInfo image_view_info
+) {
+  auto image_ = std::make_unique<Image>(std::move(image));
+  VK_ASSIGN_OR_RETURN(
+    image_->image_view,
+    renderer->device->device.createImageView(image_view_info)
+  );
+  image_->image_view_info = image_view_info;
+  return image_;
+}
+
 Image::~Image() {
-  if (this->image)
-    this->allocator->destroy(this->image, this->allocation);
-  if (this->alloc_info)
-    delete this->alloc_info;
+  // must destroy view before image (RAII view destroyed after body, so clear explicitly first)
+  this->image_view = nullptr;
+  if (this->image && this->allocator)
+    vmaDestroyImage(this->allocator->allocator, this->image, this->allocation);
 }
 
 } // namespace hierro

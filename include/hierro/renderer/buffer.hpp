@@ -1,24 +1,32 @@
 #pragma once
 
 #include <vk_mem_alloc.h>
-#include "hierro/renderer/alloc.hpp"
 #include <vulkan/vulkan.hpp>
+#include "hierro/renderer/allocator.hpp"
 
 namespace hierro {
 
-struct Buffer {
-  std::shared_ptr<Allocator> allocator;
-  vk::Buffer buffer = nullptr;
-  VmaAllocation allocation = nullptr;
-  VmaAllocationInfo* alloc_info = nullptr;
+class Buffer {
+public:
+  Buffer(Renderer* renderer);
 
-  static absl::StatusOr<std::unique_ptr<Buffer>> init(
-    std::shared_ptr<Allocator> allocator,
-    const VkBufferCreateInfo* buffer_info
-  );
+  static absl::StatusOr<std::unique_ptr<Buffer>>
+  init(Renderer* renderer, vk::BufferCreateInfo info);
+
+  ~Buffer();
 
   void write(const void* data, size_t size);
 
-  ~Buffer();
+  vk::DeviceAddress get_address();
+  vk::DeviceSize get_size();
+  uint8_t* get_mapped_data();
+
+  vk::Buffer buffer = nullptr;
+
+private:
+  Renderer* renderer = nullptr;
+  std::shared_ptr<Allocator> allocator;
+  VmaAllocation allocation = nullptr;
+  VmaAllocationInfo alloc_info;
 };
 } // namespace hierro
