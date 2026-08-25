@@ -1,6 +1,7 @@
 #include "hierro/renderer/image.hpp"
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
+#include <spdlog/spdlog.h>
 
 namespace hierro {
 
@@ -28,12 +29,19 @@ Image::init(Renderer* renderer, vk::ImageCreateInfo info) {
   );
 
   if (result != VK_SUCCESS) {
+    spdlog::error(
+      "vmaCreateImage failed {} format {} extent {}x{} samples {}",
+      (int)result,
+      (int)info.format,
+      info.extent.width,
+      info.extent.height,
+      (int)info.samples
+    );
     return absl::InternalError("failed to alloc image");
   }
 
   image->image = vk::Image(vk_image);
 
-  // get aspect_flags from usage
   vk::ImageAspectFlags aspect_flags = vk::ImageAspectFlagBits::eColor;
   if (
     (info.usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)
@@ -73,8 +81,7 @@ absl::StatusOr<std::unique_ptr<Image>> Image::init(
 }
 
 Image::~Image() {
-  // must destroy view before image (RAII view destroyed after body, so clear explicitly first)
-  this->image_view = nullptr;
+  this->image_view = nullptr; // destroy view before image
   if (this->image && this->allocator)
     vmaDestroyImage(this->allocator->allocator, this->image, this->allocation);
 }

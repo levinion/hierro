@@ -1,4 +1,5 @@
 #include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/resource_manager.hpp"
 #include "hierro/status.hpp" // IWYU pragma: keep
 
 namespace hierro {
@@ -17,6 +18,7 @@ absl::Status Renderer::init() {
     this->window->create_surface(this->instance->instance)
   );
   ASSIGN_OR_RETURN(this->device, Device::init(this));
+  this->msaa_samples = this->device->get_msaa_samples();
   ASSIGN_OR_RETURN(this->allocator, Allocator::init(this));
   ASSIGN_OR_RETURN(this->descriptor_heap, DescriptorHeap::init(this));
   ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(this));
@@ -57,7 +59,6 @@ absl::Status Renderer::draw_frame() {
     nullptr
   );
 
-  // check result
   if (result == vk::Result::eErrorOutOfDateKHR) {
     RETURN_IF_ERROR(this->recreate_swap_chain());
     return absl::OkStatus();
@@ -72,7 +73,7 @@ absl::Status Renderer::draw_frame() {
   auto& command_buffer = this->command_buffers[this->frame_index];
 
   auto ctx = Context();
-  ctx.set_image("swapchain", this->swapchain->images[image_index].get());
+  ctx.set_image(SWAPCHAIN_ID, this->swapchain->images[image_index].get());
 
   RETURN_IF_ERROR(this->render_graph->compile());
   RETURN_IF_ERROR(this->render_graph->execute(command_buffer, &ctx));
@@ -110,7 +111,6 @@ absl::Status Renderer::draw_frame() {
     this->framebuffer_resized = false;
     RETURN_IF_ERROR(this->recreate_swap_chain());
   } else {
-    // There are no other success codes than eSuccess; on any error code, presentKHR already threw an exception.
     assert(result == vk::Result::eSuccess);
   }
 
@@ -129,7 +129,6 @@ absl::Status Renderer::recreate_swap_chain() {
   this->device->device.waitIdle();
   this->swapchain = nullptr;
   ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(this));
-  //TODO: recreate color and depth resource
   return absl::OkStatus();
 }
 
@@ -294,12 +293,8 @@ absl::Status Renderer::copy_buffer_to_image(
                   )
                   .setImageOffset({ 0, 0, 0 })
                   .setImageExtent({ width, height, 1 });
-  command_buffer.copyBufferToImage(
-    buffer,
-    image,
-    vk::ImageLayout::eGeneral,
-    region
-  );
+  command_buffer
+    .copyBufferToImage(buffer, image, vk::ImageLayout::eGeneral, region);
   this->end_single_time_commands(std::move(command_buffer));
 
   return absl::OkStatus();

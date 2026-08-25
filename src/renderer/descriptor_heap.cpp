@@ -36,7 +36,8 @@ DescriptorHeap::init(Renderer* renderer) {
       renderer,
       vk::BufferCreateInfo()
         .setSize(
-          heap->properties.samplerDescriptorSize * heap->sampler_descriptor_limit
+          heap->properties.samplerDescriptorSize
+          * heap->sampler_descriptor_limit
         )
         .setUsage(
           vk::BufferUsageFlagBits::eDescriptorHeapEXT
@@ -45,9 +46,17 @@ DescriptorHeap::init(Renderer* renderer) {
         .setSharingMode(vk::SharingMode::eExclusive)
     )
   );
-  // ponytail: zero heap to avoid validation scanning garbage as PRESENT descriptors; clear if heap grows large
-  memset(heap->resource_heap_buffer->get_mapped_data(), 0, heap->resource_heap_buffer->get_size());
-  memset(heap->sampler_heap_buffer->get_mapped_data(), 0, heap->sampler_heap_buffer->get_size());
+  // zero heap
+  memset(
+    heap->resource_heap_buffer->get_mapped_data(),
+    0,
+    heap->resource_heap_buffer->get_size()
+  );
+  memset(
+    heap->sampler_heap_buffer->get_mapped_data(),
+    0,
+    heap->sampler_heap_buffer->get_size()
+  );
 
   return heap;
 }

@@ -2,24 +2,24 @@
 
 namespace hierro {
 
-void Context::set_image(std::string name, Image* image) {
-  this->images[name] = image;
+void Context::set_image(ImageId id, Image* image) {
+  this->images[id] = image;
 }
 
-void Context::set_buffer(std::string name, Buffer* buffer) {
-  this->buffers[name] = buffer;
+void Context::set_buffer(BufferId id, Buffer* buffer) {
+  this->buffers[id] = buffer;
 }
 
-absl::StatusOr<Image*> Context::get_image(std::string name) {
-  if (this->images.contains(name))
-    return this->images[name];
-  return absl::InternalError("cannot find such image");
+absl::StatusOr<Image*> Context::get_image(ImageId id) {
+  if (images.contains(id))
+    return images[id];
+  return absl::InternalError("cannot find image by id");
 }
 
-absl::StatusOr<Buffer*> Context::get_buffer(std::string name) {
-  if (this->buffers.contains(name))
-    return this->buffers[name];
-  return absl::InternalError("cannot find such buffer");
+absl::StatusOr<Buffer*> Context::get_buffer(BufferId id) {
+  if (buffers.contains(id))
+    return buffers[id];
+  return absl::InternalError("cannot find buffer by id");
 }
 
 } // namespace hierro

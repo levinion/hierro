@@ -15,6 +15,8 @@ public:
   void bind(vk::raii::CommandBuffer& command_buffer);
 
   std::pair<uint32_t, uint32_t> alloc_texture(Texture& texture);
+  uint32_t alloc_image(vk::ImageViewCreateInfo info);
+  uint32_t alloc_sampler(vk::SamplerCreateInfo info);
 
   std::unique_ptr<Buffer> resource_heap_buffer;
   std::unique_ptr<Buffer> sampler_heap_buffer;
@@ -28,8 +30,5 @@ private:
   uint32_t sampler_index = 0;
 
   Renderer* renderer;
-
-  uint32_t alloc_image(vk::ImageViewCreateInfo info);
-  uint32_t alloc_sampler(vk::SamplerCreateInfo info);
 };
 } // namespace hierro

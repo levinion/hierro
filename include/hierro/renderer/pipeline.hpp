@@ -12,7 +12,26 @@ public:
 
   static absl::StatusOr<std::unique_ptr<Pipeline>>
   init(Renderer* renderer, std::string shader_path);
+
+  static absl::StatusOr<std::unique_ptr<Pipeline>> init(
+    Renderer* renderer,
+    std::string shader_path,
+    std::vector<vk::Format> color_formats,
+    vk::Format depth_format,
+    bool has_vertex_input = true
+  );
+
+  static absl::StatusOr<std::unique_ptr<Pipeline>> init(
+    Renderer* renderer,
+    std::string shader_path,
+    std::vector<vk::Format> color_formats,
+    vk::Format depth_format,
+    vk::SampleCountFlagBits samples,
+    bool has_vertex_input
+  );
+
   vk::raii::Pipeline pipeline = nullptr;
+
   Renderer* renderer;
 };
 

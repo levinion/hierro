@@ -25,6 +25,10 @@ public:
 
   vk::SampleCountFlagBits get_max_usable_sample_count();
 
+  vk::SampleCountFlagBits get_msaa_samples() const {
+    return msaa_samples;
+  }
+
 private:
   Renderer* renderer = nullptr;
 

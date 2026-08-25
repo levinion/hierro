@@ -9,7 +9,6 @@ absl::StatusOr<std::unique_ptr<Texture>>
 Texture::load(Renderer* renderer, std::string path) {
   auto texture = std::make_unique<Texture>(renderer);
 
-  // load pixels
   int tex_width, tex_height, tex_channels;
   auto pixels = stbi_load(
     path.c_str(),
@@ -23,13 +22,11 @@ Texture::load(Renderer* renderer, std::string path) {
     return absl::InternalError("failed to load texture image!");
   }
 
-  // calculate mip_levels
   texture->mip_levels = static_cast<uint32_t>(
                           std::floor(std::log2(std::max(tex_width, tex_height)))
                         )
     + 1;
 
-  // copy pixels to staging buffer
   ASSIGN_OR_RETURN(
     auto staging_buffer,
     Buffer::init(
@@ -42,7 +39,6 @@ Texture::load(Renderer* renderer, std::string path) {
   staging_buffer->write(pixels, image_size);
   stbi_image_free(pixels);
 
-  // create texture image
   ASSIGN_OR_RETURN(
     texture->image,
     Image::init(
@@ -69,7 +65,6 @@ Texture::load(Renderer* renderer, std::string path) {
     )
   );
 
-  // transition image layout to TransferDstOptimal
   ASSIGN_OR_RETURN(
     auto command_buffer,
     texture->renderer->begin_single_time_commands()
@@ -90,7 +85,6 @@ Texture::load(Renderer* renderer, std::string path) {
   command_buffer.pipelineBarrier2(dep_info);
   texture->renderer->end_single_time_commands(std::move(command_buffer));
 
-  // copy pixels from buffer to image
   RETURN_IF_ERROR(texture->renderer->copy_buffer_to_image(
     staging_buffer->buffer,
     texture->image->image,
@@ -98,7 +92,6 @@ Texture::load(Renderer* renderer, std::string path) {
     tex_height
   ));
 
-  // generate mipmaps
   RETURN_IF_ERROR(texture->renderer->generate_mipmaps(
     texture->image->image,
     vk::Format::eR8G8B8A8Srgb,
@@ -107,7 +100,6 @@ Texture::load(Renderer* renderer, std::string path) {
     texture->mip_levels
   ));
 
-  // create sampler
   auto properties = texture->renderer->device->physical_device.getProperties();
   texture->sampler_info =
     vk::SamplerCreateInfo()

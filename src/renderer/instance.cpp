@@ -28,7 +28,6 @@ absl::StatusOr<std::unique_ptr<Instance>> Instance::init(Renderer* renderer) {
     layers.assign(validation_layers.begin(), validation_layers.end());
   }
 
-  // Check if the required layers are supported by the Vulkan implementation.
   VK_ASSIGN_OR_RETURN(
     auto layer_properties,
     instance->context.enumerateInstanceLayerProperties()
@@ -45,7 +44,6 @@ absl::StatusOr<std::unique_ptr<Instance>> Instance::init(Renderer* renderer) {
   }
 
   auto extensions = instance->renderer->window->get_extensions();
-  // Check if the required extensions are supported by the Vulkan implementation.
   VK_ASSIGN_OR_RETURN(
     auto extension_properties,
     instance->context.enumerateInstanceExtensionProperties()

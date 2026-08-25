@@ -7,6 +7,40 @@ namespace hierro {
 
 absl::StatusOr<std::unique_ptr<Pipeline>>
 Pipeline::init(Renderer* renderer, std::string shader_path) {
+  return init(
+    renderer,
+    shader_path,
+    { renderer->swapchain->surface_format.format },
+    vk::Format::eD32Sfloat,
+    true
+  );
+}
+
+absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
+  Renderer* renderer,
+  std::string shader_path,
+  std::vector<vk::Format> color_formats,
+  vk::Format depth_format,
+  bool has_vertex_input
+) {
+  return init(
+    renderer,
+    shader_path,
+    color_formats,
+    depth_format,
+    renderer->msaa_samples,
+    has_vertex_input
+  );
+}
+
+absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
+  Renderer* renderer,
+  std::string shader_path,
+  std::vector<vk::Format> color_formats,
+  vk::Format depth_format,
+  vk::SampleCountFlagBits samples,
+  bool has_vertex_input
+) {
   auto pipeline = std::make_unique<Pipeline>(renderer);
 
   ASSIGN_OR_RETURN(auto shader_code, hierro::read_to_bytes(shader_path));
@@ -30,7 +64,6 @@ Pipeline::init(Renderer* renderer, std::string shader_path) {
     frag_shader_stage_info
   };
 
-  // dynamic state
   std::vector<vk::DynamicState> dynamic_states = { vk::DynamicState::eViewport,
                                                    vk::DynamicState::eScissor };
   auto dynamic_state =
@@ -43,15 +76,18 @@ Pipeline::init(Renderer* renderer, std::string shader_path) {
       1
     );
 
-  // vertex input
   auto binding_description = Vertex::get_binding_description();
   auto attribute_descriptions = Vertex::get_attribute_descriptions();
-  auto vertex_input_info =
-    vk::PipelineVertexInputStateCreateInfo()
-      .setVertexBindingDescriptionCount(1)
+  vk::PipelineVertexInputStateCreateInfo vertex_input_info;
+  if (has_vertex_input) {
+    vertex_input_info.setVertexBindingDescriptionCount(1)
       .setPVertexBindingDescriptions(&binding_description)
       .setVertexAttributeDescriptionCount(attribute_descriptions.size())
       .setPVertexAttributeDescriptions(attribute_descriptions.data());
+  } else {
+    vertex_input_info.setVertexBindingDescriptionCount(0)
+      .setVertexAttributeDescriptionCount(0);
+  }
 
   auto input_assembly = vk::PipelineInputAssemblyStateCreateInfo().setTopology(
     vk::PrimitiveTopology::eTriangleList
@@ -61,39 +97,40 @@ Pipeline::init(Renderer* renderer, std::string shader_path) {
                       .setDepthClampEnable(vk::False)
                       .setRasterizerDiscardEnable(vk::False)
                       .setPolygonMode(vk::PolygonMode::eFill)
-                      .setCullMode(vk::CullModeFlagBits::eBack)
+                      .setCullMode(
+                        has_vertex_input ? vk::CullModeFlagBits::eBack
+                                         : vk::CullModeFlagBits::eNone
+                      )
                       .setFrontFace(vk::FrontFace::eCounterClockwise)
                       .setDepthBiasEnable(vk::False)
                       .setLineWidth(1.0f);
 
-  auto multisampling = vk::PipelineMultisampleStateCreateInfo()
-                         .setRasterizationSamples(renderer->msaa_samples)
-                         .setSampleShadingEnable(vk::True);
+  auto multisampling =
+    vk::PipelineMultisampleStateCreateInfo()
+      .setRasterizationSamples(samples)
+      .setSampleShadingEnable(samples != vk::SampleCountFlagBits::e1);
 
-  // blend
-  auto color_blend_attachment =
-    vk::PipelineColorBlendAttachmentState()
-      .setBlendEnable(vk::True)
-      .setColorWriteMask(
-        vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG
-        | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA
-      )
-      .setSrcColorBlendFactor(vk::BlendFactor::eSrcAlpha)
-      .setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
-      .setColorBlendOp(vk::BlendOp::eAdd)
-      .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)
-      .setDstAlphaBlendFactor(vk::BlendFactor::eZero)
-      .setAlphaBlendOp(vk::BlendOp::eAdd);
-
+  std::vector<vk::PipelineColorBlendAttachmentState> blend_attachments;
+  for (size_t i = 0; i < color_formats.size(); ++i) {
+    blend_attachments.push_back(
+      vk::PipelineColorBlendAttachmentState()
+        .setBlendEnable(vk::False)
+        .setColorWriteMask(
+          vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG
+          | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA
+        )
+    );
+  }
   auto color_blending = vk::PipelineColorBlendStateCreateInfo()
                           .setLogicOpEnable(vk::False)
                           .setLogicOp(vk::LogicOp::eCopy)
-                          .setAttachmentCount(1)
-                          .setPAttachments(&color_blend_attachment);
+                          .setAttachmentCount(blend_attachments.size())
+                          .setPAttachments(blend_attachments.data());
 
+  bool has_depth = depth_format != vk::Format::eUndefined;
   auto depth_stencil = vk::PipelineDepthStencilStateCreateInfo()
-                         .setDepthTestEnable(vk::True)
-                         .setDepthWriteEnable(vk::True)
+                         .setDepthTestEnable(has_depth)
+                         .setDepthWriteEnable(has_depth)
                          .setDepthCompareOp(vk::CompareOp::eLess)
                          .setDepthBoundsTestEnable(vk::False)
                          .setStencilTestEnable(vk::False);
@@ -110,18 +147,14 @@ Pipeline::init(Renderer* renderer, std::string shader_path) {
       .setPColorBlendState(&color_blending)
       .setPDynamicState(&dynamic_state)
       .setPDepthStencilState(&depth_stencil)
-      .setLayout(
-        nullptr
-      ) // no layout here since we use descriptor heap here and no need any binding
+      .setLayout(nullptr)
       .setRenderPass(nullptr)
       .setSubpass(0);
 
-  auto depth_format = vk::Format::eD32Sfloat;
-
   auto pipeline_rendering_create_info =
     vk::PipelineRenderingCreateInfo()
-      .setColorAttachmentCount(1)
-      .setPColorAttachmentFormats(&renderer->swapchain->surface_format.format)
+      .setColorAttachmentCount(color_formats.size())
+      .setPColorAttachmentFormats(color_formats.data())
       .setDepthAttachmentFormat(depth_format);
 
   auto pipeline_flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(

@@ -46,7 +46,6 @@ absl::Status Device::create_logical_device() {
           .getSurfaceSupportKHR(qfp_index, this->renderer->surface)
       );
       if (is_surface_supported) {
-        // found a queue family that supports both graphics and present
         this->queue_index = qfp_index;
         break;
       }
@@ -112,18 +111,15 @@ absl::Status Device::create_logical_device() {
 
 absl::StatusOr<bool>
 Device::is_device_suitable(vk::raii::PhysicalDevice& device) {
-  // Check if the physicalDevice supports the Vulkan 1.4 API version
   bool supportsVulkan1_4 =
     device.getProperties().apiVersion >= VK_API_VERSION_1_4;
 
-  // Check if any of the queue families support graphics operations
   auto queue_families = device.getQueueFamilyProperties();
   auto supports_graphics =
     std::ranges::any_of(queue_families, [](auto const& qfp) {
       return !!(qfp.queueFlags & vk::QueueFlagBits::eGraphics);
     });
 
-  // Check if all required physicalDevice extensions are available
   VK_ASSIGN_OR_RETURN(
     auto available_device_extensions,
     device.enumerateDeviceExtensionProperties()
@@ -144,7 +140,6 @@ Device::is_device_suitable(vk::raii::PhysicalDevice& device) {
     }
   );
 
-  // Check if the physicalDevice supports the required features
   auto features = device.template getFeatures2<
     vk::PhysicalDeviceFeatures2,
     vk::PhysicalDeviceVulkan13Features,
@@ -172,7 +167,6 @@ Device::is_device_suitable(vk::raii::PhysicalDevice& device) {
          .unifiedImageLayouts;
   ;
 
-  // Return true if the physicalDevice meets all the criteria
   return supportsVulkan1_4 && supports_graphics
     && supports_all_required_extensions && supports_required_features;
 }
