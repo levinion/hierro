@@ -11,7 +11,7 @@ class Renderer;
 
 class Device {
 public:
-  Device(Renderer* renderer) : renderer(renderer) {}
+  Device(Renderer* renderer_) : renderer(renderer_) {}
 
   static absl::StatusOr<std::unique_ptr<Device>> init(Renderer* renderer);
 
@@ -26,7 +26,7 @@ public:
   vk::SampleCountFlagBits get_max_usable_sample_count();
 
   vk::SampleCountFlagBits get_msaa_samples() const {
-    return msaa_samples;
+    return this->msaa_samples;
   }
 
 private:
@@ -41,7 +41,8 @@ private:
     vk::EXTDescriptorHeapExtensionName,
     vk::KHRBufferDeviceAddressExtensionName,
     vk::KHRShaderUntypedPointersExtensionName,
-    "VK_KHR_unified_image_layouts"
+    "VK_KHR_unified_image_layouts",
+    VK_EXT_DEVICE_FAULT_EXTENSION_NAME
   };
 
   absl::Status pick_physical_device();

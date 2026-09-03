@@ -1,8 +1,8 @@
-# deferred
 cmake_minimum_required(VERSION 3.10)
+project(deferred CXX)
 
+# standalone: pull in the hierro lib when not added by a parent project
 if(NOT TARGET hierro)
-  set(HIERRO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
   add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_BINARY_DIR}/hierro_lib)
 endif()
 
@@ -13,7 +13,13 @@ target_compile_definitions(deferred PRIVATE
   VULKAN_HPP_NO_EXCEPTIONS GLM_FORCE_DEPTH_ZERO_TO_ONE
   GLM_ENABLE_EXPERIMENTAL GLFW_INCLUDE_VULKAN SPDLOG_NO_EXCEPTIONS)
 
-find_program(SLANGC_EXECUTABLE slangc)
+find_program(SLANGC_EXECUTABLE slangc HINTS /opt/shader-slang-bin/bin /usr/local/bin NO_DEFAULT_PATH)
+find_program(SLANGC_EXECUTABLE_FALLBACK slangc)
+if(NOT SLANGC_EXECUTABLE AND SLANGC_EXECUTABLE_FALLBACK)
+  set(SLANGC_EXECUTABLE ${SLANGC_EXECUTABLE_FALLBACK})
+endif()
+set(SLANG_FLAGS
+  "-target;spirv;-profile;spirv_1_6;-g;-capability;spvDescriptorHeapEXT;-capability;SPV_KHR_untyped_pointers;-capability;SPV_KHR_physical_storage_buffer;-emit-spirv-directly;-fvk-use-entrypoint-name;-entry;vertMain;-entry;fragMain")
 if(SLANGC_EXECUTABLE)
   get_filename_component(ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)
   set(GBUF_SRC ${CMAKE_CURRENT_SOURCE_DIR}/shaders/gbuffer.slang)
@@ -26,13 +32,13 @@ if(SLANGC_EXECUTABLE)
     DEPENDS ${GBUF_SRC}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${ROOT_DIR}/dist/shaders
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
-    COMMAND ${SLANGC_EXECUTABLE} ${GBUF_SRC} -target spirv -profile spirv_1_6 -g -capability spvDescriptorHeapEXT -capability SPV_KHR_untyped_pointers -emit-spirv-directly -fvk-use-entrypoint-name -entry vertMain -entry fragMain -o ${GBUF_OUT}
+    COMMAND ${SLANGC_EXECUTABLE} ${GBUF_SRC} ${SLANG_FLAGS} -o ${GBUF_OUT}
     COMMAND ${CMAKE_COMMAND} -E copy ${GBUF_OUT} ${GBUF_BUILD}
     COMMENT "Compiling deferred gbuffer"
   )
   add_custom_command(OUTPUT ${LIGHT_OUT} ${LIGHT_BUILD}
     DEPENDS ${LIGHT_SRC}
-    COMMAND ${SLANGC_EXECUTABLE} ${LIGHT_SRC} -target spirv -profile spirv_1_6 -g -capability spvDescriptorHeapEXT -capability SPV_KHR_untyped_pointers -emit-spirv-directly -fvk-use-entrypoint-name -entry vertMain -entry fragMain -o ${LIGHT_OUT}
+    COMMAND ${SLANGC_EXECUTABLE} ${LIGHT_SRC} ${SLANG_FLAGS} -o ${LIGHT_OUT}
     COMMAND ${CMAKE_COMMAND} -E copy ${LIGHT_OUT} ${LIGHT_BUILD}
     COMMENT "Compiling deferred lighting"
   )

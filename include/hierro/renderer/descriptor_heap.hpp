@@ -7,14 +7,14 @@
 namespace hierro {
 class DescriptorHeap {
 public:
-  DescriptorHeap(Renderer* renderer) : renderer(renderer) {}
+  DescriptorHeap(Renderer* renderer_) : renderer(renderer_) {}
 
   static absl::StatusOr<std::unique_ptr<DescriptorHeap>>
   init(Renderer* renderer);
 
   void bind(vk::raii::CommandBuffer& command_buffer);
 
-  std::pair<uint32_t, uint32_t> alloc_texture(Texture& texture);
+  TextureHandles alloc_texture(Texture& texture);
   uint32_t alloc_image(vk::ImageViewCreateInfo info);
   uint32_t alloc_sampler(vk::SamplerCreateInfo info);
 
@@ -23,10 +23,11 @@ public:
 
 private:
   vk::PhysicalDeviceDescriptorHeapPropertiesEXT properties;
-  vk::DeviceSize resource_descriptor_limit = 65536;
+  vk::DeviceSize resource_descriptor_limit =
+    2048; // demo needs <10 descriptors; full 64K would waste ~4MB VRAM
   vk::DeviceSize sampler_descriptor_limit = 16;
 
-  uint32_t resoruce_index = 0;
+  uint32_t resource_index = 0;
   uint32_t sampler_index = 0;
 
   Renderer* renderer;

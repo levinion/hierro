@@ -12,7 +12,7 @@ class Application;
 
 class Window {
 public:
-  static std::unique_ptr<Window> init(Application* app);
+  static absl::StatusOr<std::unique_ptr<Window>> init(Application* app);
   bool poll();
   ~Window();
 
@@ -21,7 +21,7 @@ public:
   absl::StatusOr<vk::raii::SurfaceKHR>
   create_surface(vk::raii::Instance& instance);
 
-  std::vector<const char*> get_extensions();
+  absl::StatusOr<std::vector<const char*>> get_extensions();
 
   GLFWwindow* window;
 };

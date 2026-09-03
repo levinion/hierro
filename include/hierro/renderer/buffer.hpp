@@ -3,12 +3,13 @@
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.hpp>
 #include "hierro/renderer/allocator.hpp"
+#include "hierro/types.hpp"
 
 namespace hierro {
 
 class Buffer {
 public:
-  Buffer(Renderer* renderer);
+  Buffer(Renderer* renderer_);
 
   static absl::StatusOr<std::unique_ptr<Buffer>>
   init(Renderer* renderer, vk::BufferCreateInfo info);
@@ -17,7 +18,8 @@ public:
 
   void write(const void* data, size_t size);
 
-  vk::DeviceAddress get_address();
+  GpuAddress get_address();
+
   vk::DeviceSize get_size();
   uint8_t* get_mapped_data();
 

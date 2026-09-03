@@ -1,7 +1,7 @@
-struct VSInput {
-  float3 pos : POSITION;
-  float3 color : COLOR;
-  float2 uv : TEXCOORD0;
+struct Vertex {
+  float pos[3];
+  float color[3];
+  float uv[2];
 };
 
 struct UniformBuffer {
@@ -11,9 +11,11 @@ struct UniformBuffer {
 };
 
 struct PushGBuffer {
+  Vertex* verts;
+  uint* indices;
+  UniformBuffer* ubo;
   uint tex;
   uint samp;
-  UniformBuffer* ubo;
 };
 
 [[vk::push_constant]]
@@ -21,33 +23,25 @@ PushGBuffer push;
 
 struct VSOut {
   float4 pos : SV_Position;
-  float3 color : COLOR;
   float2 uv : TEXCOORD0;
 };
 
 [shader("vertex")]
-VSOut vertMain(VSInput i) {
-  VSOut o;
+VSOut vertMain(uint vid : SV_VertexID) {
+  uint idx = push.indices[vid];
+  Vertex v = push.verts[idx];
+  float3 p = float3(v.pos[0], v.pos[1], v.pos[2]);
+  float2 uv = float2(v.uv[0], v.uv[1]);
   UniformBuffer ub = *push.ubo;
-  o.pos = mul(ub.proj, mul(ub.view, mul(ub.model, float4(i.pos, 1))));
-  o.color = i.color;
-  o.uv = i.uv;
+  VSOut o;
+  o.pos = mul(ub.proj, mul(ub.view, mul(ub.model, float4(p, 1))));
+  o.uv = uv;
   return o;
 }
-
-struct PSOut {
-  float4 albedo : SV_Target0;
-  float4 normal : SV_Target1;
-};
 
 [shader("fragment")]
-PSOut fragMain(VSOut i) {
+float4 fragMain(VSOut i) : SV_Target {
   Texture2D tex = (DescriptorHandle<Texture2D>)push.tex;
   SamplerState samp = (DescriptorHandle<SamplerState>)push.samp;
-  float4 c = tex.Sample(samp, i.uv);
-  PSOut o;
-  o.albedo = c;
-  o.normal = float4(i.color * 0.5 + 0.5, 1); // encode color as pseudo-normal
-  return o;
+  return tex.Sample(samp, i.uv);
 }
-

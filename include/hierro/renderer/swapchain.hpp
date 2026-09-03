@@ -11,7 +11,7 @@ class Renderer;
 
 class Swapchain {
 public:
-  Swapchain(Renderer* renderer) : renderer(renderer) {}
+  Swapchain(Renderer* renderer_) : renderer(renderer_) {}
 
   static absl::StatusOr<std::unique_ptr<Swapchain>> init(Renderer* renderer);
 
@@ -25,9 +25,7 @@ public:
 private:
   absl::Status init();
 
-  vk::PresentModeKHR choose_present_mode(
-    std::vector<vk::PresentModeKHR> const& available_present_modes
-  );
+  vk::PresentModeKHR choose_present_mode();
 
   vk::Extent2D choose_extent(vk::SurfaceCapabilitiesKHR const& capabilities);
 

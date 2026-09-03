@@ -10,7 +10,7 @@ class Renderer;
 
 class Instance {
 public:
-  Instance(Renderer* renderer) : renderer(renderer) {}
+  Instance(Renderer* renderer_) : renderer(renderer_) {}
 
   static absl::StatusOr<std::unique_ptr<Instance>> init(Renderer* renderer);
   vk::raii::Instance instance = nullptr;

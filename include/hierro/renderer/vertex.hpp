@@ -7,15 +7,11 @@
 
 namespace hierro {
 
+// no classic vertex input; bindless fetch via device address instead
 struct Vertex {
   glm::vec3 pos;
   glm::vec3 color;
   glm::vec2 tex_coord;
-
-  static vk::VertexInputBindingDescription get_binding_description();
-
-  static std::array<vk::VertexInputAttributeDescription, 3>
-  get_attribute_descriptions();
 
   bool operator==(const Vertex& other) const {
     return pos == other.pos && color == other.color

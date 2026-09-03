@@ -1,5 +1,6 @@
 struct PushLight {
-  uint tex;
+  uint albedo_tex;
+  uint normal_tex;
   uint samp;
 };
 
@@ -22,7 +23,7 @@ VSOut vertMain(uint vid: SV_VertexID) {
 
 [shader("fragment")]
 float4 fragMain(VSOut i) : SV_Target {
-  Texture2D tex = (DescriptorHandle<Texture2D>)push.tex;
+  Texture2D albedo = (DescriptorHandle<Texture2D>)push.albedo_tex;
   SamplerState samp = (DescriptorHandle<SamplerState>)push.samp;
-  return tex.Sample(samp, i.uv);
+  return albedo.Sample(samp, i.uv);
 }

@@ -11,7 +11,7 @@ class Image;
 
 class Allocator {
 public:
-  Allocator(Renderer* renderer) : renderer(renderer) {}
+  Allocator(Renderer* renderer_) : renderer(renderer_) {}
 
   static absl::StatusOr<std::shared_ptr<Allocator>> init(Renderer* renderer);
 

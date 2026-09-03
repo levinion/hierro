@@ -1,52 +1,40 @@
 #include "hierro/renderer/pipeline.hpp"
+#include "hierro/renderer/format.hpp"
+#include "hierro/types.hpp"
+
+namespace hierro {
+vk::Format to_vk(Format);
+}
+
+#include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
-#include "hierro/renderer/vertex.hpp"
 #include "hierro/fs.hpp"
 
 namespace hierro {
 
-absl::StatusOr<std::unique_ptr<Pipeline>>
-Pipeline::init(Renderer* renderer, std::string shader_path) {
-  return init(
-    renderer,
-    shader_path,
-    { renderer->swapchain->surface_format.format },
-    vk::Format::eD32Sfloat,
-    true
-  );
-}
-
 absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
-  Renderer* renderer,
-  std::string shader_path,
-  std::vector<vk::Format> color_formats,
-  vk::Format depth_format,
-  bool has_vertex_input
+  Renderer* renderer_,
+  const std::string& shader_path,
+  const std::vector<Format>& color_formats,
+  Format depth_format,
+  Samples samples
 ) {
-  return init(
-    renderer,
-    shader_path,
-    color_formats,
-    depth_format,
-    renderer->msaa_samples,
-    has_vertex_input
-  );
-}
-
-absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
-  Renderer* renderer,
-  std::string shader_path,
-  std::vector<vk::Format> color_formats,
-  vk::Format depth_format,
-  vk::SampleCountFlagBits samples,
-  bool has_vertex_input
-) {
-  auto pipeline = std::make_unique<Pipeline>(renderer);
+  vk::SampleCountFlagBits vk_samples = to_vk(samples);
+  std::vector<vk::Format> vk_colors;
+  vk_colors.reserve(color_formats.size());
+  for (auto f : color_formats) {
+    vk_colors.push_back(to_vk(f));
+  }
+  vk::Format vk_depth = to_vk(depth_format);
+  if (vk_colors.empty() && vk_depth == vk::Format::eUndefined) {
+    vk_colors.push_back(renderer_->swapchain->surface_format.format);
+  }
+  auto pipeline = std::make_unique<Pipeline>(renderer_);
 
   ASSIGN_OR_RETURN(auto shader_code, hierro::read_to_bytes(shader_path));
   ASSIGN_OR_RETURN(
     auto shader_module,
-    renderer->create_shader_module(shader_code)
+    renderer_->create_shader_module(shader_code)
   );
 
   auto vert_shader_stage_info = vk::PipelineShaderStageCreateInfo()
@@ -76,18 +64,10 @@ absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
       1
     );
 
-  auto binding_description = Vertex::get_binding_description();
-  auto attribute_descriptions = Vertex::get_attribute_descriptions();
-  vk::PipelineVertexInputStateCreateInfo vertex_input_info;
-  if (has_vertex_input) {
-    vertex_input_info.setVertexBindingDescriptionCount(1)
-      .setPVertexBindingDescriptions(&binding_description)
-      .setVertexAttributeDescriptionCount(attribute_descriptions.size())
-      .setPVertexAttributeDescriptions(attribute_descriptions.data());
-  } else {
-    vertex_input_info.setVertexBindingDescriptionCount(0)
+  vk::PipelineVertexInputStateCreateInfo vertex_input_info =
+    vk::PipelineVertexInputStateCreateInfo()
+      .setVertexBindingDescriptionCount(0)
       .setVertexAttributeDescriptionCount(0);
-  }
 
   auto input_assembly = vk::PipelineInputAssemblyStateCreateInfo().setTopology(
     vk::PrimitiveTopology::eTriangleList
@@ -97,21 +77,18 @@ absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
                       .setDepthClampEnable(vk::False)
                       .setRasterizerDiscardEnable(vk::False)
                       .setPolygonMode(vk::PolygonMode::eFill)
-                      .setCullMode(
-                        has_vertex_input ? vk::CullModeFlagBits::eBack
-                                         : vk::CullModeFlagBits::eNone
-                      )
+                      .setCullMode(vk::CullModeFlagBits::eNone)
                       .setFrontFace(vk::FrontFace::eCounterClockwise)
                       .setDepthBiasEnable(vk::False)
                       .setLineWidth(1.0f);
 
   auto multisampling =
     vk::PipelineMultisampleStateCreateInfo()
-      .setRasterizationSamples(samples)
-      .setSampleShadingEnable(samples != vk::SampleCountFlagBits::e1);
+      .setRasterizationSamples(vk_samples)
+      .setSampleShadingEnable(vk_samples != vk::SampleCountFlagBits::e1);
 
   std::vector<vk::PipelineColorBlendAttachmentState> blend_attachments;
-  for (size_t i = 0; i < color_formats.size(); ++i) {
+  for (size_t i = 0; i < vk_colors.size(); ++i) {
     blend_attachments.push_back(
       vk::PipelineColorBlendAttachmentState()
         .setBlendEnable(vk::False)
@@ -127,7 +104,7 @@ absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
                           .setAttachmentCount(blend_attachments.size())
                           .setPAttachments(blend_attachments.data());
 
-  bool has_depth = depth_format != vk::Format::eUndefined;
+  bool has_depth = vk_depth != vk::Format::eUndefined;
   auto depth_stencil = vk::PipelineDepthStencilStateCreateInfo()
                          .setDepthTestEnable(has_depth)
                          .setDepthWriteEnable(has_depth)
@@ -153,9 +130,9 @@ absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
 
   auto pipeline_rendering_create_info =
     vk::PipelineRenderingCreateInfo()
-      .setColorAttachmentCount(color_formats.size())
-      .setPColorAttachmentFormats(color_formats.data())
-      .setDepthAttachmentFormat(depth_format);
+      .setColorAttachmentCount(vk_colors.size())
+      .setPColorAttachmentFormats(vk_colors.data())
+      .setDepthAttachmentFormat(vk_depth);
 
   auto pipeline_flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(
     vk::PipelineCreateFlagBits2KHR::eDescriptorHeapEXT
@@ -169,12 +146,23 @@ absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
 
   VK_ASSIGN_OR_RETURN(
     pipeline->pipeline,
-    renderer->device->device.createGraphicsPipeline(
+    renderer_->device->device.createGraphicsPipeline(
       nullptr,
       pipeline_create_info_chain.get<vk::GraphicsPipelineCreateInfo>()
     )
   );
   return pipeline;
+}
+
+absl::StatusOr<std::unique_ptr<Pipeline>>
+Pipeline::create(Renderer* renderer_, PipelineDesc desc) {
+  return Pipeline::init(
+    renderer_,
+    desc.shader,
+    desc.color_formats,
+    desc.depth_format,
+    desc.samples
+  );
 }
 
 } // namespace hierro

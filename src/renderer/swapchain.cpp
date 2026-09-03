@@ -13,8 +13,8 @@ absl::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(Renderer* renderer) {
 absl::Status Swapchain::init() {
   VK_ASSIGN_OR_RETURN(
     auto surface_capabilities,
-    renderer->device->physical_device.getSurfaceCapabilitiesKHR(
-      renderer->surface
+    this->renderer->device->physical_device.getSurfaceCapabilitiesKHR(
+      this->renderer->surface
     )
   );
 
@@ -24,22 +24,15 @@ absl::Status Swapchain::init() {
 
   VK_ASSIGN_OR_RETURN(
     auto available_formats,
-    renderer->device->physical_device.getSurfaceFormatsKHR(renderer->surface)
+    this->renderer->device->physical_device.getSurfaceFormatsKHR(this->renderer->surface)
   );
   this->surface_format = this->choose_surface_format(available_formats);
 
-  VK_ASSIGN_OR_RETURN(
-    auto available_present_modes,
-    renderer->device->physical_device.getSurfacePresentModesKHR(
-      *renderer->surface
-    )
-  );
-
-  auto present_mode = this->choose_present_mode(available_present_modes);
+  auto present_mode = this->choose_present_mode();
 
   auto swap_chain_create_info =
     vk::SwapchainCreateInfoKHR()
-      .setSurface(renderer->surface)
+      .setSurface(this->renderer->surface)
       .setMinImageCount(min_image_count)
       .setImageFormat(this->surface_format.format)
       .setImageColorSpace(this->surface_format.colorSpace)
@@ -55,7 +48,7 @@ absl::Status Swapchain::init() {
 
   VK_ASSIGN_OR_RETURN(
     this->swapchain,
-    renderer->device->device.createSwapchainKHR(swap_chain_create_info)
+    this->renderer->device->device.createSwapchainKHR(swap_chain_create_info)
   );
 
   VK_ASSIGN_OR_RETURN(auto images_, this->swapchain.getImages());
@@ -78,10 +71,8 @@ absl::Status Swapchain::init() {
   return absl::OkStatus();
 }
 
-vk::PresentModeKHR Swapchain::choose_present_mode(
-  std::vector<vk::PresentModeKHR> const& available_present_modes
-) {
-  return vk::PresentModeKHR::eFifo;
+vk::PresentModeKHR Swapchain::choose_present_mode() {
+  return vk::PresentModeKHR::eFifo; // vsync; add Mailbox check if tearing needed
 }
 
 vk::Extent2D

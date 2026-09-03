@@ -5,44 +5,40 @@
 #include "hierro/renderer/device.hpp"
 #include "hierro/renderer/pass.hpp"
 #include "hierro/renderer/resource_manager.hpp"
+#include "hierro/types.hpp"
 
 namespace hierro {
 
 class RenderGraph {
 public:
-  RenderGraph(Renderer* renderer) : renderer(renderer) {}
+  RenderGraph(Renderer* renderer_) : renderer(renderer_) {}
 
   static std::unique_ptr<RenderGraph> init(Renderer* renderer);
 
-  Pass* add_pass(std::string&& name);
-  ImageId add_texture(vk::ImageCreateInfo image_info);
-  BufferId add_buffer(vk::BufferCreateInfo buffer_info);
+  Pass& add_pass(std::string name);
+  // no-samples overloads inherit renderer MSAA; pass e1 explicitly to opt out
+  ImageId add_color_target(Format format = Format::eUndefined);
+  ImageId add_color_target(Format format, Samples samples);
+  ImageId add_depth_target(Format format = Format::eD32Sfloat);
+  ImageId add_depth_target(Format format, Samples samples);
 
-  // wrappers to avoid filling VkImageCreateInfo manually
-  ImageId add_color_target(
-    vk::Format format = vk::Format::eUndefined,
-    vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1
-  );
-  ImageId add_depth_target(
-    vk::Format format = vk::Format::eD32Sfloat,
-    vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1
-  );
-  bool has_image(ImageId id) const;
-  void clear(); // reset passes, keep allocated images/buffers for reuse
+  void reset_swapchain_states() {
+    this->swapchain_states.clear();
+    this->current_image_states[SWAPCHAIN_ID] = {};
+  }
 
   absl::Status compile();
-  absl::Status execute(vk::raii::CommandBuffer& command_buffer, Context* ctx);
+  absl::Status execute(vk::raii::CommandBuffer& command_buffer, Image* swapchain_image);
+
+  friend class Renderer;
 
 private:
   Renderer* renderer;
   std::vector<std::unique_ptr<Pass>> passes;
   std::vector<Pass*> compiled_passes;
   std::unordered_map<ImageId, vk::ImageCreateInfo> image_infos;
-  std::unordered_map<BufferId, vk::BufferCreateInfo> buffer_infos;
   std::unordered_map<ImageId, std::unique_ptr<Image>> images;
-  std::unordered_map<BufferId, std::unique_ptr<Buffer>> buffers;
   uint32_t next_image_id = 1; // 0 reserved for SWAPCHAIN_ID
-  uint32_t next_buffer_id = 1;
 
   struct ImageTracingState {
     vk::PipelineStageFlags2 stage = vk::PipelineStageFlagBits2::eNone;
@@ -51,7 +47,10 @@ private:
   };
 
   std::unordered_map<ImageId, ImageTracingState> current_image_states;
-  std::map<vk::Image, ImageTracingState> swapchain_states; // per swapchain image
+  std::map<vk::Image, ImageTracingState>
+    swapchain_states;
+
+  ImageId add_texture(vk::ImageCreateInfo image_info);
 };
 
 } // namespace hierro

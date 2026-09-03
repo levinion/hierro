@@ -14,20 +14,20 @@ absl::StatusOr<std::unique_ptr<Device>> Device::init(Renderer* renderer) {
 absl::Status Device::pick_physical_device() {
   VK_ASSIGN_OR_RETURN(
     auto physical_devices,
-    renderer->instance->instance.enumeratePhysicalDevices()
+    this->renderer->instance->instance.enumeratePhysicalDevices()
   );
   if (physical_devices.empty()) {
     return absl::InternalError("failed to find GPUs with Vulkan support!");
   }
   for (auto& device : physical_devices) {
-    ASSIGN_OR_RETURN(auto is_device_suitable, is_device_suitable(device));
-    if (is_device_suitable) {
+    ASSIGN_OR_RETURN(auto suitable, is_device_suitable(device));
+    if (suitable) {
       this->physical_device = device;
       this->msaa_samples = this->get_max_usable_sample_count();
-      break;
+      return absl::OkStatus();
     }
   }
-  return absl::OkStatus();
+  return absl::InternalError("failed to find a suitable GPU!");
 }
 
 absl::Status Device::create_logical_device() {
@@ -63,6 +63,8 @@ absl::Status Device::create_logical_device() {
                                     .setQueueCount(1)
                                     .setPQueuePriorities(&queue_priority);
 
+  vk::PhysicalDeviceFaultFeaturesEXT faultFeatures;
+  faultFeatures.setDeviceFault(vk::True);
   auto feature_chain = vk::StructureChain {
     vk::PhysicalDeviceFeatures2().setFeatures(
       vk::PhysicalDeviceFeatures()
@@ -86,7 +88,8 @@ absl::Status Device::create_logical_device() {
     ),
     vk::PhysicalDeviceDescriptorHeapFeaturesEXT().setDescriptorHeap(vk::True),
     vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR()
-      .setShaderUntypedPointers(vk::True)
+      .setShaderUntypedPointers(vk::True),
+    faultFeatures
   };
 
   auto device_create_info =
@@ -94,9 +97,9 @@ absl::Status Device::create_logical_device() {
       .setPQueueCreateInfos(&device_queue_create_info)
       .setQueueCreateInfoCount(1)
       .setEnabledExtensionCount(
-        static_cast<uint32_t>(required_device_extension.size())
+        static_cast<uint32_t>(this->required_device_extension.size())
       )
-      .setPpEnabledExtensionNames(required_device_extension.data())
+      .setPpEnabledExtensionNames(this->required_device_extension.data())
       .setPNext(&feature_chain.get<vk::PhysicalDeviceFeatures2>());
 
   VK_ASSIGN_OR_RETURN(
@@ -125,7 +128,7 @@ Device::is_device_suitable(vk::raii::PhysicalDevice& device) {
     device.enumerateDeviceExtensionProperties()
   );
   auto supports_all_required_extensions = std::ranges::all_of(
-    required_device_extension,
+    this->required_device_extension,
     [&available_device_extensions](auto const& required_device_extension) {
       return std::ranges::any_of(
         available_device_extensions,
@@ -140,9 +143,13 @@ Device::is_device_suitable(vk::raii::PhysicalDevice& device) {
     }
   );
 
+  // must mirror every feature enabled in create_logical_device()
   auto features = device.template getFeatures2<
     vk::PhysicalDeviceFeatures2,
+    vk::PhysicalDeviceVulkan14Features,
     vk::PhysicalDeviceVulkan13Features,
+    vk::PhysicalDeviceVulkan12Features,
+    vk::PhysicalDeviceVulkan11Features,
     vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT,
     vk::PhysicalDeviceDescriptorHeapFeaturesEXT,
     vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR,
@@ -150,10 +157,20 @@ Device::is_device_suitable(vk::raii::PhysicalDevice& device) {
   bool supports_required_features =
     features.template get<vk::PhysicalDeviceFeatures2>()
       .features.samplerAnisotropy
+    && features.template get<vk::PhysicalDeviceFeatures2>()
+      .features.sampleRateShading
+    && features.template get<vk::PhysicalDeviceVulkan14Features>()
+         .maintenance5
     && features.template get<vk::PhysicalDeviceVulkan13Features>()
          .dynamicRendering
     && features.template get<vk::PhysicalDeviceVulkan13Features>()
          .synchronization2
+    && features.template get<vk::PhysicalDeviceVulkan12Features>()
+         .runtimeDescriptorArray
+    && features.template get<vk::PhysicalDeviceVulkan12Features>()
+         .bufferDeviceAddress
+    && features.template get<vk::PhysicalDeviceVulkan11Features>()
+         .shaderDrawParameters
     && features
          .template get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>()
          .extendedDynamicState
@@ -162,10 +179,8 @@ Device::is_device_suitable(vk::raii::PhysicalDevice& device) {
     && features
          .template get<vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR>()
          .shaderUntypedPointers
-    && features
-         .template get<vk::PhysicalDeviceUnifiedImageLayoutsFeaturesKHR>()
+    && features.template get<vk::PhysicalDeviceUnifiedImageLayoutsFeaturesKHR>()
          .unifiedImageLayouts;
-  ;
 
   return supportsVulkan1_4 && supports_graphics
     && supports_all_required_extensions && supports_required_features;

@@ -1,130 +1,126 @@
 #include "hierro/renderer/render_graph.hpp"
+#include "hierro/renderer/format.hpp"
+#include "hierro/types.hpp"
 #include <spdlog/spdlog.h>
+
 #include "hierro/renderer/renderer.hpp"
-#include "hierro/renderer/buffer.hpp"
 #include "hierro/renderer/device.hpp"
 #include "hierro/status.hpp"
 
 namespace hierro {
 
-std::unique_ptr<RenderGraph> RenderGraph::init(Renderer* renderer) {
-  return std::make_unique<RenderGraph>(renderer);
+std::unique_ptr<RenderGraph> RenderGraph::init(Renderer* renderer_) {
+  return std::make_unique<RenderGraph>(renderer_);
 }
 
-Pass* RenderGraph::add_pass(std::string&& name) {
-  auto pass = Pass::init(name);
-  passes.emplace_back(std::move(pass));
-  return passes.back().get();
+Pass& RenderGraph::add_pass(std::string name) {
+  auto pass = Pass::init(std::move(name));
+  pass->renderer = this->renderer;
+  this->passes.emplace_back(std::move(pass));
+  return *this->passes.back();
 }
 
 ImageId RenderGraph::add_texture(vk::ImageCreateInfo info) {
-  ImageId id { next_image_id++ };
-  image_infos[id] = info;
+  ImageId id { this->next_image_id++ };
+  this->image_infos[id] = info;
   return id;
 }
 
-BufferId RenderGraph::add_buffer(vk::BufferCreateInfo info) {
-  BufferId id { next_buffer_id++ };
-  buffer_infos[id] = info;
-  return id;
+ImageId RenderGraph::add_color_target(Format format) {
+  return this->add_color_target(format, this->renderer->msaa_samples);
 }
 
-ImageId RenderGraph::add_color_target(
-  vk::Format format,
-  vk::SampleCountFlagBits samples
-) {
-  if (format == vk::Format::eUndefined)
-    format = renderer->swapchain->surface_format.format;
+ImageId
+RenderGraph::add_color_target(Format format, Samples samples) {
+  vk::Format vk_fmt = to_vk(format);
+  if (vk_fmt == vk::Format::eUndefined) {
+    vk_fmt = this->renderer->swapchain->surface_format.format;
+  }
   auto info = vk::ImageCreateInfo()
                 .setImageType(vk::ImageType::e2D)
                 .setExtent(
-                  { renderer->swapchain->extent.width,
-                    renderer->swapchain->extent.height,
+                  { this->renderer->swapchain->extent.width,
+                    this->renderer->swapchain->extent.height,
                     1 }
                 )
                 .setMipLevels(1)
-                .setFormat(format)
+                .setFormat(vk_fmt)
                 .setTiling(vk::ImageTiling::eOptimal)
                 .setUsage(
                   vk::ImageUsageFlagBits::eColorAttachment
                   | vk::ImageUsageFlagBits::eSampled
                 )
                 .setArrayLayers(1)
-                .setSamples(samples)
+                .setSamples(to_vk(samples))
                 .setSharingMode(vk::SharingMode::eExclusive)
                 .setInitialLayout(vk::ImageLayout::eUndefined);
-  return add_texture(info);
+  return this->add_texture(info);
 }
 
-ImageId RenderGraph::add_depth_target(
-  vk::Format format,
-  vk::SampleCountFlagBits samples
-) {
-  if (samples == vk::SampleCountFlagBits::e1)
-    samples = renderer->msaa_samples;
+ImageId RenderGraph::add_depth_target(Format format) {
+  return this->add_depth_target(format, this->renderer->msaa_samples);
+}
+
+ImageId
+RenderGraph::add_depth_target(Format format, Samples samples) {
+  vk::Format vk_fmt = to_vk(format);
   auto info = vk::ImageCreateInfo()
                 .setImageType(vk::ImageType::e2D)
                 .setExtent(
-                  { renderer->swapchain->extent.width,
-                    renderer->swapchain->extent.height,
+                  { this->renderer->swapchain->extent.width,
+                    this->renderer->swapchain->extent.height,
                     1 }
                 )
                 .setMipLevels(1)
-                .setFormat(format)
+                .setFormat(vk_fmt)
                 .setTiling(vk::ImageTiling::eOptimal)
                 .setUsage(vk::ImageUsageFlagBits::eDepthStencilAttachment)
                 .setArrayLayers(1)
-                .setSamples(samples)
+                .setSamples(to_vk(samples))
                 .setSharingMode(vk::SharingMode::eExclusive)
                 .setInitialLayout(vk::ImageLayout::eUndefined);
-  return add_texture(info);
+  return this->add_texture(info);
 }
 
-bool RenderGraph::has_image(ImageId id) const {
-  return image_infos.contains(id) || id == SWAPCHAIN_ID;
-}
+namespace {
+  bool is_write_access(vk::AccessFlags2 a) {
+    return (
+             a
+             & (vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eShaderWrite | vk::AccessFlagBits2::eTransferWrite)
+           )
+      != vk::AccessFlagBits2::eNone;
+  }
 
-void RenderGraph::clear() {
-  passes.clear();
-  compiled_passes.clear();
-  image_infos.clear();
-  buffer_infos.clear();
-}
-
-bool is_write_access(vk::AccessFlags2 a) {
-  return (
-           a
-           & (vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eShaderWrite | vk::AccessFlagBits2::eTransferWrite)
-         )
-    != vk::AccessFlagBits2::eNone;
-}
-
-bool is_read_access(vk::AccessFlags2 a) {
-  return (
-           a
-           & (vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentRead)
-         )
-    != vk::AccessFlagBits2::eNone;
-}
+  bool is_read_access(vk::AccessFlags2 a) {
+    return (
+             a
+             & (vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentRead)
+           )
+      != vk::AccessFlagBits2::eNone;
+  }
+} // namespace
 
 absl::Status RenderGraph::compile() {
-  if (passes.empty())
+  if (this->passes.empty()) {
     return absl::OkStatus();
-  compiled_passes.clear();
-  compiled_passes.reserve(passes.size());
-  for (auto& [id, info] : image_infos)
-    if (!current_image_states.contains(id))
-      current_image_states[id] = {};
-  if (!current_image_states.contains(SWAPCHAIN_ID))
-    current_image_states[SWAPCHAIN_ID] = {};
+  }
+  this->compiled_passes.clear();
+  this->compiled_passes.reserve(this->passes.size());
+  for (auto& [id, info] : this->image_infos) {
+    if (!this->current_image_states.contains(id)) {
+      this->current_image_states[id] = {};
+    }
+  }
+  if (!this->current_image_states.contains(SWAPCHAIN_ID)) {
+    this->current_image_states[SWAPCHAIN_ID] = {};
+  }
 
-  for (auto& pass : passes) {
-    pass->barriers.reset();
+  for (auto& pass : this->passes) {
+    pass->image_barriers.clear();
     std::unordered_map<ImageId, ImageTracingState> exp_img;
-    std::unordered_map<BufferId, vk::BufferMemoryBarrier2> exp_buf;
 
     for (auto id : pass->image_reads) {
-      if (image_infos.contains(id) || id == SWAPCHAIN_ID) {
+      if (this->image_infos.contains(id) || id == SWAPCHAIN_ID) {
         exp_img[id] = { vk::PipelineStageFlagBits2::eFragmentShader,
                         vk::AccessFlagBits2::eShaderRead,
                         vk::ImageLayout::eGeneral };
@@ -134,24 +130,20 @@ absl::Status RenderGraph::compile() {
         );
       }
     }
-    for (auto id : pass->buffer_reads) {
-      // TODO buffers
-    }
     for (auto id : pass->image_writes) {
-      if (image_infos.contains(id)) {
-        auto& info = image_infos[id];
-        bool is_depth = info.format == vk::Format::eD32Sfloat
-          || info.format == vk::Format::eD16Unorm
-          || info.format == vk::Format::eD32SfloatS8Uint;
-        if (is_depth)
+      if (this->image_infos.contains(id)) {
+        auto& info = this->image_infos[id];
+        bool is_depth = is_depth_vk_format(info.format);
+        if (is_depth) {
           exp_img[id] = { vk::PipelineStageFlagBits2::eEarlyFragmentTests
                             | vk::PipelineStageFlagBits2::eLateFragmentTests,
                           vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
                           vk::ImageLayout::eGeneral };
-        else
+        } else {
           exp_img[id] = { vk::PipelineStageFlagBits2::eColorAttachmentOutput,
                           vk::AccessFlagBits2::eColorAttachmentWrite,
                           vk::ImageLayout::eGeneral };
+        }
       } else if (id == SWAPCHAIN_ID) {
         exp_img[id] = { vk::PipelineStageFlagBits2::eColorAttachmentOutput,
                         vk::AccessFlagBits2::eColorAttachmentWrite,
@@ -162,22 +154,22 @@ absl::Status RenderGraph::compile() {
         );
       }
     }
-    for (auto& [id, info] : image_infos) {
-      auto itc = current_image_states.find(id);
-      if (itc == current_image_states.end())
+    for (auto& [id, info] : this->image_infos) {
+      auto itc = this->current_image_states.find(id);
+      if (itc == this->current_image_states.end()) {
         continue;
+      }
       auto ite = exp_img.find(id);
-      if (ite == exp_img.end())
+      if (ite == exp_img.end()) {
         continue;
+      }
       auto& cur = itc->second;
       auto& exp = ite->second;
       bool RAW = is_write_access(cur.access) && is_read_access(exp.access);
       bool WAR = is_read_access(cur.access) && is_write_access(exp.access);
       bool WAW = is_write_access(cur.access) && is_write_access(exp.access);
       if (cur.layout != exp.layout || RAW || WAR || WAW) {
-        bool is_depth = info.format == vk::Format::eD32Sfloat
-          || info.format == vk::Format::eD16Unorm
-          || info.format == vk::Format::eD32SfloatS8Uint;
+        bool is_depth = is_depth_vk_format(info.format);
         auto b = vk::ImageMemoryBarrier2()
                    .setSrcStageMask(
                      cur.stage == vk::PipelineStageFlagBits2::eNone
@@ -197,53 +189,91 @@ absl::Status RenderGraph::compile() {
                        0,
                        1 }
                    );
-        pass->barriers.image_barriers.emplace_back(id, b);
+        pass->image_barriers.emplace_back(id, b);
         cur = exp;
       }
     }
     if (exp_img.contains(SWAPCHAIN_ID)) {
-      (void)current_image_states[SWAPCHAIN_ID];
+      (void)this->current_image_states[SWAPCHAIN_ID];
     }
-    compiled_passes.push_back(pass.get());
+    this->compiled_passes.push_back(pass.get());
   }
   return absl::OkStatus();
 }
 
-absl::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Context* ctx) {
-  vk::Extent3D cur_ext { renderer->swapchain->extent.width,
-                         renderer->swapchain->extent.height,
+absl::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchain_image) {
+  vk::Extent3D cur_ext { this->renderer->swapchain->extent.width,
+                         this->renderer->swapchain->extent.height,
                          1 };
-  for (auto& [id, info] : image_infos) {
-    auto it = images.find(id);
-    if (it != images.end()) {
+  bool need_recompile = false;
+  for (auto& [id, info] : this->image_infos) {
+    auto it = this->images.find(id);
+    if (it != this->images.end()) {
+      bool need_realloc = false;
+      std::string reason;
       if (
         info.extent.width != cur_ext.width
         || info.extent.height != cur_ext.height
       ) {
+        reason += std::format(
+          "extent {}x{} vs {}x{} ",
+          info.extent.width,
+          info.extent.height,
+          cur_ext.width,
+          cur_ext.height
+        );
         info.setExtent(cur_ext);
-        images.erase(it);
-        current_image_states[id] = {};
+        need_realloc = true;
+      }
+      if (it->second->samples != info.samples) {
+        reason += std::format(
+          "samples {} vs {} ",
+          (int)it->second->samples,
+          (int)info.samples
+        );
+        need_realloc = true;
+      }
+      if (it->second->format != info.format) {
+        reason += std::format(
+          "format {} vs {} ",
+          (int)it->second->format,
+          (int)info.format
+        );
+        need_realloc = true;
+      }
+      if (need_realloc) {
+        spdlog::debug("realloc image {} reason: {}", id.id, reason);
+        this->images.erase(it);
+        this->current_image_states[id] = {};
+        this->renderer->image_desc_cache.erase(id);
+        need_recompile = true;
       }
     }
-    if (!images.contains(id)) {
-      if (info.extent.width == 0 || info.extent.height == 0)
+    if (!this->images.contains(id)) {
+      if (info.extent.width == 0 || info.extent.height == 0) {
         info.setExtent(cur_ext);
-      spdlog::info("allocating image: {}", id.id);
-      ASSIGN_OR_RETURN(images[id], Image::init(renderer, info));
+      }
+      spdlog::debug(
+        "allocating image: {} format {} samples {}",
+        id.id,
+        (int)info.format,
+        (int)info.samples
+      );
+      ASSIGN_OR_RETURN(this->images[id], Image::init(this->renderer, info));
     }
-    ctx->set_image(id, images[id].get());
   }
-  for (auto& [id, info] : buffer_infos) {
-    if (!buffers.contains(id)) {
-      spdlog::info("allocating buffer: {}", id.id);
-      ASSIGN_OR_RETURN(buffers[id], Buffer::init(renderer, info));
-    }
-    ctx->set_buffer(id, buffers[id].get());
+  std::unordered_map<ImageId, Image*> table;
+  table[SWAPCHAIN_ID] = swapchain_image;
+  for (auto& [id, img] : this->images) {
+    table[id] = img.get();
+  }
+  if (need_recompile) {
+    RETURN_IF_ERROR(this->compile());
   }
   cb.reset();
   cb.begin({});
-  renderer->descriptor_heap->bind(cb);
-  for (auto pass : compiled_passes) {
+  this->renderer->descriptor_heap->bind(cb);
+  for (auto pass : this->compiled_passes) {
     bool uses_swapchain =
       std::ranges::contains(pass->image_writes, SWAPCHAIN_ID)
       || std::ranges::contains(pass->image_reads, SWAPCHAIN_ID);
@@ -252,30 +282,32 @@ absl::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Context* ctx) {
     if (uses_swapchain) {
       bool is_write = std::ranges::contains(pass->image_writes, SWAPCHAIN_ID);
       bool is_read = std::ranges::contains(pass->image_reads, SWAPCHAIN_ID);
-      if (is_write)
+      if (is_write) {
         swap_exp = { vk::PipelineStageFlagBits2::eColorAttachmentOutput,
                      vk::AccessFlagBits2::eColorAttachmentWrite,
                      vk::ImageLayout::eGeneral };
-      else if (is_read)
+      } else if (is_read) {
         swap_exp = { vk::PipelineStageFlagBits2::eFragmentShader,
                      vk::AccessFlagBits2::eShaderRead,
                      vk::ImageLayout::eGeneral };
+      }
       need_swap_exp = true;
     }
-    if (
-      !pass->barriers.image_barriers.empty()
-      || !pass->barriers.buffer_barriers.empty() || need_swap_exp
-    ) {
+    if (!pass->image_barriers.empty() || need_swap_exp) {
       std::vector<vk::ImageMemoryBarrier2> ib;
-      std::vector<vk::BufferMemoryBarrier2> bb;
-      for (auto& [id, b] : pass->barriers.image_barriers) {
-        ASSIGN_OR_RETURN(auto img, ctx->get_image(id));
-        b.setImage(img->image);
+      for (auto& [id, b] : pass->image_barriers) {
+        auto it = table.find(id);
+        if (it == table.end()) {
+          return absl::InternalError(
+            "missing image for barrier: " + std::to_string(id.id)
+          );
+        }
+        b.setImage(it->second->image);
         ib.push_back(b);
       }
       if (need_swap_exp) {
-        ASSIGN_OR_RETURN(auto sw_img, ctx->get_image(SWAPCHAIN_ID));
-        auto& cur = swapchain_states[sw_img->image];
+        auto* sw_img = table[SWAPCHAIN_ID];
+        auto& cur = this->swapchain_states[sw_img->image];
         bool RAW =
           is_write_access(cur.access) && is_read_access(swap_exp.access);
         bool WAR =
@@ -287,7 +319,7 @@ absl::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Context* ctx) {
                      .setImage(sw_img->image)
                      .setSrcStageMask(
                        cur.stage == vk::PipelineStageFlagBits2::eNone
-                         ? vk::PipelineStageFlagBits2::eTopOfPipe
+                         ? vk::PipelineStageFlagBits2::eColorAttachmentOutput
                          : cur.stage
                      )
                      .setDstStageMask(swap_exp.stage)
@@ -302,20 +334,46 @@ absl::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Context* ctx) {
           cur = swap_exp;
         }
       }
-      for (auto& [id, b] : pass->barriers.buffer_barriers) {
-        ASSIGN_OR_RETURN(auto buf, ctx->get_buffer(id));
-        b.setBuffer(buf->buffer);
-        bb.push_back(b);
-      }
       vk::DependencyInfo di {};
-      di.setImageMemoryBarriers(ib).setBufferMemoryBarriers(bb);
+      di.setImageMemoryBarriers(ib);
       cb.pipelineBarrier2(di);
     }
-    RETURN_IF_ERROR(pass->callback(cb, ctx));
+    {
+      RenderContext rctx(
+        cb,
+        this->renderer,
+        pass,
+        this->renderer->swapchain->extent,
+        table
+      );
+      auto info_res = pass->build_rendering_info(rctx);
+      if (!info_res.ok()) {
+        return info_res.status();
+      }
+      auto info = std::move(*info_res);
+      cb.beginRendering(info);
+      cb.setViewport(
+        0,
+        vk::Viewport(
+          0,
+          0,
+          float(this->renderer->swapchain->extent.width),
+          float(this->renderer->swapchain->extent.height),
+          0,
+          1
+        )
+      );
+      cb.setScissor(0, vk::Rect2D({ 0, 0 }, this->renderer->swapchain->extent));
+      if (pass->pipeline) {
+        RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
+      }
+      RETURN_IF_ERROR(pass->ctx_callback(rctx));
+      cb.endRendering();
+    }
   }
-  ASSIGN_OR_RETURN(auto sw, ctx->get_image(SWAPCHAIN_ID));
+  auto* sw = table[SWAPCHAIN_ID];
   {
-    auto& cur = swapchain_states[sw->image];
+    auto& cur = this->swapchain_states[sw->image];
     ImageTracingState exp_present { vk::PipelineStageFlagBits2::eBottomOfPipe,
                                     vk::AccessFlagBits2::eNone,
                                     vk::ImageLayout::ePresentSrcKHR };
@@ -340,7 +398,7 @@ absl::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Context* ctx) {
       cb.pipelineBarrier2(vk::DependencyInfo {}.setImageMemoryBarriers(b));
     }
     cur = exp_present;
-    current_image_states[SWAPCHAIN_ID] = exp_present;
+    this->current_image_states[SWAPCHAIN_ID] = exp_present;
   }
   cb.end();
   return absl::OkStatus();

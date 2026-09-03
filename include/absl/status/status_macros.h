@@ -70,16 +70,4 @@
     } \
   } while (0)
 
-#define ASSIGN_OR_EXIT(lhs, rexpr) \
-  STATUS_MACROS_IMPL_ASSIGN_OR_RETURN_( \
-    STATUS_MACROS_IMPL_CONCAT_(_status_or_value, __LINE__), \
-    lhs, \
-    rexpr, \
-    std::println( \
-      "{}", \
-      STATUS_MACROS_IMPL_CONCAT_(_status_or_value, __LINE__) \
-        .status() \
-        .ToString() \
-    ); \
-    exit(1); \
-  )
+

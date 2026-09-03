@@ -14,8 +14,7 @@ absl::StatusOr<std::unique_ptr<Instance>> Instance::init(Renderer* renderer) {
   auto instance = std::make_unique<Instance>(renderer);
 
   auto app_info = vk::ApplicationInfo()
-                    .setPApplicationName("Hello Hierro")
-                    .setApiVersion(VK_MAKE_VERSION(1, 0, 0))
+                    .setPApplicationName("Hierro")
                     .setPEngineName("Hierro")
                     .setEngineVersion(VK_MAKE_VERSION(1, 0, 0))
                     .setApiVersion(vk::ApiVersion14);
@@ -43,7 +42,10 @@ absl::StatusOr<std::unique_ptr<Instance>> Instance::init(Renderer* renderer) {
     );
   }
 
-  auto extensions = instance->renderer->window->get_extensions();
+  ASSIGN_OR_RETURN(
+    auto extensions,
+    instance->renderer->window->get_extensions()
+  );
   VK_ASSIGN_OR_RETURN(
     auto extension_properties,
     instance->context.enumerateInstanceExtensionProperties()

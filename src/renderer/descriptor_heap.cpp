@@ -2,6 +2,7 @@
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
 #include <cstring>
+#include <spdlog/spdlog.h>
 
 namespace hierro {
 absl::StatusOr<std::unique_ptr<DescriptorHeap>>
@@ -13,15 +14,25 @@ DescriptorHeap::init(Renderer* renderer) {
     vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
   heap->properties =
     properties.get<vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
-
+  VkDeviceSize resHeapSize =
+    heap->properties.imageDescriptorSize * heap->resource_descriptor_limit
+    + heap->properties.minResourceHeapReservedRange;
+  VkDeviceSize sampHeapSize =
+    heap->properties.samplerDescriptorSize * heap->sampler_descriptor_limit
+    + heap->properties.minSamplerHeapReservedRange;
+  spdlog::debug(
+    "DescriptorHeap: imageSize={} samplerSize={} resHeap={} sampHeap={}",
+    heap->properties.imageDescriptorSize,
+    heap->properties.samplerDescriptorSize,
+    resHeapSize,
+    sampHeapSize
+  );
   ASSIGN_OR_RETURN(
     heap->resource_heap_buffer,
     Buffer::init(
       renderer,
       vk::BufferCreateInfo()
-        .setSize(
-          heap->properties.imageDescriptorSize * heap->resource_descriptor_limit
-        )
+        .setSize(resHeapSize)
         .setUsage(
           vk::BufferUsageFlagBits::eDescriptorHeapEXT
           | vk::BufferUsageFlagBits::eShaderDeviceAddress
@@ -35,10 +46,7 @@ DescriptorHeap::init(Renderer* renderer) {
     Buffer::init(
       renderer,
       vk::BufferCreateInfo()
-        .setSize(
-          heap->properties.samplerDescriptorSize
-          * heap->sampler_descriptor_limit
-        )
+        .setSize(sampHeapSize)
         .setUsage(
           vk::BufferUsageFlagBits::eDescriptorHeapEXT
           | vk::BufferUsageFlagBits::eShaderDeviceAddress
@@ -46,7 +54,6 @@ DescriptorHeap::init(Renderer* renderer) {
         .setSharingMode(vk::SharingMode::eExclusive)
     )
   );
-  // zero heap
   memset(
     heap->resource_heap_buffer->get_mapped_data(),
     0,
@@ -89,7 +96,14 @@ void DescriptorHeap::bind(vk::raii::CommandBuffer& command_buffer) {
 }
 
 uint32_t DescriptorHeap::alloc_image(vk::ImageViewCreateInfo info) {
-  auto index = this->resoruce_index++;
+  if (this->resource_index >= this->resource_descriptor_limit) {
+    spdlog::error(
+      "DescriptorHeap resource overflow (limit {})",
+      this->resource_descriptor_limit
+    );
+    return UINT32_MAX;
+  }
+  auto index = this->resource_index++;
 
   auto sampled_image = vk::ImageDescriptorInfoEXT().setPView(&info).setLayout(
     vk::ImageLayout::eGeneral
@@ -116,6 +130,13 @@ uint32_t DescriptorHeap::alloc_image(vk::ImageViewCreateInfo info) {
 }
 
 uint32_t DescriptorHeap::alloc_sampler(vk::SamplerCreateInfo info) {
+  if (this->sampler_index >= this->sampler_descriptor_limit) {
+    spdlog::error(
+      "DescriptorHeap sampler overflow (limit {})",
+      this->sampler_descriptor_limit
+    );
+    return UINT32_MAX;
+  }
   auto index = this->sampler_index++;
 
   auto heap_address_range =
@@ -134,9 +155,16 @@ uint32_t DescriptorHeap::alloc_sampler(vk::SamplerCreateInfo info) {
   return index;
 }
 
-std::pair<uint32_t, uint32_t> DescriptorHeap::alloc_texture(Texture& texture) {
-  return { this->alloc_image(texture.image->image_view_info),
-           this->alloc_sampler(texture.sampler_info) };
+TextureHandles DescriptorHeap::alloc_texture(Texture& texture) {
+  uint32_t t = this->alloc_image(texture.image->image_view_info);
+  if (t == UINT32_MAX) {
+    return {};
+  }
+  uint32_t s = this->alloc_sampler(texture.sampler_info);
+  if (s == UINT32_MAX) {
+    return {};
+  }
+  return { t, s };
 }
 
 } // namespace hierro

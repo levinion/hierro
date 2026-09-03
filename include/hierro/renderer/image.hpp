@@ -11,16 +11,10 @@ class Image {
 public:
   Image(vk::Image&& image) : image(image) {}
 
-  Image(Renderer* renderer);
+  Image(Renderer* renderer_);
 
   static absl::StatusOr<std::unique_ptr<Image>>
   init(Renderer* renderer, vk::ImageCreateInfo info);
-
-  static absl::StatusOr<std::unique_ptr<Image>> init(
-    Renderer* renderer,
-    vk::ImageCreateInfo image_info,
-    vk::ImageViewCreateInfo image_view_info
-  );
 
   static absl::StatusOr<std::unique_ptr<Image>> init(
     Renderer* renderer,
@@ -33,6 +27,8 @@ public:
   vk::Image image = nullptr;
   vk::raii::ImageView image_view = nullptr;
   vk::ImageViewCreateInfo image_view_info;
+  vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1;
+  vk::Format format = vk::Format::eUndefined;
 
 private:
   Renderer* renderer = nullptr;

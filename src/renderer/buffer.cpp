@@ -3,13 +3,13 @@
 
 namespace hierro {
 
-Buffer::Buffer(Renderer* renderer) :
-  renderer(renderer),
-  allocator(renderer->allocator) {}
+Buffer::Buffer(Renderer* renderer_) :
+  renderer(renderer_),
+  allocator(renderer_->allocator) {}
 
 absl::StatusOr<std::unique_ptr<Buffer>>
-Buffer::init(Renderer* renderer, vk::BufferCreateInfo info) {
-  auto buffer = std::make_unique<Buffer>(renderer);
+Buffer::init(Renderer* renderer_, vk::BufferCreateInfo info) {
+  auto buffer = std::make_unique<Buffer>(renderer_);
 
   auto alloc_info = VmaAllocationCreateInfo();
   alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
@@ -50,9 +50,11 @@ Buffer::~Buffer() {
     );
 }
 
-vk::DeviceAddress Buffer::get_address() {
+GpuAddress Buffer::get_address() {
   auto address_info = vk::BufferDeviceAddressInfo().setBuffer(this->buffer);
-  return this->renderer->device->device.getBufferAddress(address_info);
+  return static_cast<GpuAddress>(
+    this->renderer->device->device.getBufferAddress(address_info)
+  );
 }
 
 vk::DeviceSize Buffer::get_size() {
@@ -63,4 +65,4 @@ uint8_t* Buffer::get_mapped_data() {
   return static_cast<uint8_t*>(this->alloc_info.pMappedData);
 }
 
-}; // namespace hierro
+} // namespace hierro
