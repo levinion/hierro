@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/renderer/image.hpp"
+#include <filesystem>
 
 namespace hierro {
 
@@ -16,17 +17,16 @@ public:
   std::unique_ptr<Image> image;
   vk::SamplerCreateInfo sampler_info;
 
-  Texture(Renderer* renderer_) : renderer(renderer_) {}
+  Texture(Renderer& renderer_) : renderer_(&renderer_) {}
 
-  static absl::StatusOr<std::unique_ptr<Texture>>
-  load(Renderer* renderer, std::string path);
+  static hierro::StatusOr<std::unique_ptr<Texture>>
+  load(Renderer& renderer_, const std::filesystem::path& path);
 
-  // descriptor-heap handles for push data (cached after first alloc)
-  absl::StatusOr<TextureHandles> handles();
+  hierro::StatusOr<TextureHandles> handles();
 
 private:
-  Renderer* renderer;
-  uint32_t cached_texture_handle = UINT32_MAX;
-  uint32_t cached_sampler_handle = UINT32_MAX;
+  Renderer* renderer_;
+  uint32_t cached_texture_handle_ = UINT32_MAX;
+  uint32_t cached_sampler_handle_ = UINT32_MAX;
 };
 } // namespace hierro

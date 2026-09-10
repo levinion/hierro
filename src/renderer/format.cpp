@@ -1,10 +1,9 @@
 #include "hierro/types.hpp"
 #include "hierro/renderer/format.hpp"
+#include <spdlog/spdlog.h>
 #include <vulkan/vulkan.hpp>
 
 namespace hierro {
-
-// ---- Format <-> vk::Format ----
 
 vk::Format to_vk(Format f) {
   switch (f) {
@@ -18,6 +17,10 @@ vk::Format to_vk(Format f) {
       return vk::Format::eB8G8R8A8Unorm;
     case Format::eB8G8R8A8Srgb:
       return vk::Format::eB8G8R8A8Srgb;
+    case Format::eR16G16B16A16F:
+      return vk::Format::eR16G16B16A16Sfloat;
+    case Format::eR32Sfloat:
+      return vk::Format::eR32Sfloat;
     case Format::eD32Sfloat:
       return vk::Format::eD32Sfloat;
     case Format::eD16Unorm:
@@ -25,6 +28,7 @@ vk::Format to_vk(Format f) {
     case Format::eD32SfloatS8Uint:
       return vk::Format::eD32SfloatS8Uint;
     default:
+      spdlog::warn("to_vk: unmapped Format {}", static_cast<uint32_t>(f));
       return vk::Format::eUndefined;
   }
 }
@@ -41,6 +45,10 @@ Format from_vk(vk::Format f) {
       return Format::eB8G8R8A8Unorm;
     case vk::Format::eB8G8R8A8Srgb:
       return Format::eB8G8R8A8Srgb;
+    case vk::Format::eR16G16B16A16Sfloat:
+      return Format::eR16G16B16A16F;
+    case vk::Format::eR32Sfloat:
+      return Format::eR32Sfloat;
     case vk::Format::eD32Sfloat:
       return Format::eD32Sfloat;
     case vk::Format::eD16Unorm:
@@ -48,43 +56,15 @@ Format from_vk(vk::Format f) {
     case vk::Format::eD32SfloatS8Uint:
       return Format::eD32SfloatS8Uint;
     default:
+      spdlog::warn("from_vk: unmapped vk::Format {}", static_cast<int>(f));
       return Format::eUndefined;
   }
 }
 
-// ---- Samples <-> vk::SampleCountFlagBits ----
-
-vk::SampleCountFlagBits to_vk(Samples s) {
-  return static_cast<vk::SampleCountFlagBits>(static_cast<uint32_t>(s));
-}
-
-Samples from_vk(vk::SampleCountFlagBits s) {
-  switch (s) {
-    case vk::SampleCountFlagBits::e1:
-      return Samples::e1;
-    case vk::SampleCountFlagBits::e2:
-      return Samples::e2;
-    case vk::SampleCountFlagBits::e4:
-      return Samples::e4;
-    case vk::SampleCountFlagBits::e8:
-      return Samples::e8;
-    case vk::SampleCountFlagBits::e16:
-      return Samples::e16;
-    case vk::SampleCountFlagBits::e32:
-      return Samples::e32;
-    case vk::SampleCountFlagBits::e64:
-      return Samples::e64;
-    default:
-      return Samples::e1;
-  }
-}
-
-// ---- predicates ----
-
 bool is_depth_vk_format(vk::Format f) {
   return f == vk::Format::eD32Sfloat || f == vk::Format::eD16Unorm
-    || f == vk::Format::eD32SfloatS8Uint
-    || f == vk::Format::eD24UnormS8Uint || f == vk::Format::eD16UnormS8Uint;
+    || f == vk::Format::eD32SfloatS8Uint || f == vk::Format::eD24UnormS8Uint
+    || f == vk::Format::eD16UnormS8Uint;
 }
 
 } // namespace hierro

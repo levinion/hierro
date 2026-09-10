@@ -1,8 +1,8 @@
 #pragma once
 
-#include <absl/status/statusor.h>
+#include "hierro/status.hpp"
 #include <vulkan/vulkan_raii.hpp>
-#include <string>
+#include <filesystem>
 #include <vector>
 #include "hierro/types.hpp"
 
@@ -12,31 +12,22 @@ class Renderer;
 
 namespace hierro {
 
+// Compute pipelines ignore color/depth formats.
 struct PipelineDesc {
-  std::string shader;
+  std::filesystem::path shader;
   std::vector<Format> color_formats;
   Format depth_format = Format::eUndefined;
-  Samples samples = Samples::e1;
+  bool compute = false;
 };
 
 class Pipeline {
 public:
-  Pipeline(Renderer* renderer_) : renderer(renderer_) {}
+  Pipeline() = default;
 
-  static absl::StatusOr<std::unique_ptr<Pipeline>> init(
-    Renderer* renderer,
-    const std::string& shader_path,
-    const std::vector<Format>& color_formats,
-    Format depth_format,
-    Samples samples
-  );
-
-  static absl::StatusOr<std::unique_ptr<Pipeline>>
-  create(Renderer* renderer, PipelineDesc desc);
+  static hierro::StatusOr<std::unique_ptr<Pipeline>> create(Renderer& renderer, PipelineDesc desc);
 
   vk::raii::Pipeline pipeline = nullptr;
-
-  Renderer* renderer;
+  bool is_compute = false;
 };
 
 } // namespace hierro

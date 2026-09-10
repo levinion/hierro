@@ -1,41 +1,50 @@
 #include "hierro/renderer/pipeline.hpp"
 #include "hierro/renderer/format.hpp"
-#include "hierro/types.hpp"
-
-namespace hierro {
-vk::Format to_vk(Format);
-}
 
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
+#include "renderer/vk_result.hpp"
 #include "hierro/fs.hpp"
 
 namespace hierro {
 
-absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
-  Renderer* renderer_,
-  const std::string& shader_path,
-  const std::vector<Format>& color_formats,
-  Format depth_format,
-  Samples samples
-) {
-  vk::SampleCountFlagBits vk_samples = to_vk(samples);
+hierro::StatusOr<std::unique_ptr<Pipeline>>
+Pipeline::create(Renderer& renderer_, PipelineDesc desc) {
+  auto pipeline = std::make_unique<Pipeline>();
+  pipeline->is_compute = desc.compute;
+
+  ASSIGN_OR_RETURN(auto shader_code, hierro::read_to_bytes(desc.shader));
+  ASSIGN_OR_RETURN(auto shader_module, renderer_.create_shader_module(shader_code));
+
+  if (desc.compute) {
+    auto comp_stage = vk::PipelineShaderStageCreateInfo()
+                        .setStage(vk::ShaderStageFlagBits::eCompute)
+                        .setModule(shader_module)
+                        .setPName("compMain");
+    auto compute_info = vk::ComputePipelineCreateInfo().setStage(comp_stage).setLayout(nullptr);
+    auto flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(
+      vk::PipelineCreateFlagBits2KHR::eDescriptorHeapEXT
+    );
+    vk::StructureChain chain = { compute_info, flags2 };
+    VK_ASSIGN_OR_RETURN(
+      pipeline->pipeline,
+      renderer_.device->device
+        .createComputePipeline(nullptr, chain.get<vk::ComputePipelineCreateInfo>())
+    );
+    renderer_.device->set_name(*pipeline->pipeline, "pipe:" + desc.shader.string() + ":compute");
+    return pipeline;
+  }
+
   std::vector<vk::Format> vk_colors;
-  vk_colors.reserve(color_formats.size());
-  for (auto f : color_formats) {
+  vk_colors.reserve(desc.color_formats.size());
+  for (auto f : desc.color_formats) {
     vk_colors.push_back(to_vk(f));
   }
-  vk::Format vk_depth = to_vk(depth_format);
+  vk::Format vk_depth = to_vk(desc.depth_format);
   if (vk_colors.empty() && vk_depth == vk::Format::eUndefined) {
-    vk_colors.push_back(renderer_->swapchain->surface_format.format);
+    // Headless has no swapchain; get_color_format() falls back to the canvas.
+    vk_colors.push_back(renderer_.get_color_format());
   }
-  auto pipeline = std::make_unique<Pipeline>(renderer_);
-
-  ASSIGN_OR_RETURN(auto shader_code, hierro::read_to_bytes(shader_path));
-  ASSIGN_OR_RETURN(
-    auto shader_module,
-    renderer_->create_shader_module(shader_code)
-  );
 
   auto vert_shader_stage_info = vk::PipelineShaderStageCreateInfo()
                                   .setStage(vk::ShaderStageFlagBits::eVertex)
@@ -47,31 +56,25 @@ absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
                                   .setModule(shader_module)
                                   .setPName("fragMain");
 
-  vk::PipelineShaderStageCreateInfo shader_stages[] = {
-    vert_shader_stage_info,
-    frag_shader_stage_info
-  };
+  vk::PipelineShaderStageCreateInfo shader_stages[] = { vert_shader_stage_info,
+                                                        frag_shader_stage_info };
 
   std::vector<vk::DynamicState> dynamic_states = { vk::DynamicState::eViewport,
                                                    vk::DynamicState::eScissor };
-  auto dynamic_state =
-    vk::PipelineDynamicStateCreateInfo()
-      .setDynamicStateCount(static_cast<uint32_t>(dynamic_states.size()))
-      .setPDynamicStates(dynamic_states.data());
+  auto dynamic_state = vk::PipelineDynamicStateCreateInfo()
+                         .setDynamicStateCount(static_cast<uint32_t>(dynamic_states.size()))
+                         .setPDynamicStates(dynamic_states.data());
 
   auto viewport_state =
-    vk::PipelineViewportStateCreateInfo().setViewportCount(1).setScissorCount(
-      1
-    );
+    vk::PipelineViewportStateCreateInfo().setViewportCount(1).setScissorCount(1);
 
   vk::PipelineVertexInputStateCreateInfo vertex_input_info =
     vk::PipelineVertexInputStateCreateInfo()
       .setVertexBindingDescriptionCount(0)
       .setVertexAttributeDescriptionCount(0);
 
-  auto input_assembly = vk::PipelineInputAssemblyStateCreateInfo().setTopology(
-    vk::PrimitiveTopology::eTriangleList
-  );
+  auto input_assembly =
+    vk::PipelineInputAssemblyStateCreateInfo().setTopology(vk::PrimitiveTopology::eTriangleList);
 
   auto rasterizer = vk::PipelineRasterizationStateCreateInfo()
                       .setDepthClampEnable(vk::False)
@@ -82,20 +85,17 @@ absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
                       .setDepthBiasEnable(vk::False)
                       .setLineWidth(1.0f);
 
-  auto multisampling =
-    vk::PipelineMultisampleStateCreateInfo()
-      .setRasterizationSamples(vk_samples)
-      .setSampleShadingEnable(vk_samples != vk::SampleCountFlagBits::e1);
+  auto multisampling = vk::PipelineMultisampleStateCreateInfo()
+                         .setRasterizationSamples(vk::SampleCountFlagBits::e1)
+                         .setSampleShadingEnable(vk::False);
 
   std::vector<vk::PipelineColorBlendAttachmentState> blend_attachments;
   for (size_t i = 0; i < vk_colors.size(); ++i) {
     blend_attachments.push_back(
-      vk::PipelineColorBlendAttachmentState()
-        .setBlendEnable(vk::False)
-        .setColorWriteMask(
-          vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG
-          | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA
-        )
+      vk::PipelineColorBlendAttachmentState().setBlendEnable(vk::False).setColorWriteMask(
+        vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG
+        | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA
+      )
     );
   }
   auto color_blending = vk::PipelineColorBlendStateCreateInfo()
@@ -112,57 +112,42 @@ absl::StatusOr<std::unique_ptr<Pipeline>> Pipeline::init(
                          .setDepthBoundsTestEnable(vk::False)
                          .setStencilTestEnable(vk::False);
 
-  auto graphics_pipeline_create_info =
-    vk::GraphicsPipelineCreateInfo()
-      .setStageCount(2)
-      .setPStages(shader_stages)
-      .setPVertexInputState(&vertex_input_info)
-      .setPInputAssemblyState(&input_assembly)
-      .setPViewportState(&viewport_state)
-      .setPRasterizationState(&rasterizer)
-      .setPMultisampleState(&multisampling)
-      .setPColorBlendState(&color_blending)
-      .setPDynamicState(&dynamic_state)
-      .setPDepthStencilState(&depth_stencil)
-      .setLayout(nullptr)
-      .setRenderPass(nullptr)
-      .setSubpass(0);
+  auto graphics_pipeline_create_info = vk::GraphicsPipelineCreateInfo()
+                                         .setStageCount(2)
+                                         .setPStages(shader_stages)
+                                         .setPVertexInputState(&vertex_input_info)
+                                         .setPInputAssemblyState(&input_assembly)
+                                         .setPViewportState(&viewport_state)
+                                         .setPRasterizationState(&rasterizer)
+                                         .setPMultisampleState(&multisampling)
+                                         .setPColorBlendState(&color_blending)
+                                         .setPDynamicState(&dynamic_state)
+                                         .setPDepthStencilState(&depth_stencil)
+                                         .setLayout(nullptr)
+                                         .setRenderPass(nullptr)
+                                         .setSubpass(0);
 
-  auto pipeline_rendering_create_info =
-    vk::PipelineRenderingCreateInfo()
-      .setColorAttachmentCount(vk_colors.size())
-      .setPColorAttachmentFormats(vk_colors.data())
-      .setDepthAttachmentFormat(vk_depth);
+  auto pipeline_rendering_create_info = vk::PipelineRenderingCreateInfo()
+                                          .setColorAttachmentCount(vk_colors.size())
+                                          .setPColorAttachmentFormats(vk_colors.data())
+                                          .setDepthAttachmentFormat(vk_depth);
 
   auto pipeline_flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(
     vk::PipelineCreateFlagBits2KHR::eDescriptorHeapEXT
   );
 
-  vk::StructureChain pipeline_create_info_chain = {
-    graphics_pipeline_create_info,
-    pipeline_rendering_create_info,
-    pipeline_flags2
-  };
+  vk::StructureChain pipeline_create_info_chain = { graphics_pipeline_create_info,
+                                                    pipeline_rendering_create_info,
+                                                    pipeline_flags2 };
 
   VK_ASSIGN_OR_RETURN(
     pipeline->pipeline,
-    renderer_->device->device.createGraphicsPipeline(
+    renderer_.device->device.createGraphicsPipeline(
       nullptr,
       pipeline_create_info_chain.get<vk::GraphicsPipelineCreateInfo>()
     )
   );
+  renderer_.device->set_name(*pipeline->pipeline, "pipe:" + desc.shader.string() + ":graphics");
   return pipeline;
 }
-
-absl::StatusOr<std::unique_ptr<Pipeline>>
-Pipeline::create(Renderer* renderer_, PipelineDesc desc) {
-  return Pipeline::init(
-    renderer_,
-    desc.shader,
-    desc.color_formats,
-    desc.depth_format,
-    desc.samples
-  );
-}
-
 } // namespace hierro

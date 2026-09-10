@@ -2,33 +2,46 @@
 
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.hpp>
+#include <span>
 #include "hierro/renderer/allocator.hpp"
+#include "hierro/status.hpp"
 #include "hierro/types.hpp"
 
 namespace hierro {
 
 class Buffer {
 public:
-  Buffer(Renderer* renderer_);
+  Buffer(Renderer& renderer_);
 
-  static absl::StatusOr<std::unique_ptr<Buffer>>
-  init(Renderer* renderer, vk::BufferCreateInfo info);
+  static hierro::StatusOr<std::unique_ptr<Buffer>>
+  init(Renderer& renderer_, vk::BufferCreateInfo info);
+  // Device-local, never mapped. For vertex/index data copied via staging.
+  static hierro::StatusOr<std::unique_ptr<Buffer>>
+  init_device_local(Renderer& renderer_, vk::BufferCreateInfo info);
 
   ~Buffer();
 
-  void write(const void* data, size_t size);
+  // Bounds-checked, flushed for non-coherent memory.
+  hierro::Status write(const void* data, size_t size);
+  // Flush a sub-range previously written via mapped(). No-op on coherent.
+  hierro::Status flush(size_t offset, size_t size);
 
-  GpuAddress get_address();
+  // Makes GPU writes visible to the host. No-op on coherent memory.
+  hierro::Status invalidate();
 
-  vk::DeviceSize get_size();
-  uint8_t* get_mapped_data();
+  GpuAddress get_address() const;
+
+  vk::DeviceSize size() const;
+  // Persistently mapped allocation (empty when unmapped).
+  std::span<uint8_t> mapped();
+  std::span<const uint8_t> mapped() const;
 
   vk::Buffer buffer = nullptr;
 
 private:
-  Renderer* renderer = nullptr;
-  std::shared_ptr<Allocator> allocator;
-  VmaAllocation allocation = nullptr;
-  VmaAllocationInfo alloc_info;
+  Renderer* renderer_ = nullptr;
+  std::shared_ptr<Allocator> allocator_;
+  VmaAllocation allocation_ = nullptr;
+  VmaAllocationInfo alloc_info_;
 };
 } // namespace hierro

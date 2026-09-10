@@ -2,7 +2,7 @@
 
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
-#include <absl/status/statusor.h>
+#include "hierro/status.hpp"
 
 namespace hierro {
 
@@ -10,14 +10,17 @@ class Renderer;
 
 class Instance {
 public:
-  Instance(Renderer* renderer_) : renderer(renderer_) {}
+  Instance(Renderer& renderer_) : renderer_(&renderer_) {}
 
-  static absl::StatusOr<std::unique_ptr<Instance>> init(Renderer* renderer);
+  static hierro::StatusOr<std::unique_ptr<Instance>> init(Renderer& renderer_);
   vk::raii::Instance instance = nullptr;
+  // Non-null in Debug when VK_EXT_debug_utils is available.
+  vk::raii::DebugUtilsMessengerEXT debug_messenger = nullptr;
+  bool debug_utils_enabled = false;
 
 private:
-  vk::raii::Context context;
-  Renderer* renderer;
+  vk::raii::Context context_;
+  Renderer* renderer_;
 };
 
 } // namespace hierro

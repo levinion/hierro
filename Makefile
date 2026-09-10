@@ -1,58 +1,105 @@
-BUILD_TYPE ?= Release
+# hierro — common developer commands. Run `make` or `make help` for the list.
 
-# share CPM downloads across build/, examples/build/*/ trees
+BUILD_TYPE ?= Release
+BUILD_DIR  ?= build
+JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+EXAMPLES   := forward deferred offscreen life
+
+# Share CPM downloads across build/, examples/build/*/ trees.
 export CPM_SOURCE_CACHE ?= $(HOME)/.cache/CPM
 
-SLANGC ?= $(shell which slangc 2>/dev/null || echo /opt/shader-slang-bin/bin/slangc)
-SLANG_FLAGS = -target spirv -profile spirv_1_6 -g -capability spvDescriptorHeapEXT -capability SPV_KHR_untyped_pointers -capability SPV_KHR_physical_storage_buffer -emit-spirv-directly -fvk-use-entrypoint-name -entry vertMain -entry fragMain
-SHADER_DIST_DIR = dist/shaders
-SHADER_TARGET_FILES = $(SHADER_DIST_DIR)/shader.spv $(SHADER_DIST_DIR)/gbuffer.spv $(SHADER_DIST_DIR)/lighting.spv
+# Sources clang-format/clang-tidy operate on.
+FMT_FILES = $(shell find src include tests examples -type f \( -name '*.cpp' -o -name '*.hpp' \) \
+              -not -path '*/build/*' -not -path '*/_deps/*')
 
-run: install
-	cd dist && ./forward
+# Checks for `make tidy`; override with TIDY_CHECKS=... (there is no .clang-tidy).
+TIDY_CHECKS ?= clang-analyzer-*
+TIDY_FILES = $(shell find src -name '*.cpp')
 
-run-deferred: install
-	cd dist && ./deferred
+.DEFAULT_GOAL := help
+
+# ---- build ---------------------------------------------------------------
+.PHONY: all build init debug rebuild
+all: build
 
 init: CMakeLists.txt cmake/CPM.cmake
-	cmake -B build -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
+	cmake -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
 
 build: init
-	cmake --build build -j $(shell nproc)
-
-clean:
-	rm -rf build cache dist
-	$(MAKE) -C examples clean
+	cmake --build $(BUILD_DIR) -j $(JOBS)
 
 debug:
-	make BUILD_TYPE=Debug
+	$(MAKE) BUILD_TYPE=Debug build
 
-install: build build-examples compile-shaders install-resources
-	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name forward -type f | head -n1)
-	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name deferred -type f | head -n1)
+rebuild: clean build
 
-build-examples:
+# ---- test ----------------------------------------------------------------
+.PHONY: test check
+test check: build
+	ctest --test-dir $(BUILD_DIR) --output-on-failure
+
+# ---- format / lint -------------------------------------------------------
+.PHONY: format format-check tidy
+format:
+	clang-format -i $(FMT_FILES)
+
+format-check:
+	clang-format --dry-run --Werror $(FMT_FILES)
+
+tidy: init
+	@echo "clang-tidy ($(TIDY_CHECKS)) on $(words $(TIDY_FILES)) files with -P $(JOBS)..."
+	@printf '%s\n' $(TIDY_FILES) | xargs -P $(JOBS) -n1 clang-tidy -p $(BUILD_DIR) -checks='$(TIDY_CHECKS)'
+
+# ---- examples ------------------------------------------------------------
+.PHONY: examples
+examples:
 	$(MAKE) -C examples BUILD_TYPE=$(BUILD_TYPE)
 
-compile-shaders: $(SHADER_TARGET_FILES) 
+# make run-offscreen — build + install everything, then run one example.
+.PHONY: run run-%
+run: run-forward
+
+run-%: install
+	cd dist && ./$*
+
+# ---- install -------------------------------------------------------------
+# Shaders land in dist/shaders through each example's own CMake build.
+.PHONY: install install-resources
+install: build examples install-resources
+	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name forward -type f | head -n1)
+	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name deferred -type f | head -n1)
+	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name offscreen -type f | head -n1)
+	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name life -type f | head -n1)
 
 install-resources:
 	@rsync -ar --delete examples/assets/models examples/assets/textures dist/ 2>/dev/null || true
 
-$(SHADER_DIST_DIR)/shader.spv: examples/forward/shaders/shader.slang
-	@mkdir -p $(SHADER_DIST_DIR)
-	$(SLANGC) $< $(SLANG_FLAGS) -o $@
+# ---- clean ---------------------------------------------------------------
+.PHONY: clean
+clean:
+	rm -rf $(BUILD_DIR) dist
+	$(MAKE) -C examples clean
 
-$(SHADER_DIST_DIR)/gbuffer.spv: examples/deferred/shaders/gbuffer.slang
-	@mkdir -p $(SHADER_DIST_DIR)
-	$(SLANGC) $< $(SLANG_FLAGS) -o $@
-
-$(SHADER_DIST_DIR)/lighting.spv: examples/deferred/shaders/lighting.slang
-	@mkdir -p $(SHADER_DIST_DIR)
-	$(SLANGC) $< $(SLANG_FLAGS) -o $@
+# ---- help ----------------------------------------------------------------
+.PHONY: help
+help:
+	@echo "usage: make <target>  (BUILD_TYPE=$(BUILD_TYPE) BUILD_DIR=$(BUILD_DIR) JOBS=$(JOBS))"
+	@echo
+	@echo "  build            configure + build library and tests"
+	@echo "  debug            same, but Debug (validation + debug names)"
+	@echo "  rebuild          clean, then build"
+	@echo "  test             build, then run ctest (alias: check)"
+	@echo "  format           clang-format sources in place"
+	@echo "  format-check     fail if sources are not clang-formatted"
+	@echo "  tidy             clang-tidy the engine sources"
+	@echo "  examples         build every example ($(EXAMPLES))"
+	@echo "  run-<name>       install, then run one example: $(EXAMPLES)"
+	@echo "  install          build lib + examples + shaders + assets into dist/"
+	@echo "  clean            remove $(BUILD_DIR)/, dist/, examples/build/"
+	@echo "  help             this message"
+	@echo
+	@echo "Override a variable: make BUILD_TYPE=Debug test"
 
 cmake/CPM.cmake:
 	mkdir -p cmake
 	wget -O $@ https://github.com/cpm-cmake/CPM.cmake/releases/latest/download/get_cpm.cmake
-
-.PHONY: init build build-examples clean debug run compile-shaders install install-resources

@@ -3,40 +3,63 @@
 
 namespace hierro {
 
-// GpuAddress is an opaque uint64_t buffer-device-address, no vk:: exposure
+// Vulkan-free 2D extent for user code; converted at the engine boundary.
+struct Extent2D {
+  uint32_t width = 0;
+  uint32_t height = 0;
+
+  bool operator==(const Extent2D&) const = default;
+};
+
+// Opaque buffer-device-address.
 using GpuAddress = uint64_t;
 
-// maps internally to vk::Format, no vk header needed
 enum class Format : uint32_t {
   eUndefined = 0,
   eR8G8B8A8Unorm,
   eR8G8B8A8Srgb,
   eB8G8R8A8Unorm,
   eB8G8R8A8Srgb,
+  eR16G16B16A16F, // HDR render targets (SSRT radiance, bloom, …)
+  eR32Sfloat, // single-channel float (linear depth, ray length, …)
   eD32Sfloat,
   eD16Unorm,
   eD32SfloatS8Uint,
 };
 
-// Per-mesh device addresses (bindless)
 struct MeshAddress {
   GpuAddress verts = 0;
   GpuAddress indices = 0;
   uint32_t index_count = 0;
-  uint32_t vertex_count = 0;
 };
 
-// MSAA sample count; numeric values mirror VkSampleCountFlagBits for
-// trivial static_cast at the Vulkan boundary (see format.hpp)
-enum class Samples : uint32_t {
-  e1 = 1,
-  e2 = 2,
-  e4 = 4,
-  e8 = 8,
-  e16 = 16,
-  e32 = 32,
-  e64 = 64,
+// Bound bindless descriptor indices, ready for push data.
+struct SampledImage {
+  uint32_t image = UINT32_MAX;
+  uint32_t sampler = UINT32_MAX;
 };
 
+// A sampler preset. Construct via the static factories, e.g.
+// Sampler::linear_clamp(); the engine maps each to a vk::SamplerCreateInfo
+// and caches the resulting bindless descriptor.
+class Sampler {
+public:
+  enum class Preset : uint32_t {
+    eLinearClamp = 0, // trilinear, clamp to edge, all mips
+  };
+
+  static constexpr Sampler linear_clamp() {
+    return Sampler(Preset::eLinearClamp);
+  }
+
+  constexpr Preset preset() const {
+    return this->preset_;
+  }
+
+private:
+  constexpr explicit Sampler(Preset preset) : preset_(preset) {}
+
+  Preset preset_;
+};
 
 } // namespace hierro

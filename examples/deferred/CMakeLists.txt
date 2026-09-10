@@ -1,11 +1,16 @@
 cmake_minimum_required(VERSION 3.10)
 project(deferred CXX)
 
+# match the engine: public headers use std::expected (C++23+)
+set(CMAKE_CXX_STANDARD 26)
+
 # standalone: pull in the hierro lib when not added by a parent project
 if(NOT TARGET hierro)
   add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_BINARY_DIR}/hierro_lib)
 endif()
 
+# Windowing (GLFW) is engine-internal in libhierro — no per-example
+# backend sources or windowing deps here (glfw3 comes transitively).
 add_executable(deferred main.cpp)
 target_link_libraries(deferred PRIVATE hierro)
 target_include_directories(deferred PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)

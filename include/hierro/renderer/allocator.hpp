@@ -1,8 +1,9 @@
 #pragma once
 
-#include "absl/status/statusor.h"
+#include "hierro/status.hpp"
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.hpp>
+#include <memory>
 
 namespace hierro {
 class Renderer;
@@ -11,17 +12,14 @@ class Image;
 
 class Allocator {
 public:
-  Allocator(Renderer* renderer_) : renderer(renderer_) {}
+  Allocator() = default;
 
-  static absl::StatusOr<std::shared_ptr<Allocator>> init(Renderer* renderer);
+  static hierro::StatusOr<std::shared_ptr<Allocator>> init(Renderer& renderer_);
 
   ~Allocator() {
     vmaDestroyAllocator(this->allocator);
   };
 
   VmaAllocator allocator = nullptr;
-
-private:
-  Renderer* renderer;
 };
 } // namespace hierro

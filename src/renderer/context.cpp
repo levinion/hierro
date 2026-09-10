@@ -1,6 +1,6 @@
 #include "hierro/renderer/context.hpp"
 #include "hierro/renderer/renderer.hpp"
-#include <spdlog/spdlog.h>
+#include <string>
 #include "hierro/renderer/pipeline.hpp"
 #include "hierro/status.hpp"
 
@@ -8,60 +8,51 @@ namespace hierro {
 
 RenderContext::RenderContext(
   vk::raii::CommandBuffer& cmd_,
-  Renderer* renderer_,
-  Pass* pass_,
-  vk::Extent2D extent_,
+  Renderer& renderer_,
+  hierro::Extent2D extent_,
   std::unordered_map<ImageId, Image*>& images_
 ) :
   cmd(cmd_),
   renderer(renderer_),
-  pass(pass_),
   extent(extent_),
   images(images_) {}
 
-absl::Status RenderContext::bind_pipeline(Pipeline* p) {
+hierro::Status RenderContext::bind_pipeline(Pipeline* p) {
   if (!p) {
-    return absl::InvalidArgumentError("bind_pipeline: null pipeline");
+    return hierro::InvalidArgument("bind_pipeline: null pipeline");
   }
   if (*p->pipeline == VK_NULL_HANDLE) {
-    return absl::InternalError("bind_pipeline: pipeline handle is null");
+    return hierro::NotInitialized("bind_pipeline: pipeline handle is null");
   }
-  this->cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, p->pipeline);
-  return absl::OkStatus();
+  auto bind_point =
+    p->is_compute ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
+  this->cmd.bindPipeline(bind_point, p->pipeline);
+  return hierro::Ok();
 }
 
-absl::StatusOr<Image*> RenderContext::get_image(ImageId id) {
+hierro::StatusOr<Image*> RenderContext::get_image(ImageId id) {
   auto it = this->images.find(id);
   if (it != this->images.end()) {
     return it->second;
   }
-  return absl::InternalError(
-    "cannot find image by id: " + std::to_string(id.id)
-  );
+  return hierro::NotFound("cannot find " + this->renderer.graph().describe(id));
 }
 
-GpuAddress
+hierro::StatusOr<GpuAddress>
 RenderContext::upload_transient(const void* data, size_t size, size_t align) {
-  return this->renderer->alloc_transient(data, size, align);
+  return this->renderer.alloc_transient(data, size, align);
 }
 
-uint32_t RenderContext::get_texture(ImageId id) {
-  auto it = this->renderer->image_desc_cache.find(id);
-  if (it != this->renderer->image_desc_cache.end()) {
-    return it->second;
-  }
-  auto res = this->get_image(id);
-  if (!res.ok()) {
-    return UINT32_MAX;
-  }
-  auto* img = *res;
-  uint32_t idx =
-    this->renderer->descriptor_heap->alloc_image(img->image_view_info);
-  if (idx == UINT32_MAX) {
-    return UINT32_MAX;
-  }
-  this->renderer->image_desc_cache[id] = idx;
-  return idx;
+hierro::StatusOr<SampledImage> RenderContext::sampled(ImageId id) {
+  return this->renderer.sampled(id);
+}
+
+hierro::StatusOr<uint32_t> RenderContext::storage(ImageId id) {
+  return this->renderer.storage(id);
+}
+
+hierro::StatusOr<uint32_t> RenderContext::sampler(Sampler preset) {
+  return this->renderer.get_sampler(preset);
 }
 
 void RenderContext::draw(
@@ -71,6 +62,19 @@ void RenderContext::draw(
   uint32_t first_instance
 ) {
   this->cmd.draw(vertex_count, instance_count, first_vertex, first_instance);
+}
+
+void RenderContext::dispatch(uint32_t x, uint32_t y, uint32_t z) {
+  this->cmd.dispatch(x, y, z);
+}
+
+hierro::Status
+RenderContext::dispatch_2d(uint32_t width, uint32_t height, uint32_t local_x, uint32_t local_y) {
+  if (local_x == 0 || local_y == 0) {
+    return hierro::InvalidArgument("dispatch_2d: local size must be non-zero");
+  }
+  this->dispatch((width + local_x - 1) / local_x, (height + local_y - 1) / local_y, 1);
+  return hierro::Ok();
 }
 
 } // namespace hierro

@@ -1,29 +1,27 @@
 #include "hierro/renderer/descriptor_heap.hpp"
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
-#include <cstring>
+#include <algorithm>
 #include <spdlog/spdlog.h>
 
 namespace hierro {
-absl::StatusOr<std::unique_ptr<DescriptorHeap>>
-DescriptorHeap::init(Renderer* renderer) {
+hierro::StatusOr<std::unique_ptr<DescriptorHeap>> DescriptorHeap::init(Renderer& renderer) {
   auto heap = std::make_unique<DescriptorHeap>(renderer);
 
-  auto properties = renderer->device->physical_device.getProperties2<
+  auto properties = renderer.device->physical_device.getProperties2<
     vk::PhysicalDeviceProperties2,
     vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
-  heap->properties =
-    properties.get<vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
+  heap->properties_ = properties.get<vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
   VkDeviceSize resHeapSize =
-    heap->properties.imageDescriptorSize * heap->resource_descriptor_limit
-    + heap->properties.minResourceHeapReservedRange;
+    heap->properties_.imageDescriptorSize * heap->resource_descriptor_limit_
+    + heap->properties_.minResourceHeapReservedRange;
   VkDeviceSize sampHeapSize =
-    heap->properties.samplerDescriptorSize * heap->sampler_descriptor_limit
-    + heap->properties.minSamplerHeapReservedRange;
+    heap->properties_.samplerDescriptorSize * heap->sampler_descriptor_limit_
+    + heap->properties_.minSamplerHeapReservedRange;
   spdlog::debug(
     "DescriptorHeap: imageSize={} samplerSize={} resHeap={} sampHeap={}",
-    heap->properties.imageDescriptorSize,
-    heap->properties.samplerDescriptorSize,
+    heap->properties_.imageDescriptorSize,
+    heap->properties_.samplerDescriptorSize,
     resHeapSize,
     sampHeapSize
   );
@@ -54,16 +52,18 @@ DescriptorHeap::init(Renderer* renderer) {
         .setSharingMode(vk::SharingMode::eExclusive)
     )
   );
-  memset(
-    heap->resource_heap_buffer->get_mapped_data(),
-    0,
-    heap->resource_heap_buffer->get_size()
-  );
-  memset(
-    heap->sampler_heap_buffer->get_mapped_data(),
-    0,
-    heap->sampler_heap_buffer->get_size()
-  );
+  // Buffer::init() guarantees host-visible memory, but fail loudly instead of
+  // handing a null host pointer to writeResourceDescriptorsEXT below.
+  if (heap->resource_heap_buffer->mapped().empty()) {
+    return hierro::DeviceError("descriptor resource heap is not host-visible");
+  }
+  if (heap->sampler_heap_buffer->mapped().empty()) {
+    return hierro::DeviceError("descriptor sampler heap is not host-visible");
+  }
+  std::ranges::fill(heap->resource_heap_buffer->mapped(), uint8_t(0));
+  std::ranges::fill(heap->sampler_heap_buffer->mapped(), uint8_t(0));
+  renderer.device->set_name(heap->resource_heap_buffer->buffer, "heap:resource");
+  renderer.device->set_name(heap->sampler_heap_buffer->buffer, "heap:sampler");
 
   return heap;
 }
@@ -72,56 +72,54 @@ void DescriptorHeap::bind(vk::raii::CommandBuffer& command_buffer) {
   auto resource_heap_info =
     vk::BindHeapInfoEXT()
       .setHeapRange(
-        { this->resource_heap_buffer->get_address(),
-          this->resource_heap_buffer->get_size() }
+        { this->resource_heap_buffer->get_address(), this->resource_heap_buffer->size() }
       )
       .setReservedRangeOffset(
-        this->resource_heap_buffer->get_size()
-        - this->properties.minResourceHeapReservedRange
+        this->resource_heap_buffer->size() - this->properties_.minResourceHeapReservedRange
       )
-      .setReservedRangeSize(this->properties.minResourceHeapReservedRange);
+      .setReservedRangeSize(this->properties_.minResourceHeapReservedRange);
   command_buffer.bindResourceHeapEXT(resource_heap_info);
   auto sampler_heap_info =
     vk::BindHeapInfoEXT()
-      .setHeapRange(
-        { this->sampler_heap_buffer->get_address(),
-          this->sampler_heap_buffer->get_size() }
-      )
+      .setHeapRange({ this->sampler_heap_buffer->get_address(), this->sampler_heap_buffer->size() })
       .setReservedRangeOffset(
-        this->sampler_heap_buffer->get_size()
-        - this->properties.minSamplerHeapReservedRange
+        this->sampler_heap_buffer->size() - this->properties_.minSamplerHeapReservedRange
       )
-      .setReservedRangeSize(this->properties.minSamplerHeapReservedRange);
+      .setReservedRangeSize(this->properties_.minSamplerHeapReservedRange);
   command_buffer.bindSamplerHeapEXT(sampler_heap_info);
 }
 
 uint32_t DescriptorHeap::alloc_image(vk::ImageViewCreateInfo info) {
-  if (this->resource_index >= this->resource_descriptor_limit) {
-    spdlog::error(
-      "DescriptorHeap resource overflow (limit {})",
-      this->resource_descriptor_limit
-    );
+  return this->alloc_resource(vk::DescriptorType::eSampledImage, info);
+}
+
+uint32_t DescriptorHeap::alloc_storage_image(vk::ImageViewCreateInfo info) {
+  return this->alloc_resource(vk::DescriptorType::eStorageImage, info);
+}
+
+uint32_t DescriptorHeap::alloc_resource(vk::DescriptorType type, vk::ImageViewCreateInfo info) {
+  if (this->resource_index_ >= this->resource_descriptor_limit_) {
+    spdlog::error("DescriptorHeap resource overflow (limit {})", this->resource_descriptor_limit_);
     return UINT32_MAX;
   }
-  auto index = this->resource_index++;
+  if (this->resource_heap_buffer->mapped().empty()) {
+    spdlog::error("DescriptorHeap: resource heap unmapped");
+    return UINT32_MAX;
+  }
+  auto index = this->resource_index_++;
 
-  auto sampled_image = vk::ImageDescriptorInfoEXT().setPView(&info).setLayout(
-    vk::ImageLayout::eGeneral
-  );
-  auto descriptor_data =
-    vk::ResourceDescriptorDataEXT().setPImage(&sampled_image);
-  auto descriptor_info = vk::ResourceDescriptorInfoEXT()
-                           .setType(vk::DescriptorType::eSampledImage)
-                           .setData(descriptor_data);
+  auto image = vk::ImageDescriptorInfoEXT().setPView(&info).setLayout(vk::ImageLayout::eGeneral);
+  auto descriptor_data = vk::ResourceDescriptorDataEXT().setPImage(&image);
+  auto descriptor_info = vk::ResourceDescriptorInfoEXT().setType(type).setData(descriptor_data);
 
   auto heap_address_range = vk::HostAddressRangeEXT()
                               .setAddress(
-                                this->resource_heap_buffer->get_mapped_data()
-                                + (index * this->properties.imageDescriptorSize)
+                                this->resource_heap_buffer->mapped().data()
+                                + (index * this->properties_.imageDescriptorSize)
                               )
-                              .setSize(this->properties.imageDescriptorSize);
+                              .setSize(this->properties_.imageDescriptorSize);
 
-  this->renderer->device->device.writeResourceDescriptorsEXT(
+  this->renderer_->device->device.writeResourceDescriptorsEXT(
     { descriptor_info },
     { heap_address_range }
   );
@@ -130,27 +128,24 @@ uint32_t DescriptorHeap::alloc_image(vk::ImageViewCreateInfo info) {
 }
 
 uint32_t DescriptorHeap::alloc_sampler(vk::SamplerCreateInfo info) {
-  if (this->sampler_index >= this->sampler_descriptor_limit) {
-    spdlog::error(
-      "DescriptorHeap sampler overflow (limit {})",
-      this->sampler_descriptor_limit
-    );
+  if (this->sampler_index_ >= this->sampler_descriptor_limit_) {
+    spdlog::error("DescriptorHeap sampler overflow (limit {})", this->sampler_descriptor_limit_);
     return UINT32_MAX;
   }
-  auto index = this->sampler_index++;
+  if (this->sampler_heap_buffer->mapped().empty()) {
+    spdlog::error("DescriptorHeap: sampler heap unmapped");
+    return UINT32_MAX;
+  }
+  auto index = this->sampler_index_++;
 
-  auto heap_address_range =
-    vk::HostAddressRangeEXT()
-      .setAddress(
-        this->sampler_heap_buffer->get_mapped_data()
-        + (index * this->properties.samplerDescriptorSize)
-      )
-      .setSize(this->properties.samplerDescriptorSize);
+  auto heap_address_range = vk::HostAddressRangeEXT()
+                              .setAddress(
+                                this->sampler_heap_buffer->mapped().data()
+                                + (index * this->properties_.samplerDescriptorSize)
+                              )
+                              .setSize(this->properties_.samplerDescriptorSize);
 
-  this->renderer->device->device.writeSamplerDescriptorsEXT(
-    { info },
-    { heap_address_range }
-  );
+  this->renderer_->device->device.writeSamplerDescriptorsEXT({ info }, { heap_address_range });
 
   return index;
 }
@@ -162,6 +157,9 @@ TextureHandles DescriptorHeap::alloc_texture(Texture& texture) {
   }
   uint32_t s = this->alloc_sampler(texture.sampler_info);
   if (s == UINT32_MAX) {
+    // Reclaim the image slot; descriptors are written in place, so the next
+    // alloc_resource() overwrites it.
+    this->resource_index_ = t;
     return {};
   }
   return { t, s };

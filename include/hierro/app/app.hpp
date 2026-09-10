@@ -1,17 +1,30 @@
 #pragma once
 
+#include "hierro/renderer/canvas/canvas.hpp"
 #include "hierro/renderer/renderer.hpp"
-#include "hierro/app/window.hpp"
-#include <GLFW/glfw3.h>
 #include <memory>
 
 namespace hierro {
 class Application {
 public:
-  std::unique_ptr<Window> window;
-  std::unique_ptr<Renderer> renderer;
+  // Takes an independently built canvas (see Canvas::create).
+  static hierro::StatusOr<std::unique_ptr<Application>> init(std::unique_ptr<Canvas> canvas);
 
-  static absl::StatusOr<std::unique_ptr<Application>> init();
-  absl::Status run();
+  // Renders one frame, windowed or headless.
+  hierro::Status render_frame();
+
+  // False means quit (window close); headless never goes false.
+  bool poll();
+
+  // Borrowed; valid for the application's lifetime.
+  Renderer& renderer();
+  RenderGraph& graph();
+
+private:
+  Application() = default;
+
+  // Never null after init().
+  std::unique_ptr<Canvas> canvas_;
+  std::unique_ptr<Renderer> renderer_;
 };
 } // namespace hierro

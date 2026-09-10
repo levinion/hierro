@@ -1,29 +1,32 @@
 #include <hierro/renderer/model.hpp>
+#include <filesystem>
+#include <unordered_map>
 #include <spdlog/spdlog.h>
 
 namespace hierro {
 
-absl::StatusOr<std::unique_ptr<Model>> Model::load(std::string path) {
+hierro::StatusOr<std::unique_ptr<Model>> Model::load(const std::filesystem::path& path) {
   auto model = std::make_unique<Model>();
   std::string warn, err;
+  std::string path_str = path.string();
   if (!tinyobj::LoadObj(
         &model->attrib,
         &model->shapes,
         &model->materials,
         &warn,
         &err,
-        path.c_str()
+        path_str.c_str()
       )) {
-    return absl::InternalError("failed to load model: " + path + ": " + warn + err);
+    return hierro::IoError("failed to load model: " + path_str + ": " + warn + err);
   }
   if (!warn.empty()) {
-    spdlog::warn("Model::load {} warning: {}", path, warn);
+    spdlog::warn("Model::load {} warning: {}", path_str, warn);
   }
   return model;
 }
 
-std::pair<std::vector<Vertex>, std::vector<uint32_t>> Model::parse() {
-  absl::flat_hash_map<Vertex, uint32_t> unique_vertices;
+MeshData Model::parse() {
+  std::unordered_map<Vertex, uint32_t> unique_vertices;
   std::vector<Vertex> vertices;
   std::vector<uint32_t> indices;
 
@@ -40,18 +43,14 @@ std::pair<std::vector<Vertex>, std::vector<uint32_t>> Model::parse() {
       if (vi + 2 >= attrib.vertices.size()) {
         continue;
       }
-      vertex.pos = { attrib.vertices[vi + 0],
-                     attrib.vertices[vi + 1],
-                     attrib.vertices[vi + 2] };
+      vertex.pos = { attrib.vertices[vi + 0], attrib.vertices[vi + 1], attrib.vertices[vi + 2] };
 
       if (
         index.texcoord_index >= 0
         && (size_t)(2 * index.texcoord_index + 1) < attrib.texcoords.size()
       ) {
-        vertex.tex_coord = {
-          attrib.texcoords[2 * index.texcoord_index + 0],
-          1.0f - attrib.texcoords[2 * index.texcoord_index + 1]
-        };
+        vertex.tex_coord = { attrib.texcoords[2 * index.texcoord_index + 0],
+                             1.0f - attrib.texcoords[2 * index.texcoord_index + 1] };
       } else {
         vertex.tex_coord = { 0.0f, 0.0f };
       }
@@ -59,10 +58,9 @@ std::pair<std::vector<Vertex>, std::vector<uint32_t>> Model::parse() {
       vertex.color = { 1.0f, 1.0f, 1.0f };
 
       if (unique_vertices.contains(vertex)) {
-        auto idx = unique_vertices[vertex];
-        indices.push_back(idx);
+        indices.push_back(unique_vertices[vertex]);
       } else {
-        auto idx = vertices.size();
+        auto idx = static_cast<uint32_t>(vertices.size());
         vertices.push_back(vertex);
         unique_vertices[vertex] = idx;
         indices.push_back(idx);
@@ -70,6 +68,6 @@ std::pair<std::vector<Vertex>, std::vector<uint32_t>> Model::parse() {
     }
   }
 
-  return { vertices, indices };
+  return { std::move(vertices), std::move(indices) };
 }
 } // namespace hierro

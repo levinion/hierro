@@ -1,14 +1,20 @@
 #pragma once
 
-#include "hierro/types.hpp" // IWYU pragma: keep - public, no Vulkan
-#include "hierro/fs.hpp" // IWYU pragma: keep
-#include "hierro/renderer/renderer.hpp" // IWYU pragma: keep
-#include "hierro/renderer/pipeline.hpp" // IWYU pragma: keep
-#include "hierro/renderer/model.hpp" // IWYU pragma: keep
-#include "hierro/renderer/texture.hpp" // IWYU pragma: keep
-#include "hierro/renderer/render_graph.hpp" // IWYU pragma: keep
-#include "hierro/renderer/pass.hpp" // IWYU pragma: keep
-#include "hierro/renderer/context.hpp" // IWYU pragma: keep
-#include "hierro/renderer/resource_manager.hpp" // IWYU pragma: keep
-#include "hierro/app/app.hpp" // IWYU pragma: keep
-#include "hierro/status.hpp" // IWYU pragma: keep
+#include "hierro/types.hpp"
+#include "hierro/fs.hpp"
+#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/pipeline.hpp"
+#include "hierro/renderer/model.hpp"
+#include "hierro/renderer/texture.hpp"
+#include "hierro/renderer/render_graph.hpp"
+#include "hierro/renderer/pass.hpp"
+#include "hierro/renderer/context.hpp"
+#include "hierro/renderer/canvas/canvas.hpp"
+#include "hierro/renderer/canvas/window_canvas.hpp"
+#include "hierro/renderer/canvas/offscreen_canvas.hpp"
+#include "hierro/renderer/resource_id.hpp"
+#include "hierro/renderer/geometry.hpp"
+#include "hierro/renderer/resource_manager.hpp"
+#include "hierro/renderer/snapshot.hpp"
+#include "hierro/app/app.hpp"
+#include "hierro/status.hpp"

@@ -9,32 +9,29 @@ namespace hierro {
 
 class Image {
 public:
-  Image(vk::Image&& image) : image(image) {}
+  Image(Renderer& renderer_);
 
-  Image(Renderer* renderer_);
+  static hierro::StatusOr<std::unique_ptr<Image>>
+  init(Renderer& renderer_, vk::ImageCreateInfo info);
 
-  static absl::StatusOr<std::unique_ptr<Image>>
-  init(Renderer* renderer, vk::ImageCreateInfo info);
-
-  static absl::StatusOr<std::unique_ptr<Image>> init(
-    Renderer* renderer,
-    vk::Image&& image,
-    vk::ImageViewCreateInfo image_view_info
-  );
+  // Wraps an externally owned image (e.g. a swapchain image). No VMA
+  // allocation: the owner destroys the handle.
+  static hierro::StatusOr<std::unique_ptr<Image>>
+  borrow(Renderer& renderer_, vk::Image image, vk::ImageViewCreateInfo image_view_info);
 
   ~Image();
 
   vk::Image image = nullptr;
   vk::raii::ImageView image_view = nullptr;
   vk::ImageViewCreateInfo image_view_info;
-  vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1;
   vk::Format format = vk::Format::eUndefined;
 
 private:
-  Renderer* renderer = nullptr;
-  std::shared_ptr<Allocator> allocator;
-  VmaAllocation allocation = nullptr;
-  VmaAllocationInfo alloc_info;
+  explicit Image(vk::Image&& image) : image(image) {}
+
+  std::shared_ptr<Allocator> allocator_;
+  VmaAllocation allocation_ = nullptr;
+  VmaAllocationInfo alloc_info_;
 };
 
 } // namespace hierro

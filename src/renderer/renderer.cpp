@@ -2,98 +2,139 @@
 #include "hierro/renderer/format.hpp"
 #include "hierro/renderer/pipeline.hpp"
 #include "hierro/renderer/resource_manager.hpp"
-#include "hierro/status.hpp" // IWYU pragma: keep
+#include "hierro/status.hpp"
+#include "renderer/vk_result.hpp"
+#include <cstring>
+#include <format>
 #include <spdlog/spdlog.h>
+#include <string_view>
 
 namespace hierro {
 
-absl::StatusOr<std::unique_ptr<Renderer>> Renderer::init(Window* window) {
+hierro::StatusOr<std::unique_ptr<Renderer>> Renderer::init(Canvas& canvas) {
   auto renderer = std::make_unique<Renderer>();
-  renderer->window = window;
+  renderer->canvas = &canvas;
   RETURN_IF_ERROR(renderer->init());
   return renderer;
 }
 
-absl::Status Renderer::init() {
-  ASSIGN_OR_RETURN(this->instance, Instance::init(this));
-  ASSIGN_OR_RETURN(
-    this->surface,
-    this->window->create_surface(this->instance->instance)
-  );
-  ASSIGN_OR_RETURN(this->device, Device::init(this));
-  this->msaa_samples = from_vk(this->device->get_msaa_samples());
-  ASSIGN_OR_RETURN(this->allocator, Allocator::init(this));
-  ASSIGN_OR_RETURN(this->descriptor_heap, DescriptorHeap::init(this));
-  ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(this));
-  this->render_graph = RenderGraph::init(this);
+RenderGraph& Renderer::graph() {
+  return *this->render_graph;
+}
+
+ResourceManager& Renderer::resources() {
+  return *this->resource_manager;
+}
+
+bool Renderer::has_surface() const {
+  return *this->surface != VkSurfaceKHR(VK_NULL_HANDLE);
+}
+
+hierro::Extent2D Renderer::get_extent() const {
+  if (this->swapchain) {
+    return { this->swapchain->extent.width, this->swapchain->extent.height };
+  }
+  return this->canvas->extent();
+}
+
+vk::Format Renderer::get_color_format() const {
+  if (this->swapchain) {
+    return this->swapchain->surface_format.format;
+  }
+  return this->canvas->preferred_format();
+}
+
+hierro::Status Renderer::init() {
+  if (!this->canvas) {
+    return hierro::NotInitialized("Renderer::init: canvas is null");
+  }
+  ASSIGN_OR_RETURN(this->instance, Instance::init(*this));
+  ASSIGN_OR_RETURN(this->surface, this->canvas->create_surface(this->instance->instance));
+  ASSIGN_OR_RETURN(this->device, Device::init(*this));
+  ASSIGN_OR_RETURN(this->allocator, Allocator::init(*this));
+  ASSIGN_OR_RETURN(this->descriptor_heap, DescriptorHeap::init(*this));
+  if (this->has_surface()) {
+    ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(*this));
+  }
+  this->render_graph = RenderGraph::init(*this);
+  this->resource_manager = ResourceManager::init(*this);
   for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
     ASSIGN_OR_RETURN(
       auto tb,
       Buffer::init(
-        this,
+        *this,
         vk::BufferCreateInfo()
           .setSize(4 * 1024 * 1024)
           .setUsage(
-            vk::BufferUsageFlagBits::eUniformBuffer
-            | vk::BufferUsageFlagBits::eShaderDeviceAddress
+            vk::BufferUsageFlagBits::eUniformBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress
             | vk::BufferUsageFlagBits::eTransferSrc
           )
       )
     );
     this->transient_buffers.emplace_back(std::move(tb));
     this->transient_offsets.push_back(0);
+    this->device->set_name(
+      this->transient_buffers.back()->buffer,
+      "xfer:frame" + std::to_string(this->transient_buffers.size() - 1)
+    );
   }
   RETURN_IF_ERROR(this->create_command_pool());
   RETURN_IF_ERROR(this->create_command_buffers());
   RETURN_IF_ERROR(this->create_sync_objects());
 
-  return absl::OkStatus();
+  return hierro::Ok();
 }
 
-absl::StatusOr<vk::raii::ShaderModule>
+hierro::StatusOr<vk::raii::ShaderModule>
 Renderer::create_shader_module(const std::vector<char>& code) {
   if (code.empty()) {
-    return absl::InternalError("empty shader code");
+    return hierro::InvalidArgument("empty shader code");
   }
   if (code.size() % 4 != 0) {
-    return absl::InternalError(
+    return hierro::InvalidArgument(
       "shader code size not multiple of 4: " + std::to_string(code.size())
     );
   }
-  auto create_info =
-    vk::ShaderModuleCreateInfo()
-      .setCodeSize(code.size())
-      .setPCode(reinterpret_cast<const uint32_t*>(code.data()));
-  VK_ASSIGN_OR_RETURN(
-    auto shader_module,
-    this->device->device.createShaderModule(create_info)
-  );
+  auto create_info = vk::ShaderModuleCreateInfo()
+                       .setCodeSize(code.size())
+                       .setPCode(reinterpret_cast<const uint32_t*>(code.data()));
+  VK_ASSIGN_OR_RETURN(auto shader_module, this->device->device.createShaderModule(create_info));
   return shader_module;
 }
 
-absl::StatusOr<Pipeline*>
-Renderer::create_pipeline(PipelineDesc desc) {
-  PipelineKey key { desc.shader,
-                    desc.color_formats,
-                    desc.depth_format,
-                    desc.samples };
+namespace {
+  // Built once per attach_pipeline(), so string building cost does not matter.
+  std::string pipeline_cache_key(const PipelineDesc& desc) {
+    std::string key = desc.shader.string();
+    key += desc.compute ? "|c|" : "|g|";
+    for (auto format : desc.color_formats) {
+      key += std::to_string(static_cast<uint32_t>(format));
+      key += ',';
+    }
+    key += '|';
+    key += std::to_string(static_cast<uint32_t>(desc.depth_format));
+    return key;
+  }
+} // namespace
+
+hierro::StatusOr<Pipeline*> Renderer::create_pipeline(PipelineDesc desc) {
+  std::string key = pipeline_cache_key(desc);
   if (auto it = this->pipelines.find(key); it != this->pipelines.end()) {
     return it->second.get();
   }
-  ASSIGN_OR_RETURN(auto p, Pipeline::create(this, std::move(desc)));
+  ASSIGN_OR_RETURN(auto p, Pipeline::create(*this, std::move(desc)));
   Pipeline* raw = p.get();
   this->pipelines.emplace(std::move(key), std::move(p));
   return raw;
 }
 
-GpuAddress
+hierro::StatusOr<GpuAddress>
 Renderer::alloc_transient(const void* data, size_t size, size_t align) {
   if (this->transient_buffers.empty()) {
-    spdlog::error("alloc_transient: no transient buffers");
-    return 0;
+    return hierro::NotInitialized("alloc_transient: no transient buffers");
   }
   if (size == 0 || data == nullptr) {
-    return 0;
+    return hierro::InvalidArgument("alloc_transient: null data or zero size");
   }
   if (align == 0) {
     align = 1;
@@ -101,44 +142,103 @@ Renderer::alloc_transient(const void* data, size_t size, size_t align) {
   auto& buf = this->transient_buffers[this->frame_index];
   size_t& off = this->transient_offsets[this->frame_index];
   size_t aligned = (off + align - 1) & ~(align - 1);
-  if (aligned + size > buf->get_size()) {
-    spdlog::error(
-      "alloc_transient: frame {} overflow (need {} + {}, limit {})",
-      this->frame_index,
-      aligned,
-      size,
-      buf->get_size()
-    );
-    return 0;
+  auto mapped = buf->mapped();
+  if (mapped.empty()) {
+    return hierro::FailedPrecondition("alloc_transient: transient buffer is not host-visible");
   }
-  memcpy(buf->get_mapped_data() + aligned, data, size);
+  if (aligned + size > mapped.size()) {
+    return hierro::ResourceExhausted(
+      std::format(
+        "alloc_transient: frame {} overflow (need {} + {}, limit {})",
+        this->frame_index,
+        aligned,
+        size,
+        mapped.size()
+      )
+    );
+  }
+  auto dest = mapped.subspan(aligned, size);
+  memcpy(dest.data(), data, size);
+  // Required on non-coherent memory; no-op on coherent.
+  RETURN_IF_ERROR(buf->flush(aligned, size));
   GpuAddress base = buf->get_address();
   off = aligned + size;
   return base + aligned;
 }
 
-uint32_t Renderer::get_sampler_linear_clamp() {
-  if (this->sampler_linear_clamp != UINT32_MAX) {
-    return this->sampler_linear_clamp;
+namespace {
+  vk::SamplerCreateInfo sampler_create_info(Sampler::Preset preset) {
+    switch (preset) {
+      case Sampler::Preset::eLinearClamp:
+        return vk::SamplerCreateInfo()
+          .setMagFilter(vk::Filter::eLinear)
+          .setMinFilter(vk::Filter::eLinear)
+          .setMipmapMode(vk::SamplerMipmapMode::eLinear)
+          .setAddressModeU(vk::SamplerAddressMode::eClampToEdge)
+          .setAddressModeV(vk::SamplerAddressMode::eClampToEdge)
+          .setAddressModeW(vk::SamplerAddressMode::eClampToEdge)
+          .setMaxLod(vk::LodClampNone);
+    }
+    return vk::SamplerCreateInfo();
   }
-  vk::SamplerCreateInfo info =
-    vk::SamplerCreateInfo()
-      .setMagFilter(vk::Filter::eLinear)
-      .setMinFilter(vk::Filter::eLinear)
-      .setMipmapMode(vk::SamplerMipmapMode::eLinear)
-      .setAddressModeU(vk::SamplerAddressMode::eClampToEdge)
-      .setAddressModeV(vk::SamplerAddressMode::eClampToEdge)
-      .setAddressModeW(vk::SamplerAddressMode::eClampToEdge)
-      .setMaxLod(vk::LodClampNone);
-  this->sampler_linear_clamp = this->descriptor_heap->alloc_sampler(info);
-  return this->sampler_linear_clamp;
+} // namespace
+
+hierro::StatusOr<uint32_t> Renderer::get_sampler(Sampler sampler) {
+  auto preset = sampler.preset();
+  if (auto it = this->samplers_.find(preset); it != this->samplers_.end()) {
+    return it->second;
+  }
+  uint32_t index = this->descriptor_heap->alloc_sampler(sampler_create_info(preset));
+  if (index == UINT32_MAX) {
+    return hierro::ResourceExhausted("get_sampler: descriptor heap exhausted");
+  }
+  this->samplers_[preset] = index;
+  return index;
 }
 
+hierro::StatusOr<SampledImage> Renderer::sampled(ImageId id) {
+  if (auto* entry = this->render_graph->find(id); entry && entry->texture) {
+    ASSIGN_OR_RETURN(auto handles, entry->texture->handles());
+    return SampledImage { handles.texture, handles.sampler };
+  }
+  ASSIGN_OR_RETURN(auto image, this->get_desc(id, false));
+  ASSIGN_OR_RETURN(auto sampler, this->get_sampler(Sampler::linear_clamp()));
+  return SampledImage { image, sampler };
+}
+
+hierro::StatusOr<uint32_t> Renderer::storage(ImageId id) {
+  return this->get_desc(id, true);
+}
+
+void Renderer::invalidate_desc(ImageId id) {
+  this->descriptors_.sampled.erase(id);
+  this->descriptors_.storage.erase(id);
+}
+
+hierro::StatusOr<uint32_t> Renderer::get_desc(ImageId id, bool storage) {
+  auto& cache = storage ? this->descriptors_.storage : this->descriptors_.sampled;
+  if (auto it = cache.find(id); it != cache.end()) {
+    return it->second;
+  }
+  auto* img = this->render_graph->image_of(id);
+  if (!img) {
+    return hierro::NotFound("get_desc: " + this->render_graph->describe(id) + " not allocated");
+  }
+  uint32_t index = storage ? this->descriptor_heap->alloc_storage_image(img->image_view_info)
+                           : this->descriptor_heap->alloc_image(img->image_view_info);
+  if (index == UINT32_MAX) {
+    return hierro::ResourceExhausted(
+      std::string(storage ? "get_storage_image" : "get_texture") + ": descriptor heap exhausted"
+    );
+  }
+  cache[id] = index;
+  return index;
+}
+
+// Debug-only; Release keeps an empty stub.
+#ifndef NDEBUG
 static void log_device_fault(vk::raii::Device& device) {
-  auto proc = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(
-    *device,
-    "vkGetDeviceFaultInfoEXT"
-  );
+  auto proc = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(*device, "vkGetDeviceFaultInfoEXT");
   if (!proc) {
     spdlog::error("[FAULT] vkGetDeviceFaultInfoEXT proc NOT available");
     return;
@@ -187,30 +287,51 @@ static void log_device_fault(vk::raii::Device& device) {
     );
   }
 }
+#else
+static void log_device_fault(vk::raii::Device&) {}
+#endif
 
-absl::Status Renderer::draw_frame() {
-  if (this->framebuffer_resized) {
-    this->framebuffer_resized = false;
-    RETURN_IF_ERROR(this->recreate_swap_chain());
-  }
-  this->frame_counter++;
-  // Use C API to avoid vk::raii assert on device lost in Debug
-  VkFence fence = *this->in_flight_fences[this->frame_index];
-  VkResult fenceRes =
-    vkWaitForFences(*this->device->device, 1, &fence, VK_TRUE, UINT64_MAX);
-  if (fenceRes != VK_SUCCESS) {
-    if (fenceRes == VK_ERROR_DEVICE_LOST) {
-      log_device_fault(this->device->device);
+// C API to avoid vk::raii asserts on device lost in Debug builds.
+static hierro::Status wait_for_fence(
+  vk::raii::Device& device,
+  VkFence fence,
+  std::string_view what,
+  bool device_fault_enabled
+) {
+  VkResult r = vkWaitForFences(*device, 1, &fence, VK_TRUE, UINT64_MAX);
+  if (r != VK_SUCCESS) {
+    if (r == VK_ERROR_DEVICE_LOST && device_fault_enabled) {
+      log_device_fault(device);
     }
-    return absl::InternalError(
-      "failed to wait for fence: " + std::to_string((int)fenceRes)
-      + " ("
-      + std::string(fenceRes == VK_ERROR_DEVICE_LOST ? "DEVICE_LOST" : "other")
-      + ")"
+    return hierro::DeviceError(
+      std::string(what) + ": failed to wait for fence: " + std::to_string((int)r)
     );
   }
-  // this frame's transient arena is now GPU-idle, safe to reuse
+  return hierro::Ok();
+}
+
+hierro::Status Renderer::begin_frame(std::string_view what) {
+  RETURN_IF_ERROR(wait_for_fence(
+    this->device->device,
+    *this->in_flight_fences[this->frame_index],
+    what,
+    this->device->device_fault_enabled
+  ));
   this->transient_offsets[this->frame_index] = 0;
+  return hierro::Ok();
+}
+
+hierro::Status Renderer::present_frame() {
+  if (this->is_headless() || !this->swapchain) {
+    return hierro::FailedPrecondition(
+      "present_frame() requires a windowed renderer; "
+      "use render_once() + readback() for headless/offscreen"
+    );
+  }
+  if (this->canvas && this->canvas->consume_resized()) {
+    RETURN_IF_ERROR(this->recreate_swapchain());
+  }
+  RETURN_IF_ERROR(this->begin_frame("present_frame"));
 
   auto [result, image_index] = this->swapchain->swapchain.acquireNextImage(
     UINT64_MAX,
@@ -219,102 +340,110 @@ absl::Status Renderer::draw_frame() {
   );
 
   if (result == vk::Result::eErrorOutOfDateKHR) {
-    RETURN_IF_ERROR(this->recreate_swap_chain());
-    return absl::OkStatus();
+    RETURN_IF_ERROR(this->recreate_swapchain());
+    return hierro::Ok();
   }
-  if (
-    result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR
-  ) {
-    return absl::InternalError(
-      "failed to acquire swap chain image: " + vk::to_string(result)
-    );
+  if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
+    return hierro::DeviceError("failed to acquire swap chain image: " + vk::to_string(result));
   }
 
   if (
     image_index < this->images_in_flight.size()
     && this->images_in_flight[image_index] != VK_NULL_HANDLE
   ) {
-    VkResult r = vkWaitForFences(
-      *this->device->device,
-      1,
-      &this->images_in_flight[image_index],
-      VK_TRUE,
-      UINT64_MAX
-    );
-    if (r != VK_SUCCESS) {
-      if (r == VK_ERROR_DEVICE_LOST) {
-        log_device_fault(this->device->device);
-      }
-      return absl::InternalError(
-        "failed to wait for image fence: " + std::to_string((int)r)
-      );
-    }
+    RETURN_IF_ERROR(wait_for_fence(
+      this->device->device,
+      this->images_in_flight[image_index],
+      "present_frame: image fence",
+      this->device->device_fault_enabled
+    ));
   }
 
-  this->device->device.resetFences(*this->in_flight_fences[this->frame_index]);
+  VK_RETURN_IF_ERROR(this->device->device.resetFences(*this->in_flight_fences[this->frame_index]));
 
   auto& command_buffer = this->command_buffers[this->frame_index];
 
-  RETURN_IF_ERROR(this->render_graph->compile());
-  RETURN_IF_ERROR(this->render_graph->execute(
-    command_buffer,
-    this->swapchain->images[image_index].get()
-  ));
+  RETURN_IF_ERROR(
+    this->render_graph->execute(command_buffer, this->swapchain->images[image_index].get())
+  );
 
-  vk::PipelineStageFlags wait_dst_stage_mask =
-    vk::PipelineStageFlagBits::eColorAttachmentOutput;
-  auto submit_info =
-    vk::SubmitInfo()
-      .setWaitSemaphoreCount(1)
-      .setWaitSemaphores(*this->present_complete_semaphores[this->frame_index])
-      .setWaitDstStageMask(wait_dst_stage_mask)
-      .setCommandBuffers(*this->command_buffers[this->frame_index])
-      .setSignalSemaphoreCount(1)
-      .setSignalSemaphores(*this->render_finished_semaphores[this->frame_index]);
+  vk::PipelineStageFlags wait_dst_stage_mask = vk::PipelineStageFlagBits::eColorAttachmentOutput;
+  auto submit_info = vk::SubmitInfo()
+                       .setWaitSemaphoreCount(1)
+                       .setWaitSemaphores(*this->present_complete_semaphores[this->frame_index])
+                       .setWaitDstStageMask(wait_dst_stage_mask)
+                       .setCommandBuffers(*this->command_buffers[this->frame_index])
+                       .setSignalSemaphoreCount(1)
+                       .setSignalSemaphores(*this->render_finished_semaphores[this->frame_index]);
 
-  this->device->queue.submit(
-    submit_info,
-    *this->in_flight_fences[this->frame_index]
+  VK_RETURN_IF_ERROR(
+    this->device->queue.submit(submit_info, *this->in_flight_fences[this->frame_index])
   );
   if (image_index < this->images_in_flight.size()) {
-    this->images_in_flight[image_index] =
-      *this->in_flight_fences[this->frame_index];
+    this->images_in_flight[image_index] = *this->in_flight_fences[this->frame_index];
   }
 
-  auto present_info =
-    vk::PresentInfoKHR()
-      .setWaitSemaphoreCount(1)
-      .setWaitSemaphores(*this->render_finished_semaphores[this->frame_index])
-      .setSwapchainCount(1)
-      .setSwapchains(*this->swapchain->swapchain)
-      .setPImageIndices(&image_index);
+  auto present_info = vk::PresentInfoKHR()
+                        .setWaitSemaphoreCount(1)
+                        .setWaitSemaphores(*this->render_finished_semaphores[this->frame_index])
+                        .setSwapchainCount(1)
+                        .setSwapchains(*this->swapchain->swapchain)
+                        .setPImageIndices(&image_index);
 
   result = this->device->queue.presentKHR(present_info);
 
   if (
-    result == vk::Result::eSuboptimalKHR
-    || result == vk::Result::eErrorOutOfDateKHR || this->framebuffer_resized
+    result == vk::Result::eSuboptimalKHR || result == vk::Result::eErrorOutOfDateKHR
+    || (this->canvas && this->canvas->consume_resized())
   ) {
-    this->framebuffer_resized = false;
-    RETURN_IF_ERROR(this->recreate_swap_chain());
+    RETURN_IF_ERROR(this->recreate_swapchain());
   } else if (result != vk::Result::eSuccess) {
-    return absl::InternalError(
-      "failed to present: " + vk::to_string(result)
-    );
+    return hierro::DeviceError("failed to present: " + vk::to_string(result));
   }
 
   this->frame_index = (this->frame_index + 1) % MAX_FRAMES_IN_FLIGHT;
 
-  return absl::OkStatus();
+  return hierro::Ok();
+}
+
+hierro::Status Renderer::render_once() {
+  if (this->command_buffers.empty() || this->in_flight_fences.empty()) {
+    return hierro::NotInitialized("render_once: renderer not initialized");
+  }
+  RETURN_IF_ERROR(this->begin_frame("render_once"));
+  VK_RETURN_IF_ERROR(this->device->device.resetFences(*this->in_flight_fences[this->frame_index]));
+
+  auto& command_buffer = this->command_buffers[this->frame_index];
+  RETURN_IF_ERROR(this->render_graph->execute(command_buffer, nullptr));
+
+  auto submit_info = vk::SubmitInfo().setCommandBuffers(*this->command_buffers[this->frame_index]);
+  VK_RETURN_IF_ERROR(
+    this->device->queue.submit(submit_info, *this->in_flight_fences[this->frame_index])
+  );
+  // Synchronous so readback() right after is race-free.
+  RETURN_IF_ERROR(wait_for_fence(
+    this->device->device,
+    *this->in_flight_fences[this->frame_index],
+    "render_once: submit",
+    this->device->device_fault_enabled
+  ));
+  this->frame_index = (this->frame_index + 1) % MAX_FRAMES_IN_FLIGHT;
+  return hierro::Ok();
 }
 
 Renderer::~Renderer() {
-  this->device->device.waitIdle();
+  if (this->device && *this->device->device) {
+    this->device->device.waitIdle();
+  }
   this->swapchain.reset();
 }
 
-absl::Status Renderer::recreate_swap_chain() {
-  this->device->device.waitIdle();
+hierro::Status Renderer::recreate_swapchain() {
+  if (this->is_headless() || !this->swapchain) {
+    return hierro::Ok();
+  }
+  // Earlier frames may still reference old resources; drain first.
+  VK_RETURN_IF_ERROR(this->device->device.waitIdle());
   this->swapchain = nullptr;
   this->render_graph->reset_swapchain_states();
   this->render_finished_semaphores.clear();
@@ -322,402 +451,113 @@ absl::Status Renderer::recreate_swap_chain() {
   this->in_flight_fences.clear();
   this->images_in_flight.clear();
   this->command_buffers.clear();
-  ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(this));
+  ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(*this));
   RETURN_IF_ERROR(this->create_sync_objects());
   RETURN_IF_ERROR(this->create_command_buffers());
-  return absl::OkStatus();
+  return hierro::Ok();
 }
 
-absl::StatusOr<std::unique_ptr<Buffer>>
-Renderer::create_vertex_buffer(std::vector<Vertex> vertices) {
-  if (vertices.empty()) {
-    return absl::InvalidArgumentError("create_vertex_buffer: empty vertices");
-  }
-  vk::DeviceSize buffer_size = sizeof(vertices[0]) * vertices.size();
-  ASSIGN_OR_RETURN(
-    auto staging_buffer,
-    Buffer::init(
-      this,
-      vk::BufferCreateInfo()
-        .setSize(buffer_size)
-        .setUsage(vk::BufferUsageFlagBits::eTransferSrc)
-    )
-  );
-  staging_buffer->write(vertices.data(), buffer_size);
-
-  ASSIGN_OR_RETURN(
-    auto vertex_buffer,
-    Buffer::init(
-      this,
-      vk::BufferCreateInfo()
-        .setSize(buffer_size)
-        .setUsage(
-          vk::BufferUsageFlagBits::eStorageBuffer
-          | vk::BufferUsageFlagBits::eShaderDeviceAddress
-          | vk::BufferUsageFlagBits::eTransferDst
-        )
-    )
-  );
-
-  RETURN_IF_ERROR(this->copy_buffer(
-    staging_buffer->buffer,
-    vertex_buffer->buffer,
-    buffer_size
-  ));
-
-  return vertex_buffer;
-}
-
-absl::Status Renderer::copy_buffer(
-  vk::Buffer src_buffer,
-  vk::Buffer dst_buffer,
-  vk::DeviceSize size
-) {
-  ASSIGN_OR_RETURN(
-    auto command_copy_buffer,
-    this->begin_single_time_commands()
-  );
-
-  command_copy_buffer.copyBuffer(
-    src_buffer,
-    dst_buffer,
-    vk::BufferCopy().setSrcOffset(0).setDstOffset(0).setSize(size)
-  );
-
-  this->end_single_time_commands(std::move(command_copy_buffer));
-
-  return absl::OkStatus();
-}
-
-absl::StatusOr<std::unique_ptr<Buffer>>
-Renderer::create_index_buffer(std::vector<uint32_t> indices) {
-  if (indices.empty()) {
-    return absl::InvalidArgumentError("create_index_buffer: empty indices");
-  }
-  vk::DeviceSize buffer_size = sizeof(uint32_t) * indices.size();
-  ASSIGN_OR_RETURN(
-    auto staging_buffer,
-    Buffer::init(
-      this,
-      vk::BufferCreateInfo()
-        .setSize(buffer_size)
-        .setUsage(vk::BufferUsageFlagBits::eTransferSrc)
-    )
-  );
-  staging_buffer->write(indices.data(), buffer_size);
-
-  ASSIGN_OR_RETURN(
-    auto index_buffer,
-    Buffer::init(
-      this,
-      vk::BufferCreateInfo()
-        .setSize(buffer_size)
-        .setUsage(
-          vk::BufferUsageFlagBits::eStorageBuffer
-          | vk::BufferUsageFlagBits::eShaderDeviceAddress
-          | vk::BufferUsageFlagBits::eTransferDst
-        )
-    )
-  );
-
-  RETURN_IF_ERROR(
-    this->copy_buffer(staging_buffer->buffer, index_buffer->buffer, buffer_size)
-  );
-
-  return index_buffer;
-}
-
-absl::StatusOr<Geometry> Renderer::create_geometry(
-  std::pair<std::vector<Vertex>, std::vector<uint32_t>> parsed
-) {
-  auto& [vertices, indices] = parsed;
-  uint32_t vertex_count = vertices.size();
-  uint32_t index_count = indices.size();
-  ASSIGN_OR_RETURN(
-    auto vb,
-    this->create_vertex_buffer(std::move(vertices))
-  );
-  ASSIGN_OR_RETURN(auto ib, this->create_index_buffer(std::move(indices)));
-  Geometry g;
-  g.vertex_buffer = std::move(vb);
-  g.index_buffer = std::move(ib);
-  g.vertex_count = vertex_count;
-  g.index_count = index_count;
-  return g;
-}
-
-absl::StatusOr<Pipeline*>
-Renderer::create_pipeline(Pass& pass, const std::string& shader) {
-  if (pass.image_writes.empty() && pass.image_reads.empty()) {
-    return absl::InvalidArgumentError(
-      "create_pipeline: pass '" + pass.name
-      + "' has no attachments yet, call after write()/read()"
+hierro::StatusOr<Pipeline*>
+Renderer::create_pipeline(Pass& pass, const std::filesystem::path& shader) {
+  if (pass.image_writes_.empty()) {
+    return hierro::InvalidArgument(
+      "create_pipeline: pass '" + pass.name + "' has no write() targets"
     );
   }
+  // One color format per non-depth write, in write order, so the pipeline
+  // matches build_rendering_info() even for write(color, SWAPCHAIN_ID).
   std::vector<Format> colors;
   Format depth = Format::eUndefined;
-  auto* g = this->render_graph.get();
-  for (auto id : pass.image_writes) {
+  auto& g = this->graph();
+  for (auto id : pass.image_writes_) {
     if (id == SWAPCHAIN_ID) {
-      if (colors.empty()) {
-        colors.push_back(from_vk(this->swapchain->surface_format.format));
-      }
+      colors.push_back(from_vk(this->get_color_format()));
       continue;
     }
-    auto it = g->image_infos.find(id);
-    if (it == g->image_infos.end()) {
+    auto it = g.registered_.find(id);
+    if (it == g.registered_.end()) {
       continue;
     }
-    if (is_depth_vk_format(it->second.format)) {
-      depth = from_vk(it->second.format);
+    if (is_depth_vk_format(it->second.info.format)) {
+      depth = from_vk(it->second.info.format);
     } else {
-      colors.push_back(from_vk(it->second.format));
-    }
-  }
-  if (colors.empty() && depth == Format::eUndefined) {
-    colors.push_back(from_vk(this->swapchain->surface_format.format));
-  }
-  vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1;
-  for (auto id : pass.image_writes) {
-    if (id == SWAPCHAIN_ID) {
-      continue;
-    }
-    auto it = g->image_infos.find(id);
-    if (it != g->image_infos.end() && (int)it->second.samples > (int)samples) {
-      samples = it->second.samples;
+      colors.push_back(from_vk(it->second.info.format));
     }
   }
   PipelineDesc desc;
   desc.shader = shader;
   desc.color_formats = std::move(colors);
   desc.depth_format = depth;
-  desc.samples = from_vk(samples);
   ASSIGN_OR_RETURN(auto* pipe, this->create_pipeline(std::move(desc)));
   pass.pipeline = pipe;
   return pipe;
 }
 
-absl::StatusOr<vk::raii::CommandBuffer> Renderer::begin_single_time_commands() {
+hierro::StatusOr<vk::raii::CommandBuffer> Renderer::begin_single_time_commands() {
   auto alloc_info = vk::CommandBufferAllocateInfo()
-                      .setCommandPool(this->command_pool)
+                      .setCommandPool(this->single_time_pool)
                       .setLevel(vk::CommandBufferLevel::ePrimary)
                       .setCommandBufferCount(1);
 
-  VK_ASSIGN_OR_RETURN(
-    auto cmds,
-    this->device->device.allocateCommandBuffers(alloc_info)
-  );
+  VK_ASSIGN_OR_RETURN(auto cmds, this->device->device.allocateCommandBuffers(alloc_info));
 
   auto command_buffer = std::move(cmds.front());
 
-  auto begin_info = vk::CommandBufferBeginInfo().setFlags(
-    vk::CommandBufferUsageFlagBits::eOneTimeSubmit
-  );
+  auto begin_info =
+    vk::CommandBufferBeginInfo().setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
 
-  command_buffer.begin(begin_info);
+  VK_RETURN_IF_ERROR(command_buffer.begin(begin_info));
 
   return command_buffer;
 }
 
-void Renderer::end_single_time_commands(
-  vk::raii::CommandBuffer&& command_buffer
-) {
-  command_buffer.end();
+hierro::Status Renderer::end_single_time_commands(vk::raii::CommandBuffer&& command_buffer) {
+  VK_RETURN_IF_ERROR(command_buffer.end());
 
-  auto submit_info =
-    vk::SubmitInfo().setCommandBufferCount(1).setPCommandBuffers(
-      &*command_buffer
-    );
-  this->device->queue.submit(submit_info, nullptr);
-  this->device->queue.waitIdle();
+  auto submit_info = vk::SubmitInfo().setCommandBufferCount(1).setPCommandBuffers(&*command_buffer);
+  VK_RETURN_IF_ERROR(this->device->queue.submit(submit_info, nullptr));
+  VK_RETURN_IF_ERROR(this->device->queue.waitIdle());
+  // All buffers completed; reset frees them.
+  VK_RETURN_IF_ERROR(this->single_time_pool.reset({}));
+  return hierro::Ok();
 }
 
-absl::Status Renderer::copy_buffer_to_image(
-  vk::Buffer buffer,
-  vk::Image image,
-  uint32_t width,
-  uint32_t height
-) {
-  ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
-  auto region = vk::BufferImageCopy()
-                  .setBufferOffset(0)
-                  .setBufferRowLength(0)
-                  .setBufferImageHeight(0)
-                  .setImageSubresource(
-                    vk::ImageSubresourceLayers()
-                      .setAspectMask(vk::ImageAspectFlagBits::eColor)
-                      .setMipLevel(0)
-                      .setBaseArrayLayer(0)
-                      .setLayerCount(1)
-                  )
-                  .setImageOffset({ 0, 0, 0 })
-                  .setImageExtent({ width, height, 1 });
-  command_buffer
-    .copyBufferToImage(buffer, image, vk::ImageLayout::eGeneral, region);
-  this->end_single_time_commands(std::move(command_buffer));
-
-  return absl::OkStatus();
-}
-
-absl::Status Renderer::generate_mipmaps(
-  vk::Image image,
-  vk::Format image_format,
-  int32_t tex_width,
-  int32_t tex_height,
-  uint32_t mip_levels
-) {
-  vk::FormatProperties format_properties =
-    this->device->physical_device.getFormatProperties(image_format);
-
-  if (!(format_properties.optimalTilingFeatures
-        & vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
-    return absl::InternalError(
-      "texture image format does not support linear blitting!"
-    );
-  }
-
-  ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
-
-  vk::ImageMemoryBarrier barrier(
-    vk::AccessFlagBits::eTransferWrite,
-    vk::AccessFlagBits::eTransferRead,
-    vk::ImageLayout::eGeneral,
-    vk::ImageLayout::eGeneral,
-    vk::QueueFamilyIgnored,
-    vk::QueueFamilyIgnored,
-    image
-  );
-  barrier.subresourceRange.aspectMask = vk::ImageAspectFlagBits::eColor;
-  barrier.subresourceRange.baseArrayLayer = 0;
-  barrier.subresourceRange.layerCount = 1;
-  barrier.subresourceRange.levelCount = 1;
-
-  int32_t mip_width = tex_width;
-  int32_t mip_height = tex_height;
-
-  for (uint32_t i = 1; i < mip_levels; i++) {
-    barrier.subresourceRange.baseMipLevel = i - 1;
-    barrier.oldLayout = vk::ImageLayout::eGeneral;
-    barrier.newLayout = vk::ImageLayout::eGeneral;
-    barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-    barrier.dstAccessMask = vk::AccessFlagBits::eTransferRead;
-
-    command_buffer.pipelineBarrier(
-      vk::PipelineStageFlagBits::eTransfer,
-      vk::PipelineStageFlagBits::eTransfer,
-      {},
-      {},
-      {},
-      barrier
-    );
-
-    vk::ArrayWrapper1D<vk::Offset3D, 2> offsets, dst_offsets;
-    offsets[0] = vk::Offset3D(0, 0, 0);
-    offsets[1] = vk::Offset3D(mip_width, mip_height, 1);
-    dst_offsets[0] = vk::Offset3D(0, 0, 0);
-    dst_offsets[1] = vk::Offset3D(
-      mip_width > 1 ? mip_width / 2 : 1,
-      mip_height > 1 ? mip_height / 2 : 1,
-      1
-    );
-    vk::ImageBlit blit = { {}, offsets, {}, dst_offsets };
-    blit.srcSubresource =
-      vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, i - 1, 0, 1);
-    blit.dstSubresource =
-      vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, i, 0, 1);
-
-    command_buffer.blitImage(
-      image,
-      vk::ImageLayout::eGeneral,
-      image,
-      vk::ImageLayout::eGeneral,
-      { blit },
-      vk::Filter::eLinear
-    );
-
-    barrier.oldLayout = vk::ImageLayout::eGeneral;
-    barrier.newLayout = vk::ImageLayout::eGeneral;
-    barrier.srcAccessMask = vk::AccessFlagBits::eTransferRead;
-    barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
-
-    command_buffer.pipelineBarrier(
-      vk::PipelineStageFlagBits::eTransfer,
-      vk::PipelineStageFlagBits::eFragmentShader,
-      {},
-      {},
-      {},
-      barrier
-    );
-
-    if (mip_width > 1)
-      mip_width /= 2;
-    if (mip_height > 1)
-      mip_height /= 2;
-  }
-
-  barrier.subresourceRange.baseMipLevel = mip_levels - 1;
-  barrier.oldLayout = vk::ImageLayout::eGeneral;
-  barrier.newLayout = vk::ImageLayout::eGeneral;
-  barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-  barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
-
-  command_buffer.pipelineBarrier(
-    vk::PipelineStageFlagBits::eTransfer,
-    vk::PipelineStageFlagBits::eFragmentShader,
-    {},
-    {},
-    {},
-    barrier
-  );
-
-  this->end_single_time_commands(std::move(command_buffer));
-
-  return absl::OkStatus();
-}
-
-absl::Status Renderer::create_command_pool() {
-  auto pool_info =
-    vk::CommandPoolCreateInfo()
-      .setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
-      .setQueueFamilyIndex(this->device->queue_index);
+hierro::Status Renderer::create_command_pool() {
+  auto pool_info = vk::CommandPoolCreateInfo()
+                     .setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
+                     .setQueueFamilyIndex(this->device->queue_index);
+  VK_ASSIGN_OR_RETURN(this->command_pool, this->device->device.createCommandPool(pool_info));
+  auto single_time_info = vk::CommandPoolCreateInfo()
+                            .setFlags(vk::CommandPoolCreateFlagBits::eTransient)
+                            .setQueueFamilyIndex(this->device->queue_index);
   VK_ASSIGN_OR_RETURN(
-    this->command_pool,
-    this->device->device.createCommandPool(pool_info)
+    this->single_time_pool,
+    this->device->device.createCommandPool(single_time_info)
   );
-  return absl::OkStatus();
+  return hierro::Ok();
 }
 
-absl::Status Renderer::create_command_buffers() {
+hierro::Status Renderer::create_command_buffers() {
   auto alloc_info = vk::CommandBufferAllocateInfo()
                       .setCommandPool(this->command_pool)
                       .setLevel(vk::CommandBufferLevel::ePrimary)
                       .setCommandBufferCount(MAX_FRAMES_IN_FLIGHT);
 
-  VK_ASSIGN_OR_RETURN(
-    auto cmds,
-    this->device->device.allocateCommandBuffers(alloc_info)
-  );
+  VK_ASSIGN_OR_RETURN(auto cmds, this->device->device.allocateCommandBuffers(alloc_info));
 
   this->command_buffers = std::move(cmds);
-  return absl::OkStatus();
+  for (size_t i = 0; i < this->command_buffers.size(); i++) {
+    this->device->set_name(*this->command_buffers[i], "cmd:frame" + std::to_string(i));
+  }
+  return hierro::Ok();
 }
 
-absl::Status Renderer::create_sync_objects() {
+hierro::Status Renderer::create_sync_objects() {
   for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-    VK_ASSIGN_OR_RETURN(
-      auto present_complete_semaphore,
-      this->device->device.createSemaphore({})
-    );
-    this->present_complete_semaphores.emplace_back(
-      std::move(present_complete_semaphore)
-    );
-    VK_ASSIGN_OR_RETURN(
-      auto render_finished_semaphore,
-      this->device->device.createSemaphore({})
-    );
-    this->render_finished_semaphores.emplace_back(
-      std::move(render_finished_semaphore)
-    );
+    VK_ASSIGN_OR_RETURN(auto present_complete_semaphore, this->device->device.createSemaphore({}));
+    this->present_complete_semaphores.emplace_back(std::move(present_complete_semaphore));
+    VK_ASSIGN_OR_RETURN(auto render_finished_semaphore, this->device->device.createSemaphore({}));
+    this->render_finished_semaphores.emplace_back(std::move(render_finished_semaphore));
     VK_ASSIGN_OR_RETURN(
       auto in_flight_fence,
       this->device->device.createFence(
@@ -726,8 +566,11 @@ absl::Status Renderer::create_sync_objects() {
     );
     this->in_flight_fences.emplace_back(std::move(in_flight_fence));
   }
-  this->images_in_flight.assign(this->swapchain->images.size(), VK_NULL_HANDLE);
-  return absl::OkStatus();
+  this->images_in_flight.clear();
+  if (this->swapchain) {
+    this->images_in_flight.assign(this->swapchain->images.size(), VK_NULL_HANDLE);
+  }
+  return hierro::Ok();
 }
 
 } // namespace hierro

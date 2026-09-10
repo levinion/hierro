@@ -1,6 +1,10 @@
 #include <hierro/hierro.hpp>
-#include <spdlog/spdlog.h>
+#include <chrono>
+#include <cstdint>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <memory>
+#include <utility>
 
 struct UBO {
   alignas(16) glm::mat4 model;
@@ -17,59 +21,57 @@ struct alignas(16) Push {
 };
 
 struct Application {
-  absl::Status run() {
-    ASSIGN_OR_RETURN(this->app, hierro::Application::init());
-    auto* r = app->renderer.get();
-    auto* g = r->render_graph.get();
+  hierro::Status run() {
+    ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::windowed()));
+    ASSIGN_OR_RETURN(this->app, hierro::Application::init(std::move(canvas)));
+    hierro::Renderer& r = app->renderer();
+    hierro::RenderGraph& g = app->graph();
 
-    ASSIGN_OR_RETURN(auto model, hierro::Model::load("models/viking_room.obj"));
-    ASSIGN_OR_RETURN(auto mesh, r->create_geometry(model->parse()));
-    ASSIGN_OR_RETURN(
-      auto tex,
-      hierro::Texture::load(r, "textures/viking_room.png")
-    );
+    ASSIGN_OR_RETURN(auto* mesh, r.resources().load_mesh("viking", "models/viking_room.obj"));
+    ASSIGN_OR_RETURN(auto* tex, r.resources().load_texture("viking", "textures/viking_room.png"));
 
-    auto color = g->add_color_target();
-    auto depth = g->add_depth_target();
+    auto viking = g.add_texture("viking", *tex);
+    auto color = g.add_color_target(hierro::Format::eUndefined);
+    auto depth = g.add_depth_target(hierro::Format::eD32Sfloat);
 
-    auto& pass = g->add_pass("main")
-                   .write(color, depth, hierro::SWAPCHAIN_ID)
+    auto& pass = g.add_pass("main")
+                   .read(viking)
+                   .write(color, depth)
+                   .write_swapchain()
                    .clear_color(0.f, 0.f, 0.f, 1.f)
                    .clear_depth(1.f);
 
     RETURN_IF_ERROR(pass.attach_pipeline("shaders/shader.spv"));
 
-    hierro::MeshAddress ma = mesh.address();
-    ASSIGN_OR_RETURN(auto tex_handles, tex->handles());
-    auto [tex_handle, samp_handle] = tex_handles;
+    hierro::MeshAddress ma = mesh->address();
 
-    pass.on_execute([=](hierro::RenderContext& ctx) -> absl::Status {
+    // Explicit captures: [=] would capture `this` (deprecated).
+    pass.on_execute([ma, viking](hierro::RenderContext& ctx) -> hierro::Status {
       UBO ubo {};
       static auto t0 = std::chrono::high_resolution_clock::now();
-      float t = std::chrono::duration<float>(
-                  std::chrono::high_resolution_clock::now() - t0
-      )
-                  .count();
-      ubo.model =
-        glm::rotate(glm::mat4(1), t * glm::radians(90.f), glm::vec3(0, 0, 1));
-      ubo.view =
-        glm::lookAt(glm::vec3(2, 2, 2), glm::vec3(0, 0, 0), glm::vec3(0, 0, 1));
-      ubo.proj =
-        glm::perspective(glm::radians(45.f), ctx.aspect_ratio(), 0.1f, 10.f);
+      float t =
+        std::chrono::duration<float>(std::chrono::high_resolution_clock::now() - t0).count();
+      ubo.model = glm::rotate(glm::mat4(1), t * glm::radians(90.f), glm::vec3(0, 0, 1));
+      ubo.view = glm::lookAt(glm::vec3(2, 2, 2), glm::vec3(0, 0, 0), glm::vec3(0, 0, 1));
+      ubo.proj = glm::perspective(glm::radians(45.f), ctx.aspect_ratio(), 0.1f, 10.f);
       ubo.proj[1][1] *= -1;
+      ASSIGN_OR_RETURN(auto ubo_addr, ctx.upload_transient(ubo));
+      ASSIGN_OR_RETURN(auto img, ctx.sampled(viking));
       ctx.push_data(
         Push { .verts = ma.verts,
                .indices = ma.indices,
-               .ubo = ctx.upload_transient(ubo),
-               .tex = tex_handle,
-               .samp = samp_handle }
+               .ubo = ubo_addr,
+               .tex = img.image,
+               .samp = img.sampler }
       );
       ctx.draw(ma.index_count);
-      return absl::OkStatus();
+      return hierro::Ok();
     });
 
-    RETURN_IF_ERROR(app->run());
-    return absl::OkStatus();
+    while (app->poll()) {
+      RETURN_IF_ERROR(app->render_frame());
+    }
+    return hierro::Ok();
   }
 
   std::unique_ptr<hierro::Application> app;
