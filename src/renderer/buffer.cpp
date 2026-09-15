@@ -7,15 +7,16 @@ namespace hierro {
 Buffer::Buffer(Renderer& renderer_) : renderer_(&renderer_), allocator_(renderer_.allocator) {}
 
 hierro::StatusOr<std::unique_ptr<Buffer>>
-Buffer::init(Renderer& renderer_, vk::BufferCreateInfo info) {
+Buffer::init(Renderer& renderer_, vk::BufferCreateInfo info, HostAccess access) {
   auto buffer = std::make_unique<Buffer>(renderer_);
 
   // Must stay host-visible: callers rely on mapped() being non-empty
   // (transient ring, descriptor heaps, staging, readback). Do NOT add
   // ALLOW_TRANSFER_INSTEAD here — that lets VMA return non-mappable memory.
   auto alloc_info = VmaAllocationCreateInfo();
-  alloc_info.flags =
-    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+  alloc_info.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
+    | (access == HostAccess::eRandom ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+                                     : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
   alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
 
   auto vk_buffer = VkBuffer();
@@ -39,9 +40,16 @@ Buffer::init(Renderer& renderer_, vk::BufferCreateInfo info) {
 }
 
 hierro::Status Buffer::write(const void* data, size_t size) {
-  if (size > static_cast<size_t>(this->alloc_info_.size)) {
+  return this->write(0, data, size);
+}
+
+hierro::Status Buffer::write(size_t offset, const void* data, size_t size) {
+  if (
+    size > static_cast<size_t>(this->alloc_info_.size) || offset > size_t(this->alloc_info_.size)
+    || offset + size > size_t(this->alloc_info_.size)
+  ) {
     return hierro::ResourceExhausted(
-      "Buffer::write: " + std::to_string(size) + " bytes into "
+      "Buffer::write: " + std::to_string(size) + " bytes at " + std::to_string(offset) + " into "
       + std::to_string(this->alloc_info_.size) + "-byte buffer"
     );
   }
@@ -49,7 +57,7 @@ hierro::Status Buffer::write(const void* data, size_t size) {
     if (!data || !this->alloc_info_.pMappedData) {
       return hierro::InvalidArgument("Buffer::write: null pointer");
     }
-    memcpy(this->alloc_info_.pMappedData, data, size);
+    memcpy(static_cast<char*>(this->alloc_info_.pMappedData) + offset, data, size);
   }
   // Required on non-coherent memory; no-op on coherent.
   VkResult result =

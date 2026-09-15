@@ -117,6 +117,34 @@ ImageId RenderGraph::add_storage_target(Format format) {
   );
 }
 
+ImageId RenderGraph::add_storage_target(Format format, hierro::Extent2D extent) {
+  if (extent.width == 0 || extent.height == 0) {
+    return this->add_storage_target(format);
+  }
+  vk::Format vk_fmt = to_vk(format);
+  if (vk_fmt == vk::Format::eUndefined) {
+    vk_fmt = vk::Format::eR16G16B16A16Sfloat;
+  }
+  ImageId id = this->register_owned(
+    vk::ImageCreateInfo()
+      .setImageType(vk::ImageType::e2D)
+      .setExtent({ extent.width, extent.height, 1 })
+      .setMipLevels(1)
+      .setFormat(vk_fmt)
+      .setTiling(vk::ImageTiling::eOptimal)
+      .setUsage(
+        vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled
+        | vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst
+      )
+      .setArrayLayers(1)
+      .setSamples(vk::SampleCountFlagBits::e1)
+      .setSharingMode(vk::SharingMode::eExclusive)
+      .setInitialLayout(vk::ImageLayout::eUndefined)
+  );
+  this->registered_.at(id).fixed_extent = true;
+  return id;
+}
+
 ImageId RenderGraph::add_depth_target(Format format) {
   return this->add_target(
     to_vk(format),
@@ -275,7 +303,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
       continue; // imported textures are never reallocated or initialized here
     }
     auto& info = entry.info;
-    if (entry.owned) {
+    if (entry.owned && !entry.fixed_extent) {
       bool need_realloc = false;
       std::string reason;
       if (info.extent.width != cur_ext.width || info.extent.height != cur_ext.height) {
@@ -302,7 +330,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
       }
     }
     if (!entry.owned) {
-      if (info.extent.width == 0 || info.extent.height == 0) {
+      if (!entry.fixed_extent && (info.extent.width == 0 || info.extent.height == 0)) {
         info.setExtent(cur_ext);
       }
       spdlog::debug("allocating {} format {}", this->describe(id), (int)info.format);

@@ -92,7 +92,7 @@ hierro::Status run_storage_image() {
   });
 
   RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto px, r->readback(storage));
+  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(storage));
   if (px.size() != W * H * 4) {
     return hierro::Internal("readback size mismatch");
   }

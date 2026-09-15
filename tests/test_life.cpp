@@ -65,7 +65,7 @@ hierro::Status run() {
     RETURN_IF_ERROR(r->render_frame());
   }
 
-  ASSIGN_OR_RETURN(auto px, r->readback(state_a));
+  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(state_a));
   if (px.size() != W * H * 4) {
     return hierro::Internal("readback size mismatch");
   }
@@ -96,7 +96,7 @@ hierro::Status run() {
 // Soup (init==1) must stay bounded and keep evolving.
 hierro::Status
 count_alive(hierro::Renderer& r, hierro::ImageId id, uint32_t w, uint32_t h, uint32_t& out) {
-  ASSIGN_OR_RETURN(auto px, r.readback(id));
+  ASSIGN_OR_RETURN(auto px, r.readback<uint8_t>(id));
   if (px.size() != size_t(w) * h * 4) {
     return hierro::Internal("readback size mismatch");
   }

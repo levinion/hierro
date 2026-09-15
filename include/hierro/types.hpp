@@ -21,6 +21,8 @@ enum class Format : uint32_t {
   eB8G8R8A8Unorm,
   eB8G8R8A8Srgb,
   eR16G16B16A16F, // HDR render targets (SSRT radiance, bloom, …)
+  eR32G32B32A32F, // full-precision HDR data (SSRT AOVs, env probes)
+  eR32G32F, // two-channel float (BRDF LUT, …)
   eR32Sfloat, // single-channel float (linear depth, ray length, …)
   eD32Sfloat,
   eD16Unorm,

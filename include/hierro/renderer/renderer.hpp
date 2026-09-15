@@ -15,6 +15,7 @@
 #include "hierro/types.hpp"
 #include <vulkan/vulkan_raii.hpp>
 #include <filesystem>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <string>
@@ -25,6 +26,13 @@ namespace hierro {
 constexpr int MAX_FRAMES_IN_FLIGHT = 3;
 
 class ResourceManager;
+class Texture;
+
+// One texture's texels for Renderer::upload_textures().
+struct TextureUpload {
+  Texture* texture = nullptr;
+  const void* data = nullptr;
+};
 
 class Renderer {
 public:
@@ -44,6 +52,12 @@ public:
   hierro::Extent2D get_extent() const;
   vk::Format get_color_format() const;
 
+  // Replaces the whole contents of Texture::create()/load() textures. All
+  // uploads share one staging buffer and one submit, which matters when a
+  // frame re-uploads several maps (the alternative, one copy+wait each, costs
+  // a queue drain per texture). Textures must keep their size and format.
+  hierro::Status upload_textures(std::span<const TextureUpload> uploads);
+
   hierro::Status recreate_swapchain();
 
   ~Renderer();
@@ -55,8 +69,15 @@ public:
 
   // Windowed presents; headless renders and waits (readback right after is safe).
   hierro::Status render_frame();
-  // 8-bit RGBA/BGRA pixels, top-left origin. Call after render_frame().
-  hierro::StatusOr<std::vector<uint8_t>> readback(ImageId id);
+  // 4-channel pixels per image, top-left origin, one plane per id. T selects
+  // the decode: uint8_t reads 8-bit RGBA/BGRA targets (see Snapshot), float
+  // reads RGBA32F/RGBA16F. readback_all() shares one staging copy and one
+  // submit across all ids. Call after render_frame(); only uint8_t and float
+  // are instantiated.
+  template<typename T>
+  hierro::StatusOr<std::vector<T>> readback(ImageId id);
+  template<typename T>
+  hierro::StatusOr<std::vector<std::vector<T>>> readback_all(std::span<const ImageId> ids);
   // readback() + extent. Does NOT render.
   hierro::StatusOr<Snapshot> snapshot(ImageId id);
 
@@ -125,6 +146,22 @@ private:
   hierro::StatusOr<Pipeline*> create_pipeline(Pass& pass, const std::filesystem::path& shader);
 
   hierro::StatusOr<vk::Extent2D> image_extent(ImageId id);
+
+  // Reusable host-visible staging buffer for the transfer paths, grown on
+  // demand (power of two, >= 1 MB). Allocating a fresh one per call measured
+  // 15-19 ms for a ~60 MB frame upload - several times the copy it exists for -
+  // so one buffer per host-access mode is kept instead; the two modes keep
+  // their optimal memory type (write-combined for uploads, host-cached for
+  // readbacks) and their own transfer usage. Valid until the next call.
+  hierro::StatusOr<Buffer*>
+  staging_buffer(vk::DeviceSize size, vk::BufferUsageFlags usage, Buffer::HostAccess access);
+  std::unique_ptr<Buffer> upload_staging_;
+  vk::DeviceSize upload_staging_size_ = 0;
+  std::unique_ptr<Buffer> readback_staging_;
+  vk::DeviceSize readback_staging_size_ = 0;
+  // Shared body of readback(): one staging copy + one submit for all ids.
+  template<typename T>
+  hierro::StatusOr<std::vector<std::vector<T>>> readback_impl(std::span<const ImageId> ids);
 
   hierro::Status init();
   // Frame prologue shared by present_frame()/render_once().

@@ -11,10 +11,21 @@ namespace hierro {
 
 class Buffer {
 public:
+  // Host-mapping preference: uploads want write-combined (eSequentialWrite),
+  // readbacks want cached memory (eRandom) because host reads from
+  // write-combined memory run at a few hundred MB/s.
+  enum class HostAccess {
+    eSequentialWrite,
+    eRandom,
+  };
+
   Buffer(Renderer& renderer_);
 
-  static hierro::StatusOr<std::unique_ptr<Buffer>>
-  init(Renderer& renderer_, vk::BufferCreateInfo info);
+  static hierro::StatusOr<std::unique_ptr<Buffer>> init(
+    Renderer& renderer_,
+    vk::BufferCreateInfo info,
+    HostAccess access = HostAccess::eSequentialWrite
+  );
   // Device-local, never mapped. For vertex/index data copied via staging.
   static hierro::StatusOr<std::unique_ptr<Buffer>>
   init_device_local(Renderer& renderer_, vk::BufferCreateInfo info);
@@ -23,6 +34,7 @@ public:
 
   // Bounds-checked, flushed for non-coherent memory.
   hierro::Status write(const void* data, size_t size);
+  hierro::Status write(size_t offset, const void* data, size_t size);
   // Flush a sub-range previously written via mapped(). No-op on coherent.
   hierro::Status flush(size_t offset, size_t size);
 

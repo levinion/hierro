@@ -85,7 +85,7 @@ hierro::Status check_frame(
   RETURN_IF_ERROR(r.render_frame());
   ASSIGN_OR_RETURN(auto snap, r.snapshot(color));
   test::check(snap.width == w && snap.height == h && is_red(snap.pixels), name);
-  ASSIGN_OR_RETURN(auto px, r.readback(storage));
+  ASSIGN_OR_RETURN(auto px, r.readback<uint8_t>(storage));
   test::check(is_checker(px, w, h), name);
   return hierro::Ok();
 }

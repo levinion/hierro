@@ -41,14 +41,14 @@ hierro::Status run() {
   first.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
 
   RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto c0, r->readback(color));
-  ASSIGN_OR_RETURN(auto f0, r->readback(fresh));
+  ASSIGN_OR_RETURN(auto c0, r->readback<uint8_t>(color));
+  ASSIGN_OR_RETURN(auto f0, r->readback<uint8_t>(fresh));
   test::check(is_solid(c0, 255, 0, 0), "preserve keeps red (skips blue clear)");
   test::check(is_solid(f0, 0, 255, 0), "first use clears green");
 
   RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto c1, r->readback(color));
-  ASSIGN_OR_RETURN(auto f1, r->readback(fresh));
+  ASSIGN_OR_RETURN(auto c1, r->readback<uint8_t>(color));
+  ASSIGN_OR_RETURN(auto f1, r->readback<uint8_t>(fresh));
   test::check(is_solid(c1, 255, 0, 0), "second frame still red");
   test::check(is_solid(f1, 0, 255, 0), "second frame still green");
   return hierro::Ok();

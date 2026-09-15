@@ -37,7 +37,7 @@ hierro::Status run() {
   );
 
   RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto raw, r->readback(color));
+  ASSIGN_OR_RETURN(auto raw, r->readback<uint8_t>(color));
   test::check(raw.size() == 64 * 64 * 4 && raw[0] == 255, "render_frame + readback");
 
   auto& bad_pass = g.add_pass("bad").write_swapchain();
@@ -59,7 +59,7 @@ hierro::Status run_depth_reject() {
   auto& pass = g.add_pass("clear-depth").write(depth).clear_depth(1.f);
   pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
   RETURN_IF_ERROR(r->render_frame());
-  auto px = r->readback(depth);
+  auto px = r->readback<uint8_t>(depth);
   test::check(
     !px.has_value() && px.error().code == hierro::Code::Unsupported,
     "depth readback rejected"

@@ -29,6 +29,9 @@ public:
   ImageId add_color_target(Format format = Format::eUndefined);
   // UAV-capable, still sampled and readable back.
   ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
+  // Same, but at a fixed extent instead of the canvas/render extent (env
+  // probes, irradiance maps, LUTs). Never resized by execute().
+  ImageId add_storage_target(Format format, hierro::Extent2D extent);
   ImageId add_depth_target(Format format = Format::eD32Sfloat);
 
   // Borrows a texture owned by ResourceManager. The graph never destroys it,
@@ -68,6 +71,7 @@ private:
     std::unique_ptr<Image> owned; // graph-owned target
     Image* borrowed = nullptr; // imported texture: not owned
     Texture* texture = nullptr; // imported texture: sampler source
+    bool fixed_extent = false;
   };
 
   Renderer* renderer_;
