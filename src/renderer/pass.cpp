@@ -9,8 +9,7 @@ hierro::Status Pass::attach_pipeline(const std::filesystem::path& shader) {
   if (!this->renderer_) {
     return hierro::NotInitialized("attach_pipeline: pass '" + this->name + "' has no renderer");
   }
-  ASSIGN_OR_RETURN(auto* pipe, this->renderer_->create_pipeline(*this, shader));
-  this->pipeline = pipe;
+  ASSIGN_OR_RETURN(this->pipeline, this->renderer_->create_pipeline(*this, shader));
   return hierro::Ok();
 }
 
@@ -51,8 +50,6 @@ hierro::StatusOr<vk::RenderingInfo> Pass::build_rendering_info(RenderContext& ct
   ImageId depth_id = INVALID_IMAGE_ID;
   for (auto id : this->image_writes_) {
     ASSIGN_OR_RETURN(auto img, ctx.get_image(id));
-    // The first depth-format write becomes the depth attachment; the rest are
-    // color. SWAPCHAIN_ID is always color.
     if (id != SWAPCHAIN_ID && is_depth_vk_format(img->image_view_info.format)) {
       depth_id = id;
       continue;
@@ -61,12 +58,11 @@ hierro::StatusOr<vk::RenderingInfo> Pass::build_rendering_info(RenderContext& ct
     if (this->clear_color_value_) {
       cv.setColor(*this->clear_color_value_);
     }
-    // Only initialized images load; fresh memory and the swapchain clear.
     bool load = this->preserve_ && id != SWAPCHAIN_ID && ctx.renderer.graph().is_initialized(id);
     this->color_infos_.push_back(
       vk::RenderingAttachmentInfo()
         .setImageView(*img->image_view)
-        .setImageLayout(vk::ImageLayout::eGeneral)
+        .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
         .setLoadOp(load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear)
         .setStoreOp(vk::AttachmentStoreOp::eStore)
         .setClearValue(cv)
@@ -84,7 +80,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::build_rendering_info(RenderContext& ct
     this->depth_info_ =
       vk::RenderingAttachmentInfo()
         .setImageView(*img->image_view)
-        .setImageLayout(vk::ImageLayout::eGeneral)
+        .setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal)
         .setLoadOp(load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear)
         .setStoreOp(
           this->preserve_ ? vk::AttachmentStoreOp::eStore : vk::AttachmentStoreOp::eDontCare

@@ -7,8 +7,6 @@
 
 namespace hierro {
 class Renderer;
-class Buffer;
-class Image;
 
 class Allocator {
 public:

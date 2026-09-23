@@ -18,6 +18,8 @@ public:
   // Separate heap slot from alloc_image().
   uint32_t alloc_storage_image(vk::ImageViewCreateInfo info);
   uint32_t alloc_sampler(vk::SamplerCreateInfo info);
+  hierro::Status update_image(uint32_t index, vk::ImageViewCreateInfo info);
+  hierro::Status update_storage_image(uint32_t index, vk::ImageViewCreateInfo info);
 
   std::unique_ptr<Buffer> resource_heap_buffer;
   std::unique_ptr<Buffer> sampler_heap_buffer;
@@ -29,6 +31,8 @@ private:
   vk::DeviceSize sampler_descriptor_limit_ = 16;
 
   uint32_t alloc_resource(vk::DescriptorType type, vk::ImageViewCreateInfo info);
+  hierro::Status write_resource(uint32_t index, vk::DescriptorType type, vk::ImageViewCreateInfo info);
+  hierro::Status write_sampler(uint32_t index, vk::SamplerCreateInfo info);
 
   uint32_t resource_index_ = 0;
   uint32_t sampler_index_ = 0;

@@ -56,7 +56,7 @@ hierro::Status Renderer::init() {
   if (this->has_surface()) {
     ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(*this));
   }
-  this->render_graph = RenderGraph::init(*this);
+  this->render_graph = std::make_unique<RenderGraph>(*this);
   this->resource_manager = ResourceManager::init(*this);
   for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
     ASSIGN_OR_RETURN(
@@ -103,7 +103,6 @@ Renderer::create_shader_module(const std::vector<char>& code) {
 }
 
 namespace {
-  // Built once per attach_pipeline(), so string building cost does not matter.
   std::string pipeline_cache_key(const PipelineDesc& desc) {
     std::string key = desc.shader.string();
     key += desc.compute ? "|c|" : "|g|";
@@ -210,9 +209,14 @@ hierro::StatusOr<uint32_t> Renderer::storage(ImageId id) {
   return this->get_desc(id, true);
 }
 
-void Renderer::invalidate_desc(ImageId id) {
-  this->descriptors_.sampled.erase(id);
-  this->descriptors_.storage.erase(id);
+hierro::Status Renderer::refresh_desc(ImageId id, vk::ImageViewCreateInfo info) {
+  if (auto it = this->descriptors_.sampled.find(id); it != this->descriptors_.sampled.end()) {
+    RETURN_IF_ERROR(this->descriptor_heap->update_image(it->second, info));
+  }
+  if (auto it = this->descriptors_.storage.find(id); it != this->descriptors_.storage.end()) {
+    RETURN_IF_ERROR(this->descriptor_heap->update_storage_image(it->second, info));
+  }
+  return hierro::Ok();
 }
 
 hierro::StatusOr<uint32_t> Renderer::get_desc(ImageId id, bool storage) {
@@ -235,7 +239,6 @@ hierro::StatusOr<uint32_t> Renderer::get_desc(ImageId id, bool storage) {
   return index;
 }
 
-// Debug-only; Release keeps an empty stub.
 #ifndef NDEBUG
 static void log_device_fault(vk::raii::Device& device) {
   auto proc = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(*device, "vkGetDeviceFaultInfoEXT");
@@ -310,18 +313,37 @@ static hierro::Status wait_for_fence(
   return hierro::Ok();
 }
 
+void Renderer::mark_unusable(std::string_view reason) {
+  this->unusable_ = true;
+  this->unusable_reason_ = std::string(reason);
+}
+
 hierro::Status Renderer::begin_frame(std::string_view what) {
-  RETURN_IF_ERROR(wait_for_fence(
+  if (this->unusable_) {
+    return hierro::FailedPrecondition(
+      "renderer cannot continue after a failed frame: " + this->unusable_reason_
+    );
+  }
+  auto status = wait_for_fence(
     this->device->device,
     *this->in_flight_fences[this->frame_index],
     what,
     this->device->device_fault_enabled
-  ));
+  );
+  if (!status) {
+    this->mark_unusable(status.error().message);
+    return std::unexpected(status.error());
+  }
   this->transient_offsets[this->frame_index] = 0;
   return hierro::Ok();
 }
 
 hierro::Status Renderer::present_frame() {
+  if (this->unusable_) {
+    return hierro::FailedPrecondition(
+      "renderer cannot continue after a failed frame: " + this->unusable_reason_
+    );
+  }
   if (this->is_headless() || !this->swapchain) {
     return hierro::FailedPrecondition(
       "present_frame() requires a windowed renderer; "
@@ -329,7 +351,11 @@ hierro::Status Renderer::present_frame() {
     );
   }
   if (this->canvas && this->canvas->consume_resized()) {
-    RETURN_IF_ERROR(this->recreate_swapchain());
+    auto status = this->recreate_swapchain();
+    if (!status) {
+      this->mark_unusable(status.error().message);
+      return std::unexpected(status.error());
+    }
   }
   RETURN_IF_ERROR(this->begin_frame("present_frame"));
 
@@ -340,32 +366,49 @@ hierro::Status Renderer::present_frame() {
   );
 
   if (result == vk::Result::eErrorOutOfDateKHR) {
-    RETURN_IF_ERROR(this->recreate_swapchain());
+    auto status = this->recreate_swapchain();
+    if (!status) {
+      this->mark_unusable(status.error().message);
+      return std::unexpected(status.error());
+    }
     return hierro::Ok();
   }
   if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
-    return hierro::DeviceError("failed to acquire swap chain image: " + vk::to_string(result));
+    this->mark_unusable("failed to acquire swap chain image: " + vk::to_string(result));
+    return hierro::DeviceError(this->unusable_reason_);
   }
 
-  if (
-    image_index < this->images_in_flight.size()
-    && this->images_in_flight[image_index] != VK_NULL_HANDLE
-  ) {
-    RETURN_IF_ERROR(wait_for_fence(
+  if (image_index >= this->images_in_flight.size()) {
+    this->mark_unusable("acquired swapchain image index is out of range");
+    return hierro::Internal(this->unusable_reason_);
+  }
+  if (this->images_in_flight[image_index] != VK_NULL_HANDLE) {
+    auto status = wait_for_fence(
       this->device->device,
       this->images_in_flight[image_index],
       "present_frame: image fence",
       this->device->device_fault_enabled
-    ));
+    );
+    if (!status) {
+      this->mark_unusable(status.error().message);
+      return std::unexpected(status.error());
+    }
   }
 
-  VK_RETURN_IF_ERROR(this->device->device.resetFences(*this->in_flight_fences[this->frame_index]));
-
   auto& command_buffer = this->command_buffers[this->frame_index];
+  auto execute_status =
+    this->render_graph->execute(command_buffer, this->swapchain->images[image_index].get());
+  if (!execute_status) {
+    // Cannot safely reuse the acquired image/semaphore after recording fails.
+    this->mark_unusable(execute_status.error().message);
+    return std::unexpected(execute_status.error());
+  }
 
-  RETURN_IF_ERROR(
-    this->render_graph->execute(command_buffer, this->swapchain->images[image_index].get())
-  );
+  auto reset_result = this->device->device.resetFences(*this->in_flight_fences[this->frame_index]);
+  if (reset_result != vk::Result::eSuccess) {
+    this->mark_unusable("failed to reset frame fence: " + vk::to_string(reset_result));
+    return hierro::DeviceError(this->unusable_reason_);
+  }
 
   vk::PipelineStageFlags wait_dst_stage_mask = vk::PipelineStageFlagBits::eColorAttachmentOutput;
   auto submit_info = vk::SubmitInfo()
@@ -376,12 +419,13 @@ hierro::Status Renderer::present_frame() {
                        .setSignalSemaphoreCount(1)
                        .setSignalSemaphores(*this->render_finished_semaphores[this->frame_index]);
 
-  VK_RETURN_IF_ERROR(
-    this->device->queue.submit(submit_info, *this->in_flight_fences[this->frame_index])
-  );
-  if (image_index < this->images_in_flight.size()) {
-    this->images_in_flight[image_index] = *this->in_flight_fences[this->frame_index];
+  auto submit_result =
+    this->device->queue.submit(submit_info, *this->in_flight_fences[this->frame_index]);
+  if (submit_result != vk::Result::eSuccess) {
+    this->mark_unusable("failed to submit frame: " + vk::to_string(submit_result));
+    return hierro::DeviceError(this->unusable_reason_);
   }
+  this->images_in_flight[image_index] = *this->in_flight_fences[this->frame_index];
 
   auto present_info = vk::PresentInfoKHR()
                         .setWaitSemaphoreCount(1)
@@ -392,13 +436,18 @@ hierro::Status Renderer::present_frame() {
 
   result = this->device->queue.presentKHR(present_info);
 
+  const bool resized = this->canvas && this->canvas->consume_resized();
   if (
-    result == vk::Result::eSuboptimalKHR || result == vk::Result::eErrorOutOfDateKHR
-    || (this->canvas && this->canvas->consume_resized())
+    result == vk::Result::eSuboptimalKHR || result == vk::Result::eErrorOutOfDateKHR || resized
   ) {
-    RETURN_IF_ERROR(this->recreate_swapchain());
+    auto status = this->recreate_swapchain();
+    if (!status) {
+      this->mark_unusable(status.error().message);
+      return std::unexpected(status.error());
+    }
   } else if (result != vk::Result::eSuccess) {
-    return hierro::DeviceError("failed to present: " + vk::to_string(result));
+    this->mark_unusable("failed to present: " + vk::to_string(result));
+    return hierro::DeviceError(this->unusable_reason_);
   }
 
   this->frame_index = (this->frame_index + 1) % MAX_FRAMES_IN_FLIGHT;
@@ -407,26 +456,45 @@ hierro::Status Renderer::present_frame() {
 }
 
 hierro::Status Renderer::render_once() {
+  if (this->unusable_) {
+    return hierro::FailedPrecondition(
+      "renderer cannot continue after a failed frame: " + this->unusable_reason_
+    );
+  }
   if (this->command_buffers.empty() || this->in_flight_fences.empty()) {
     return hierro::NotInitialized("render_once: renderer not initialized");
   }
   RETURN_IF_ERROR(this->begin_frame("render_once"));
-  VK_RETURN_IF_ERROR(this->device->device.resetFences(*this->in_flight_fences[this->frame_index]));
 
   auto& command_buffer = this->command_buffers[this->frame_index];
-  RETURN_IF_ERROR(this->render_graph->execute(command_buffer, nullptr));
+  auto execute_status = this->render_graph->execute(command_buffer, nullptr);
+  if (!execute_status) {
+    // No submit or fence reset occurred; execute() rolled back graph state.
+    return std::unexpected(execute_status.error());
+  }
 
+  auto reset_result = this->device->device.resetFences(*this->in_flight_fences[this->frame_index]);
+  if (reset_result != vk::Result::eSuccess) {
+    this->mark_unusable("failed to reset frame fence: " + vk::to_string(reset_result));
+    return hierro::DeviceError(this->unusable_reason_);
+  }
   auto submit_info = vk::SubmitInfo().setCommandBuffers(*this->command_buffers[this->frame_index]);
-  VK_RETURN_IF_ERROR(
-    this->device->queue.submit(submit_info, *this->in_flight_fences[this->frame_index])
-  );
-  // Synchronous so readback() right after is race-free.
-  RETURN_IF_ERROR(wait_for_fence(
+  auto submit_result =
+    this->device->queue.submit(submit_info, *this->in_flight_fences[this->frame_index]);
+  if (submit_result != vk::Result::eSuccess) {
+    this->mark_unusable("failed to submit frame: " + vk::to_string(submit_result));
+    return hierro::DeviceError(this->unusable_reason_);
+  }
+  auto wait_status = wait_for_fence(
     this->device->device,
     *this->in_flight_fences[this->frame_index],
     "render_once: submit",
     this->device->device_fault_enabled
-  ));
+  );
+  if (!wait_status) {
+    this->mark_unusable(wait_status.error().message);
+    return std::unexpected(wait_status.error());
+  }
   this->frame_index = (this->frame_index + 1) % MAX_FRAMES_IN_FLIGHT;
   return hierro::Ok();
 }
@@ -464,8 +532,7 @@ Renderer::create_pipeline(Pass& pass, const std::filesystem::path& shader) {
       "create_pipeline: pass '" + pass.name + "' has no write() targets"
     );
   }
-  // One color format per non-depth write, in write order, so the pipeline
-  // matches build_rendering_info() even for write(color, SWAPCHAIN_ID).
+  // Match attachment order in build_rendering_info(), including swapchain.
   std::vector<Format> colors;
   Format depth = Format::eUndefined;
   auto& g = this->graph();
@@ -488,9 +555,7 @@ Renderer::create_pipeline(Pass& pass, const std::filesystem::path& shader) {
   desc.shader = shader;
   desc.color_formats = std::move(colors);
   desc.depth_format = depth;
-  ASSIGN_OR_RETURN(auto* pipe, this->create_pipeline(std::move(desc)));
-  pass.pipeline = pipe;
-  return pipe;
+  return this->create_pipeline(std::move(desc));
 }
 
 hierro::StatusOr<vk::raii::CommandBuffer> Renderer::begin_single_time_commands() {
@@ -517,7 +582,6 @@ hierro::Status Renderer::end_single_time_commands(vk::raii::CommandBuffer&& comm
   auto submit_info = vk::SubmitInfo().setCommandBufferCount(1).setPCommandBuffers(&*command_buffer);
   VK_RETURN_IF_ERROR(this->device->queue.submit(submit_info, nullptr));
   VK_RETURN_IF_ERROR(this->device->queue.waitIdle());
-  // All buffers completed; reset frees them.
   VK_RETURN_IF_ERROR(this->single_time_pool.reset({}));
   return hierro::Ok();
 }
@@ -554,10 +618,12 @@ hierro::Status Renderer::create_command_buffers() {
 
 hierro::Status Renderer::create_sync_objects() {
   for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-    VK_ASSIGN_OR_RETURN(auto present_complete_semaphore, this->device->device.createSemaphore({}));
-    this->present_complete_semaphores.emplace_back(std::move(present_complete_semaphore));
-    VK_ASSIGN_OR_RETURN(auto render_finished_semaphore, this->device->device.createSemaphore({}));
-    this->render_finished_semaphores.emplace_back(std::move(render_finished_semaphore));
+    if (this->swapchain) {
+      VK_ASSIGN_OR_RETURN(auto acquired, this->device->device.createSemaphore({}));
+      this->present_complete_semaphores.emplace_back(std::move(acquired));
+      VK_ASSIGN_OR_RETURN(auto rendered, this->device->device.createSemaphore({}));
+      this->render_finished_semaphores.emplace_back(std::move(rendered));
+    }
     VK_ASSIGN_OR_RETURN(
       auto in_flight_fence,
       this->device->device.createFence(

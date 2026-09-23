@@ -45,7 +45,6 @@ public:
     return this->upload_transient(&data, sizeof(T), alignof(T));
   }
 
-  // Imported textures use their own sampler; graph targets use linear-clamp.
   hierro::StatusOr<SampledImage> sampled(ImageId id);
   hierro::StatusOr<uint32_t> storage(ImageId id);
   hierro::StatusOr<uint32_t> sampler(Sampler preset);
@@ -57,8 +56,7 @@ public:
     uint32_t first_instance = 0
   );
 
-  // dispatch_2d() ceil-divides groups over the extent. InvalidArgument when
-  // a local size is zero.
+  // Ceil-divides groups; rejects zero local size.
   void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1);
   hierro::Status dispatch_2d(uint32_t width, uint32_t height, uint32_t local_x, uint32_t local_y);
 };

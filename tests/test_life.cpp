@@ -1,8 +1,12 @@
-// Glider advances 4 generations through the even/odd ping-pong and must
-// translate (+1,+1) pixel-for-pixel.
 #include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/resource_manager.hpp"
 #include "hierro/status.hpp"
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <filesystem>
+#include <utility>
+#include <vector>
 
 #include "check.hpp"
 
@@ -93,7 +97,6 @@ hierro::Status run() {
   return hierro::Ok();
 }
 
-// Soup (init==1) must stay bounded and keep evolving.
 hierro::Status
 count_alive(hierro::Renderer& r, hierro::ImageId id, uint32_t w, uint32_t h, uint32_t& out) {
   ASSIGN_OR_RETURN(auto px, r.readback<uint8_t>(id));
@@ -111,6 +114,99 @@ count_alive(hierro::Renderer& r, hierro::ImageId id, uint32_t w, uint32_t h, uin
     }
   }
   out = n;
+  return hierro::Ok();
+}
+
+hierro::Status run_imported_texture() {
+  constexpr uint32_t W = 8, H = 8;
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+
+  std::vector<uint8_t> pixels(W * H * 4, 255);
+  hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
+  ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*r, desc));
+  ASSIGN_OR_RETURN(auto* owned_texture, r->resources().add_texture("white", std::move(texture)));
+  auto imported = r->graph().add_texture("white", *owned_texture);
+  auto output = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
+
+  auto& pass = r->graph().add_pass("sample_imported").read(imported).write(output);
+  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/life_test.spv"));
+  pass.on_execute([imported, output](hierro::RenderContext& ctx) -> hierro::Status {
+    ASSIGN_OR_RETURN(auto src, ctx.sampled(imported));
+    ASSIGN_OR_RETURN(uint32_t dst, ctx.storage(output));
+    ctx.push_data(LifePush { src.image, dst, ctx.extent.width, ctx.extent.height, 0, 1 });
+    return ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8);
+  });
+  auto probe = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
+  auto& read_pass = r->graph().add_pass("read_output").read(output).write(probe);
+  RETURN_IF_ERROR(read_pass.attach_compute_pipeline("shaders/life_test.spv"));
+  read_pass.on_execute([output, probe](hierro::RenderContext& ctx) -> hierro::Status {
+    ASSIGN_OR_RETURN(auto src, ctx.sampled(output));
+    ASSIGN_OR_RETURN(uint32_t dst, ctx.storage(probe));
+    ctx.push_data(LifePush { src.image, dst, ctx.extent.width, ctx.extent.height, 0, 1 });
+    return ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8);
+  });
+
+  RETURN_IF_ERROR(r->render_frame());
+  // Readback must see the earlier shader write, not just the last shader read.
+  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(output));
+  bool correct = px.size() == size_t(W) * H * 4;
+  for (uint32_t y = 0; y < H && correct; y++) {
+    for (uint32_t x = 0; x < W; x++) {
+      bool corner = (x == 0 || x == W - 1) && (y == 0 || y == H - 1);
+      uint8_t expected = corner ? 255 : 0;
+      size_t i = (size_t(y) * W + x) * 4;
+      if (px[i] != expected || px[i + 1] != expected || px[i + 2] != expected || px[i + 3] != 255) {
+        correct = false;
+        break;
+      }
+    }
+  }
+  test::check(correct, "imported texture and write->shader-read->readback are correct");
+  RETURN_IF_ERROR(r->render_frame());
+  ASSIGN_OR_RETURN(auto after_readback, r->readback<uint8_t>(output));
+  test::check(after_readback == px, "render after readback keeps the expected image contents");
+  std::fill(pixels.begin(), pixels.end(), 0);
+  std::array uploads { hierro::TextureUpload { owned_texture, pixels.data() } };
+  RETURN_IF_ERROR(r->upload_textures(uploads));
+  RETURN_IF_ERROR(r->render_frame());
+  ASSIGN_OR_RETURN(auto updated, r->readback<uint8_t>(output));
+  bool black = updated.size() == size_t(W) * H * 4;
+  for (size_t i = 0; black && i < updated.size(); i += 4) {
+    black = updated[i] == 0 && updated[i + 1] == 0 && updated[i + 2] == 0
+      && updated[i + 3] == 255;
+  }
+  test::check(black, "re-uploaded texture can be sampled on the next frame");
+  return hierro::Ok();
+}
+
+hierro::Status run_imported_mips() {
+  constexpr uint32_t W = 8, H = 8;
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  auto asset = std::filesystem::path(__FILE__).parent_path().parent_path()
+    / "examples/assets/textures/texture.jpg";
+  ASSIGN_OR_RETURN(auto* texture, r->resources().load_texture("mip_jpeg", asset));
+  auto imported = r->graph().add_texture("mip_jpeg", *texture);
+  auto output = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
+  auto& pass = r->graph().add_pass("read_imported_mip").read(imported).write(output);
+  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/mip_read.spv"));
+  pass.on_execute([imported, output](hierro::RenderContext& ctx) -> hierro::Status {
+    ASSIGN_OR_RETURN(auto sampled, ctx.sampled(imported));
+    ASSIGN_OR_RETURN(auto storage, ctx.storage(output));
+    struct Push {
+      uint32_t src, dst, width, height;
+    };
+    ctx.push_data(Push { sampled.image, storage, ctx.extent.width, ctx.extent.height });
+    return ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8);
+  });
+  RETURN_IF_ERROR(r->render_frame());
+  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(output));
+  bool alpha = px.size() == size_t(W) * H * 4;
+  for (size_t i = 3; alpha && i < px.size(); i += 4) {
+    alpha = px[i] == 255;
+  }
+  test::check(alpha, "imported mip 1 is readable by compute shader");
   return hierro::Ok();
 }
 
@@ -174,6 +270,8 @@ hierro::Status run_soup() {
 
 int main() {
   EXIT_IF_ERROR(run());
+  EXIT_IF_ERROR(run_imported_texture());
+  EXIT_IF_ERROR(run_imported_mips());
   EXIT_IF_ERROR(run_soup());
   return test::report();
 }

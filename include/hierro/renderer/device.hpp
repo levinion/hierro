@@ -20,14 +20,9 @@ public:
   vk::raii::Device device = nullptr;
   vk::raii::Queue queue = nullptr;
   uint32_t queue_index = ~0;
-  // Optional, not required: enabled opportunistically in
-  // create_logical_device() when the GPU offers VK_EXT_device_fault.
+  // Enabled only when VK_EXT_device_fault is available.
   bool device_fault_enabled = false;
-  // True when VK_EXT_debug_utils is enabled (Debug build + available).
-  bool debug_utils_enabled = false;
-
-  // Attaches a name to a Vulkan object for validation/RenderDoc. No-op when
-  // debug_utils_enabled is false or the handle is null.
+  // No-op without debug utils or for a null handle.
   void set_name(vk::ObjectType type, uint64_t handle, std::string_view name) const;
 
   void set_name(vk::Image image, std::string_view name) const {
@@ -58,12 +53,11 @@ private:
 
   Renderer* renderer_ = nullptr;
 
-  // VK_EXT_device_fault is intentionally omitted: optional, see above.
+  // VK_EXT_device_fault is optional.
   std::vector<const char*> required_device_extension_ = {
     vk::KHRSwapchainExtensionName,           vk::KHRSynchronization2ExtensionName,
     vk::KHRMaintenance5ExtensionName,        vk::EXTDescriptorHeapExtensionName,
-    vk::KHRBufferDeviceAddressExtensionName, vk::KHRShaderUntypedPointersExtensionName,
-    "VK_KHR_unified_image_layouts"
+    vk::KHRBufferDeviceAddressExtensionName, vk::KHRShaderUntypedPointersExtensionName
   };
 
   hierro::Status pick_physical_device();

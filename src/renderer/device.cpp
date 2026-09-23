@@ -10,15 +10,12 @@
 namespace hierro {
 
 namespace {
-  // Headless never enables KHR_swapchain (no surface), so it must be
-  // neither requested nor required there.
+  // Headless devices need no swapchain extension.
   bool skip_for_headless(std::string_view ext, bool headless) {
     return headless && ext == vk::KHRSwapchainExtensionName;
   }
 
-  // Features requested at device creation, in chain order. Shared by the
-  // base and fault-enabled chains; only the trailing VkPhysicalDeviceFault-
-  // FeaturesEXT differs, so it is appended only when that extension is on.
+  // Shared feature chain; append fault support only when available.
   struct DeviceFeatures {
     vk::PhysicalDeviceFeatures2 features2 = vk::PhysicalDeviceFeatures2().setFeatures(
       vk::PhysicalDeviceFeatures().setSamplerAnisotropy(vk::True).setSampleRateShading(vk::True)
@@ -36,8 +33,6 @@ namespace {
       vk::PhysicalDeviceVulkan11Features().setShaderDrawParameters(vk::True);
     vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT ext_dynamic =
       vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT().setExtendedDynamicState(vk::True);
-    vk::PhysicalDeviceUnifiedImageLayoutsFeaturesKHR unified =
-      vk::PhysicalDeviceUnifiedImageLayoutsFeaturesKHR().setUnifiedImageLayouts(vk::True);
     vk::PhysicalDeviceDescriptorHeapFeaturesEXT heap =
       vk::PhysicalDeviceDescriptorHeapFeaturesEXT().setDescriptorHeap(vk::True);
     vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR untyped =
@@ -105,8 +100,6 @@ hierro::Status Device::create_logical_device() {
                                     .setQueueCount(1)
                                     .setPQueuePriorities(&queue_priority);
 
-  // Optional: only enable when both the extension and the feature exist —
-  // requiring it would reject GPUs without VK_EXT_device_fault.
   VK_ASSIGN_OR_RETURN(
     auto available_extensions,
     this->physical_device.enumerateDeviceExtensionProperties()
@@ -116,8 +109,7 @@ hierro::Status Device::create_logical_device() {
   });
   this->device_fault_enabled = false;
   if (fault_ext_available) {
-    // Only query the struct when the extension exists; chaining an
-    // unsupported feature struct into getFeatures2 is best avoided.
+    // Query fault features only when the extension exists.
     auto fault_support =
       this->physical_device
         .getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceFaultFeaturesEXT>();
@@ -136,16 +128,14 @@ hierro::Status Device::create_logical_device() {
     enabled_extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
   }
 
-  // Chain fault features only when the extension is enabled; otherwise the
-  // driver would see a struct for an unsupported extension.
   DeviceFeatures features;
-  auto base_chain = vk::StructureChain { features.features2, features.v14,  features.v13,
-                                         features.v12,       features.v11,  features.ext_dynamic,
-                                         features.unified,   features.heap, features.untyped };
+  auto base_chain = vk::StructureChain { features.features2, features.v14,    features.v13,
+                                         features.v12,       features.v11,    features.ext_dynamic,
+                                         features.heap,      features.untyped };
   auto fault_chain =
-    vk::StructureChain { features.features2, features.v14,         features.v13,     features.v12,
-                         features.v11,       features.ext_dynamic, features.unified, features.heap,
-                         features.untyped,   features.fault };
+    vk::StructureChain { features.features2, features.v14,     features.v13,
+                         features.v12,       features.v11,     features.ext_dynamic,
+                         features.heap,      features.untyped, features.fault };
   auto device_create_info =
     vk::DeviceCreateInfo()
       .setPQueueCreateInfos(&device_queue_create_info)
@@ -161,13 +151,12 @@ hierro::Status Device::create_logical_device() {
   VK_ASSIGN_OR_RETURN(this->device, this->physical_device.createDevice(device_create_info));
 
   this->queue = this->device.getQueue(this->queue_index, 0);
-  this->debug_utils_enabled = this->renderer_->instance->debug_utils_enabled;
 
   return hierro::Ok();
 }
 
 void Device::set_name(vk::ObjectType type, uint64_t handle, std::string_view name) const {
-  if (!this->debug_utils_enabled || handle == 0) {
+  if (!this->renderer_->instance->debug_utils_enabled || handle == 0) {
     return;
   }
   std::string owned(name);
@@ -216,8 +205,7 @@ hierro::StatusOr<bool> Device::is_device_suitable(vk::raii::PhysicalDevice& devi
     vk::PhysicalDeviceVulkan11Features,
     vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT,
     vk::PhysicalDeviceDescriptorHeapFeaturesEXT,
-    vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR,
-    vk::PhysicalDeviceUnifiedImageLayoutsFeaturesKHR>();
+    vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR>();
   bool supports_required_features =
     features.template get<vk::PhysicalDeviceFeatures2>().features.samplerAnisotropy
     && features.template get<vk::PhysicalDeviceFeatures2>().features.sampleRateShading
@@ -231,9 +219,7 @@ hierro::StatusOr<bool> Device::is_device_suitable(vk::raii::PhysicalDevice& devi
          .extendedDynamicState
     && features.template get<vk::PhysicalDeviceDescriptorHeapFeaturesEXT>().descriptorHeap
     && features.template get<vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR>()
-         .shaderUntypedPointers
-    && features.template get<vk::PhysicalDeviceUnifiedImageLayoutsFeaturesKHR>()
-         .unifiedImageLayouts;
+         .shaderUntypedPointers;
 
   return supportsVulkan1_4 && supports_graphics && supports_all_required_extensions
     && supports_required_features;

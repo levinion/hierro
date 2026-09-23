@@ -14,12 +14,8 @@ class Renderer;
 class Texture;
 struct MeshData;
 
-// Owns long-lived GPU resources (textures, meshes) and gives each a stable
-// name. Everyone else borrows from here — e.g. RenderGraph::add_texture()
-// stores a Texture* — so nothing else may own these resources.
-//
-// Requests are keyed by name: load_*() reuses an existing entry, add_*()
-// rejects duplicates. Returned pointers stay valid until the manager dies.
+// Owns named textures/meshes borrowed by the graph. load_*() reuses entries;
+// add_*() rejects duplicates. Returned pointers live as long as the manager.
 class ResourceManager {
 public:
   ResourceManager(const ResourceManager&) = delete;

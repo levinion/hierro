@@ -11,9 +11,7 @@ namespace hierro {
 
 class Buffer {
 public:
-  // Host-mapping preference: uploads want write-combined (eSequentialWrite),
-  // readbacks want cached memory (eRandom) because host reads from
-  // write-combined memory run at a few hundred MB/s.
+  // Prefer write-combined memory for uploads, cached memory for readbacks.
   enum class HostAccess {
     eSequentialWrite,
     eRandom,
@@ -26,7 +24,7 @@ public:
     vk::BufferCreateInfo info,
     HostAccess access = HostAccess::eSequentialWrite
   );
-  // Device-local, never mapped. For vertex/index data copied via staging.
+  // Device-local, never mapped.
   static hierro::StatusOr<std::unique_ptr<Buffer>>
   init_device_local(Renderer& renderer_, vk::BufferCreateInfo info);
 

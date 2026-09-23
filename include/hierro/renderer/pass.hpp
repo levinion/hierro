@@ -19,10 +19,6 @@ public:
 
   explicit Pass(std::string name_) : name(std::move(name_)) {}
 
-  static std::unique_ptr<Pass> init(std::string name) {
-    return std::make_unique<Pass>(std::move(name));
-  }
-
   template<typename... T>
     requires(... && std::is_same_v<T, ImageId>)
   Pass& read(T... id) {
@@ -37,35 +33,31 @@ public:
     return *this;
   }
 
-  // Presentation image; equivalent to write(SWAPCHAIN_ID) but keeps the
-  // reserved id out of call sites.
   Pass& write_swapchain() {
     this->image_writes_.push_back(SWAPCHAIN_ID);
-    return *this;
-  }
-
-  Pass& read_swapchain() {
-    this->image_reads_.push_back(SWAPCHAIN_ID);
     return *this;
   }
 
   Pass& clear_color(float r, float g, float b, float a);
   Pass& clear_depth(float depth, uint32_t stencil = 0);
 
-  // Load previous contents instead of clearing (temporal history).
-  // First use still clears; the swapchain target always clears.
+  // Load initialized targets; first use and swapchain still clear.
   Pass& preserve() {
     this->preserve_ = true;
     return *this;
   }
 
   Pass& on_execute(std::function<hierro::Status(RenderContext&)> cb);
-
-  hierro::StatusOr<vk::RenderingInfo> build_rendering_info(RenderContext& ctx);
+  // Explicit order, including forward-declared producers. Rejects foreign
+  // passes and cycles before recording.
+  Pass& after(Pass& dependency) {
+    this->dependencies_.push_back(&dependency);
+    return *this;
+  }
 
   // Cached; must be called after write()/read(). Auto-bound before on_execute.
   hierro::Status attach_pipeline(const std::filesystem::path& shader);
-  // compMain entry; images touched must still be declared, never the swapchain target.
+  // compMain entry; declare accessed images with read()/write().
   hierro::Status attach_compute_pipeline(const std::filesystem::path& shader);
 
   Pipeline* pipeline = nullptr;
@@ -80,11 +72,14 @@ private:
   std::vector<std::pair<ImageId, vk::ImageMemoryBarrier2>> image_barriers_;
   std::vector<ImageId> image_reads_;
   std::vector<ImageId> image_writes_;
+  std::vector<Pass*> dependencies_;
   std::optional<vk::ClearColorValue> clear_color_value_;
   std::optional<vk::ClearDepthStencilValue> clear_depth_value_;
   std::vector<vk::RenderingAttachmentInfo> color_infos_;
   std::optional<vk::RenderingAttachmentInfo> depth_info_;
   std::function<hierro::Status(RenderContext&)> ctx_callback_;
+
+  hierro::StatusOr<vk::RenderingInfo> build_rendering_info(RenderContext& ctx);
 };
 
 } // namespace hierro

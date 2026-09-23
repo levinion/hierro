@@ -1,8 +1,4 @@
-# Unit tests link hierro (no OpenEXR). The canvas layer (incl.
-# GLFW-windowed) is engine-internal, but these tests exercise headless
-# paths only — no display needed (windowed run() needs one and is covered
-# by examples). Headless Vulkan is required to run them (works on
-# lavapipe, no window).
+# Headless Vulkan tests; lavapipe works without a display or OpenEXR.
 
 function(hierro_add_test name)
   add_executable(hierro_test_${name} ${ARGN})
@@ -14,7 +10,6 @@ function(hierro_add_test name)
   add_test(NAME hierro_test_${name} COMMAND hierro_test_${name})
 endfunction()
 
-# Test shaders: slangc is required (same toolchain as examples).
 find_program(
   SLANGC_EXECUTABLE
   slangc
@@ -27,7 +22,7 @@ if(NOT SLANGC_EXECUTABLE)
 endif()
 set(COMPUTE_SLANG_FLAGS
   "-target;spirv;-profile;spirv_1_6;-g;-capability;spvDescriptorHeapEXT;-capability;SPV_KHR_untyped_pointers;-capability;SPV_KHR_physical_storage_buffer;-emit-spirv-directly;-fvk-use-entrypoint-name;-entry;compMain")
-foreach(s fill fill_image life_test)
+foreach(s fill fill_image life_test mip_read)
   add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/${s}.spv
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
@@ -37,8 +32,6 @@ foreach(s fill fill_image life_test)
   )
 endforeach()
 
-# Graphics smoke test: same slang toolchain, graphics entries
-# (vertMain/fragMain) instead of compute (compMain).
 set(GRAPHICS_SLANG_FLAGS
   "-target;spirv;-profile;spirv_1_6;-g;-capability;spvDescriptorHeapEXT;-capability;SPV_KHR_untyped_pointers;-capability;SPV_KHR_physical_storage_buffer;-emit-spirv-directly;-fvk-use-entrypoint-name;-entry;vertMain;-entry;fragMain")
 add_custom_command(
@@ -53,8 +46,11 @@ hierro_add_test(snapshot test_snapshot.cpp)
 hierro_add_test(compute test_compute.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/shaders/fill.spv
   ${CMAKE_CURRENT_BINARY_DIR}/shaders/fill_image.spv)
-hierro_add_test(life test_life.cpp ${CMAKE_CURRENT_BINARY_DIR}/shaders/life_test.spv)
+hierro_add_test(life test_life.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/shaders/life_test.spv
+  ${CMAKE_CURRENT_BINARY_DIR}/shaders/mip_read.spv)
 hierro_add_test(resize test_resize.cpp ${CMAKE_CURRENT_BINARY_DIR}/shaders/fill_image.spv)
 hierro_add_test(preserve test_preserve.cpp)
 hierro_add_test(graphics test_graphics.cpp ${CMAKE_CURRENT_BINARY_DIR}/shaders/flat.spv)
+hierro_add_test(graph test_graph.cpp)
 hierro_add_test(app_loop test_app_loop.cpp)

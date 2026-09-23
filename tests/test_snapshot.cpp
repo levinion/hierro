@@ -1,5 +1,3 @@
-// Snapshot path plus the two classic misuses (swapchain target in headless,
-// depth readback).
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/renderer/render_graph.hpp"
 #include "hierro/status.hpp"
@@ -39,6 +37,12 @@ hierro::Status run() {
   RETURN_IF_ERROR(r->render_frame());
   ASSIGN_OR_RETURN(auto raw, r->readback<uint8_t>(color));
   test::check(raw.size() == 64 * 64 * 4 && raw[0] == 255, "render_frame + readback");
+  const hierro::ImageId twice[] = { color, color };
+  ASSIGN_OR_RETURN(auto planes, r->readback_all<uint8_t>(twice));
+  test::check(
+    planes.size() == 2 && planes[0] == raw && planes[1] == raw,
+    "readback_all permits duplicate image IDs"
+  );
 
   auto& bad_pass = g.add_pass("bad").write_swapchain();
   bad_pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });

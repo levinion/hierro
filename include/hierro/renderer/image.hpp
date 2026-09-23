@@ -24,7 +24,6 @@ public:
   vk::Image image = nullptr;
   vk::raii::ImageView image_view = nullptr;
   vk::ImageViewCreateInfo image_view_info;
-  vk::Format format = vk::Format::eUndefined;
 
 private:
   explicit Image(vk::Image&& image) : image(image) {}

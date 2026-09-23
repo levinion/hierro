@@ -1,5 +1,3 @@
-// Compute dispatch through a headless renderer, verified from a
-// host-mapped storage buffer addressed through push data.
 #include "hierro/renderer/buffer.hpp"
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
@@ -120,10 +118,56 @@ hierro::Status run_storage_image() {
   return hierro::Ok();
 }
 
+hierro::Status run_usage_validation() {
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  auto target = r->graph().add_color_target();
+  auto& pass = r->graph().add_pass("invalid_storage_write").write(target);
+  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill.spv"));
+  auto status = r->render_frame();
+  test::check(
+    !status && status.error().code == hierro::Code::InvalidArgument,
+    "compute pass cannot write a non-storage image"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_failed_frame() {
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  auto target = r->graph().add_color_target();
+  auto& pass = r->graph().add_pass("intentional_failure").write(target);
+  pass.clear_color(1, 0, 0, 1);
+  bool first_call = true;
+  pass.on_execute([&](hierro::RenderContext&) -> hierro::Status {
+    if (first_call) {
+      first_call = false;
+      return hierro::Internal("intentional callback failure");
+    }
+    return hierro::Ok();
+  });
+
+  auto first = r->render_frame();
+  test::check(
+    !first && first.error().code == hierro::Code::Internal,
+    "failed frame returns the callback error"
+  );
+  RETURN_IF_ERROR(r->render_frame());
+  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(target));
+  bool red = px.size() == 8 * 8 * 4;
+  for (size_t i = 0; red && i < px.size(); i += 4) {
+    red = px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 0 && px[i + 3] == 255;
+  }
+  test::check(red, "failed headless frame can retry without stale graph state or fence hang");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_storage_image());
+  EXIT_IF_ERROR(run_usage_validation());
+  EXIT_IF_ERROR(run_failed_frame());
   return test::report();
 }

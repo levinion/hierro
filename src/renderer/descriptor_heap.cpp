@@ -52,8 +52,6 @@ hierro::StatusOr<std::unique_ptr<DescriptorHeap>> DescriptorHeap::init(Renderer&
         .setSharingMode(vk::SharingMode::eExclusive)
     )
   );
-  // Buffer::init() guarantees host-visible memory, but fail loudly instead of
-  // handing a null host pointer to writeResourceDescriptorsEXT below.
   if (heap->resource_heap_buffer->mapped().empty()) {
     return hierro::DeviceError("descriptor resource heap is not host-visible");
   }
@@ -102,29 +100,59 @@ uint32_t DescriptorHeap::alloc_resource(vk::DescriptorType type, vk::ImageViewCr
     spdlog::error("DescriptorHeap resource overflow (limit {})", this->resource_descriptor_limit_);
     return UINT32_MAX;
   }
-  if (this->resource_heap_buffer->mapped().empty()) {
-    spdlog::error("DescriptorHeap: resource heap unmapped");
+  const uint32_t index = this->resource_index_++;
+  auto status = this->write_resource(index, type, info);
+  if (!status) {
+    --this->resource_index_;
+    spdlog::error("DescriptorHeap resource write failed: {}", status.error().message);
     return UINT32_MAX;
   }
-  auto index = this->resource_index_++;
+  return index;
+}
 
-  auto image = vk::ImageDescriptorInfoEXT().setPView(&info).setLayout(vk::ImageLayout::eGeneral);
+hierro::Status DescriptorHeap::write_resource(
+  uint32_t index,
+  vk::DescriptorType type,
+  vk::ImageViewCreateInfo info
+) {
+  if (index >= this->resource_descriptor_limit_) {
+    return hierro::ResourceExhausted("DescriptorHeap resource index out of range");
+  }
+  auto mapped = this->resource_heap_buffer->mapped();
+  if (mapped.empty()) {
+    return hierro::NotInitialized("DescriptorHeap: resource heap unmapped");
+  }
+  const size_t offset = size_t(index) * this->properties_.imageDescriptorSize;
+  const size_t size = this->properties_.imageDescriptorSize;
+  auto layout = type == vk::DescriptorType::eStorageImage
+    ? vk::ImageLayout::eGeneral
+    : vk::ImageLayout::eShaderReadOnlyOptimal;
+  auto image = vk::ImageDescriptorInfoEXT().setPView(&info).setLayout(layout);
   auto descriptor_data = vk::ResourceDescriptorDataEXT().setPImage(&image);
   auto descriptor_info = vk::ResourceDescriptorInfoEXT().setType(type).setData(descriptor_data);
-
   auto heap_address_range = vk::HostAddressRangeEXT()
-                              .setAddress(
-                                this->resource_heap_buffer->mapped().data()
-                                + (index * this->properties_.imageDescriptorSize)
-                              )
-                              .setSize(this->properties_.imageDescriptorSize);
-
+                              .setAddress(mapped.data() + offset)
+                              .setSize(size);
   this->renderer_->device->device.writeResourceDescriptorsEXT(
     { descriptor_info },
     { heap_address_range }
   );
+  // Host writes require a flush on non-coherent memory.
+  return this->resource_heap_buffer->flush(offset, size);
+}
 
-  return index;
+hierro::Status DescriptorHeap::update_image(uint32_t index, vk::ImageViewCreateInfo info) {
+  if (index >= this->resource_index_) {
+    return hierro::InvalidArgument("DescriptorHeap::update_image: slot was not allocated");
+  }
+  return this->write_resource(index, vk::DescriptorType::eSampledImage, info);
+}
+
+hierro::Status DescriptorHeap::update_storage_image(uint32_t index, vk::ImageViewCreateInfo info) {
+  if (index >= this->resource_index_) {
+    return hierro::InvalidArgument("DescriptorHeap::update_storage_image: slot was not allocated");
+  }
+  return this->write_resource(index, vk::DescriptorType::eStorageImage, info);
 }
 
 uint32_t DescriptorHeap::alloc_sampler(vk::SamplerCreateInfo info) {
@@ -132,22 +160,31 @@ uint32_t DescriptorHeap::alloc_sampler(vk::SamplerCreateInfo info) {
     spdlog::error("DescriptorHeap sampler overflow (limit {})", this->sampler_descriptor_limit_);
     return UINT32_MAX;
   }
-  if (this->sampler_heap_buffer->mapped().empty()) {
-    spdlog::error("DescriptorHeap: sampler heap unmapped");
+  const uint32_t index = this->sampler_index_++;
+  auto status = this->write_sampler(index, info);
+  if (!status) {
+    --this->sampler_index_;
+    spdlog::error("DescriptorHeap sampler write failed: {}", status.error().message);
     return UINT32_MAX;
   }
-  auto index = this->sampler_index_++;
-
-  auto heap_address_range = vk::HostAddressRangeEXT()
-                              .setAddress(
-                                this->sampler_heap_buffer->mapped().data()
-                                + (index * this->properties_.samplerDescriptorSize)
-                              )
-                              .setSize(this->properties_.samplerDescriptorSize);
-
-  this->renderer_->device->device.writeSamplerDescriptorsEXT({ info }, { heap_address_range });
-
   return index;
+}
+
+hierro::Status DescriptorHeap::write_sampler(uint32_t index, vk::SamplerCreateInfo info) {
+  if (index >= this->sampler_descriptor_limit_) {
+    return hierro::ResourceExhausted("DescriptorHeap sampler index out of range");
+  }
+  auto mapped = this->sampler_heap_buffer->mapped();
+  if (mapped.empty()) {
+    return hierro::NotInitialized("DescriptorHeap: sampler heap unmapped");
+  }
+  const size_t offset = size_t(index) * this->properties_.samplerDescriptorSize;
+  const size_t size = this->properties_.samplerDescriptorSize;
+  auto heap_address_range = vk::HostAddressRangeEXT()
+                              .setAddress(mapped.data() + offset)
+                              .setSize(size);
+  this->renderer_->device->device.writeSamplerDescriptorsEXT({ info }, { heap_address_range });
+  return this->sampler_heap_buffer->flush(offset, size);
 }
 
 TextureHandles DescriptorHeap::alloc_texture(Texture& texture) {
@@ -157,8 +194,7 @@ TextureHandles DescriptorHeap::alloc_texture(Texture& texture) {
   }
   uint32_t s = this->alloc_sampler(texture.sampler_info);
   if (s == UINT32_MAX) {
-    // Reclaim the image slot; descriptors are written in place, so the next
-    // alloc_resource() overwrites it.
+    // The next image allocation overwrites this slot.
     this->resource_index_ = t;
     return {};
   }

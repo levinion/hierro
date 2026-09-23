@@ -1,4 +1,3 @@
-// Headless app loop (windowed needs a display; covered by examples).
 #include "hierro/app/app.hpp"
 #include "hierro/status.hpp"
 #include <utility>

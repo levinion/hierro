@@ -1,7 +1,4 @@
 #pragma once
-// Engine-internal Vulkan-result adapters. Only src/ uses these (every
-// VkResult here is an engine-side call); consumers never see VkResult,
-// so this lives in src/, not include/.
 #include <vulkan/vulkan.hpp>
 #include "hierro/status.hpp"
 

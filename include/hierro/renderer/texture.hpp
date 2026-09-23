@@ -14,9 +14,7 @@ struct TextureHandles {
   uint32_t sampler = UINT32_MAX;
 };
 
-// Raw texel upload for data the engine did not decode itself (linear HDR
-// EXR passes, environment probes, LUTs). `data` is interpreted in `format`'s
-// channel layout, row-major, top-left origin.
+// Raw texels in `format`'s channel order, row-major/top-left origin.
 struct TextureDesc {
   uint32_t width = 0;
   uint32_t height = 0;
@@ -24,7 +22,6 @@ struct TextureDesc {
   const void* data = nullptr;
 };
 
-// Shape of an uploaded texture: what Renderer::upload_textures() re-copies.
 struct TextureInfo {
   uint32_t width = 0;
   uint32_t height = 0;

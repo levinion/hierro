@@ -3,12 +3,11 @@
 #include "hierro/status.hpp"
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace hierro {
 
-// Per-type decode for Renderer::readback(): how many bytes a texel occupies
-// on the GPU, and how to turn those bytes into the requested host type.
 template<typename T>
 struct ReadbackTraits;
 
@@ -34,7 +33,7 @@ struct ReadbackTraits<uint8_t> {
   }
 };
 
-// Half -> float without an OpenEXR/Imath dependency inside libhierro.
+// Half-float decode without an OpenEXR dependency.
 static float half_to_float(uint16_t h) {
   uint32_t sign = uint32_t(h & 0x8000u) << 16;
   uint32_t exp = (h >> 10) & 0x1Fu;
@@ -114,11 +113,11 @@ Renderer::readback_impl(std::span<const ImageId> ids) {
   if (ids.empty()) {
     return hierro::InvalidArgument("readback: no images selected");
   }
-  // One staging buffer for every image; 256B keeps each copy's texel rows and
-  // buffer offsets aligned as copyImageToBuffer() requires.
+  // Conservatively align image-to-buffer copy offsets to 256B.
   constexpr vk::DeviceSize kAlignment = 256;
 
   struct Copy {
+    ImageId id;
     Image* image = nullptr;
     uint32_t width = 0;
     uint32_t height = 0;
@@ -137,10 +136,10 @@ Renderer::readback_impl(std::span<const ImageId> ids) {
         + " not allocated yet (call render_frame() first?)"
       );
     }
-    ASSIGN_OR_RETURN(auto bytes_per_pixel, ReadbackTraits<T>::bytes_per_pixel(image->format));
+    ASSIGN_OR_RETURN(auto bytes_per_pixel, ReadbackTraits<T>::bytes_per_pixel(image->image_view_info.format));
     ASSIGN_OR_RETURN(auto extent, this->image_extent(id));
     total = (total + kAlignment - 1) / kAlignment * kAlignment;
-    copies.push_back(Copy { image, extent.width, extent.height, bytes_per_pixel, total });
+    copies.push_back(Copy { id, image, extent.width, extent.height, bytes_per_pixel, total });
     total += vk::DeviceSize(extent.width) * extent.height * bytes_per_pixel;
   }
 
@@ -149,6 +148,37 @@ Renderer::readback_impl(std::span<const ImageId> ids) {
     this->staging_buffer(total, vk::BufferUsageFlagBits::eTransferDst, Buffer::HostAccess::eRandom)
   );
   ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
+  std::vector<vk::ImageMemoryBarrier2> barriers;
+  barriers.reserve(copies.size());
+  std::unordered_set<ImageId> barrier_ids;
+  const RenderGraph::ImageTracingState transfer_read {
+    vk::PipelineStageFlagBits2::eTransfer,
+    vk::AccessFlagBits2::eTransferRead,
+    vk::ImageLayout::eTransferSrcOptimal,
+  };
+  for (auto& copy : copies) {
+    if (!barrier_ids.insert(copy.id).second) {
+      continue; // Multiple output planes can read the same image; barrier it once.
+    }
+    auto state_it = this->render_graph->current_image_states_.find(copy.id);
+    RenderGraph::ImageTracingState current = state_it == this->render_graph->current_image_states_.end()
+      ? RenderGraph::ImageTracingState {}
+      : state_it->second;
+    if (
+      auto barrier = RenderGraph::transition_barrier(
+        current,
+        transfer_read,
+        copy.image->image,
+        vk::ImageSubresourceRange { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 },
+        vk::PipelineStageFlagBits2::eTopOfPipe
+      )
+    ) {
+      barriers.push_back(*barrier);
+    }
+  }
+  if (!barriers.empty()) {
+    command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barriers));
+  }
   for (auto& copy : copies) {
     auto region = vk::BufferImageCopy()
                     .setBufferOffset(copy.offset)
@@ -164,10 +194,13 @@ Renderer::readback_impl(std::span<const ImageId> ids) {
                     .setImageOffset({ 0, 0, 0 })
                     .setImageExtent({ copy.width, copy.height, 1 });
     command_buffer
-      .copyImageToBuffer(copy.image->image, vk::ImageLayout::eGeneral, staging->buffer, region);
+      .copyImageToBuffer(copy.image->image, vk::ImageLayout::eTransferSrcOptimal, staging->buffer, region);
   }
   RETURN_IF_ERROR(this->end_single_time_commands(std::move(command_buffer)));
-  // Required on non-coherent memory (host-cached, see Buffer::HostAccess); no-op on coherent.
+  for (auto& copy : copies) {
+    this->render_graph->current_image_states_[copy.id] = transfer_read;
+  }
+  // No-op on coherent memory.
   RETURN_IF_ERROR(staging->invalidate());
 
   auto mapped = staging->mapped();
@@ -185,7 +218,6 @@ Renderer::readback_impl(std::span<const ImageId> ids) {
   return planes;
 }
 
-// Explicit instantiations: only these two host types are decodable.
 template<>
 hierro::StatusOr<std::vector<std::vector<uint8_t>>>
 Renderer::readback_all<uint8_t>(std::span<const ImageId> ids) {
@@ -234,7 +266,7 @@ hierro::StatusOr<Snapshot> Renderer::snapshot(ImageId id) {
   snap.pixels = std::move(pixels);
   snap.width = ext.width;
   snap.height = ext.height;
-  snap.format = from_vk(img->format);
+  snap.format = from_vk(img->image_view_info.format);
   return snap;
 }
 } // namespace hierro

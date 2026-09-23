@@ -7,6 +7,7 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <unordered_set>
 #include <stb_image.h>
 
 namespace hierro {
@@ -25,12 +26,11 @@ Texture::load(Renderer& renderer_, const std::filesystem::path& path) {
       + "): " + std::string(stbi_failure_reason() ? stbi_failure_reason() : "unknown")
     );
   }
-  // RAII so early returns below cannot leak the stb buffer.
   std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(raw_pixels, &stbi_image_free);
   if (tex_width <= 0 || tex_height <= 0) {
     return hierro::IoError("invalid texture dimensions: " + path_str);
   }
-  // size_t first: int multiplication would overflow on very large textures.
+  // Widen before multiplying to avoid int overflow.
   vk::DeviceSize image_size = vk::DeviceSize(tex_width) * vk::DeviceSize(tex_height) * 4;
 
   uint32_t mip_levels =
@@ -66,24 +66,13 @@ Texture::load(Renderer& renderer_, const std::filesystem::path& path) {
     )
   );
 
-  ASSIGN_OR_RETURN(auto command_buffer, texture->renderer_->begin_single_time_commands());
-  auto barrier = vk::ImageMemoryBarrier2()
-                   .setImage(texture->image->image)
-                   .setOldLayout(vk::ImageLayout::eUndefined)
-                   .setNewLayout(vk::ImageLayout::eGeneral)
-                   .setSrcAccessMask({})
-                   .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                   .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
-                   .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                   .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 1 });
-  auto dep_info = vk::DependencyInfo().setImageMemoryBarriers(barrier);
-  command_buffer.pipelineBarrier2(dep_info);
-  RETURN_IF_ERROR(texture->renderer_->end_single_time_commands(std::move(command_buffer)));
-
-  RETURN_IF_ERROR(
-    texture->renderer_
-      ->copy_buffer_to_image(staging_buffer->buffer, texture->image->image, tex_width, tex_height)
-  );
+  RETURN_IF_ERROR(texture->renderer_->upload_buffer_to_image(
+    staging_buffer->buffer,
+    texture->image->image,
+    tex_width,
+    tex_height,
+    mip_levels
+  ));
 
   RETURN_IF_ERROR(texture->renderer_->generate_mipmaps(
     texture->image->image,
@@ -180,23 +169,13 @@ Texture::create(Renderer& renderer_, const TextureDesc& desc) {
   );
   RETURN_IF_ERROR(staging_buffer->write(desc.data, image_size));
 
-  ASSIGN_OR_RETURN(auto command_buffer, renderer_.begin_single_time_commands());
-  auto barrier = vk::ImageMemoryBarrier2()
-                   .setImage(texture->image->image)
-                   .setOldLayout(vk::ImageLayout::eUndefined)
-                   .setNewLayout(vk::ImageLayout::eGeneral)
-                   .setSrcAccessMask({})
-                   .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                   .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
-                   .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                   .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
-  command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
-  RETURN_IF_ERROR(renderer_.end_single_time_commands(std::move(command_buffer)));
-
-  RETURN_IF_ERROR(
-    renderer_
-      .copy_buffer_to_image(staging_buffer->buffer, texture->image->image, desc.width, desc.height)
-  );
+  RETURN_IF_ERROR(renderer_.upload_buffer_to_image(
+    staging_buffer->buffer,
+    texture->image->image,
+    desc.width,
+    desc.height,
+    1
+  ));
 
   texture->info_ = TextureInfo { desc.width, desc.height, desc.format, *texel };
 
@@ -266,6 +245,8 @@ hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads)
 
   std::vector<Copy> copies;
   copies.reserve(uploads.size());
+  std::unordered_set<Texture*> uploaded_textures;
+  uploaded_textures.reserve(uploads.size());
   vk::DeviceSize total = 0;
   for (auto& upload : uploads) {
     if (upload.texture == nullptr || upload.data == nullptr) {
@@ -278,6 +259,7 @@ hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads)
     vk::DeviceSize size = vk::DeviceSize(info.width) * info.height * info.texel_bytes;
     total = (total + kAlignment - 1) / kAlignment * kAlignment;
     copies.push_back(Copy { upload.texture, total, size });
+    uploaded_textures.insert(upload.texture);
     total += size;
   }
 
@@ -297,20 +279,13 @@ hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads)
   for (auto& copy : copies) {
     const TextureInfo& info = copy.texture->info();
     auto* image = copy.texture->image.get();
-    // The texture was last read by a compute pass (or written by a previous
-    // upload): make that visible to the copy, then publish the new texels to
-    // every later reader. The graph sees the same {read, General} state before
-    // and after, so it will not add a barrier of its own.
     auto acquire = vk::ImageMemoryBarrier2()
                      .setImage(image->image)
-                     .setOldLayout(vk::ImageLayout::eGeneral)
-                     .setNewLayout(vk::ImageLayout::eGeneral)
+                     .setOldLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                     .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
                      .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
                      .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                     .setSrcAccessMask(
-                       vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite
-                       | vk::AccessFlagBits2::eTransferWrite | vk::AccessFlagBits2::eTransferRead
-                     )
+                     .setSrcAccessMask(vk::AccessFlagBits2::eShaderRead)
                      .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
                      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
     command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(acquire));
@@ -329,12 +304,12 @@ hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads)
                     .setImageOffset({ 0, 0, 0 })
                     .setImageExtent({ info.width, info.height, 1 });
     command_buffer
-      .copyBufferToImage(staging->buffer, image->image, vk::ImageLayout::eGeneral, region);
+      .copyBufferToImage(staging->buffer, image->image, vk::ImageLayout::eTransferDstOptimal, region);
 
     auto release = vk::ImageMemoryBarrier2()
                      .setImage(image->image)
-                     .setOldLayout(vk::ImageLayout::eGeneral)
-                     .setNewLayout(vk::ImageLayout::eGeneral)
+                     .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
+                     .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
                      .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
                      .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
                      .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
@@ -342,16 +317,38 @@ hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads)
                      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
     command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(release));
   }
-  return this->end_single_time_commands(std::move(command_buffer));
+  RETURN_IF_ERROR(this->end_single_time_commands(std::move(command_buffer)));
+  for (auto& [id, entry] : this->render_graph->registered_) {
+    if (entry.texture && uploaded_textures.contains(entry.texture)) {
+      this->render_graph->current_image_states_[id] = {
+        vk::PipelineStageFlagBits2::eAllCommands,
+        vk::AccessFlagBits2::eShaderRead,
+        vk::ImageLayout::eShaderReadOnlyOptimal,
+      };
+    }
+  }
+  return hierro::Ok();
 }
 
-hierro::Status Renderer::copy_buffer_to_image(
+hierro::Status Renderer::upload_buffer_to_image(
   vk::Buffer buffer,
   vk::Image image,
   uint32_t width,
-  uint32_t height
+  uint32_t height,
+  uint32_t mip_levels
 ) {
   ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
+  auto barrier = vk::ImageMemoryBarrier2()
+                   .setImage(image)
+                   .setOldLayout(vk::ImageLayout::eUndefined)
+                   .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+                   .setSrcAccessMask({})
+                   .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                   .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
+                   .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                   .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 1 });
+  command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+
   auto region = vk::BufferImageCopy()
                   .setBufferOffset(0)
                   .setBufferRowLength(0)
@@ -365,10 +362,21 @@ hierro::Status Renderer::copy_buffer_to_image(
                   )
                   .setImageOffset({ 0, 0, 0 })
                   .setImageExtent({ width, height, 1 });
-  command_buffer.copyBufferToImage(buffer, image, vk::ImageLayout::eGeneral, region);
-  RETURN_IF_ERROR(this->end_single_time_commands(std::move(command_buffer)));
-
-  return hierro::Ok();
+  command_buffer.copyBufferToImage(buffer, image, vk::ImageLayout::eTransferDstOptimal, region);
+  // Multi-level textures finish transitioning during mip generation.
+  if (mip_levels == 1) {
+    auto ready = vk::ImageMemoryBarrier2()
+                   .setImage(image)
+                   .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
+                   .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                   .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                   .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+                   .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                   .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
+                   .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+    command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(ready));
+  }
+  return this->end_single_time_commands(std::move(command_buffer));
 }
 
 hierro::Status Renderer::generate_mipmaps(
@@ -378,6 +386,9 @@ hierro::Status Renderer::generate_mipmaps(
   int32_t tex_height,
   uint32_t mip_levels
 ) {
+  if (mip_levels == 1) {
+    return hierro::Ok();
+  }
   vk::FormatProperties format_properties =
     this->device->physical_device.getFormatProperties(image_format);
 
@@ -388,39 +399,28 @@ hierro::Status Renderer::generate_mipmaps(
 
   ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
 
-  vk::ImageMemoryBarrier barrier(
-    vk::AccessFlagBits::eTransferWrite,
-    vk::AccessFlagBits::eTransferRead,
-    vk::ImageLayout::eGeneral,
-    vk::ImageLayout::eGeneral,
-    vk::QueueFamilyIgnored,
-    vk::QueueFamilyIgnored,
-    image
-  );
-  barrier.subresourceRange.aspectMask = vk::ImageAspectFlagBits::eColor;
-  barrier.subresourceRange.baseArrayLayer = 0;
-  barrier.subresourceRange.layerCount = 1;
-  barrier.subresourceRange.levelCount = 1;
-
+  auto transition = [&](uint32_t level, vk::ImageLayout old_layout, vk::ImageLayout new_layout,
+                        vk::AccessFlags2 src, vk::AccessFlags2 dst) {
+    vk::PipelineStageFlags2 dst_stage = new_layout == vk::ImageLayout::eShaderReadOnlyOptimal
+      ? vk::PipelineStageFlagBits2::eAllCommands
+      : vk::PipelineStageFlagBits2::eTransfer;
+    auto barrier = vk::ImageMemoryBarrier2()
+                     .setImage(image)
+                     .setOldLayout(old_layout)
+                     .setNewLayout(new_layout)
+                     .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                     .setDstStageMask(dst_stage)
+                     .setSrcAccessMask(src)
+                     .setDstAccessMask(dst)
+                     .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, level, 1, 0, 1 });
+    command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+  };
   int32_t mip_width = tex_width;
   int32_t mip_height = tex_height;
-
-  for (uint32_t i = 1; i < mip_levels; i++) {
-    barrier.subresourceRange.baseMipLevel = i - 1;
-    barrier.oldLayout = vk::ImageLayout::eGeneral;
-    barrier.newLayout = vk::ImageLayout::eGeneral;
-    barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-    barrier.dstAccessMask = vk::AccessFlagBits::eTransferRead;
-
-    command_buffer.pipelineBarrier(
-      vk::PipelineStageFlagBits::eTransfer,
-      vk::PipelineStageFlagBits::eTransfer,
-      {},
-      {},
-      {},
-      barrier
-    );
-
+  for (uint32_t i = 1; i < mip_levels; ++i) {
+    transition(i - 1, vk::ImageLayout::eTransferDstOptimal,
+               vk::ImageLayout::eTransferSrcOptimal, vk::AccessFlagBits2::eTransferWrite,
+               vk::AccessFlagBits2::eTransferRead);
     vk::ArrayWrapper1D<vk::Offset3D, 2> offsets, dst_offsets;
     offsets[0] = vk::Offset3D(0, 0, 0);
     offsets[1] = vk::Offset3D(mip_width, mip_height, 1);
@@ -430,50 +430,18 @@ hierro::Status Renderer::generate_mipmaps(
     vk::ImageBlit blit = { {}, offsets, {}, dst_offsets };
     blit.srcSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, i - 1, 0, 1);
     blit.dstSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, i, 0, 1);
-
-    command_buffer.blitImage(
-      image,
-      vk::ImageLayout::eGeneral,
-      image,
-      vk::ImageLayout::eGeneral,
-      { blit },
-      vk::Filter::eLinear
-    );
-
-    barrier.oldLayout = vk::ImageLayout::eGeneral;
-    barrier.newLayout = vk::ImageLayout::eGeneral;
-    barrier.srcAccessMask = vk::AccessFlagBits::eTransferRead;
-    barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
-
-    command_buffer.pipelineBarrier(
-      vk::PipelineStageFlagBits::eTransfer,
-      vk::PipelineStageFlagBits::eFragmentShader,
-      {},
-      {},
-      {},
-      barrier
-    );
-
-    if (mip_width > 1)
-      mip_width /= 2;
-    if (mip_height > 1)
-      mip_height /= 2;
+    command_buffer.blitImage(image, vk::ImageLayout::eTransferSrcOptimal,
+                             image, vk::ImageLayout::eTransferDstOptimal, { blit },
+                             vk::Filter::eLinear);
+    transition(i - 1, vk::ImageLayout::eTransferSrcOptimal,
+               vk::ImageLayout::eShaderReadOnlyOptimal, vk::AccessFlagBits2::eTransferRead,
+               vk::AccessFlagBits2::eShaderRead);
+    mip_width = std::max(1, mip_width / 2);
+    mip_height = std::max(1, mip_height / 2);
   }
-
-  barrier.subresourceRange.baseMipLevel = mip_levels - 1;
-  barrier.oldLayout = vk::ImageLayout::eGeneral;
-  barrier.newLayout = vk::ImageLayout::eGeneral;
-  barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-  barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
-
-  command_buffer.pipelineBarrier(
-    vk::PipelineStageFlagBits::eTransfer,
-    vk::PipelineStageFlagBits::eFragmentShader,
-    {},
-    {},
-    {},
-    barrier
-  );
+  transition(mip_levels - 1, vk::ImageLayout::eTransferDstOptimal,
+             vk::ImageLayout::eShaderReadOnlyOptimal, vk::AccessFlagBits2::eTransferWrite,
+             vk::AccessFlagBits2::eShaderRead);
 
   RETURN_IF_ERROR(this->end_single_time_commands(std::move(command_buffer)));
 

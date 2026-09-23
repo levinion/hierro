@@ -4,6 +4,7 @@
 #include "hierro/types.hpp"
 #include <algorithm>
 #include <format>
+#include <set>
 #include <spdlog/spdlog.h>
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/renderer/device.hpp"
@@ -11,17 +12,35 @@
 #include "renderer/vk_result.hpp"
 
 namespace hierro {
+namespace {
+  template<typename F>
+  class ScopeExit {
+  public:
+    explicit ScopeExit(F callback) : callback_(std::move(callback)) {}
+    ~ScopeExit() {
+      if (active_) {
+        callback_();
+      }
+    }
+    void release() {
+      active_ = false;
+    }
 
-std::unique_ptr<RenderGraph> RenderGraph::init(Renderer& renderer_) {
-  return std::make_unique<RenderGraph>(renderer_);
-}
+  private:
+    F callback_;
+    bool active_ = true;
+  };
+
+  template<typename F>
+  ScopeExit(F) -> ScopeExit<F>;
+} // namespace
 
 bool RenderGraph::is_initialized(ImageId id) const {
   return this->initialized_images_.contains(id);
 }
 
 Pass& RenderGraph::add_pass(std::string name) {
-  auto pass = Pass::init(std::move(name));
+  auto pass = std::make_unique<Pass>(std::move(name));
   pass->renderer_ = this->renderer_;
   this->passes_.emplace_back(std::move(pass));
   return *this->passes_.back();
@@ -69,9 +88,17 @@ ImageId RenderGraph::add_texture(std::string_view name, Texture& texture) {
   ImageId id { this->next_image_id_++ };
   RegisteredImage entry;
   entry.name = std::string(name);
-  entry.info = vk::ImageCreateInfo().setFormat(texture.image->format);
+  entry.info = vk::ImageCreateInfo()
+                 .setFormat(texture.image->image_view_info.format)
+                 .setUsage(vk::ImageUsageFlagBits::eSampled);
   entry.borrowed = texture.image.get();
   entry.texture = &texture;
+  // Imported texels are already defined; never transition them from UNDEFINED.
+  entry.initial_state = ImageTracingState {
+    vk::PipelineStageFlagBits2::eAllCommands,
+    vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+    vk::ImageLayout::eShaderReadOnlyOptimal,
+  };
   this->registered_.emplace(id, std::move(entry));
   return id;
 }
@@ -118,30 +145,12 @@ ImageId RenderGraph::add_storage_target(Format format) {
 }
 
 ImageId RenderGraph::add_storage_target(Format format, hierro::Extent2D extent) {
-  if (extent.width == 0 || extent.height == 0) {
-    return this->add_storage_target(format);
+  ImageId id = this->add_storage_target(format);
+  if (extent.width != 0 && extent.height != 0) {
+    auto& target = this->registered_.at(id);
+    target.info.setExtent({ extent.width, extent.height, 1 });
+    target.fixed_extent = true;
   }
-  vk::Format vk_fmt = to_vk(format);
-  if (vk_fmt == vk::Format::eUndefined) {
-    vk_fmt = vk::Format::eR16G16B16A16Sfloat;
-  }
-  ImageId id = this->register_owned(
-    vk::ImageCreateInfo()
-      .setImageType(vk::ImageType::e2D)
-      .setExtent({ extent.width, extent.height, 1 })
-      .setMipLevels(1)
-      .setFormat(vk_fmt)
-      .setTiling(vk::ImageTiling::eOptimal)
-      .setUsage(
-        vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled
-        | vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst
-      )
-      .setArrayLayers(1)
-      .setSamples(vk::SampleCountFlagBits::e1)
-      .setSharingMode(vk::SharingMode::eExclusive)
-      .setInitialLayout(vk::ImageLayout::eUndefined)
-  );
-  this->registered_.at(id).fixed_extent = true;
   return id;
 }
 
@@ -156,7 +165,7 @@ namespace {
   bool is_write_access(vk::AccessFlags2 a) {
     return (
              a
-             & (vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eShaderWrite | vk::AccessFlagBits2::eTransferWrite)
+             & (vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eShaderWrite | vk::AccessFlagBits2::eTransferWrite | vk::AccessFlagBits2::eMemoryWrite)
            )
       != vk::AccessFlagBits2::eNone;
   }
@@ -164,7 +173,7 @@ namespace {
   bool is_read_access(vk::AccessFlags2 a) {
     return (
              a
-             & (vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentRead)
+             & (vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eMemoryRead)
            )
       != vk::AccessFlagBits2::eNone;
   }
@@ -174,123 +183,292 @@ std::optional<vk::ImageMemoryBarrier2> RenderGraph::transition_barrier(
   const ImageTracingState& cur,
   const ImageTracingState& exp,
   vk::Image image,
-  vk::ImageAspectFlags aspect,
+  vk::ImageSubresourceRange range,
   vk::PipelineStageFlags2 fallback_src_stage
 ) {
   bool RAW = is_write_access(cur.access) && is_read_access(exp.access);
   bool WAR = is_read_access(cur.access) && is_write_access(exp.access);
   bool WAW = is_write_access(cur.access) && is_write_access(exp.access);
-  if (cur.layout == exp.layout && !RAW && !WAR && !WAW) {
+  // A write published to one reader may not be visible to a later read scope.
+  bool new_read_scope = is_read_access(cur.access) && !is_write_access(cur.access)
+    && is_read_access(exp.access) && !is_write_access(exp.access)
+    && ((cur.stage & exp.stage) != exp.stage || (cur.access & exp.access) != exp.access);
+  if (cur.layout == exp.layout && !RAW && !WAR && !WAW && !new_read_scope) {
     return std::nullopt;
   }
   return vk::ImageMemoryBarrier2()
     .setImage(image)
     .setSrcStageMask(
-      cur.stage == vk::PipelineStageFlagBits2::eNone ? fallback_src_stage : cur.stage
+      new_read_scope ? vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eAllCommands)
+                     : (cur.stage == vk::PipelineStageFlagBits2::eNone ? fallback_src_stage
+                                                                        : cur.stage)
     )
     .setDstStageMask(exp.stage)
-    .setSrcAccessMask(cur.access)
+    .setSrcAccessMask(
+      new_read_scope ? vk::AccessFlags2(vk::AccessFlagBits2::eMemoryWrite) : cur.access
+    )
     .setDstAccessMask(exp.access)
     .setOldLayout(cur.layout)
     .setNewLayout(exp.layout)
-    .setSubresourceRange({ aspect, 0, 1, 0, 1 });
+    .setSubresourceRange(range);
+}
+
+hierro::StatusOr<std::vector<Pass*>> RenderGraph::schedule() const {
+  const size_t count = this->passes_.size();
+  std::unordered_map<Pass*, size_t> indices;
+  for (size_t i = 0; i < count; ++i) {
+    indices.emplace(this->passes_[i].get(), i);
+  }
+  std::vector<std::unordered_set<size_t>> outgoing(count);
+  std::vector<size_t> indegree(count, 0);
+  auto add_edge = [&](size_t from, size_t to) {
+    if (outgoing[from].insert(to).second) {
+      ++indegree[to];
+    }
+  };
+  auto topological_order = [&] {
+    auto remaining = indegree;
+    std::set<size_t> ready;
+    for (size_t i = 0; i < count; ++i) {
+      if (remaining[i] == 0) {
+        ready.insert(i);
+      }
+    }
+    std::vector<size_t> order;
+    order.reserve(count);
+    while (!ready.empty()) {
+      size_t i = *ready.begin(); // Stable insertion order for independent passes.
+      ready.erase(ready.begin());
+      order.push_back(i);
+      for (auto next : outgoing[i]) {
+        if (--remaining[next] == 0) {
+          ready.insert(next);
+        }
+      }
+    }
+    return order;
+  };
+  for (size_t i = 0; i < count; ++i) {
+    for (auto* dependency : this->passes_[i]->dependencies_) {
+      auto it = indices.find(dependency);
+      if (it == indices.end()) {
+        return hierro::InvalidArgument(
+          "pass '" + this->passes_[i]->name + "' depends on a foreign pass"
+        );
+      }
+      add_edge(it->second, i);
+    }
+  }
+  if (topological_order().size() != count) {
+    return hierro::InvalidArgument("render graph contains a pass dependency cycle");
+  }
+  // Only explicit paths may reverse resource hazards' declaration order.
+  std::vector<std::unordered_set<size_t>> explicit_successors(count);
+  for (size_t i = 0; i < count; ++i) {
+    std::vector<size_t> pending(outgoing[i].begin(), outgoing[i].end());
+    while (!pending.empty()) {
+      size_t next = pending.back();
+      pending.pop_back();
+      if (explicit_successors[i].insert(next).second) {
+        pending.insert(pending.end(), outgoing[next].begin(), outgoing[next].end());
+      }
+    }
+  }
+  using Access = std::pair<size_t, bool>; // pass index, writes?
+  std::unordered_map<ImageId, std::vector<Access>> accesses;
+  for (size_t i = 0; i < count; ++i) {
+    auto& pass = *this->passes_[i];
+    std::unordered_set<ImageId> seen;
+    for (auto id : pass.image_reads_) {
+      if (seen.insert(id).second) {
+        accesses[id].emplace_back(i, false);
+      }
+    }
+    for (auto id : pass.image_writes_) {
+      if (std::ranges::contains(pass.image_reads_, id)) {
+        return hierro::InvalidArgument(
+          "pass '" + pass.name + "' reads and writes " + this->describe(id)
+          + " (attachment/storage feedback is unsupported)"
+        );
+      }
+      if (seen.insert(id).second) {
+        accesses[id].emplace_back(i, true);
+      }
+    }
+  }
+  for (const auto& [id, uses] : accesses) {
+    for (size_t a = 0; a < uses.size(); ++a) {
+      for (size_t b = a + 1; b < uses.size(); ++b) {
+        if (!uses[a].second && !uses[b].second) {
+          continue;
+        }
+        auto earlier = uses[a].first;
+        auto later = uses[b].first;
+        if (explicit_successors[later].contains(earlier)) {
+          add_edge(later, earlier);
+        } else {
+          add_edge(earlier, later);
+        }
+      }
+    }
+  }
+  auto order = topological_order();
+  if (order.size() != count) {
+    return hierro::InvalidArgument("render graph contains a resource dependency cycle");
+  }
+  std::vector<Pass*> ordered;
+  ordered.reserve(count);
+  for (auto i : order) {
+    ordered.push_back(this->passes_[i].get());
+  }
+  return ordered;
 }
 
 hierro::Status RenderGraph::compile() {
-  if (this->passes_.empty()) {
-    return hierro::Ok();
-  }
+  ASSIGN_OR_RETURN(auto ordered, this->schedule());
   this->compiled_passes_.clear();
-  this->compiled_passes_.reserve(this->passes_.size());
-  for (auto& [id, entry] : this->registered_) {
-    if (!this->current_image_states_.contains(id)) {
-      this->current_image_states_[id] = {};
-    }
-  }
-  for (auto& pass : this->passes_) {
+  this->compiled_passes_.reserve(ordered.size());
+  for (auto* pass : ordered) {
     pass->image_barriers_.clear();
     std::unordered_map<ImageId, ImageTracingState> exp_img;
 
-    // Compute passes can't touch SWAPCHAIN_ID (no storage usage, no present).
-    if (pass->is_compute_) {
-      auto uses_swap = std::ranges::contains(pass->image_reads_, SWAPCHAIN_ID)
-        || std::ranges::contains(pass->image_writes_, SWAPCHAIN_ID);
-      if (uses_swap) {
-        return hierro::InvalidArgument(
-          "pass '" + pass->name + "' is compute but touches SWAPCHAIN_ID"
-        );
-      }
+    if (std::ranges::contains(pass->image_reads_, SWAPCHAIN_ID)) {
+      return hierro::Unsupported("pass '" + pass->name + "' reads SWAPCHAIN_ID (unsupported)");
+    }
+    if (pass->is_compute_ && std::ranges::contains(pass->image_writes_, SWAPCHAIN_ID)) {
+      return hierro::InvalidArgument("compute pass '" + pass->name + "' writes SWAPCHAIN_ID");
     }
     vk::PipelineStageFlags2 read_stage = pass->is_compute_
       ? vk::PipelineStageFlagBits2::eComputeShader
       : vk::PipelineStageFlagBits2::eFragmentShader;
 
     for (auto id : pass->image_reads_) {
-      if (this->registered_.contains(id) || id == SWAPCHAIN_ID) {
-        exp_img[id] = { read_stage, vk::AccessFlagBits2::eShaderRead, vk::ImageLayout::eGeneral };
-      } else {
+      auto* entry = this->find(id);
+      if (!entry) {
         return hierro::InvalidArgument(
           "pass '" + pass->name + "' reads " + this->describe(id) + " which was not registered"
         );
       }
+      if (!(entry->info.usage & vk::ImageUsageFlagBits::eSampled)) {
+        return hierro::InvalidArgument(
+          "pass '" + pass->name + "' samples " + this->describe(id)
+          + " but it lacks eSampled usage"
+        );
+      }
+      auto [it, inserted] = exp_img.try_emplace(
+        id,
+        ImageTracingState {
+          read_stage, vk::AccessFlagBits2::eShaderRead, vk::ImageLayout::eShaderReadOnlyOptimal
+        }
+      );
+      if (!inserted) {
+        it->second.stage |= read_stage;
+        it->second.access |= vk::AccessFlagBits2::eShaderRead;
+      }
     }
     for (auto id : pass->image_writes_) {
-      if (auto* entry = this->find(id)) {
-        if (entry->borrowed) {
-          return hierro::InvalidArgument(
-            "pass '" + pass->name + "' writes '" + entry->name + "' (imported, read-only)"
-          );
-        }
-        bool is_depth = is_depth_vk_format(entry->info.format);
-        if (is_depth) {
-          exp_img[id] = { vk::PipelineStageFlagBits2::eEarlyFragmentTests
-                            | vk::PipelineStageFlagBits2::eLateFragmentTests,
-                          vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
-                          vk::ImageLayout::eGeneral };
-        } else if (pass->is_compute_) {
-          exp_img[id] = { vk::PipelineStageFlagBits2::eComputeShader,
-                          vk::AccessFlagBits2::eShaderWrite,
-                          vk::ImageLayout::eGeneral };
-        } else {
-          exp_img[id] = { vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                          vk::AccessFlagBits2::eColorAttachmentWrite,
-                          vk::ImageLayout::eGeneral };
-        }
-      } else if (id == SWAPCHAIN_ID) {
+      if (id == SWAPCHAIN_ID) {
         exp_img[id] = { vk::PipelineStageFlagBits2::eColorAttachmentOutput,
                         vk::AccessFlagBits2::eColorAttachmentWrite,
-                        vk::ImageLayout::eGeneral };
-      } else {
+                        vk::ImageLayout::eColorAttachmentOptimal };
+        continue;
+      }
+      auto* entry = this->find(id);
+      if (!entry) {
         return hierro::InvalidArgument(
           "pass '" + pass->name + "' writes " + this->describe(id) + " which was not registered"
         );
       }
+      if (entry->borrowed) {
+        return hierro::InvalidArgument(
+          "pass '" + pass->name + "' writes '" + entry->name + "' (imported, read-only)"
+        );
+      }
+      bool is_depth = is_depth_vk_format(entry->info.format);
+      vk::PipelineStageFlags2 write_stage;
+      vk::AccessFlags2 write_access;
+      vk::ImageLayout write_layout;
+      if (pass->is_compute_) {
+        if (is_depth || !(entry->info.usage & vk::ImageUsageFlagBits::eStorage)) {
+          return hierro::InvalidArgument(
+            "compute pass '" + pass->name + "' writes " + this->describe(id)
+            + " without a compatible storage image"
+          );
+        }
+        write_stage = vk::PipelineStageFlagBits2::eComputeShader;
+        write_access = vk::AccessFlagBits2::eShaderWrite;
+        write_layout = vk::ImageLayout::eGeneral; // Vulkan storage-image layout.
+      } else if (is_depth) {
+        if (!(entry->info.usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)) {
+          return hierro::InvalidArgument(
+            "graphics pass '" + pass->name + "' writes depth target " + this->describe(id)
+            + " without depth-attachment usage"
+          );
+        }
+        write_stage = vk::PipelineStageFlagBits2::eEarlyFragmentTests
+          | vk::PipelineStageFlagBits2::eLateFragmentTests;
+        write_access = vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+        if (pass->preserve_) {
+          write_access |= vk::AccessFlagBits2::eDepthStencilAttachmentRead;
+        }
+        write_layout = vk::ImageLayout::eDepthAttachmentOptimal;
+      } else {
+        if (!(entry->info.usage & vk::ImageUsageFlagBits::eColorAttachment)) {
+          return hierro::InvalidArgument(
+            "graphics pass '" + pass->name + "' writes " + this->describe(id)
+            + " without color-attachment usage"
+          );
+        }
+        write_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+        write_access = vk::AccessFlagBits2::eColorAttachmentWrite;
+        if (pass->preserve_) {
+          write_access |= vk::AccessFlagBits2::eColorAttachmentRead;
+        }
+        write_layout = vk::ImageLayout::eColorAttachmentOptimal;
+      }
+      auto [it, inserted] = exp_img.try_emplace(
+        id,
+        ImageTracingState { write_stage, write_access, write_layout }
+      );
+      if (!inserted) {
+        it->second.stage |= write_stage;
+        it->second.access |= write_access;
+      }
     }
-    for (auto& [id, entry] : this->registered_) {
-      auto itc = this->current_image_states_.find(id);
-      if (itc == this->current_image_states_.end()) {
-        continue;
+    for (auto& [id, exp] : exp_img) {
+      if (id == SWAPCHAIN_ID) {
+        continue; // Swapchain barriers are tracked per acquired image in execute().
       }
-      auto ite = exp_img.find(id);
-      if (ite == exp_img.end()) {
-        continue;
-      }
-      vk::Format format = entry.borrowed ? entry.borrowed->format : entry.info.format;
+      auto& entry = this->registered_.at(id);
+      auto& cur = this->current_image_states_
+                    .try_emplace(id, entry.initial_state.value_or(ImageTracingState {}))
+                    .first->second;
+      vk::Format format = entry.borrowed ? entry.borrowed->image_view_info.format : entry.info.format;
       bool is_depth = is_depth_vk_format(format);
-      auto aspect = is_depth ? vk::ImageAspectFlagBits::eDepth : vk::ImageAspectFlagBits::eColor;
-      auto& cur = itc->second;
-      auto& exp = ite->second;
-      if (
-        auto b =
-          transition_barrier(cur, exp, vk::Image {}, aspect, vk::PipelineStageFlagBits2::eTopOfPipe)
-      ) {
+      vk::ImageSubresourceRange range = entry.borrowed
+        ? entry.borrowed->image_view_info.subresourceRange
+        : entry.owned ? entry.owned->image_view_info.subresourceRange
+                      : vk::ImageSubresourceRange {
+                          is_depth ? vk::ImageAspectFlagBits::eDepth : vk::ImageAspectFlagBits::eColor,
+                          0, entry.info.mipLevels, 0, entry.info.arrayLayers,
+                        };
+      bool read_only_pair = cur.layout == exp.layout && is_read_access(cur.access)
+        && !is_write_access(cur.access) && is_read_access(exp.access)
+        && !is_write_access(exp.access);
+      if (auto b = transition_barrier(
+            cur, exp, vk::Image {}, range, vk::PipelineStageFlagBits2::eTopOfPipe
+          )) {
         pass->image_barriers_.emplace_back(id, *b);
+      }
+      // Preserve all prior readers in the scope of the next write.
+      if (read_only_pair) {
+        cur.stage |= exp.stage;
+        cur.access |= exp.access;
+      } else {
         cur = exp;
       }
     }
-    // NB: SWAPCHAIN_ID barriers live in execute() via swapchain_states_
-    // (keyed by vk::Image); nothing to record here.
-    this->compiled_passes_.push_back(pass.get());
+    this->compiled_passes_.push_back(pass);
   }
   return hierro::Ok();
 }
@@ -300,7 +478,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
   vk::Extent3D cur_ext { ext.width, ext.height, 1 };
   for (auto& [id, entry] : this->registered_) {
     if (entry.borrowed) {
-      continue; // imported textures are never reallocated or initialized here
+      continue;
     }
     auto& info = entry.info;
     if (entry.owned && !entry.fixed_extent) {
@@ -317,8 +495,10 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
         info.setExtent(cur_ext);
         need_realloc = true;
       }
-      if (entry.owned->format != info.format) {
-        reason += std::format("format {} vs {} ", (int)entry.owned->format, (int)info.format);
+      if (entry.owned->image_view_info.format != info.format) {
+        reason += std::format(
+          "format {} vs {} ", (int)entry.owned->image_view_info.format, (int)info.format
+        );
         need_realloc = true;
       }
       if (need_realloc) {
@@ -326,7 +506,6 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
         entry.owned.reset();
         this->current_image_states_[id] = {};
         this->initialized_images_.erase(id);
-        this->renderer_->invalidate_desc(id);
       }
     }
     if (!entry.owned) {
@@ -337,6 +516,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
       ASSIGN_OR_RETURN(entry.owned, Image::init(*this->renderer_, info));
       this->renderer_->device->set_name(entry.owned->image, "rt:" + entry.name);
       this->renderer_->device->set_name(*entry.owned->image_view, "rt:" + entry.name + ".view");
+      RETURN_IF_ERROR(this->renderer_->refresh_desc(id, entry.owned->image_view_info));
     }
   }
   std::unordered_map<ImageId, Image*> table;
@@ -348,7 +528,61 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
       table[id] = img;
     }
   }
-  // One compile per frame, after the realloc loop reset per-image states.
+  // Journal touched states for rollback without copying the entire graph.
+  std::unordered_map<ImageId, std::optional<ImageTracingState>> previous_image_states;
+  std::unordered_map<ImageId, bool> previous_initialized_images;
+  auto remember_image = [&](ImageId id) {
+    if (id == SWAPCHAIN_ID || previous_image_states.contains(id)) {
+      return;
+    }
+    auto it = this->current_image_states_.find(id);
+    previous_image_states.emplace(
+      id, it == this->current_image_states_.end() ? std::nullopt
+                                                  : std::optional<ImageTracingState>(it->second)
+    );
+  };
+  for (const auto& pass : this->passes_) {
+    for (auto id : pass->image_reads_) {
+      remember_image(id);
+    }
+    for (auto id : pass->image_writes_) {
+      remember_image(id);
+      if (id != SWAPCHAIN_ID) {
+        previous_initialized_images.try_emplace(id, this->initialized_images_.contains(id));
+      }
+    }
+  }
+  std::optional<ImageTracingState> previous_swapchain_state;
+  if (swapchain_image) {
+    if (auto it = this->swapchain_states_.find(swapchain_image->image);
+        it != this->swapchain_states_.end()) {
+      previous_swapchain_state = it->second;
+    }
+  }
+  ScopeExit rollback([&] {
+    for (auto& [id, state] : previous_image_states) {
+      if (state) {
+        this->current_image_states_[id] = *state;
+      } else {
+        this->current_image_states_.erase(id);
+      }
+    }
+    for (auto& [id, initialized] : previous_initialized_images) {
+      if (initialized) {
+        this->initialized_images_.insert(id);
+      } else {
+        this->initialized_images_.erase(id);
+      }
+    }
+    if (swapchain_image) {
+      if (previous_swapchain_state) {
+        this->swapchain_states_[swapchain_image->image] = *previous_swapchain_state;
+      } else {
+        this->swapchain_states_.erase(swapchain_image->image);
+      }
+    }
+  });
+  // Compile after resize has reset affected image states.
   RETURN_IF_ERROR(this->compile());
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
@@ -371,11 +605,11 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
       if (is_write) {
         swap_exp = { vk::PipelineStageFlagBits2::eColorAttachmentOutput,
                      vk::AccessFlagBits2::eColorAttachmentWrite,
-                     vk::ImageLayout::eGeneral };
+                     vk::ImageLayout::eColorAttachmentOptimal };
       } else if (is_read) {
         swap_exp = { vk::PipelineStageFlagBits2::eFragmentShader,
                      vk::AccessFlagBits2::eShaderRead,
-                     vk::ImageLayout::eGeneral };
+                     vk::ImageLayout::eShaderReadOnlyOptimal };
       }
       need_swap_exp = true;
     }
@@ -397,7 +631,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
             cur,
             swap_exp,
             sw_img->image,
-            vk::ImageAspectFlagBits::eColor,
+            sw_img->image_view_info.subresourceRange,
             vk::PipelineStageFlagBits2::eColorAttachmentOutput
           )
         ) {
@@ -415,7 +649,6 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
         if (pass->pipeline) {
           RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
         }
-        // Clear-only passes may omit on_execute().
         if (pass->ctx_callback_) {
           RETURN_IF_ERROR(pass->ctx_callback_(rctx));
         }
@@ -442,6 +675,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
   }
   if (!swapchain_image) {
     VK_RETURN_IF_ERROR(cb.end());
+    rollback.release();
     return hierro::Ok();
   }
   auto* sw = table[SWAPCHAIN_ID];
@@ -455,7 +689,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
         cur,
         exp_present,
         sw->image,
-        vk::ImageAspectFlagBits::eColor,
+        sw->image_view_info.subresourceRange,
         vk::PipelineStageFlagBits2::eTopOfPipe
       )
     ) {
@@ -464,6 +698,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
     cur = exp_present;
   }
   VK_RETURN_IF_ERROR(cb.end());
+  rollback.release();
   return hierro::Ok();
 }
 

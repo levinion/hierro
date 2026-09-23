@@ -42,7 +42,6 @@ Image::init(Renderer& renderer_, vk::ImageCreateInfo info) {
   }
 
   image->image = vk::Image(vk_image);
-  image->format = info.format;
 
   vk::ImageAspectFlags aspect_flags = vk::ImageAspectFlagBits::eColor;
   if (
@@ -74,7 +73,6 @@ Image::borrow(Renderer& renderer_, vk::Image image, vk::ImageViewCreateInfo imag
     renderer_.device->device.createImageView(image_view_info_)
   );
   image_->image_view_info = image_view_info_;
-  image_->format = image_view_info_.format;
   return image_;
 }
 

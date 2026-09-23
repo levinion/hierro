@@ -1,5 +1,3 @@
-// Resize without a window: each extent change must reallocate graph
-// images, drop stale handles, and keep pixels correct.
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/renderer/canvas/canvas.hpp"
 #include "hierro/status.hpp"
@@ -73,7 +71,6 @@ bool is_checker(const std::vector<uint8_t>& px, uint32_t w, uint32_t h) {
   return true;
 }
 
-// Render + verify at the current extent (catches stale views/handles).
 hierro::Status check_frame(
   hierro::Renderer& r,
   hierro::ImageId color,

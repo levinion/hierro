@@ -1,5 +1,3 @@
-// preserve() keeps previous contents (first use still clears); the
-// declared-blue history pass must read back red to prove the clear ran.
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
 #include <cstdint>
