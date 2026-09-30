@@ -50,6 +50,10 @@ public:
   hierro::StatusOr<TextureHandles> handles();
 
 private:
+  friend class Renderer;
+
+  hierro::Status initialize_image(const TextureDesc& desc, uint32_t mip_levels);
+
   Renderer* renderer_;
   TextureInfo info_;
   uint32_t cached_texture_handle_ = UINT32_MAX;

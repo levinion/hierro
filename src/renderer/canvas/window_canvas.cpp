@@ -118,4 +118,14 @@ bool WindowCanvas::consume_resized() {
   return r;
 }
 
+bool WindowCanvas::is_minimized() const {
+  if (!this->window_) {
+    return true;
+  }
+  int width = 0;
+  int height = 0;
+  glfwGetFramebufferSize(this->window_, &width, &height);
+  return width <= 0 || height <= 0;
+}
+
 } // namespace hierro

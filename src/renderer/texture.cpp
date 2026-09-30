@@ -6,11 +6,29 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <unordered_set>
 #include <stb_image.h>
 
 namespace hierro {
+namespace {
+  hierro::StatusOr<vk::DeviceSize>
+  texture_data_size(uint32_t width, uint32_t height, uint32_t bytes_per_texel) {
+    if (width == 0 || height == 0 || bytes_per_texel == 0) {
+      return hierro::InvalidArgument("texture dimensions and texel size must be non-zero");
+    }
+    const auto max_size = std::numeric_limits<vk::DeviceSize>::max();
+    if (vk::DeviceSize(width) > max_size / height) {
+      return hierro::ResourceExhausted("texture byte size overflows VkDeviceSize");
+    }
+    const vk::DeviceSize pixels = vk::DeviceSize(width) * height;
+    if (pixels > max_size / bytes_per_texel) {
+      return hierro::ResourceExhausted("texture byte size overflows VkDeviceSize");
+    }
+    return pixels * bytes_per_texel;
+  }
+} // namespace
 
 hierro::StatusOr<std::unique_ptr<Texture>>
 Texture::load(Renderer& renderer_, const std::filesystem::path& path) {
@@ -30,60 +48,12 @@ Texture::load(Renderer& renderer_, const std::filesystem::path& path) {
   if (tex_width <= 0 || tex_height <= 0) {
     return hierro::IoError("invalid texture dimensions: " + path_str);
   }
-  // Widen before multiplying to avoid int overflow.
-  vk::DeviceSize image_size = vk::DeviceSize(tex_width) * vk::DeviceSize(tex_height) * 4;
-
-  uint32_t mip_levels =
-    static_cast<uint32_t>(std::floor(std::log2(std::max(tex_width, tex_height)))) + 1;
-
-  ASSIGN_OR_RETURN(
-    auto staging_buffer,
-    Buffer::init(
-      *texture->renderer_,
-      vk::BufferCreateInfo().setSize(image_size).setUsage(vk::BufferUsageFlagBits::eTransferSrc)
-    )
-  );
-  RETURN_IF_ERROR(staging_buffer->write(pixels.get(), image_size));
-
-  ASSIGN_OR_RETURN(
-    texture->image,
-    Image::init(
-      *texture->renderer_,
-      vk::ImageCreateInfo()
-        .setImageType(vk::ImageType::e2D)
-        .setFormat(vk::Format::eR8G8B8A8Srgb)
-        .setExtent({ static_cast<uint32_t>(tex_width), static_cast<uint32_t>(tex_height), 1 })
-        .setArrayLayers(1)
-        .setTiling(vk::ImageTiling::eOptimal)
-        .setUsage(
-          vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled
-          | vk::ImageUsageFlagBits::eTransferSrc
-        )
-        .setSharingMode(vk::SharingMode::eExclusive)
-        .setMipLevels(mip_levels)
-        .setSamples(vk::SampleCountFlagBits::e1)
-        .setInitialLayout(vk::ImageLayout::eUndefined)
-    )
-  );
-
-  RETURN_IF_ERROR(texture->renderer_->upload_buffer_to_image(
-    staging_buffer->buffer,
-    texture->image->image,
-    tex_width,
-    tex_height,
-    mip_levels
-  ));
-
-  RETURN_IF_ERROR(texture->renderer_->generate_mipmaps(
-    texture->image->image,
-    vk::Format::eR8G8B8A8Srgb,
-    tex_width,
-    tex_height,
-    mip_levels
-  ));
-
-  texture->info_ =
-    TextureInfo { uint32_t(tex_width), uint32_t(tex_height), Format::eR8G8B8A8Srgb, 4 };
+  const uint32_t width = static_cast<uint32_t>(tex_width);
+  const uint32_t height = static_cast<uint32_t>(tex_height);
+  const uint32_t mip_levels =
+    static_cast<uint32_t>(std::floor(std::log2(std::max(width, height)))) + 1;
+  const TextureDesc desc { width, height, Format::eR8G8B8A8Srgb, pixels.get() };
+  RETURN_IF_ERROR(texture->initialize_image(desc, mip_levels));
 
   auto properties = texture->renderer_->device->physical_device.getProperties();
   texture->sampler_info = vk::SamplerCreateInfo()
@@ -123,25 +93,24 @@ namespace {
   }
 } // namespace
 
-hierro::StatusOr<std::unique_ptr<Texture>>
-Texture::create(Renderer& renderer_, const TextureDesc& desc) {
-  if (desc.width == 0 || desc.height == 0) {
-    return hierro::InvalidArgument("Texture::create: zero extent");
+hierro::Status Texture::initialize_image(const TextureDesc& desc, uint32_t mip_levels) {
+  if (desc.data == nullptr || desc.width == 0 || desc.height == 0 || mip_levels == 0) {
+    return hierro::InvalidArgument("Texture::initialize_image: invalid texels or dimensions");
   }
-  if (desc.data == nullptr) {
-    return hierro::InvalidArgument("Texture::create: null pixels");
+  const vk::Format format = to_vk(desc.format);
+  const auto texel_bytes = texel_size(format);
+  if (!texel_bytes) {
+    return hierro::InvalidArgument("Texture::initialize_image: unsupported format");
   }
-  vk::Format format = to_vk(desc.format);
-  auto texel = texel_size(format);
-  if (!texel) {
-    return hierro::InvalidArgument("Texture::create: unsupported format");
+  ASSIGN_OR_RETURN(auto image_size, texture_data_size(desc.width, desc.height, *texel_bytes));
+  if (image_size > std::numeric_limits<size_t>::max()) {
+    return hierro::ResourceExhausted("Texture::initialize_image: image size exceeds host address space");
   }
-  auto texture = std::make_unique<Texture>(renderer_);
-
+  Renderer& renderer = *this->renderer_;
   ASSIGN_OR_RETURN(
-    texture->image,
+    this->image,
     Image::init(
-      renderer_,
+      renderer,
       vk::ImageCreateInfo()
         .setImageType(vk::ImageType::e2D)
         .setFormat(format)
@@ -153,31 +122,27 @@ Texture::create(Renderer& renderer_, const TextureDesc& desc) {
           | vk::ImageUsageFlagBits::eTransferSrc
         )
         .setSharingMode(vk::SharingMode::eExclusive)
-        .setMipLevels(1)
+        .setMipLevels(mip_levels)
         .setSamples(vk::SampleCountFlagBits::e1)
         .setInitialLayout(vk::ImageLayout::eUndefined)
     )
   );
-
-  vk::DeviceSize image_size = vk::DeviceSize(desc.width) * desc.height * *texel;
   ASSIGN_OR_RETURN(
-    auto staging_buffer,
-    Buffer::init(
-      renderer_,
-      vk::BufferCreateInfo().setSize(image_size).setUsage(vk::BufferUsageFlagBits::eTransferSrc)
-    )
+    auto staging,
+    renderer.staging_buffer(image_size, Renderer::StagingPurpose::eUpload)
   );
-  RETURN_IF_ERROR(staging_buffer->write(desc.data, image_size));
-
-  RETURN_IF_ERROR(renderer_.upload_buffer_to_image(
-    staging_buffer->buffer,
-    texture->image->image,
-    desc.width,
-    desc.height,
-    1
+  RETURN_IF_ERROR(staging.buffer->write(desc.data, static_cast<size_t>(image_size)));
+  RETURN_IF_ERROR(renderer.upload_buffer_to_image(
+    staging.buffer->buffer, this->image->image, desc.width, desc.height, mip_levels, format
   ));
+  this->info_ = TextureInfo { desc.width, desc.height, desc.format, *texel_bytes };
+  return hierro::Ok();
+}
 
-  texture->info_ = TextureInfo { desc.width, desc.height, desc.format, *texel };
+hierro::StatusOr<std::unique_ptr<Texture>>
+Texture::create(Renderer& renderer_, const TextureDesc& desc) {
+  auto texture = std::make_unique<Texture>(renderer_);
+  RETURN_IF_ERROR(texture->initialize_image(desc, 1));
 
   texture->sampler_info = vk::SamplerCreateInfo()
                             .setMagFilter(vk::Filter::eLinear)
@@ -207,28 +172,42 @@ hierro::StatusOr<TextureHandles> Texture::handles() {
   return handles;
 }
 
-hierro::StatusOr<Buffer*> Renderer::staging_buffer(
+hierro::StatusOr<Renderer::StagingBuffer> Renderer::staging_buffer(
   vk::DeviceSize size,
-  vk::BufferUsageFlags usage,
-  Buffer::HostAccess access
+  StagingPurpose purpose
 ) {
-  const bool host_cached = access == Buffer::HostAccess::eRandom;
-  std::unique_ptr<Buffer>& buffer = host_cached ? this->readback_staging_ : this->upload_staging_;
-  vk::DeviceSize& capacity =
-    host_cached ? this->readback_staging_size_ : this->upload_staging_size_;
-  if (buffer != nullptr && capacity >= size) {
-    return buffer.get();
+  if (size == 0) {
+    return hierro::InvalidArgument("staging_buffer: zero-size request");
+  }
+  const bool upload = purpose == StagingPurpose::eUpload;
+  const auto usage = upload ? vk::BufferUsageFlagBits::eTransferSrc
+                            : vk::BufferUsageFlagBits::eTransferDst;
+  const auto access = upload ? Buffer::HostAccess::eSequentialWrite : Buffer::HostAccess::eRandom;
+  constexpr vk::DeviceSize kMaxCachedUploadSize = 16u << 20;
+  if (upload && size > kMaxCachedUploadSize) {
+    ASSIGN_OR_RETURN(
+      auto temporary,
+      Buffer::init(*this, vk::BufferCreateInfo().setSize(size).setUsage(usage), access)
+    );
+    auto* raw = temporary.get();
+    return StagingBuffer { std::move(temporary), raw };
+  }
+  std::unique_ptr<Buffer>& buffer = upload ? this->upload_staging_ : this->readback_staging_;
+  if (buffer != nullptr && buffer->size() >= size) {
+    return StagingBuffer { nullptr, buffer.get() };
   }
   vk::DeviceSize want = 1u << 20;
   while (want < size) {
+    if (want > std::numeric_limits<vk::DeviceSize>::max() / 2) {
+      return hierro::ResourceExhausted("staging_buffer: requested size overflows VkDeviceSize");
+    }
     want *= 2;
   }
   ASSIGN_OR_RETURN(
     buffer,
     Buffer::init(*this, vk::BufferCreateInfo().setSize(want).setUsage(usage), access)
   );
-  capacity = want;
-  return buffer.get();
+  return StagingBuffer { nullptr, buffer.get() };
 }
 
 hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads) {
@@ -252,27 +231,34 @@ hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads)
     if (upload.texture == nullptr || upload.data == nullptr) {
       return hierro::InvalidArgument("upload_textures: null texture or data");
     }
+    if (upload.texture->renderer_ != this) {
+      return hierro::InvalidArgument("upload_textures: texture belongs to a different Renderer");
+    }
+    if (!uploaded_textures.insert(upload.texture).second) {
+      return hierro::InvalidArgument("upload_textures: duplicate texture in batch");
+    }
     const TextureInfo& info = upload.texture->info();
     if (info.width == 0 || info.height == 0 || info.texel_bytes == 0) {
       return hierro::InvalidArgument("upload_textures: texture has no recorded shape");
     }
-    vk::DeviceSize size = vk::DeviceSize(info.width) * info.height * info.texel_bytes;
+    ASSIGN_OR_RETURN(auto size, texture_data_size(info.width, info.height, info.texel_bytes));
+    if (total > std::numeric_limits<vk::DeviceSize>::max() - (kAlignment - 1)) {
+      return hierro::ResourceExhausted("upload_textures: staging offset overflow");
+    }
     total = (total + kAlignment - 1) / kAlignment * kAlignment;
+    if (size > std::numeric_limits<vk::DeviceSize>::max() - total) {
+      return hierro::ResourceExhausted("upload_textures: staging size overflow");
+    }
     copies.push_back(Copy { upload.texture, total, size });
-    uploaded_textures.insert(upload.texture);
     total += size;
   }
 
   ASSIGN_OR_RETURN(
-    Buffer * staging,
-    this->staging_buffer(
-      total,
-      vk::BufferUsageFlagBits::eTransferSrc,
-      Buffer::HostAccess::eSequentialWrite
-    )
+    auto staging,
+    this->staging_buffer(total, StagingPurpose::eUpload)
   );
   for (size_t i = 0; i < copies.size(); i++) {
-    RETURN_IF_ERROR(staging->write(copies[i].offset, uploads[i].data, copies[i].size));
+    RETURN_IF_ERROR(staging.buffer->write(copies[i].offset, uploads[i].data, copies[i].size));
   }
 
   ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
@@ -303,8 +289,12 @@ hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads)
                     )
                     .setImageOffset({ 0, 0, 0 })
                     .setImageExtent({ info.width, info.height, 1 });
-    command_buffer
-      .copyBufferToImage(staging->buffer, image->image, vk::ImageLayout::eTransferDstOptimal, region);
+    command_buffer.copyBufferToImage(
+      staging.buffer->buffer,
+      image->image,
+      vk::ImageLayout::eTransferDstOptimal,
+      region
+    );
 
     auto release = vk::ImageMemoryBarrier2()
                      .setImage(image->image)
@@ -335,19 +325,32 @@ hierro::Status Renderer::upload_buffer_to_image(
   vk::Image image,
   uint32_t width,
   uint32_t height,
-  uint32_t mip_levels
+  uint32_t mip_levels,
+  vk::Format image_format
 ) {
+  if (mip_levels == 0) {
+    return hierro::InvalidArgument("upload_buffer_to_image: mip level count must be non-zero");
+  }
+  if (mip_levels > 1) {
+    const auto properties = this->device->physical_device.getFormatProperties(image_format);
+    if (!(properties.optimalTilingFeatures
+          & vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
+      return hierro::Unsupported("texture image format does not support linear blitting");
+    }
+  }
+
   ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
-  auto barrier = vk::ImageMemoryBarrier2()
-                   .setImage(image)
-                   .setOldLayout(vk::ImageLayout::eUndefined)
-                   .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
-                   .setSrcAccessMask({})
-                   .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                   .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
-                   .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                   .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 1 });
-  command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+  auto initialize =
+    vk::ImageMemoryBarrier2()
+      .setImage(image)
+      .setOldLayout(vk::ImageLayout::eUndefined)
+      .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+      .setSrcAccessMask({})
+      .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+      .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
+      .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 1 });
+  command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(initialize));
 
   auto region = vk::BufferImageCopy()
                   .setBufferOffset(0)
@@ -363,89 +366,81 @@ hierro::Status Renderer::upload_buffer_to_image(
                   .setImageOffset({ 0, 0, 0 })
                   .setImageExtent({ width, height, 1 });
   command_buffer.copyBufferToImage(buffer, image, vk::ImageLayout::eTransferDstOptimal, region);
-  // Multi-level textures finish transitioning during mip generation.
-  if (mip_levels == 1) {
-    auto ready = vk::ImageMemoryBarrier2()
-                   .setImage(image)
-                   .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
-                   .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-                   .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                   .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-                   .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                   .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
-                   .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
-    command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(ready));
-  }
-  return this->end_single_time_commands(std::move(command_buffer));
-}
 
-hierro::Status Renderer::generate_mipmaps(
-  vk::Image image,
-  vk::Format image_format,
-  int32_t tex_width,
-  int32_t tex_height,
-  uint32_t mip_levels
-) {
-  if (mip_levels == 1) {
-    return hierro::Ok();
-  }
-  vk::FormatProperties format_properties =
-    this->device->physical_device.getFormatProperties(image_format);
-
-  if (!(format_properties.optimalTilingFeatures
-        & vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
-    return hierro::Unsupported("texture image format does not support linear blitting!");
-  }
-
-  ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
-
-  auto transition = [&](uint32_t level, vk::ImageLayout old_layout, vk::ImageLayout new_layout,
-                        vk::AccessFlags2 src, vk::AccessFlags2 dst) {
-    vk::PipelineStageFlags2 dst_stage = new_layout == vk::ImageLayout::eShaderReadOnlyOptimal
-      ? vk::PipelineStageFlagBits2::eAllCommands
-      : vk::PipelineStageFlagBits2::eTransfer;
-    auto barrier = vk::ImageMemoryBarrier2()
-                     .setImage(image)
-                     .setOldLayout(old_layout)
-                     .setNewLayout(new_layout)
-                     .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                     .setDstStageMask(dst_stage)
-                     .setSrcAccessMask(src)
-                     .setDstAccessMask(dst)
-                     .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, level, 1, 0, 1 });
+  auto transition = [&](
+                      uint32_t level,
+                      vk::ImageLayout old_layout,
+                      vk::ImageLayout new_layout,
+                      vk::AccessFlags2 src_access,
+                      vk::AccessFlags2 dst_access
+                    ) {
+    const auto barrier =
+      vk::ImageMemoryBarrier2()
+        .setImage(image)
+        .setOldLayout(old_layout)
+        .setNewLayout(new_layout)
+        .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+        .setDstStageMask(
+          new_layout == vk::ImageLayout::eShaderReadOnlyOptimal
+            ? vk::PipelineStageFlagBits2::eAllCommands
+            : vk::PipelineStageFlagBits2::eTransfer
+        )
+        .setSrcAccessMask(src_access)
+        .setDstAccessMask(dst_access)
+        .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, level, 1, 0, 1 });
     command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
   };
-  int32_t mip_width = tex_width;
-  int32_t mip_height = tex_height;
-  for (uint32_t i = 1; i < mip_levels; ++i) {
-    transition(i - 1, vk::ImageLayout::eTransferDstOptimal,
-               vk::ImageLayout::eTransferSrcOptimal, vk::AccessFlagBits2::eTransferWrite,
-               vk::AccessFlagBits2::eTransferRead);
-    vk::ArrayWrapper1D<vk::Offset3D, 2> offsets, dst_offsets;
-    offsets[0] = vk::Offset3D(0, 0, 0);
-    offsets[1] = vk::Offset3D(mip_width, mip_height, 1);
+
+  uint32_t mip_width = width;
+  uint32_t mip_height = height;
+  for (uint32_t level = 1; level < mip_levels; ++level) {
+    transition(
+      level - 1,
+      vk::ImageLayout::eTransferDstOptimal,
+      vk::ImageLayout::eTransferSrcOptimal,
+      vk::AccessFlagBits2::eTransferWrite,
+      vk::AccessFlagBits2::eTransferRead
+    );
+    vk::ArrayWrapper1D<vk::Offset3D, 2> src_offsets, dst_offsets;
+    src_offsets[0] = vk::Offset3D(0, 0, 0);
+    src_offsets[1] =
+      vk::Offset3D(static_cast<int32_t>(mip_width), static_cast<int32_t>(mip_height), 1);
     dst_offsets[0] = vk::Offset3D(0, 0, 0);
-    dst_offsets[1] =
-      vk::Offset3D(mip_width > 1 ? mip_width / 2 : 1, mip_height > 1 ? mip_height / 2 : 1, 1);
-    vk::ImageBlit blit = { {}, offsets, {}, dst_offsets };
-    blit.srcSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, i - 1, 0, 1);
-    blit.dstSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, i, 0, 1);
-    command_buffer.blitImage(image, vk::ImageLayout::eTransferSrcOptimal,
-                             image, vk::ImageLayout::eTransferDstOptimal, { blit },
-                             vk::Filter::eLinear);
-    transition(i - 1, vk::ImageLayout::eTransferSrcOptimal,
-               vk::ImageLayout::eShaderReadOnlyOptimal, vk::AccessFlagBits2::eTransferRead,
-               vk::AccessFlagBits2::eShaderRead);
-    mip_width = std::max(1, mip_width / 2);
-    mip_height = std::max(1, mip_height / 2);
+    dst_offsets[1] = vk::Offset3D(
+      static_cast<int32_t>(std::max(1u, mip_width / 2)),
+      static_cast<int32_t>(std::max(1u, mip_height / 2)),
+      1
+    );
+    vk::ImageBlit blit = { {}, src_offsets, {}, dst_offsets };
+    blit.srcSubresource =
+      vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, level - 1, 0, 1);
+    blit.dstSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, level, 0, 1);
+    command_buffer.blitImage(
+      image,
+      vk::ImageLayout::eTransferSrcOptimal,
+      image,
+      vk::ImageLayout::eTransferDstOptimal,
+      { blit },
+      vk::Filter::eLinear
+    );
+    transition(
+      level - 1,
+      vk::ImageLayout::eTransferSrcOptimal,
+      vk::ImageLayout::eShaderReadOnlyOptimal,
+      vk::AccessFlagBits2::eTransferRead,
+      vk::AccessFlagBits2::eShaderRead
+    );
+    mip_width = std::max(1u, mip_width / 2);
+    mip_height = std::max(1u, mip_height / 2);
   }
-  transition(mip_levels - 1, vk::ImageLayout::eTransferDstOptimal,
-             vk::ImageLayout::eShaderReadOnlyOptimal, vk::AccessFlagBits2::eTransferWrite,
-             vk::AccessFlagBits2::eShaderRead);
-
-  RETURN_IF_ERROR(this->end_single_time_commands(std::move(command_buffer)));
-
-  return hierro::Ok();
+  transition(
+    mip_levels - 1,
+    vk::ImageLayout::eTransferDstOptimal,
+    vk::ImageLayout::eShaderReadOnlyOptimal,
+    vk::AccessFlagBits2::eTransferWrite,
+    vk::AccessFlagBits2::eShaderRead
+  );
+  return this->end_single_time_commands(std::move(command_buffer));
 }
 
 } // namespace hierro

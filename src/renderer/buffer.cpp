@@ -35,6 +35,7 @@ Buffer::init(Renderer& renderer_, vk::BufferCreateInfo info, HostAccess access) 
   }
 
   buffer->buffer = vk::Buffer(vk_buffer);
+  buffer->size_ = info.size;
 
   return buffer;
 }
@@ -44,24 +45,22 @@ hierro::Status Buffer::write(const void* data, size_t size) {
 }
 
 hierro::Status Buffer::write(size_t offset, const void* data, size_t size) {
-  if (
-    size > static_cast<size_t>(this->alloc_info_.size) || offset > size_t(this->alloc_info_.size)
-    || offset + size > size_t(this->alloc_info_.size)
-  ) {
+  if (offset > this->size_ || size > this->size_ - offset) {
     return hierro::ResourceExhausted(
       "Buffer::write: " + std::to_string(size) + " bytes at " + std::to_string(offset) + " into "
-      + std::to_string(this->alloc_info_.size) + "-byte buffer"
+      + std::to_string(this->size_) + "-byte buffer"
     );
   }
-  if (size > 0) {
-    if (!data || !this->alloc_info_.pMappedData) {
-      return hierro::InvalidArgument("Buffer::write: null pointer");
-    }
-    memcpy(static_cast<char*>(this->alloc_info_.pMappedData) + offset, data, size);
+  if (size == 0) {
+    return hierro::Ok();
   }
+  if (!data || !this->alloc_info_.pMappedData) {
+    return hierro::InvalidArgument("Buffer::write: null pointer");
+  }
+  memcpy(static_cast<char*>(this->alloc_info_.pMappedData) + offset, data, size);
   // Required on non-coherent memory; no-op on coherent.
   VkResult result =
-    vmaFlushAllocation(this->allocator_->allocator, this->allocation_, 0, VK_WHOLE_SIZE);
+    vmaFlushAllocation(this->allocator_->allocator, this->allocation_, offset, size);
   if (result != VK_SUCCESS) {
     return hierro::DeviceError("Buffer::write flush failed: " + std::to_string((int)result));
   }
@@ -105,6 +104,7 @@ Buffer::init_device_local(Renderer& renderer_, vk::BufferCreateInfo info) {
     return hierro::ResourceExhausted("failed to alloc device-local buffer");
   }
   buffer->buffer = vk::Buffer(vk_buffer);
+  buffer->size_ = info.size;
   return buffer;
 }
 
@@ -115,7 +115,7 @@ hierro::Status Buffer::flush(size_t offset, size_t size) {
   if (size == 0) {
     return hierro::Ok();
   }
-  size_t capacity = static_cast<size_t>(this->alloc_info_.size);
+  size_t capacity = static_cast<size_t>(this->size_);
   if (offset > capacity || size > capacity - offset) {
     return hierro::ResourceExhausted("Buffer::flush: range out of bounds");
   }
@@ -133,15 +133,14 @@ GpuAddress Buffer::get_address() const {
 }
 
 vk::DeviceSize Buffer::size() const {
-  return this->alloc_info_.size;
+  return this->size_;
 }
 
 std::span<uint8_t> Buffer::mapped() {
   if (!this->alloc_info_.pMappedData) {
     return {};
   }
-  return { static_cast<uint8_t*>(this->alloc_info_.pMappedData),
-           static_cast<size_t>(this->alloc_info_.size) };
+  return { static_cast<uint8_t*>(this->alloc_info_.pMappedData), static_cast<size_t>(this->size_) };
 }
 
 std::span<const uint8_t> Buffer::mapped() const {
@@ -149,7 +148,7 @@ std::span<const uint8_t> Buffer::mapped() const {
     return {};
   }
   return { static_cast<const uint8_t*>(this->alloc_info_.pMappedData),
-           static_cast<size_t>(this->alloc_info_.size) };
+           static_cast<size_t>(this->size_) };
 }
 
 } // namespace hierro

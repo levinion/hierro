@@ -3,7 +3,7 @@
 BUILD_TYPE ?= Release
 BUILD_DIR  ?= build
 JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-EXAMPLES   := forward deferred offscreen life
+EXAMPLES   := forward deferred offscreen life ray_query
 
 # Share CPM downloads across build/, examples/build/*/ trees.
 export CPM_SOURCE_CACHE ?= $(HOME)/.cache/CPM
@@ -70,6 +70,7 @@ install: build examples install-resources
 	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name deferred -type f | head -n1)
 	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name offscreen -type f | head -n1)
 	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name life -type f | head -n1)
+	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name ray_query -type f | head -n1)
 
 install-resources:
 	@rsync -ar --delete examples/assets/models examples/assets/textures dist/ 2>/dev/null || true

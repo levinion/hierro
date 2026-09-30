@@ -1,6 +1,8 @@
 #pragma once
 
 #include <vulkan/vulkan_raii.hpp>
+#include <utility>
+#include <vector>
 #include "hierro/renderer/buffer.hpp"
 #include "hierro/renderer/texture.hpp"
 
@@ -29,9 +31,15 @@ private:
   vk::DeviceSize resource_descriptor_limit_ =
     2048; // demo needs <10 descriptors; full 64K would waste ~4MB VRAM
   vk::DeviceSize sampler_descriptor_limit_ = 16;
+  vk::DeviceSize resource_heap_offset_ = 0;
+  vk::DeviceSize sampler_heap_offset_ = 0;
+  vk::DeviceSize resource_heap_range_size_ = 0;
+  vk::DeviceSize sampler_heap_range_size_ = 0;
+  std::vector<std::pair<vk::SamplerCreateInfo, uint32_t>> sampler_cache_;
 
   uint32_t alloc_resource(vk::DescriptorType type, vk::ImageViewCreateInfo info);
-  hierro::Status write_resource(uint32_t index, vk::DescriptorType type, vk::ImageViewCreateInfo info);
+  hierro::Status
+  write_resource(uint32_t index, vk::DescriptorType type, vk::ImageViewCreateInfo info);
   hierro::Status write_sampler(uint32_t index, vk::SamplerCreateInfo info);
 
   uint32_t resource_index_ = 0;

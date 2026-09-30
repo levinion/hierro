@@ -2,6 +2,7 @@
 #include "hierro/renderer/format.hpp"
 #include "hierro/status.hpp"
 #include <cstring>
+#include <limits>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -136,16 +137,36 @@ Renderer::readback_impl(std::span<const ImageId> ids) {
         + " not allocated yet (call render_frame() first?)"
       );
     }
-    ASSIGN_OR_RETURN(auto bytes_per_pixel, ReadbackTraits<T>::bytes_per_pixel(image->image_view_info.format));
+    if (!this->render_graph->is_initialized(id)) {
+      return hierro::FailedPrecondition(
+        "readback: " + this->render_graph->describe(id) + " has never been written"
+      );
+    }
+    ASSIGN_OR_RETURN(
+      auto bytes_per_pixel,
+      ReadbackTraits<T>::bytes_per_pixel(image->image_view_info.format)
+    );
     ASSIGN_OR_RETURN(auto extent, this->image_extent(id));
+    const auto max_size = std::numeric_limits<vk::DeviceSize>::max();
+    if (vk::DeviceSize(extent.width) > max_size / extent.height) {
+      return hierro::ResourceExhausted("readback: image pixel count overflows VkDeviceSize");
+    }
+    const vk::DeviceSize pixels = vk::DeviceSize(extent.width) * extent.height;
+    if (pixels > max_size / bytes_per_pixel || total > max_size - (kAlignment - 1)) {
+      return hierro::ResourceExhausted("readback: staging size overflows VkDeviceSize");
+    }
     total = (total + kAlignment - 1) / kAlignment * kAlignment;
+    const vk::DeviceSize copy_size = pixels * bytes_per_pixel;
+    if (copy_size > max_size - total) {
+      return hierro::ResourceExhausted("readback: staging size overflows VkDeviceSize");
+    }
     copies.push_back(Copy { id, image, extent.width, extent.height, bytes_per_pixel, total });
-    total += vk::DeviceSize(extent.width) * extent.height * bytes_per_pixel;
+    total += copy_size;
   }
 
   ASSIGN_OR_RETURN(
-    Buffer * staging,
-    this->staging_buffer(total, vk::BufferUsageFlagBits::eTransferDst, Buffer::HostAccess::eRandom)
+    auto staging,
+    this->staging_buffer(total, StagingPurpose::eReadback)
   );
   ASSIGN_OR_RETURN(auto command_buffer, this->begin_single_time_commands());
   std::vector<vk::ImageMemoryBarrier2> barriers;
@@ -161,7 +182,8 @@ Renderer::readback_impl(std::span<const ImageId> ids) {
       continue; // Multiple output planes can read the same image; barrier it once.
     }
     auto state_it = this->render_graph->current_image_states_.find(copy.id);
-    RenderGraph::ImageTracingState current = state_it == this->render_graph->current_image_states_.end()
+    RenderGraph::ImageTracingState current =
+      state_it == this->render_graph->current_image_states_.end()
       ? RenderGraph::ImageTracingState {}
       : state_it->second;
     if (
@@ -193,17 +215,30 @@ Renderer::readback_impl(std::span<const ImageId> ids) {
                     )
                     .setImageOffset({ 0, 0, 0 })
                     .setImageExtent({ copy.width, copy.height, 1 });
-    command_buffer
-      .copyImageToBuffer(copy.image->image, vk::ImageLayout::eTransferSrcOptimal, staging->buffer, region);
+    command_buffer.copyImageToBuffer(
+      copy.image->image,
+      vk::ImageLayout::eTransferSrcOptimal,
+      staging.buffer->buffer,
+      region
+    );
   }
+  const auto host_read = vk::BufferMemoryBarrier2()
+                           .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                           .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                           .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+                           .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
+                           .setBuffer(staging.buffer->buffer)
+                           .setOffset(0)
+                           .setSize(total);
+  command_buffer.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(host_read));
   RETURN_IF_ERROR(this->end_single_time_commands(std::move(command_buffer)));
   for (auto& copy : copies) {
     this->render_graph->current_image_states_[copy.id] = transfer_read;
   }
   // No-op on coherent memory.
-  RETURN_IF_ERROR(staging->invalidate());
+  RETURN_IF_ERROR(staging.buffer->invalidate());
 
-  auto mapped = staging->mapped();
+  auto mapped = staging.buffer->mapped();
   std::vector<std::vector<T>> planes;
   planes.reserve(copies.size());
   for (auto& copy : copies) {

@@ -20,6 +20,27 @@ hierro::Status Swapchain::init() {
   );
 
   this->extent = this->choose_extent(surface_capabilities);
+  if (this->extent.width == 0 || this->extent.height == 0) {
+    return hierro::FailedPrecondition("Swapchain::init: surface has zero drawable extent");
+  }
+  if (!(surface_capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eColorAttachment)) {
+    return hierro::Unsupported("Swapchain::init: surface images cannot be color attachments");
+  }
+  vk::CompositeAlphaFlagBitsKHR composite_alpha = vk::CompositeAlphaFlagBitsKHR::eOpaque;
+  if (!(surface_capabilities.supportedCompositeAlpha & composite_alpha)) {
+    const vk::CompositeAlphaFlagBitsKHR candidates[] = {
+      vk::CompositeAlphaFlagBitsKHR::ePreMultiplied,
+      vk::CompositeAlphaFlagBitsKHR::ePostMultiplied,
+      vk::CompositeAlphaFlagBitsKHR::eInherit,
+    };
+    auto candidate = std::ranges::find_if(candidates, [&](auto flag) {
+      return (surface_capabilities.supportedCompositeAlpha & flag) != vk::CompositeAlphaFlagsKHR {};
+    });
+    if (candidate == std::end(candidates)) {
+      return hierro::Unsupported("Swapchain::init: surface has no supported composite alpha mode");
+    }
+    composite_alpha = *candidate;
+  }
 
   auto min_image_count = this->choose_min_image_count(surface_capabilities);
 
@@ -41,7 +62,7 @@ hierro::Status Swapchain::init() {
                                   .setImageUsage(vk::ImageUsageFlagBits::eColorAttachment)
                                   .setImageSharingMode(vk::SharingMode::eExclusive)
                                   .setPreTransform(surface_capabilities.currentTransform)
-                                  .setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eOpaque)
+                                  .setCompositeAlpha(composite_alpha)
                                   .setClipped(true)
                                   .setPresentMode(present_mode)
                                   .setOldSwapchain(nullptr);
@@ -103,9 +124,6 @@ vk::Extent2D Swapchain::choose_extent(vk::SurfaceCapabilitiesKHR const& capabili
       capabilities.maxImageExtent.height
     );
   }
-  // A zero extent (window minimized at startup) cannot back a swapchain.
-  ext.width = std::max(ext.width, 1u);
-  ext.height = std::max(ext.height, 1u);
   return ext;
 }
 
@@ -117,6 +135,9 @@ Swapchain::choose_surface_format(const std::vector<vk::SurfaceFormatKHR>& availa
   vk::Format preferred = vk::Format::eB8G8R8A8Srgb;
   if (this->renderer_->canvas) {
     preferred = this->renderer_->canvas->preferred_format();
+  }
+  if (available_formats.size() == 1 && available_formats[0].format == vk::Format::eUndefined) {
+    return vk::SurfaceFormatKHR(preferred, available_formats[0].colorSpace);
   }
   const auto format_it = std::ranges::find_if(available_formats, [&](const auto& format) {
     return format.format == preferred && format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;

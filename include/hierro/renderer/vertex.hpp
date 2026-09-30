@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 #include <glm/glm.hpp>
 #include <glm/gtx/hash.hpp>
@@ -16,6 +18,13 @@ struct Vertex {
     return pos == other.pos && color == other.color && tex_coord == other.tex_coord;
   }
 };
+
+// Device-address shaders consume this packed layout as scalar float arrays.
+static_assert(std::is_standard_layout_v<Vertex>);
+static_assert(sizeof(Vertex) == 32);
+static_assert(offsetof(Vertex, pos) == 0);
+static_assert(offsetof(Vertex, color) == 12);
+static_assert(offsetof(Vertex, tex_coord) == 24);
 
 // CPU-side index/vertex data, e.g. from Model::parse() before upload.
 struct MeshData {

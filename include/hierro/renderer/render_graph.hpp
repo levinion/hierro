@@ -40,6 +40,11 @@ public:
 
 private:
   friend class Renderer;
+  friend class Pass;
+
+  void invalidate_schedule() {
+    this->schedule_dirty_ = true;
+  }
 
   void reset_swapchain_states() {
     this->swapchain_states_.clear();
@@ -54,7 +59,7 @@ private:
   }
 
   hierro::Status compile();
-  hierro::StatusOr<std::vector<Pass*>> schedule() const;
+  hierro::Status ensure_schedule();
   hierro::Status execute(vk::raii::CommandBuffer& command_buffer, Image* swapchain_image);
 
   struct ImageTracingState {
@@ -75,7 +80,8 @@ private:
 
   Renderer* renderer_;
   std::vector<std::unique_ptr<Pass>> passes_;
-  std::vector<Pass*> compiled_passes_;
+  std::vector<Pass*> scheduled_passes_;
+  bool schedule_dirty_ = true;
   std::unordered_map<ImageId, RegisteredImage> registered_;
   uint32_t next_image_id_ = 1;
 

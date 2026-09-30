@@ -38,9 +38,20 @@ hierro::Status run() {
   auto& pass = r->graph().add_pass("fill");
   RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill.spv"));
   hierro::GpuAddress addr = buf->get_address();
-  pass.on_execute([addr](hierro::RenderContext& ctx) -> hierro::Status {
+  const vk::Buffer raw_buffer = buf->buffer;
+  const vk::DeviceSize buffer_size = buf->size();
+  pass.on_execute([addr, raw_buffer, buffer_size](hierro::RenderContext& ctx) -> hierro::Status {
     ctx.push_data(FillPush { addr, W, H });
     RETURN_IF_ERROR(ctx.dispatch_2d(W, H, 8, 8));
+    const auto host_read = vk::BufferMemoryBarrier2()
+                             .setSrcStageMask(vk::PipelineStageFlagBits2::eComputeShader)
+                             .setSrcAccessMask(vk::AccessFlagBits2::eShaderWrite)
+                             .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+                             .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
+                             .setBuffer(raw_buffer)
+                             .setOffset(0)
+                             .setSize(buffer_size);
+    ctx.cmd.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(host_read));
     return hierro::Ok();
   });
 

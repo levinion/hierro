@@ -22,6 +22,7 @@ public:
   hierro::StatusOr<vk::raii::SurfaceKHR> create_surface(vk::raii::Instance& instance) override;
   bool poll() override;
   bool consume_resized() override;
+  bool is_minimized() const override;
 
 private:
   WindowCanvas();

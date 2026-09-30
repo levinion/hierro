@@ -36,11 +36,13 @@ public:
   // Flush a sub-range previously written via mapped(). No-op on coherent.
   hierro::Status flush(size_t offset, size_t size);
 
-  // Makes GPU writes visible to the host. No-op on coherent memory.
+  // Invalidates non-coherent host cache after GPU completion. Callers must also record a
+  // GPU-to-HOST memory dependency before the fence; invalidation alone is not synchronization.
   hierro::Status invalidate();
 
   GpuAddress get_address() const;
 
+  // Logical VkBuffer size (not VMA's potentially larger allocation size).
   vk::DeviceSize size() const;
   // Persistently mapped allocation (empty when unmapped).
   std::span<uint8_t> mapped();
@@ -49,9 +51,12 @@ public:
   vk::Buffer buffer = nullptr;
 
 private:
+  friend class AccelerationStructure;
+
   Renderer* renderer_ = nullptr;
   std::shared_ptr<Allocator> allocator_;
   VmaAllocation allocation_ = nullptr;
   VmaAllocationInfo alloc_info_;
+  vk::DeviceSize size_ = 0;
 };
 } // namespace hierro

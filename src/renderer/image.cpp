@@ -13,8 +13,8 @@ hierro::StatusOr<std::unique_ptr<Image>>
 Image::init(Renderer& renderer_, vk::ImageCreateInfo info) {
   auto image = std::make_unique<Image>(renderer_);
 
+  // Let VMA choose dedicated allocation only when Vulkan/device requirements recommend it.
   auto alloc_info = VmaAllocationCreateInfo();
-  alloc_info.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
   alloc_info.usage = VMA_MEMORY_USAGE_AUTO;
 
   VkImage vk_image;

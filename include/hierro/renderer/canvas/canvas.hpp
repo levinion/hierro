@@ -44,6 +44,11 @@ public:
   virtual bool consume_resized() {
     return false;
   }
+
+  // True while a window has no drawable framebuffer area. Headless canvases never minimize.
+  virtual bool is_minimized() const {
+    return false;
+  }
 };
 
 struct CanvasSpec {

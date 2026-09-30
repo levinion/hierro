@@ -39,6 +39,22 @@ hierro::Status run() {
     "schedule is stable across frames"
   );
 
+  auto& tail = graph.add_pass("tail").on_execute(record("tail"));
+  order.clear();
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "independent", "first", "overwrite", "consume", "tail" }),
+    "adding a pass after the first frame rebuilds the schedule"
+  );
+
+  independent.after(tail);
+  order.clear();
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "tail", "independent", "first", "overwrite", "consume" }),
+    "adding a non-cyclic dependency rebuilds and reorders the schedule"
+  );
+
   independent.after(first);
   order.clear();
   auto cycle = renderer->render_frame();
@@ -72,9 +88,59 @@ hierro::Status run() {
   return hierro::Ok();
 }
 
+hierro::Status run_access_invalidation(bool add_write) {
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  auto& graph = renderer->graph();
+  auto target = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  std::vector<std::string> order;
+  auto record = [&](std::string name) {
+    return [&, name](hierro::RenderContext&) -> hierro::Status {
+      order.push_back(name);
+      return hierro::Ok();
+    };
+  };
+  graph.add_pass("seed").write(target).on_execute(record("seed"));
+  auto& early = graph.add_pass("early").on_execute(record("early"));
+  auto& middle = graph.add_pass("middle").on_execute(record("middle"));
+  auto& late = graph.add_pass("late").on_execute(record("late"));
+  early.after(late);
+  if (add_write) {
+    early.read(target);
+  } else {
+    middle.write(target);
+  }
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "seed", "middle", "late", "early" }),
+    "initial access schedule is cached"
+  );
+  // The new RAW/WAR hazard early -> middle must change the cached order.
+  if (add_write) {
+    middle.write(target);
+  } else {
+    early.read(target);
+  }
+  order.clear();
+  RETURN_IF_ERROR(renderer->render_frame());
+  const auto expected = std::vector<std::string>({ "seed", "late", "early", "middle" });
+  test::check(
+    order == expected,
+    add_write ? "write() after the first frame rebuilds the schedule"
+              : "read() after the first frame rebuilds the schedule"
+  );
+  order.clear();
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(order == expected, "rebuilt access schedule remains stable");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run());
+  EXIT_IF_ERROR(run_access_invalidation(false));
+  EXIT_IF_ERROR(run_access_invalidation(true));
   return test::report();
 }

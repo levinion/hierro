@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hierro/renderer/acceleration_structure.hpp"
 #include "hierro/renderer/buffer.hpp"
 #include "hierro/renderer/canvas/canvas.hpp"
 #include "hierro/renderer/descriptor_heap.hpp"
@@ -27,6 +28,7 @@ constexpr int MAX_FRAMES_IN_FLIGHT = 3;
 
 class ResourceManager;
 class Texture;
+class AccelerationStructure;
 
 struct TextureUpload {
   Texture* texture = nullptr;
@@ -92,6 +94,7 @@ public:
 
 private:
   friend class Texture;
+  friend class AccelerationStructure;
   friend class Pipeline;
   friend class Pass;
   friend class RenderGraph;
@@ -112,6 +115,7 @@ private:
   vk::raii::CommandPool single_time_pool = nullptr;
   std::vector<vk::raii::CommandBuffer> command_buffers;
 
+  // Acquire semaphores follow frame slots; present-wait semaphores follow swapchain images.
   std::vector<vk::raii::Semaphore> present_complete_semaphores;
   std::vector<vk::raii::Semaphore> render_finished_semaphores;
   std::vector<vk::raii::Fence> in_flight_fences;
@@ -131,20 +135,22 @@ private:
 
   std::vector<std::unique_ptr<Buffer>> transient_buffers;
   std::vector<size_t> transient_offsets;
-  std::unordered_map<Sampler::Preset, uint32_t> samplers_;
 
   hierro::StatusOr<Pipeline*> create_pipeline(Pass& pass, const std::filesystem::path& shader);
 
   hierro::StatusOr<vk::Extent2D> image_extent(ImageId id);
 
-  // Cached separately by host-access mode, grown on demand. Valid until the
-  // next staging_buffer() call with the same access mode.
-  hierro::StatusOr<Buffer*>
-  staging_buffer(vk::DeviceSize size, vk::BufferUsageFlags usage, Buffer::HostAccess access);
+  enum class StagingPurpose { eUpload, eReadback };
+  struct StagingBuffer {
+    // Large uploads are owned by the caller until its synchronous submit finishes.
+    std::unique_ptr<Buffer> temporary;
+    Buffer* buffer = nullptr;
+  };
+  // Uploads cache at most 16 MiB; larger requests use an exact-size temporary.
+  // Readback keeps its separate host-cached buffer.
+  hierro::StatusOr<StagingBuffer> staging_buffer(vk::DeviceSize size, StagingPurpose purpose);
   std::unique_ptr<Buffer> upload_staging_;
-  vk::DeviceSize upload_staging_size_ = 0;
   std::unique_ptr<Buffer> readback_staging_;
-  vk::DeviceSize readback_staging_size_ = 0;
   template<typename T>
   hierro::StatusOr<std::vector<std::vector<T>>> readback_impl(std::span<const ImageId> ids);
 
@@ -158,16 +164,6 @@ private:
   hierro::Status create_sync_objects();
 
   hierro::StatusOr<vk::raii::ShaderModule> create_shader_module(const std::vector<char>& code);
-  hierro::StatusOr<std::unique_ptr<Buffer>>
-  create_device_buffer(const void* data, vk::DeviceSize size, vk::BufferUsageFlags usage);
-
-  hierro::Status generate_mipmaps(
-    vk::Image image,
-    vk::Format image_format,
-    int32_t tex_width,
-    int32_t tex_height,
-    uint32_t mip_levels
-  );
   hierro::StatusOr<vk::raii::CommandBuffer> begin_single_time_commands();
   // Submits, waits, then resets the single-time pool.
   hierro::Status end_single_time_commands(vk::raii::CommandBuffer&& command_buffer);
@@ -176,7 +172,8 @@ private:
     vk::Image image,
     uint32_t width,
     uint32_t height,
-    uint32_t mip_levels
+    uint32_t mip_levels,
+    vk::Format image_format
   );
 };
 } // namespace hierro

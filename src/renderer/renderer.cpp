@@ -6,6 +6,7 @@
 #include "renderer/vk_result.hpp"
 #include <cstring>
 #include <format>
+#include <limits>
 #include <spdlog/spdlog.h>
 #include <string_view>
 
@@ -53,7 +54,7 @@ hierro::Status Renderer::init() {
   ASSIGN_OR_RETURN(this->device, Device::init(*this));
   ASSIGN_OR_RETURN(this->allocator, Allocator::init(*this));
   ASSIGN_OR_RETURN(this->descriptor_heap, DescriptorHeap::init(*this));
-  if (this->has_surface()) {
+  if (this->has_surface() && !this->canvas->is_minimized()) {
     ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(*this));
   }
   this->render_graph = std::make_unique<RenderGraph>(*this);
@@ -138,14 +139,20 @@ Renderer::alloc_transient(const void* data, size_t size, size_t align) {
   if (align == 0) {
     align = 1;
   }
+  if ((align & (align - 1)) != 0) {
+    return hierro::InvalidArgument("alloc_transient: alignment must be a power of two");
+  }
   auto& buf = this->transient_buffers[this->frame_index];
   size_t& off = this->transient_offsets[this->frame_index];
+  if (align - 1 > std::numeric_limits<size_t>::max() - off) {
+    return hierro::ResourceExhausted("alloc_transient: alignment arithmetic overflow");
+  }
   size_t aligned = (off + align - 1) & ~(align - 1);
   auto mapped = buf->mapped();
   if (mapped.empty()) {
     return hierro::FailedPrecondition("alloc_transient: transient buffer is not host-visible");
   }
-  if (aligned + size > mapped.size()) {
+  if (aligned > mapped.size() || size > mapped.size() - aligned) {
     return hierro::ResourceExhausted(
       std::format(
         "alloc_transient: frame {} overflow (need {} + {}, limit {})",
@@ -161,6 +168,9 @@ Renderer::alloc_transient(const void* data, size_t size, size_t align) {
   // Required on non-coherent memory; no-op on coherent.
   RETURN_IF_ERROR(buf->flush(aligned, size));
   GpuAddress base = buf->get_address();
+  if (base > std::numeric_limits<GpuAddress>::max() - aligned) {
+    return hierro::ResourceExhausted("alloc_transient: device address arithmetic overflow");
+  }
   off = aligned + size;
   return base + aligned;
 }
@@ -183,15 +193,10 @@ namespace {
 } // namespace
 
 hierro::StatusOr<uint32_t> Renderer::get_sampler(Sampler sampler) {
-  auto preset = sampler.preset();
-  if (auto it = this->samplers_.find(preset); it != this->samplers_.end()) {
-    return it->second;
-  }
-  uint32_t index = this->descriptor_heap->alloc_sampler(sampler_create_info(preset));
+  uint32_t index = this->descriptor_heap->alloc_sampler(sampler_create_info(sampler.preset()));
   if (index == UINT32_MAX) {
     return hierro::ResourceExhausted("get_sampler: descriptor heap exhausted");
   }
-  this->samplers_[preset] = index;
   return index;
 }
 
@@ -344,18 +349,25 @@ hierro::Status Renderer::present_frame() {
       "renderer cannot continue after a failed frame: " + this->unusable_reason_
     );
   }
-  if (this->is_headless() || !this->swapchain) {
+  if (this->is_headless()) {
     return hierro::FailedPrecondition(
       "present_frame() requires a windowed renderer; "
       "use render_once() + readback() for headless/offscreen"
     );
   }
-  if (this->canvas && this->canvas->consume_resized()) {
+  if (this->canvas && this->canvas->is_minimized()) {
+    return hierro::Ok();
+  }
+  const bool resized = this->canvas && this->canvas->consume_resized();
+  if (!this->swapchain || resized) {
     auto status = this->recreate_swapchain();
     if (!status) {
       this->mark_unusable(status.error().message);
       return std::unexpected(status.error());
     }
+  }
+  if (!this->swapchain) {
+    return hierro::FailedPrecondition("present_frame: swapchain is unavailable");
   }
   RETURN_IF_ERROR(this->begin_frame("present_frame"));
 
@@ -417,7 +429,7 @@ hierro::Status Renderer::present_frame() {
                        .setWaitDstStageMask(wait_dst_stage_mask)
                        .setCommandBuffers(*this->command_buffers[this->frame_index])
                        .setSignalSemaphoreCount(1)
-                       .setSignalSemaphores(*this->render_finished_semaphores[this->frame_index]);
+                       .setSignalSemaphores(*this->render_finished_semaphores[image_index]);
 
   auto submit_result =
     this->device->queue.submit(submit_info, *this->in_flight_fences[this->frame_index]);
@@ -429,16 +441,17 @@ hierro::Status Renderer::present_frame() {
 
   auto present_info = vk::PresentInfoKHR()
                         .setWaitSemaphoreCount(1)
-                        .setWaitSemaphores(*this->render_finished_semaphores[this->frame_index])
+                        .setWaitSemaphores(*this->render_finished_semaphores[image_index])
                         .setSwapchainCount(1)
                         .setSwapchains(*this->swapchain->swapchain)
                         .setPImageIndices(&image_index);
 
   result = this->device->queue.presentKHR(present_info);
 
-  const bool resized = this->canvas && this->canvas->consume_resized();
+  const bool resized_after_present = this->canvas && this->canvas->consume_resized();
   if (
-    result == vk::Result::eSuboptimalKHR || result == vk::Result::eErrorOutOfDateKHR || resized
+    result == vk::Result::eSuboptimalKHR || result == vk::Result::eErrorOutOfDateKHR
+    || resized_after_present
   ) {
     auto status = this->recreate_swapchain();
     if (!status) {
@@ -507,7 +520,10 @@ Renderer::~Renderer() {
 }
 
 hierro::Status Renderer::recreate_swapchain() {
-  if (this->is_headless() || !this->swapchain) {
+  if (this->is_headless()) {
+    return hierro::Ok();
+  }
+  if (this->canvas && this->canvas->is_minimized()) {
     return hierro::Ok();
   }
   // Earlier frames may still reference old resources; drain first.
@@ -579,9 +595,18 @@ hierro::StatusOr<vk::raii::CommandBuffer> Renderer::begin_single_time_commands()
 hierro::Status Renderer::end_single_time_commands(vk::raii::CommandBuffer&& command_buffer) {
   VK_RETURN_IF_ERROR(command_buffer.end());
 
+  VK_ASSIGN_OR_RETURN(auto fence, this->device->device.createFence({}));
   auto submit_info = vk::SubmitInfo().setCommandBufferCount(1).setPCommandBuffers(&*command_buffer);
-  VK_RETURN_IF_ERROR(this->device->queue.submit(submit_info, nullptr));
-  VK_RETURN_IF_ERROR(this->device->queue.waitIdle());
+  VK_RETURN_IF_ERROR(this->device->queue.submit(submit_info, *fence));
+  auto wait_status = wait_for_fence(
+    this->device->device,
+    *fence,
+    "single-time command",
+    this->device->device_fault_enabled
+  );
+  if (!wait_status) {
+    return std::unexpected(wait_status.error());
+  }
   VK_RETURN_IF_ERROR(this->single_time_pool.reset({}));
   return hierro::Ok();
 }
@@ -617,12 +642,13 @@ hierro::Status Renderer::create_command_buffers() {
 }
 
 hierro::Status Renderer::create_sync_objects() {
+  this->present_complete_semaphores.clear();
+  this->render_finished_semaphores.clear();
+  this->in_flight_fences.clear();
   for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
     if (this->swapchain) {
       VK_ASSIGN_OR_RETURN(auto acquired, this->device->device.createSemaphore({}));
       this->present_complete_semaphores.emplace_back(std::move(acquired));
-      VK_ASSIGN_OR_RETURN(auto rendered, this->device->device.createSemaphore({}));
-      this->render_finished_semaphores.emplace_back(std::move(rendered));
     }
     VK_ASSIGN_OR_RETURN(
       auto in_flight_fence,
@@ -635,6 +661,10 @@ hierro::Status Renderer::create_sync_objects() {
   this->images_in_flight.clear();
   if (this->swapchain) {
     this->images_in_flight.assign(this->swapchain->images.size(), VK_NULL_HANDLE);
+    for (size_t i = 0; i < this->swapchain->images.size(); ++i) {
+      VK_ASSIGN_OR_RETURN(auto rendered, this->device->device.createSemaphore({}));
+      this->render_finished_semaphores.emplace_back(std::move(rendered));
+    }
   }
   return hierro::Ok();
 }

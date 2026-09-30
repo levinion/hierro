@@ -70,8 +70,11 @@ Format from_vk(vk::Format f) {
 }
 
 bool is_depth_vk_format(vk::Format f) {
-  return f == vk::Format::eD32Sfloat || f == vk::Format::eD16Unorm
-    || f == vk::Format::eD32SfloatS8Uint || f == vk::Format::eD24UnormS8Uint
+  return f == vk::Format::eD32Sfloat || f == vk::Format::eD16Unorm || has_stencil_vk_format(f);
+}
+
+bool has_stencil_vk_format(vk::Format f) {
+  return f == vk::Format::eD32SfloatS8Uint || f == vk::Format::eD24UnormS8Uint
     || f == vk::Format::eD16UnormS8Uint;
 }
 

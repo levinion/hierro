@@ -5,6 +5,12 @@
 
 namespace hierro {
 
+void Pass::invalidate_graph() {
+  if (this->renderer_) {
+    this->renderer_->graph().invalidate_schedule();
+  }
+}
+
 hierro::Status Pass::attach_pipeline(const std::filesystem::path& shader) {
   if (!this->renderer_) {
     return hierro::NotInitialized("attach_pipeline: pass '" + this->name + "' has no renderer");
@@ -80,11 +86,10 @@ hierro::StatusOr<vk::RenderingInfo> Pass::build_rendering_info(RenderContext& ct
     this->depth_info_ =
       vk::RenderingAttachmentInfo()
         .setImageView(*img->image_view)
-        .setImageLayout(vk::ImageLayout::eDepthAttachmentOptimal)
+        .setImageLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
         .setLoadOp(load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear)
-        .setStoreOp(
-          this->preserve_ ? vk::AttachmentStoreOp::eStore : vk::AttachmentStoreOp::eDontCare
-        )
+        // The graph may sample or preserve this attachment in a later pass/frame.
+        .setStoreOp(vk::AttachmentStoreOp::eStore)
         .setClearValue(cv);
   }
   vk::RenderingInfo info;

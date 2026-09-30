@@ -23,6 +23,7 @@ public:
     requires(... && std::is_same_v<T, ImageId>)
   Pass& read(T... id) {
     (this->image_reads_.push_back(id), ...);
+    this->invalidate_graph();
     return *this;
   }
 
@@ -30,11 +31,13 @@ public:
     requires(... && std::is_same_v<T, ImageId>)
   Pass& write(T... id) {
     (this->image_writes_.push_back(id), ...);
+    this->invalidate_graph();
     return *this;
   }
 
   Pass& write_swapchain() {
     this->image_writes_.push_back(SWAPCHAIN_ID);
+    this->invalidate_graph();
     return *this;
   }
 
@@ -48,10 +51,18 @@ public:
   }
 
   Pass& on_execute(std::function<hierro::Status(RenderContext&)> cb);
+
+  // Callback-only compute pass for callers that bind a custom/native pipeline.
+  Pass& compute() {
+    this->is_compute_ = true;
+    return *this;
+  }
+
   // Explicit order, including forward-declared producers. Rejects foreign
   // passes and cycles before recording.
   Pass& after(Pass& dependency) {
     this->dependencies_.push_back(&dependency);
+    this->invalidate_graph();
     return *this;
   }
 
@@ -67,6 +78,7 @@ private:
   friend class RenderContext;
   friend class Renderer;
   Renderer* renderer_ = nullptr;
+  void invalidate_graph();
   bool is_compute_ = false;
   bool preserve_ = false;
   std::vector<std::pair<ImageId, vk::ImageMemoryBarrier2>> image_barriers_;

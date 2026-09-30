@@ -87,6 +87,23 @@ hierro::Status check_frame(
   return hierro::Ok();
 }
 
+hierro::Status run_resize_before_first_frame() {
+  ResizableCanvas canvas(64, 64);
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(canvas));
+  auto color = r->graph().add_color_target();
+  auto& clear = r->graph().add_pass("clear").write(color);
+  clear.clear_color(1.f, 0.f, 0.f, 1.f);
+
+  canvas.set_extent(48, 32);
+  RETURN_IF_ERROR(r->render_frame());
+  ASSIGN_OR_RETURN(auto snapshot, r->snapshot(color));
+  test::check(
+    snapshot.width == 48 && snapshot.height == 32 && is_red(snapshot.pixels),
+    "resize before first frame updates target extent"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run() {
   ResizableCanvas canvas(64, 64);
   ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(canvas));
@@ -123,5 +140,6 @@ hierro::Status run() {
 
 int main() {
   EXIT_IF_ERROR(run());
+  EXIT_IF_ERROR(run_resize_before_first_frame());
   return test::report();
 }
