@@ -1,6 +1,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <cmath>
+#include <cstdio>
 #include <string_view>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
@@ -149,11 +150,49 @@ hierro::Status animate_scene(hierro::World& world) {
 }
 } // namespace
 
+namespace {
+void print_usage() {
+  std::fprintf(
+    stderr,
+    "usage: scene [options]\n"
+    "  --renderer forward|deferred\n"
+    "  --aa none|msaa|taa\n"
+    "  --no-shadows  --no-skybox  --no-post-process  --no-bloom\n"
+  );
+}
+} // namespace
+
 int main(int argc, char** argv) {
   hierro::DefaultPluginsConfig config;
   for (int i = 1; i < argc; ++i) {
     const std::string_view argument(argv[i]);
-    if (argument == "--no-shadows") {
+    if (argument == "--help") {
+      print_usage();
+      return 0;
+    }
+    if (argument == "--renderer" && i + 1 < argc) {
+      const std::string_view value(argv[++i]);
+      if (value == "forward") {
+        config.renderer = hierro::MainRendererMode::Forward;
+      } else if (value == "deferred") {
+        config.renderer = hierro::MainRendererMode::Deferred;
+      } else {
+        print_usage();
+        return 1;
+      }
+    } else if (argument == "--aa" && i + 1 < argc) {
+      const std::string_view value(argv[++i]);
+      if (value == "none") {
+        config.aa = hierro::AntiAliasingMode::None;
+      } else if (value == "msaa") {
+        config.aa = hierro::AntiAliasingMode::Msaa4x;
+      } else if (value == "taa") {
+        config.aa = hierro::AntiAliasingMode::Taa;
+      } else {
+        print_usage();
+        return 1;
+      }
+    } else if (argument == "--no-shadows") {
       config.enable_shadows = false;
     } else if (argument == "--no-skybox") {
       config.enable_skybox = false;
@@ -161,6 +200,9 @@ int main(int argc, char** argv) {
       config.enable_post_process = false;
     } else if (argument == "--no-bloom") {
       config.enable_bloom = false;
+    } else {
+      print_usage();
+      return 1;
     }
   }
 

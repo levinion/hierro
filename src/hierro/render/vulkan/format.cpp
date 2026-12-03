@@ -69,6 +69,20 @@ Format from_vk(vk::Format f) {
   }
 }
 
+vk::SampleCountFlagBits to_vk(SampleCount samples) {
+  switch (samples) {
+    case SampleCount::e1:
+      return vk::SampleCountFlagBits::e1;
+    case SampleCount::e2:
+      return vk::SampleCountFlagBits::e2;
+    case SampleCount::e4:
+      return vk::SampleCountFlagBits::e4;
+    case SampleCount::e8:
+      return vk::SampleCountFlagBits::e8;
+  }
+  return vk::SampleCountFlagBits::e1;
+}
+
 bool is_depth_vk_format(vk::Format f) {
   return f == vk::Format::eD32Sfloat || f == vk::Format::eD16Unorm || has_stencil_vk_format(f);
 }

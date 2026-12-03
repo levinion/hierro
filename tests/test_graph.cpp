@@ -335,12 +335,40 @@ hierro::Status run_scaled_targets() {
   return hierro::Ok();
 }
 
+hierro::Status run_msaa_target_and_resolve() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 32, 32 }));
+  auto& graph = renderer->graph();
+  const auto requested = hierro::SampleCount::e4;
+  auto msaa = graph.add_color_target(hierro::Format::eR16G16B16A16F, requested);
+  auto resolved = graph.add_color_target(hierro::Format::eR16G16B16A16F);
+  auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat, requested);
+  const auto actual = renderer->clamp_sample_count(requested);
+  test::check(
+    graph.image_samples(msaa) == actual,
+    "MSAA color target exposes the hardware-clamped sample count"
+  );
+  test::check(
+    graph.image_samples(depth) == actual,
+    "MSAA depth target exposes the hardware-clamped sample count"
+  );
+  auto& pass =
+    graph.add_pass("msaa_resolve")
+      .write_color(
+        hierro::ColorAttachment { msaa, hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f }, resolved }
+      )
+      .write(depth);
+  pass.clear_depth(1.f);
+  RETURN_IF_ERROR(renderer->render_frame());
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_named_blackboard());
   EXIT_IF_ERROR(run_scaled_targets());
+  EXIT_IF_ERROR(run_msaa_target_and_resolve());
   EXIT_IF_ERROR(run_access_invalidation(false));
   EXIT_IF_ERROR(run_access_invalidation(true));
   EXIT_IF_ERROR(run_multiple_depth_targets());

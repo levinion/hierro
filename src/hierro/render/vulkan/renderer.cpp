@@ -15,6 +15,7 @@
 #include <limits>
 #include <spdlog/spdlog.h>
 #include <string_view>
+#include <unordered_set>
 
 namespace hierro {
 namespace {
@@ -42,6 +43,8 @@ namespace {
     key += graphics.depth_write ? '1' : '0';
     key += ',';
     key += std::to_string(static_cast<uint32_t>(graphics.blend));
+    key += ',';
+    key += std::to_string(static_cast<uint32_t>(graphics.samples));
     key += ',';
     auto append_string = [&key](const std::string& value) {
       key += std::to_string(value.size());
@@ -126,6 +129,10 @@ bool Renderer::has_surface() const {
 
 bool Renderer::is_headless() const {
   return !this->has_surface();
+}
+
+SampleCount Renderer::clamp_sample_count(SampleCount requested) const {
+  return this->impl_->gpu->clamp_sample_count(requested);
 }
 
 hierro::Extent2D Renderer::get_extent() const {
@@ -336,9 +343,19 @@ hierro::StatusOr<Pipeline*> RendererInternal::create_pipeline_for_pass(
     );
   }
   auto& graph_impl = RenderGraphInternal::get(*get(renderer).graph);
+  std::unordered_set<ImageId> resolve_targets;
+  for (const auto& [target, attachment] : pass_impl.color_attachments) {
+    (void)target;
+    if (attachment.resolve_target != INVALID_IMAGE_ID) {
+      resolve_targets.insert(attachment.resolve_target);
+    }
+  }
   std::vector<Format> colors;
   Format depth = Format::eUndefined;
   for (auto id : pass_impl.image_writes) {
+    if (resolve_targets.contains(id)) {
+      continue;
+    }
     if (id == SWAPCHAIN_ID) {
       colors.push_back(from_vk(RendererInternal::color_format(renderer)));
       continue;

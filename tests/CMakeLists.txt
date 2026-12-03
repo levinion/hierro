@@ -87,6 +87,12 @@ if(HIERRO_BUILD_SCENE)
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.bindless.spv
       ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
 endif()
 

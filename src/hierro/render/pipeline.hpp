@@ -49,6 +49,7 @@ struct GraphicsPipelineState {
   bool depth_test = true; // Only applies when depth_format != eUndefined.
   bool depth_write = true; // Only applies when depth_format != eUndefined.
   BlendMode blend = BlendMode::eNone;
+  SampleCount samples = SampleCount::e1;
   std::string vertex_entry = "vertMain";
   std::string fragment_entry = "fragMain";
 };

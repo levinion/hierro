@@ -7,6 +7,9 @@
 
 namespace hierro {
 
+enum class MainRendererMode : uint8_t { Forward, Deferred };
+enum class AntiAliasingMode : uint8_t { None, Msaa4x, Taa };
+
 struct DefaultPluginsConfig {
   bool windowed = true;
   WindowConfig window {};
@@ -14,7 +17,9 @@ struct DefaultPluginsConfig {
   std::optional<float> fixed_delta = std::nullopt;
   bool enable_input = true;
   bool enable_shadows = true;
-  bool enable_forward_pbr = true;
+  bool enable_main_renderer = true;
+  MainRendererMode renderer = MainRendererMode::Forward;
+  AntiAliasingMode aa = AntiAliasingMode::None;
   bool enable_skybox = true;
   bool enable_post_process = true;
   bool enable_bloom = true;

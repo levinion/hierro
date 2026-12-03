@@ -142,6 +142,22 @@ ImageId RenderGraph::Impl::add_color_target(Format format, hierro::Extent2D exte
   return id;
 }
 
+ImageId RenderGraph::Impl::add_color_target(Format format, SampleCount samples) {
+  ImageId id = this->add_color_target(format);
+  auto& target = this->registered_.at(id);
+  target.samples = RendererInternal::gpu(*this->renderer_).clamp_sample_count(samples);
+  target.info.setSamples(to_vk(target.samples));
+  return id;
+}
+
+ImageId RenderGraph::Impl::add_depth_target(Format format, SampleCount samples) {
+  ImageId id = this->add_depth_target(format);
+  auto& target = this->registered_.at(id);
+  target.samples = RendererInternal::gpu(*this->renderer_).clamp_sample_count(samples);
+  target.info.setSamples(to_vk(target.samples));
+  return id;
+}
+
 ImageId RenderGraph::Impl::add_color_target_scaled(Format format, uint32_t divisor) {
   ImageId id = this->add_color_target(format);
   auto& target = this->registered_.at(id);
@@ -240,6 +256,14 @@ std::optional<BufferId> RenderGraph::Impl::find_buffer(std::string_view name) co
     return std::nullopt;
   }
   return found->second;
+}
+
+SampleCount RenderGraph::Impl::image_samples(ImageId id) const {
+  if (id == INVALID_IMAGE_ID || id == SWAPCHAIN_ID) {
+    return SampleCount::e1;
+  }
+  const auto* entry = this->find(id);
+  return entry ? entry->samples : SampleCount::e1;
 }
 
 std::optional<hierro::Extent2D> RenderGraph::Impl::image_extent(ImageId id) const {
@@ -1188,6 +1212,14 @@ ImageId RenderGraph::add_color_target(Format format, hierro::Extent2D extent) {
   return this->impl_->add_color_target(format, extent);
 }
 
+ImageId RenderGraph::add_color_target(Format format, SampleCount samples) {
+  return this->impl_->add_color_target(format, samples);
+}
+
+ImageId RenderGraph::add_depth_target(Format format, SampleCount samples) {
+  return this->impl_->add_depth_target(format, samples);
+}
+
 ImageId RenderGraph::add_color_target_scaled(Format format, uint32_t divisor) {
   return this->impl_->add_color_target_scaled(format, divisor);
 }
@@ -1242,6 +1274,10 @@ std::optional<BufferId> RenderGraph::find_buffer(std::string_view name) const {
 
 std::optional<hierro::Extent2D> RenderGraph::image_extent(ImageId id) const {
   return this->impl_->image_extent(id);
+}
+
+SampleCount RenderGraph::image_samples(ImageId id) const {
+  return this->impl_->image_samples(id);
 }
 
 void RenderGraph::export_image(ImageId id) {

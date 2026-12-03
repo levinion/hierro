@@ -196,7 +196,7 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
                       .setLineWidth(1.0f);
 
   auto multisampling = vk::PipelineMultisampleStateCreateInfo()
-                         .setRasterizationSamples(vk::SampleCountFlagBits::e1)
+                         .setRasterizationSamples(to_vk(desc.graphics.samples))
                          .setSampleShadingEnable(vk::False);
 
   std::vector<vk::PipelineColorBlendAttachmentState> blend_attachments;

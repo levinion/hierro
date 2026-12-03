@@ -32,6 +32,8 @@ public:
   ImageId add_color_target(Format format = Format::eUndefined);
   // Fixed-size color target; unaffected by headless resize.
   ImageId add_color_target(Format format, hierro::Extent2D extent);
+  ImageId add_color_target(Format format, SampleCount samples);
+  ImageId add_depth_target(Format format, SampleCount samples);
   // Dynamic target whose size follows the swapchain/headless extent divided by
   // divisor (clamped to at least one pixel).
   ImageId add_color_target_scaled(Format format, uint32_t divisor);
@@ -55,6 +57,7 @@ public:
   std::optional<BufferId> find_buffer(std::string_view name) const;
   // Fixed-size targets expose their extent; dynamic/swapchain ids return nullopt.
   std::optional<hierro::Extent2D> image_extent(ImageId id) const;
+  SampleCount image_samples(ImageId id) const;
 
   // Mark external-consumption roots used by dead-pass culling.
   void export_image(ImageId id);

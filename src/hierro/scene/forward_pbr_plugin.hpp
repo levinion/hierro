@@ -17,6 +17,7 @@ struct ForwardPbrConfig {
   bool create_depth = true;
   bool hdr_target = true;
   Format hdr_format = Format::eR16G16B16A16F;
+  SampleCount samples = SampleCount::e1;
   std::string shadow_input_name = "scene.shadow_map";
   std::string color_output_name = "scene.main_color";
   std::string depth_output_name = "scene.main_depth";

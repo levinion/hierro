@@ -58,6 +58,7 @@ struct RenderGraph::Impl {
     std::optional<ImageTracingState> initial_state;
     bool fixed_extent = false;
     uint32_t extent_divisor = 1;
+    SampleCount samples = SampleCount::e1;
   };
 
   struct RegisteredBuffer {
@@ -84,6 +85,8 @@ struct RenderGraph::Impl {
   ImageId add_target(vk::Format format, vk::ImageUsageFlags usage);
   ImageId add_color_target(Format format = Format::eUndefined);
   ImageId add_color_target(Format format, hierro::Extent2D extent);
+  ImageId add_color_target(Format format, SampleCount samples);
+  ImageId add_depth_target(Format format, SampleCount samples);
   ImageId add_color_target_scaled(Format format, uint32_t divisor);
   ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
   ImageId add_storage_target(Format format, hierro::Extent2D extent);
@@ -96,6 +99,7 @@ struct RenderGraph::Impl {
   void bind_buffer(std::string_view name, BufferId id);
   std::optional<BufferId> find_buffer(std::string_view name) const;
   std::optional<hierro::Extent2D> image_extent(ImageId id) const;
+  SampleCount image_samples(ImageId id) const;
   void export_image(ImageId id);
   void export_buffer(BufferId id);
   bool is_initialized(ImageId id) const;

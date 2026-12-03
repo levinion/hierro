@@ -105,6 +105,25 @@ GpuContext::~GpuContext() {
   }
 }
 
+SampleCount GpuContext::clamp_sample_count(SampleCount requested) const {
+  const auto limits = this->device->physical_device.getProperties().limits;
+  const auto supported = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+  const auto has = [&supported](vk::SampleCountFlagBits count) {
+    return (supported & count) != vk::SampleCountFlags {};
+  };
+  const uint32_t wanted = static_cast<uint32_t>(requested);
+  if (wanted >= 8 && has(vk::SampleCountFlagBits::e8)) {
+    return SampleCount::e8;
+  }
+  if (wanted >= 4 && has(vk::SampleCountFlagBits::e4)) {
+    return SampleCount::e4;
+  }
+  if (wanted >= 2 && has(vk::SampleCountFlagBits::e2)) {
+    return SampleCount::e2;
+  }
+  return SampleCount::e1;
+}
+
 bool GpuContext::has_surface() const {
   return static_cast<VkSurfaceKHR>(*this->surface) != VK_NULL_HANDLE;
 }

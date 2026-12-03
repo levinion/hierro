@@ -67,6 +67,65 @@ namespace detail {
 
   static_assert(sizeof(SceneSkyUbo) == 160);
 
+  struct alignas(16) DeferredGbufferUbo {
+    glm::mat4 model { 1.f };
+    glm::mat4 view { 1.f };
+    glm::mat4 proj { 1.f };
+    glm::mat4 normal_matrix { 1.f };
+    glm::vec4 base_color { 1.f };
+    glm::vec4 emissive { 0.f };
+    glm::vec4 material_params { 0.f }; // x=normal_scale, yzw=has_albedo/mr/normal
+    uint32_t albedo_tex = UINT32_MAX;
+    uint32_t albedo_samp = UINT32_MAX;
+    uint32_t mr_tex = UINT32_MAX;
+    uint32_t mr_samp = UINT32_MAX;
+    uint32_t normal_tex = UINT32_MAX;
+    uint32_t normal_samp = UINT32_MAX;
+    uint32_t pad0 = 0;
+    uint32_t pad1 = 0;
+  };
+
+  static_assert(sizeof(DeferredGbufferUbo) == 336);
+
+  struct alignas(16) DeferredLightingUbo {
+    glm::mat4 inv_view_proj { 1.f };
+    glm::mat4 light_view_proj { 1.f };
+    glm::vec4 camera_pos { 0.f };
+    glm::vec4 light_dir { 0.f, 0.f, 1.f, 0.f };
+    glm::vec4 light_color { 1.f };
+    glm::vec4 clear_color { 0.f, 0.f, 0.f, 1.f };
+    glm::vec4 sky_zenith { 0.f };
+    glm::vec4 sky_horizon { 0.f };
+    glm::vec4 ground_color { 0.f };
+    glm::vec4 sun_dir { 0.f, 1.f, 0.f, 0.f };
+    glm::vec4 sun_color { 1.f };
+    float ibl_intensity = 0.85f;
+    float shadow_bias = 0.0005f;
+    float shadow_texel = 1.f / 2048.f;
+    uint32_t use_shadow = 0;
+    uint32_t point_light_count = 0;
+    uint32_t apply_tonemap = 0;
+    uint32_t pad0 = 0;
+    uint32_t pad1 = 0;
+    alignas(16) std::array<PointLightData, FrameSceneData::kMaxPointLights> point_lights {};
+  };
+
+  static_assert(sizeof(DeferredLightingUbo) == 560);
+
+  struct DeferredLightingPush {
+    uint32_t albedo_tex = UINT32_MAX;
+    uint32_t albedo_samp = UINT32_MAX;
+    uint32_t normal_tex = UINT32_MAX;
+    uint32_t normal_samp = UINT32_MAX;
+    uint32_t emissive_tex = UINT32_MAX;
+    uint32_t emissive_samp = UINT32_MAX;
+    uint32_t depth_tex = UINT32_MAX;
+    uint32_t depth_samp = UINT32_MAX;
+    uint32_t shadow_tex = UINT32_MAX;
+    uint32_t shadow_samp = UINT32_MAX;
+    GpuAddress ubo = 0;
+  };
+
   struct alignas(16) SceneShadowUbo {
     glm::mat4 model { 1.f };
     glm::mat4 light_view_proj { 1.f };

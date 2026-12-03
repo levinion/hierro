@@ -22,6 +22,7 @@ struct ColorAttachment {
   ImageId target = INVALID_IMAGE_ID;
   LoadOp load_op = LoadOp::eClear;
   std::array<float, 4> clear_color { 0.f, 0.f, 0.f, 1.f };
+  ImageId resolve_target = INVALID_IMAGE_ID;
 };
 
 struct DepthAttachment {

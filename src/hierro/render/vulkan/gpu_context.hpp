@@ -26,6 +26,7 @@ public:
   init_headless(Extent2D extent, Format format = Format::eR8G8B8A8Srgb);
 
   bool has_surface() const;
+  SampleCount clamp_sample_count(SampleCount requested) const;
 
   bool is_headless() const {
     return !this->has_surface();

@@ -1,5 +1,6 @@
 #include "bindless.slang"
 #include "hierro_scene_sky.slang"
+#include "hierro_scene_pbr.slang"
 
 struct Vertex {
   float pos[3];
@@ -92,101 +93,6 @@ VSOutput vertMain(uint vid : SV_VertexID) {
   return o;
 }
 
-float shadow_factor(float3 world_pos, float3 normal, float3 light_dir) {
-  SceneUbo ubo = *push.ubo;
-  if (ubo.use_shadow == 0u) {
-    return 1.0;
-  }
-  float3 biased_pos = world_pos + normal * (ubo.shadow_texel * 3.0);
-  float slope_bias = max(
-    ubo.shadow_bias * (1.0 - saturate(dot(normal, light_dir))),
-    ubo.shadow_bias * 0.25
-  );
-  float4 light_space = mul(ubo.light_view_proj, float4(biased_pos, 1.0));
-  float3 projected = light_space.xyz / light_space.w;
-  if (
-    projected.z < 0.0 || projected.z > 1.0
-    || abs(projected.x) > 1.0 || abs(projected.y) > 1.0
-  ) {
-    return 1.0;
-  }
-
-  float2 uv = float2(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
-  Texture2D<float4> shadow_map = hierro_texture(ubo.shadow_tex);
-  SamplerState shadow_sampler = hierro_sampler(ubo.shadow_samp);
-  float visibility = 0.0;
-  for (int y = -1; y <= 1; ++y) {
-    for (int x = -1; x <= 1; ++x) {
-      float2 offset = float2(x, y) * ubo.shadow_texel * 1.5;
-      float depth = shadow_map.Sample(shadow_sampler, uv + offset).r;
-      visibility += (projected.z - slope_bias > depth) ? 0.0 : 1.0;
-    }
-  }
-  float edge = max(abs(projected.x), abs(projected.y));
-  float fade = smoothstep(0.85, 1.0, edge);
-  return lerp(visibility / 9.0, 1.0, fade);
-}
-
-float3 eval_pbr_light(
-  float3 albedo,
-  float metallic,
-  float roughness,
-  float3 f0,
-  float3 normal,
-  float3 view_dir,
-  float3 light_dir,
-  float3 radiance
-) {
-  const float PI = 3.14159265359;
-  float ndotl = saturate(dot(normal, light_dir));
-  if (ndotl <= 0.0) {
-    return float3(0.0, 0.0, 0.0);
-  }
-  float3 half_dir = normalize(view_dir + light_dir + float3(1e-5, 0.0, 0.0));
-  float ndotv = saturate(dot(normal, view_dir)) + 0.0001;
-  float ndoth = saturate(dot(normal, half_dir));
-  float hdotv = saturate(dot(half_dir, view_dir));
-
-  float a = roughness * roughness;
-  float a2 = a * a;
-  float denominator = ndoth * ndoth * (a2 - 1.0) + 1.0;
-  float distribution = a2 / (PI * denominator * denominator);
-  float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-  float geometry =
-    (ndotv / (ndotv * (1.0 - k) + k)) * (ndotl / (ndotl * (1.0 - k) + k));
-  float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - hdotv, 5.0);
-  float3 specular = (distribution * geometry * fresnel) / (4.0 * ndotv * ndotl + 0.0001);
-  float3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * albedo / PI;
-  return (diffuse + specular) * radiance * ndotl;
-}
-
-float3 environment_lighting(
-  SceneUbo ubo,
-  float3 albedo,
-  float metallic,
-  float roughness,
-  float3 f0,
-  float3 normal,
-  float3 view_dir
-) {
-  const float3 reflected = reflect(-view_dir, normal);
-  const float3 sky = sample_sky_radiance(
-    reflected,
-    roughness,
-    ubo.sky_zenith.rgb,
-    ubo.sky_horizon.rgb,
-    ubo.ground_color.rgb,
-    ubo.sun_dir.xyz,
-    ubo.sun_color.rgb
-  );
-  const float ndotv = saturate(dot(normal, view_dir));
-  const float3 specular = sky * env_brdf_approx(f0, roughness, ndotv);
-  const float3 irradiance =
-    environment_irradiance(normal, ubo.sky_zenith.rgb, ubo.sky_horizon.rgb, ubo.ground_color.rgb);
-  const float3 diffuse = irradiance * albedo * (1.0 - metallic);
-  return (diffuse + specular) * ubo.ibl_intensity;
-}
-
 float3 tangent_fallback(float3 normal) {
   const float3 axis =
     abs(normal.x) < 0.9 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
@@ -245,7 +151,17 @@ float4 fragMain(VSOutput input) : SV_Target {
   const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo.rgb, metallic);
 
   const float3 directional_light_dir = normalize(-ubo.light_dir.xyz);
-  const float visibility = shadow_factor(input.world_pos, normal, directional_light_dir);
+  const float visibility = shadow_factor(
+    input.world_pos,
+    normal,
+    directional_light_dir,
+    ubo.light_view_proj,
+    ubo.shadow_bias,
+    ubo.shadow_texel,
+    ubo.use_shadow,
+    ubo.shadow_tex,
+    ubo.shadow_samp
+  );
   float3 direct = eval_pbr_light(
     albedo.rgb,
     metallic,
@@ -265,9 +181,7 @@ float4 fragMain(VSOutput input) : SV_Target {
       continue;
     }
     const float3 light_dir = to_light / distance_to_light;
-    const float ratio = saturate(distance_to_light / range);
-    const float window = pow(saturate(1.0 - pow(ratio, 4.0)), 2.0);
-    const float attenuation = window / (distance_to_light * distance_to_light + 0.01);
+    const float attenuation = point_light_attenuation(distance_to_light, range);
     const float3 radiance =
       ubo.point_lights[i].color_intensity.rgb * ubo.point_lights[i].color_intensity.w
       * attenuation;
@@ -283,8 +197,20 @@ float4 fragMain(VSOutput input) : SV_Target {
     );
   }
 
-  const float3 ibl =
-    environment_lighting(ubo, albedo.rgb, metallic, roughness, f0, normal, view_dir);
+  const float3 ibl = environment_lighting(
+    albedo.rgb,
+    metallic,
+    roughness,
+    f0,
+    normal,
+    view_dir,
+    ubo.sky_zenith.rgb,
+    ubo.sky_horizon.rgb,
+    ubo.ground_color.rgb,
+    ubo.sun_dir.xyz,
+    ubo.sun_color.rgb,
+    ubo.ibl_intensity
+  );
   const float3 hdr = ibl + direct + ubo.emissive.rgb;
   const float3 color = ubo.apply_tonemap != 0u ? aces_filmic(hdr) : hdr;
   return float4(color, albedo.a);

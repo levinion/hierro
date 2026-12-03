@@ -5,6 +5,7 @@
 #include "hierro/core/status.hpp"
 #include <algorithm>
 #include <array>
+#include <unordered_set>
 
 namespace hierro {
 namespace {
@@ -74,6 +75,12 @@ Pass& Pass::write_color(ColorAttachment attachment) {
     this->add_write(attachment.target);
   } else {
     this->invalidate_graph();
+  }
+  if (
+    attachment.resolve_target != INVALID_IMAGE_ID
+    && !std::ranges::contains(this->impl_->image_writes, attachment.resolve_target)
+  ) {
+    this->add_write(attachment.resolve_target);
   }
   return *this;
 }
@@ -177,7 +184,17 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
   this->depth_info.reset();
   ImageId depth_id = INVALID_IMAGE_ID;
   bool depth_has_stencil = false;
+  std::unordered_set<ImageId> resolve_targets;
+  for (const auto& [target, attachment] : this->color_attachments) {
+    (void)target;
+    if (attachment.resolve_target != INVALID_IMAGE_ID) {
+      resolve_targets.insert(attachment.resolve_target);
+    }
+  }
   for (auto id : this->image_writes) {
+    if (resolve_targets.contains(id)) {
+      continue;
+    }
     ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, id));
     if (id != SWAPCHAIN_ID && is_depth_vk_format(img->image_view_info.format)) {
       if (depth_id != INVALID_IMAGE_ID) {
@@ -205,14 +222,26 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       const bool load = this->preserve && id != SWAPCHAIN_ID && initialized.contains(id);
       load_op = load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear;
     }
-    this->color_infos.push_back(
+    vk::RenderingAttachmentInfo color_info =
       vk::RenderingAttachmentInfo()
         .setImageView(*img->image_view)
         .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
         .setLoadOp(load_op)
         .setStoreOp(vk::AttachmentStoreOp::eStore)
-        .setClearValue(cv)
-    );
+        .setClearValue(cv);
+    if (
+      color_it != this->color_attachments.end()
+      && color_it->second.resolve_target != INVALID_IMAGE_ID
+    ) {
+      ASSIGN_OR_RETURN(
+        auto resolve_img,
+        RenderContextInternal::get_image(ctx, color_it->second.resolve_target)
+      );
+      color_info.setResolveMode(vk::ResolveModeFlagBits::eAverage)
+        .setResolveImageView(*resolve_img->image_view)
+        .setResolveImageLayout(vk::ImageLayout::eColorAttachmentOptimal);
+    }
+    this->color_infos.push_back(color_info);
   }
   if (depth_id != INVALID_IMAGE_ID) {
     ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, depth_id));

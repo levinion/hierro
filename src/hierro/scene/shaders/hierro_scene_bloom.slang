@@ -62,11 +62,13 @@ float4 fragMain(VSOut input) : SV_Target {
     }
     const float3 color = sum / max(weight_sum, 1e-5);
     const float brightness = max(color.r, max(color.g, color.b));
-    const float soft = max(push.threshold - max(push.soft_knee, 1e-4), 0.0);
-    const float contribution = max(brightness - soft, 0.0);
-    const float knee = contribution * contribution / (4.0 * max(soft, 1e-4) + 1e-4);
-    const float factor = max(knee, brightness - push.threshold)
-      / max(brightness, 1e-4);
+    const float knee = max(push.threshold * push.soft_knee, 1e-4);
+    const float soft = clamp(brightness - push.threshold + knee, 0.0, 2.0 * knee);
+    const float contribution = max(
+      (soft * soft) / (4.0 * knee + 1e-4),
+      brightness - push.threshold
+    );
+    const float factor = contribution / max(brightness, 1e-4);
     return float4(color * max(factor, 0.0), 1.0);
   }
 
@@ -86,7 +88,7 @@ float4 fragMain(VSOut input) : SV_Target {
     const float3 ee = sample_source(input.uv + float2(1.0, 0.0) * texel, push.src_tex, push.src_samp);
     const float3 ww = sample_source(input.uv + float2(-1.0, 0.0) * texel, push.src_tex, push.src_samp);
     const float3 result = c + n * 0.0625 + s * 0.0625 + e * 0.0625 + w * 0.0625
-      + (nw + ne + sw + se) * 0.03125
+      + (nw + ne + sw + se) * 0.125
       + (nn + ss + ee + ww) * 0.0625;
     return float4(result, 1.0);
   }

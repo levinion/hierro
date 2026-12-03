@@ -14,6 +14,8 @@ struct Extent2D {
 // Opaque buffer-device-address.
 using GpuAddress = uint64_t;
 
+enum class SampleCount : uint8_t { e1 = 1, e2 = 2, e4 = 4, e8 = 8 };
+
 enum class Format : uint32_t {
   eUndefined = 0,
   eR8G8B8A8Unorm,

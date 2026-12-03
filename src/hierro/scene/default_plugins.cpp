@@ -4,8 +4,10 @@
 #include "hierro/core/time.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/directional_shadow_plugin.hpp"
+#include "hierro/scene/deferred_pbr_plugin.hpp"
 #include "hierro/scene/forward_pbr_plugin.hpp"
 #include "hierro/scene/post_process_plugin.hpp"
+#include "hierro/scene/taa_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/skybox_plugin.hpp"
 #include "hierro/scene/transform_plugin.hpp"
@@ -25,6 +27,15 @@ bool DefaultPlugins::is_group() const {
 }
 
 hierro::Status DefaultPlugins::build(App& app) {
+  if (
+    this->config_.renderer == MainRendererMode::Deferred
+    && this->config_.aa == AntiAliasingMode::Msaa4x
+  ) {
+    return hierro::InvalidArgument("deferred renderer does not support MSAA; use TAA or None");
+  }
+  if (this->config_.aa == AntiAliasingMode::Taa && !this->config_.enable_post_process) {
+    return hierro::InvalidArgument("TAA requires post-processing HDR pipeline");
+  }
   if (!app.has_plugin<TimePlugin>()) {
     app.add_plugin<TimePlugin>(this->config_.fixed_delta);
   }
@@ -46,13 +57,28 @@ hierro::Status DefaultPlugins::build(App& app) {
   if (this->config_.enable_shadows && !app.has_plugin<DirectionalShadowPlugin>()) {
     app.add_plugin<DirectionalShadowPlugin>();
   }
-  if (this->config_.enable_forward_pbr && !app.has_plugin<ForwardPbrPlugin>()) {
-    ForwardPbrConfig forward;
-    forward.hdr_target = this->config_.enable_post_process;
-    app.add_plugin<ForwardPbrPlugin>(forward);
+  if (this->config_.enable_main_renderer && this->config_.renderer == MainRendererMode::Forward) {
+    if (!app.has_plugin<ForwardPbrPlugin>()) {
+      ForwardPbrConfig forward;
+      forward.hdr_target = this->config_.enable_post_process;
+      forward.samples =
+        this->config_.aa == AntiAliasingMode::Msaa4x ? SampleCount::e4 : SampleCount::e1;
+      app.add_plugin<ForwardPbrPlugin>(forward);
+    }
+  } else if (
+    this->config_.enable_main_renderer && this->config_.renderer == MainRendererMode::Deferred
+  ) {
+    if (!app.has_plugin<DeferredPbrPlugin>()) {
+      DeferredPbrConfig deferred;
+      deferred.hdr_target = this->config_.enable_post_process;
+      app.add_plugin<DeferredPbrPlugin>(deferred);
+    }
   }
   if (this->config_.enable_skybox && !app.has_plugin<SkyboxPlugin>()) {
     app.add_plugin<SkyboxPlugin>();
+  }
+  if (this->config_.aa == AntiAliasingMode::Taa && !app.has_plugin<TaaPlugin>()) {
+    app.add_plugin<TaaPlugin>();
   }
   if (this->config_.enable_post_process && !app.has_plugin<PostProcessPlugin>()) {
     PostProcessConfig post;

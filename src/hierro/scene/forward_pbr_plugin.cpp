@@ -48,19 +48,46 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       }
     }
 
+    const SampleCount actual_samples =
+      render->get_renderer().clamp_sample_count(this->config_.samples);
     ImageId color_target = this->config_.target;
+    ImageId msaa_color = INVALID_IMAGE_ID;
+    ImageId depth = INVALID_IMAGE_ID;
     bool apply_tonemap = false;
-    if (this->config_.hdr_target && color_target == SWAPCHAIN_ID) {
-      color_target = graph.add_color_target(this->config_.hdr_format);
-    } else {
+    if (actual_samples != SampleCount::e1) {
+      if (this->config_.hdr_target && color_target == SWAPCHAIN_ID) {
+        color_target = graph.add_color_target(this->config_.hdr_format);
+        msaa_color = graph.add_color_target(this->config_.hdr_format, actual_samples);
+      } else {
+        const Format msaa_format = this->config_.hdr_target ? this->config_.hdr_format
+          : this->config_.target == SWAPCHAIN_ID            ? Format::eB8G8R8A8Srgb
+                                                            : Format::eB8G8R8A8Unorm;
+        msaa_color = graph.add_color_target(msaa_format, actual_samples);
+      }
+      depth = graph.add_depth_target(Format::eD32Sfloat, actual_samples);
       apply_tonemap = color_target == SWAPCHAIN_ID;
+    } else {
+      if (this->config_.hdr_target && color_target == SWAPCHAIN_ID) {
+        color_target = graph.add_color_target(this->config_.hdr_format);
+      } else {
+        apply_tonemap = color_target == SWAPCHAIN_ID;
+      }
+      if (this->config_.create_depth) {
+        depth = graph.add_depth_target(Format::eD32Sfloat);
+      }
     }
 
     auto& pass = graph.add_pass("mesh_render");
-    pass.write_color(ColorAttachment { color_target, LoadOp::eClear, this->config_.clear_color });
-    ImageId depth = INVALID_IMAGE_ID;
-    if (this->config_.create_depth) {
-      depth = graph.add_depth_target(Format::eD32Sfloat);
+    const ImageId pass_color = actual_samples != SampleCount::e1 ? msaa_color : color_target;
+    pass.write_color(
+      ColorAttachment {
+        pass_color,
+        LoadOp::eClear,
+        this->config_.clear_color,
+        actual_samples != SampleCount::e1 ? color_target : INVALID_IMAGE_ID,
+      }
+    );
+    if (depth != INVALID_IMAGE_ID) {
       pass.write(depth);
     }
     if (has_shadow) {
@@ -70,9 +97,15 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     if (depth != INVALID_IMAGE_ID) {
       graph.bind_image(this->config_.depth_output_name, depth);
     }
+    if (msaa_color != INVALID_IMAGE_ID) {
+      graph.bind_image("scene.msaa_color", msaa_color);
+    }
     RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
-      GraphicsPipelineState { .cull_mode = CullMode::eBack }
+      GraphicsPipelineState {
+        .cull_mode = CullMode::eBack,
+        .samples = actual_samples,
+      }
     ));
 
     pass.on_execute(

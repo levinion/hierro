@@ -1188,6 +1188,130 @@ hierro::Status run_post_process_hdr() {
   return hierro::Ok();
 }
 
+hierro::Status run_invalid_default_plugins_modes() {
+  hierro::DefaultPluginsConfig deferred_msaa;
+  deferred_msaa.renderer = hierro::MainRendererMode::Deferred;
+  deferred_msaa.aa = hierro::AntiAliasingMode::Msaa4x;
+  hierro::App deferred_app;
+  deferred_app.add_plugin<hierro::DefaultPlugins>(deferred_msaa);
+  auto deferred = deferred_app.finish();
+  test::check(
+    !deferred && deferred.error().code == hierro::Code::InvalidArgument,
+    "deferred renderer rejects MSAA"
+  );
+
+  hierro::DefaultPluginsConfig taa_without_post;
+  taa_without_post.aa = hierro::AntiAliasingMode::Taa;
+  taa_without_post.enable_post_process = false;
+  hierro::App taa_app;
+  taa_app.add_plugin<hierro::DefaultPlugins>(taa_without_post);
+  auto taa = taa_app.finish();
+  test::check(
+    !taa && taa.error().code == hierro::Code::InvalidArgument,
+    "TAA requires the post-processing HDR pipeline"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_deferred_taa_topology() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  app.add_plugin<hierro::PostProcessPlugin>();
+  app.add_plugin<hierro::TaaPlugin>();
+  app.add_plugin<hierro::SkyboxPlugin>();
+  app.add_plugin<hierro::DeferredPbrPlugin>();
+  app.add_plugin<hierro::DirectionalShadowPlugin>();
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  test::check(app.has_plugin<hierro::DirectionalShadowPlugin>(), "deferred shadow plugin is built");
+  test::check(app.has_plugin<hierro::DeferredPbrPlugin>(), "deferred plugin is built");
+  test::check(app.has_plugin<hierro::TaaPlugin>(), "TAA plugin is built");
+  test::check(app.has_plugin<hierro::PostProcessPlugin>(), "post process plugin is built");
+  return hierro::Ok();
+}
+
+hierro::Status run_taa_jitter() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  hierro::Scene scene;
+  const auto camera = scene.create_entity("camera");
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 0.f };
+  scene.registry().emplace<hierro::Camera>(camera);
+  const auto light = scene.create_entity("light");
+  hierro::DirectionalLight directional;
+  directional.direction = { -0.4f, -1.f, -0.2f };
+  scene.registry().emplace<hierro::DirectionalLight>(light, directional);
+  auto& history = scene.registry().ctx().emplace<hierro::FrameSceneData>();
+  history.enable_jitter = true;
+
+  ASSIGN_OR_RETURN(auto first, hierro::extract_scene(scene, renderer->resources(), 1.f));
+  scene.registry().ctx().erase<hierro::FrameSceneData>();
+  scene.registry().ctx().emplace<hierro::FrameSceneData>(first);
+  ASSIGN_OR_RETURN(auto second, hierro::extract_scene(scene, renderer->resources(), 1.f));
+  test::check(
+    glm::length(first.jitter_ndc) > 0.f && glm::length(second.jitter_ndc) > 0.f,
+    "TAA jitter is non-zero"
+  );
+  test::check(first.jitter_ndc != second.jitter_ndc, "TAA jitter changes between frames");
+  test::check(
+    matrix_near(first.view_proj_unjittered, second.prev_view_proj_unjittered),
+    "TAA retains the previous unjittered matrix"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_main_renderer_slot_conflict() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::ForwardPbrPlugin>();
+  app.add_plugin<hierro::DeferredPbrPlugin>();
+  auto status = app.finish();
+  test::check(
+    !status && status.error().code == hierro::Code::InvalidArgument,
+    "forward and deferred main renderers share a mutually exclusive slot"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_deferred_pbr() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("deferred test requires RenderPlugin");
+    }
+    (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    return hierro::Ok();
+  });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::DeferredPbrConfig config;
+  config.target = hierro::ImageId { 1 };
+  config.hdr_target = false;
+  app.add_plugin<hierro::DeferredPbrPlugin>(config);
+  app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "deferred test has RenderDevice");
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  bool non_black = false;
+  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+      non_black = true;
+      break;
+    }
+  }
+  test::check(non_black, "deferred PBR renders a non-black image");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1195,6 +1319,11 @@ int main() {
   EXIT_IF_ERROR(run_shadow_texel_snapping());
   EXIT_IF_ERROR(run_scene_render_plugin_topology());
   EXIT_IF_ERROR(run_post_process_hdr());
+  EXIT_IF_ERROR(run_main_renderer_slot_conflict());
+  EXIT_IF_ERROR(run_invalid_default_plugins_modes());
+  EXIT_IF_ERROR(run_deferred_taa_topology());
+  EXIT_IF_ERROR(run_deferred_pbr());
+  EXIT_IF_ERROR(run_taa_jitter());
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_plugin_integration());
   EXIT_IF_ERROR(run_assets());

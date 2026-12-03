@@ -44,8 +44,13 @@ hierro::Status SkyboxPlugin::build(App& app) {
     const bool apply_tonemap = *color_target == SWAPCHAIN_ID;
     auto* world_ptr = &world;
 
+    const auto msaa_color = graph.find_image("scene.msaa_color");
     auto& skybox = graph.add_pass("mesh_skybox");
-    skybox.write_color(ColorAttachment { *color_target, LoadOp::eLoad, {} });
+    if (msaa_color) {
+      skybox.write_color(ColorAttachment { *msaa_color, LoadOp::eLoad, {}, *color_target });
+    } else {
+      skybox.write_color(ColorAttachment { *color_target, LoadOp::eLoad, {} });
+    }
     if (depth_target) {
       skybox.write_depth(DepthAttachment { *depth_target, LoadOp::eLoad, 1.f, 0 });
     }
@@ -54,6 +59,7 @@ hierro::Status SkyboxPlugin::build(App& app) {
       .depth_compare = CompareOp::eLessOrEqual,
       .depth_test = depth_target.has_value(),
       .depth_write = false,
+      .samples = msaa_color ? graph.image_samples(*msaa_color) : SampleCount::e1,
     };
     RETURN_IF_ERROR(skybox.attach_pipeline(this->config_.shader_path, state));
     skybox.on_execute([world_ptr, apply_tonemap](RenderContext& ctx) -> hierro::Status {

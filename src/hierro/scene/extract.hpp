@@ -41,6 +41,13 @@ struct FrameSceneData {
   glm::mat4 light_view_proj { 1.f };
   bool cast_shadows = false;
   float shadow_bias = 0.0005f;
+  bool enable_jitter = false;
+  glm::mat4 proj_unjittered { 1.f };
+  glm::mat4 view_proj_unjittered { 1.f };
+  glm::mat4 prev_view_proj_unjittered { 1.f };
+  glm::vec2 jitter_ndc { 0.f };
+  uint64_t frame_index = 0;
+  bool history_valid = false;
   std::array<PointLightData, kMaxPointLights> point_lights {};
   uint32_t point_light_count = 0;
   Environment environment;

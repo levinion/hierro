@@ -43,6 +43,7 @@ public:
 
   bool is_headless() const;
   bool has_surface() const;
+  SampleCount clamp_sample_count(SampleCount requested) const;
   // Swapchain extent when windowed, configured extent when headless.
   hierro::Extent2D get_extent() const;
   // Resizes headless/offscreen renderers.

@@ -8,6 +8,18 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace hierro {
+namespace {
+  float halton(uint64_t index, uint32_t base) {
+    float result = 0.f;
+    float fraction = 1.f / float(base);
+    while (index > 0) {
+      result += fraction * float(index % base);
+      index /= base;
+      fraction /= float(base);
+    }
+    return result;
+  }
+} // namespace
 
 hierro::StatusOr<FrameSceneData>
 extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio) {
@@ -31,8 +43,32 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   const auto& camera = registry.get<Camera>(camera_entity);
   const auto camera_world = registry.get<WorldTransform>(camera_entity).matrix;
   data.view = glm::inverse(camera_world);
-  data.proj = camera.projection(aspect_ratio);
   data.camera_pos = glm::vec3(camera_world[3]);
+  const auto* previous = registry.ctx().find<FrameSceneData>();
+  data.enable_jitter = previous ? previous->enable_jitter : false;
+  data.frame_index = previous ? previous->frame_index + 1 : 0;
+  data.proj_unjittered = camera.projection(aspect_ratio);
+  data.view_proj_unjittered = data.proj_unjittered * data.view;
+  data.prev_view_proj_unjittered =
+    previous ? previous->view_proj_unjittered : data.view_proj_unjittered;
+  data.history_valid = previous && previous->history_valid;
+  data.proj = data.proj_unjittered;
+  data.jitter_ndc = glm::vec2(0.f);
+  if (data.enable_jitter) {
+    const uint32_t sample_index = static_cast<uint32_t>(data.frame_index % 16) + 1;
+    const float jitter_x = halton(sample_index, 2) - 0.5f;
+    const float jitter_y = halton(sample_index, 3) - 0.5f;
+    glm::vec2 viewport(800.f, 600.f);
+    if (auto* render = registry.ctx().find<RenderDevice>()) {
+      const auto extent = render->get_renderer().get_extent();
+      if (extent.width > 0 && extent.height > 0) {
+        viewport = glm::vec2(float(extent.width), float(extent.height));
+      }
+    }
+    data.jitter_ndc = glm::vec2(jitter_x * 2.f / viewport.x, jitter_y * 2.f / viewport.y);
+    data.proj[2][0] += data.jitter_ndc.x;
+    data.proj[2][1] += data.jitter_ndc.y;
+  }
   if (const auto* environment = registry.ctx().find<Environment>()) {
     data.environment = *environment;
   }
