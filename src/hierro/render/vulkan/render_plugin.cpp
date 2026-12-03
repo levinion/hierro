@@ -11,6 +11,10 @@ std::string_view RenderPlugin::name() const {
   return "render";
 }
 
+std::vector<std::string_view> RenderPlugin::after_slots() const {
+  return { "window_provider" };
+}
+
 hierro::Status RenderPlugin::build(App& app) {
   std::unique_ptr<Renderer> renderer;
   auto* provider = app.world().try_resource<std::shared_ptr<SurfaceProvider>>();

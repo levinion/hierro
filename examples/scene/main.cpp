@@ -1,6 +1,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <cmath>
+#include <string_view>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
 
@@ -139,9 +140,19 @@ hierro::Status animate_scene(hierro::World& world) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  hierro::DefaultPluginsConfig config;
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view argument(argv[i]);
+    if (argument == "--no-shadows") {
+      config.enable_shadows = false;
+    } else if (argument == "--no-skybox") {
+      config.enable_skybox = false;
+    }
+  }
+
   hierro::App app;
-  app.add_plugin<hierro::DefaultPlugins>()
+  app.add_plugin<hierro::DefaultPlugins>(config)
     .add_plugin<hierro::FlyCameraPlugin>()
     .add_system(hierro::Stage::Startup, setup_scene)
     .add_system(hierro::Stage::Update, animate_scene);

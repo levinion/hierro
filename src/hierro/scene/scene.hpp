@@ -6,7 +6,9 @@
 #include "hierro/scene/default_plugins.hpp"
 #include "hierro/scene/fly_camera_plugin.hpp"
 #include "hierro/scene/gltf_loader.hpp"
-#include "hierro/scene/mesh_render_plugin.hpp"
+#include "hierro/scene/directional_shadow_plugin.hpp"
+#include "hierro/scene/forward_pbr_plugin.hpp"
+#include "hierro/scene/skybox_plugin.hpp"
 #include <entt/entt.hpp>
 #include <string_view>
 

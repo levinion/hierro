@@ -195,6 +195,49 @@ BufferId RenderGraph::Impl::add_buffer(std::string_view name, Buffer& buffer) {
   return id;
 }
 
+void RenderGraph::Impl::bind_image(std::string_view name, ImageId id) {
+  if (id == INVALID_IMAGE_ID) {
+    this->named_images_.erase(std::string(name));
+    return;
+  }
+  this->named_images_.insert_or_assign(std::string(name), id);
+}
+
+std::optional<ImageId> RenderGraph::Impl::find_image(std::string_view name) const {
+  const auto found = this->named_images_.find(std::string(name));
+  if (found == this->named_images_.end()) {
+    return std::nullopt;
+  }
+  return found->second;
+}
+
+void RenderGraph::Impl::bind_buffer(std::string_view name, BufferId id) {
+  if (id == INVALID_BUFFER_ID) {
+    this->named_buffers_.erase(std::string(name));
+    return;
+  }
+  this->named_buffers_.insert_or_assign(std::string(name), id);
+}
+
+std::optional<BufferId> RenderGraph::Impl::find_buffer(std::string_view name) const {
+  const auto found = this->named_buffers_.find(std::string(name));
+  if (found == this->named_buffers_.end()) {
+    return std::nullopt;
+  }
+  return found->second;
+}
+
+std::optional<hierro::Extent2D> RenderGraph::Impl::image_extent(ImageId id) const {
+  if (id == INVALID_IMAGE_ID || id == SWAPCHAIN_ID) {
+    return std::nullopt;
+  }
+  const auto* entry = this->find(id);
+  if (!entry || !entry->fixed_extent) {
+    return std::nullopt;
+  }
+  return hierro::Extent2D { entry->info.extent.width, entry->info.extent.height };
+}
+
 void RenderGraph::Impl::export_image(ImageId id) {
   this->exported_images_.insert(id);
   this->invalidate_schedule();
@@ -1147,6 +1190,26 @@ hierro::StatusOr<ImageId> RenderGraph::add_texture(std::string_view name, Textur
 
 BufferId RenderGraph::add_buffer(std::string_view name, Buffer& buffer) {
   return this->impl_->add_buffer(name, buffer);
+}
+
+void RenderGraph::bind_image(std::string_view name, ImageId id) {
+  this->impl_->bind_image(name, id);
+}
+
+std::optional<ImageId> RenderGraph::find_image(std::string_view name) const {
+  return this->impl_->find_image(name);
+}
+
+void RenderGraph::bind_buffer(std::string_view name, BufferId id) {
+  this->impl_->bind_buffer(name, id);
+}
+
+std::optional<BufferId> RenderGraph::find_buffer(std::string_view name) const {
+  return this->impl_->find_buffer(name);
+}
+
+std::optional<hierro::Extent2D> RenderGraph::image_extent(ImageId id) const {
+  return this->impl_->image_extent(id);
 }
 
 void RenderGraph::export_image(ImageId id) {

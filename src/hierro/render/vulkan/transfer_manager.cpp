@@ -41,7 +41,7 @@ namespace {
     }
   };
 
-  // Half-float decode without an OpenEXR dependency.
+  // Half-float decode without an external image dependency.
   float half_to_float(uint16_t h) {
     uint32_t sign = uint32_t(h & 0x8000u) << 16;
     uint32_t exp = (h >> 10) & 0x1Fu;

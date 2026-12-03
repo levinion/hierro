@@ -1,0 +1,137 @@
+#include "hierro/scene/forward_pbr_plugin.hpp"
+#include "hierro/core/app.hpp"
+#include "hierro/render/context.hpp"
+#include "hierro/render/pass.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/extract.hpp"
+#include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_render_resources.hpp"
+#include <algorithm>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <utility>
+
+namespace hierro {
+
+ForwardPbrPlugin::ForwardPbrPlugin(ForwardPbrConfig config) : config_(std::move(config)) {}
+
+std::string_view ForwardPbrPlugin::name() const {
+  return "forward_pbr";
+}
+
+std::optional<std::string_view> ForwardPbrPlugin::slot() const {
+  return "main_renderer";
+}
+
+std::vector<PluginId> ForwardPbrPlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
+}
+
+std::vector<std::string_view> ForwardPbrPlugin::after_slots() const {
+  return { "shadow_provider" };
+}
+
+hierro::Status ForwardPbrPlugin::build(App& app) {
+  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return hierro::Ok();
+    }
+    auto& graph = render->graph();
+    auto* world_ptr = &world;
+    const auto shadow_id = graph.find_image(this->config_.shadow_input_name);
+    const bool has_shadow = shadow_id.has_value();
+    uint32_t shadow_resolution = 2048;
+    if (has_shadow) {
+      if (const auto extent = graph.image_extent(*shadow_id); extent && extent->width > 0) {
+        shadow_resolution = extent->width;
+      }
+    }
+
+    auto& pass = graph.add_pass("mesh_render");
+    pass.write_color(
+      ColorAttachment { this->config_.target, LoadOp::eClear, this->config_.clear_color }
+    );
+    ImageId depth = INVALID_IMAGE_ID;
+    if (this->config_.create_depth) {
+      depth = graph.add_depth_target(Format::eD32Sfloat);
+      pass.write(depth);
+    }
+    if (has_shadow) {
+      pass.read(*shadow_id);
+    }
+    graph.bind_image(this->config_.color_output_name, this->config_.target);
+    if (depth != INVALID_IMAGE_ID) {
+      graph.bind_image(this->config_.depth_output_name, depth);
+    }
+    RETURN_IF_ERROR(pass.attach_pipeline(
+      this->config_.shader_path,
+      GraphicsPipelineState { .cull_mode = CullMode::eBack }
+    ));
+
+    pass.on_execute(
+      [world_ptr, has_shadow, shadow_id, shadow_resolution](RenderContext& ctx) -> hierro::Status {
+        const auto& frame = world_ptr->resource<FrameSceneData>();
+        SampledImage shadow {};
+        if (has_shadow) {
+          ASSIGN_OR_RETURN(shadow, ctx.sampled(*shadow_id));
+        }
+        for (const auto& draw : frame.draws) {
+          detail::SceneMeshUbo ubo;
+          ubo.model = draw.model;
+          ubo.view = frame.view;
+          ubo.proj = frame.proj;
+          ubo.light_view_proj = frame.light_view_proj;
+          ubo.normal_matrix = glm::transpose(glm::inverse(draw.model));
+          ubo.base_color = draw.base_color;
+          ubo.light_dir = detail::normalized_light_direction(frame.light_dir);
+          ubo.light_color = glm::vec4(frame.light_color * frame.light_intensity, 1.f);
+          ubo.emissive = glm::vec4(draw.emissive, 0.f);
+          ubo.camera_pos = glm::vec4(frame.camera_pos, 1.f);
+          ubo.metallic = draw.metallic;
+          ubo.roughness = draw.roughness;
+          ubo.shadow_bias = frame.shadow_bias;
+          ubo.shadow_texel = 1.f / float(shadow_resolution);
+          ubo.has_albedo =
+            draw.albedo.image != UINT32_MAX && draw.albedo.sampler != UINT32_MAX ? 1u : 0u;
+          ubo.has_metallic_roughness = draw.metallic_roughness.image != UINT32_MAX
+              && draw.metallic_roughness.sampler != UINT32_MAX
+            ? 1u
+            : 0u;
+          ubo.use_shadow = has_shadow && frame.cast_shadows ? 1u : 0u;
+          ubo.albedo_tex = draw.albedo.image;
+          ubo.albedo_samp = draw.albedo.sampler;
+          ubo.mr_tex = draw.metallic_roughness.image;
+          ubo.mr_samp = draw.metallic_roughness.sampler;
+          ubo.shadow_tex = shadow.image;
+          ubo.shadow_samp = shadow.sampler;
+          ubo.sky_zenith = glm::vec4(frame.environment.sky_zenith, 0.f);
+          ubo.sky_horizon = glm::vec4(frame.environment.sky_horizon, 0.f);
+          ubo.ground_color = glm::vec4(frame.environment.ground_color, 0.f);
+          const glm::vec4 sun_direction = detail::normalized_light_direction(frame.light_dir);
+          ubo.sun_dir = glm::vec4(-sun_direction.x, -sun_direction.y, -sun_direction.z, 0.f);
+          ubo.sun_color = glm::vec4(frame.light_color * frame.light_intensity, 1.f);
+          ubo.ibl_intensity = frame.environment.ibl_intensity;
+          ubo.normal_scale = draw.normal_scale;
+          ubo.has_normal =
+            draw.normal_map.image != UINT32_MAX && draw.normal_map.sampler != UINT32_MAX ? 1u : 0u;
+          ubo.normal_tex = draw.normal_map.image;
+          ubo.normal_samp = draw.normal_map.sampler;
+          ubo.point_light_count =
+            std::min(frame.point_light_count, FrameSceneData::kMaxPointLights);
+          for (uint32_t i = 0; i < ubo.point_light_count; ++i) {
+            ubo.point_lights[i] = frame.point_lights[i];
+          }
+          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+          ctx.push_data(detail::SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
+          ctx.draw(draw.mesh.index_count);
+        }
+        return hierro::Ok();
+      }
+    );
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro

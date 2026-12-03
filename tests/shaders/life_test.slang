@@ -1,5 +1,5 @@
 // Deterministic Life rules for tests: same update rule as
-// examples/life/shaders/life.slang, plus init==2 which seeds a glider
+// render_graph life shader, plus init==2 which seeds a glider
 // (init==1 keeps the random soup). A glider has period 4 and translates
 // by (+1,+1), so exact pixel assertions are possible.
 #include "bindless.slang"

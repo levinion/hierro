@@ -1,0 +1,28 @@
+#pragma once
+
+#include "hierro/core/plugin.hpp"
+#include <filesystem>
+#include <string>
+
+namespace hierro {
+
+struct SkyboxConfig {
+  std::filesystem::path shader_path = "shaders/hierro_scene_skybox.spv";
+  std::string color_target_name = "scene.main_color";
+  std::string depth_target_name = "scene.main_depth";
+};
+
+class SkyboxPlugin final: public Plugin {
+public:
+  explicit SkyboxPlugin(SkyboxConfig config = {});
+
+  std::string_view name() const override;
+  std::vector<PluginId> requires_plugins() const override;
+  std::vector<std::string_view> after_slots() const override;
+  hierro::Status build(App& app) override;
+
+private:
+  SkyboxConfig config_;
+};
+
+} // namespace hierro

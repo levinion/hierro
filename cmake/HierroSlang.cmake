@@ -95,6 +95,7 @@ function(hierro_compile_slang name)
     -target spirv
     -profile ${profile}
     -g
+    -warnings-disable 41012
     -I "${HIERRO_SHADER_INCLUDE_DIR}"
   )
   if(ARG_NO_DESCRIPTOR_HEAP)
@@ -116,6 +117,7 @@ function(hierro_compile_slang name)
     -target spirv
     -profile spirv_1_5
     -g
+    -warnings-disable 41012
     -I "${HIERRO_SHADER_INCLUDE_DIR}"
     -DHIERRO_BINDLESS_SET=1
     -capability SPV_KHR_physical_storage_buffer

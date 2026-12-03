@@ -36,6 +36,7 @@ public:
   explicit RenderPlugin(RenderConfig config = {});
 
   std::string_view name() const override;
+  std::vector<std::string_view> after_slots() const override;
   hierro::Status build(App& app) override;
 
 private:

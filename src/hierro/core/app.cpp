@@ -1,4 +1,10 @@
 #include "hierro/core/app.hpp"
+#include <algorithm>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 
 namespace hierro {
 
@@ -8,16 +14,185 @@ App::App() {
 
 App::~App() = default;
 
-hierro::Status App::update() {
+hierro::Status App::finish() {
+  if (this->finished_) {
+    if (this->init_error_) {
+      return std::unexpected(*this->init_error_);
+    }
+    return hierro::Ok();
+  }
   if (this->init_error_) {
+    this->finished_ = true;
     return std::unexpected(*this->init_error_);
   }
-  if (!this->started_) {
-    if (auto status = this->schedule_.run_stage(Stage::Startup, this->world_); !status) {
-      return status;
+
+  const auto fail = [this](hierro::Error error) -> hierro::Status {
+    this->init_error_ = std::move(error);
+    this->finished_ = true;
+    return std::unexpected(*this->init_error_);
+  };
+
+  // Groups may append more plugins (including more groups) while expanding.
+  for (size_t i = 0; i < this->plugins_.size(); ++i) {
+    PendingPlugin* entry = &this->plugins_[i];
+    if (entry->expanded || !entry->plugin || !entry->plugin->is_group()) {
+      continue;
     }
-    this->started_ = true;
+    entry->expanded = true;
+    Plugin* group = entry->plugin.get();
+    const auto status = group->build(*this);
+    if (!status) {
+      return fail(status.error());
+    }
+    if (this->init_error_) {
+      return fail(*this->init_error_);
+    }
   }
+
+  std::vector<size_t> concrete;
+  concrete.reserve(this->plugins_.size());
+  for (size_t i = 0; i < this->plugins_.size(); ++i) {
+    if (this->plugins_[i].plugin && !this->plugins_[i].plugin->is_group()) {
+      concrete.push_back(i);
+    }
+  }
+  if (concrete.empty()) {
+    this->finished_ = true;
+    return hierro::Ok();
+  }
+
+  // Slot exclusivity.
+  std::unordered_map<std::string, size_t> slot_owners;
+  for (size_t i = 0; i < concrete.size(); ++i) {
+    const auto slot = this->plugins_[concrete[i]].plugin->slot();
+    if (!slot || slot->empty()) {
+      continue;
+    }
+    const std::string slot_name(*slot);
+    const auto [it, inserted] = slot_owners.emplace(slot_name, i);
+    if (!inserted) {
+      const auto& first = *this->plugins_[concrete[it->second]].plugin;
+      const auto& second = *this->plugins_[concrete[i]].plugin;
+      return fail(
+        hierro::Error {
+          hierro::Code::InvalidArgument,
+          "plugin slot '" + slot_name + "' is occupied by '" + std::string(first.name()) + "' and '"
+            + std::string(second.name()) + "'",
+        }
+      );
+    }
+  }
+
+  std::unordered_set<PluginId> concrete_ids;
+  concrete_ids.reserve(concrete.size());
+  std::unordered_map<PluginId, size_t> index_by_id;
+  index_by_id.reserve(concrete.size());
+  for (size_t i = 0; i < concrete.size(); ++i) {
+    const auto id = this->plugins_[concrete[i]].id;
+    concrete_ids.insert(id);
+    index_by_id.emplace(id, i);
+  }
+
+  // Strong dependencies must name a registered concrete plugin.
+  for (size_t i = 0; i < concrete.size(); ++i) {
+    const auto& plugin = *this->plugins_[concrete[i]].plugin;
+    for (const auto dependency : plugin.requires_plugins()) {
+      if (!concrete_ids.contains(dependency)) {
+        return fail(
+          hierro::Error {
+            hierro::Code::FailedPrecondition,
+            "plugin '" + std::string(plugin.name()) + "' requires an unregistered plugin",
+          }
+        );
+      }
+    }
+  }
+
+  std::vector<std::unordered_set<size_t>> outgoing(concrete.size());
+  std::vector<size_t> indegree(concrete.size(), 0);
+  const auto add_edge = [&](size_t from, size_t to) {
+    if (from == to) {
+      return;
+    }
+    if (outgoing[from].insert(to).second) {
+      ++indegree[to];
+    }
+  };
+  for (size_t i = 0; i < concrete.size(); ++i) {
+    const auto& plugin = *this->plugins_[concrete[i]].plugin;
+    for (const auto dependency : plugin.requires_plugins()) {
+      const auto found = index_by_id.find(dependency);
+      if (found != index_by_id.end()) {
+        add_edge(found->second, i);
+      }
+    }
+    for (const auto dependency : plugin.after_plugins()) {
+      const auto found = index_by_id.find(dependency);
+      if (found != index_by_id.end()) {
+        add_edge(found->second, i);
+      }
+    }
+    for (const auto slot : plugin.after_slots()) {
+      const auto found = slot_owners.find(std::string(slot));
+      if (found != slot_owners.end()) {
+        add_edge(found->second, i);
+      }
+    }
+  }
+
+  // Stable Kahn ordering: registration index breaks ties.
+  std::set<size_t> ready;
+  for (size_t i = 0; i < concrete.size(); ++i) {
+    if (indegree[i] == 0) {
+      ready.insert(i);
+    }
+  }
+  std::vector<size_t> order;
+  order.reserve(concrete.size());
+  while (!ready.empty()) {
+    const size_t current = *ready.begin();
+    ready.erase(ready.begin());
+    order.push_back(current);
+    for (const auto next : outgoing[current]) {
+      if (--indegree[next] == 0) {
+        ready.insert(next);
+      }
+    }
+  }
+  if (order.size() != concrete.size()) {
+    return fail(
+      hierro::Error {
+        hierro::Code::InvalidArgument,
+        "plugin dependency cycle detected",
+      }
+    );
+  }
+
+  this->building_ = true;
+  for (const auto index : order) {
+    auto* plugin = this->plugins_[concrete[index]].plugin.get();
+    const auto status = plugin->build(*this);
+    if (!status) {
+      this->building_ = false;
+      return fail(status.error());
+    }
+    if (this->init_error_) {
+      this->building_ = false;
+      return fail(*this->init_error_);
+    }
+  }
+  this->building_ = false;
+  this->finished_ = true;
+  return hierro::Ok();
+}
+
+hierro::Status App::update() {
+  RETURN_IF_ERROR(this->finish());
+  if (this->started_) {
+    return this->schedule_.run_frame(this->world_);
+  }
+  RETURN_IF_ERROR(this->schedule_.run_stage(Stage::Startup, this->world_));
+  this->started_ = true;
   return this->schedule_.run_frame(this->world_);
 }
 

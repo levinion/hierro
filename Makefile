@@ -3,7 +3,7 @@
 BUILD_TYPE ?= Release
 BUILD_DIR  ?= build
 JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-EXAMPLES   := deferred life offscreen ray_query scene
+EXAMPLES   := render_graph ray_query scene
 
 # Share CPM downloads across build/ trees.
 export CPM_SOURCE_CACHE ?= $(HOME)/.cache/CPM
@@ -70,9 +70,7 @@ run-%: init install-resources
 .PHONY: install install-resources
 install: build examples install-resources
 	mkdir -p dist
-	install -m 755 $(BUILD_DIR)/examples/deferred/deferred dist/
-	@if [ -f $(BUILD_DIR)/examples/offscreen/offscreen ]; then install -m 755 $(BUILD_DIR)/examples/offscreen/offscreen dist/; fi
-	install -m 755 $(BUILD_DIR)/examples/life/life dist/
+	install -m 755 $(BUILD_DIR)/examples/render_graph/render_graph dist/
 	install -m 755 $(BUILD_DIR)/examples/ray_query/ray_query dist/
 	install -m 755 $(BUILD_DIR)/examples/scene/scene dist/
 

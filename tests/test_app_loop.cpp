@@ -41,6 +41,7 @@ hierro::Status run() {
   app.add_plugin<hierro::TimePlugin>()
     .add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 })
     .add_system(hierro::Stage::Startup, setup_loop);
+  RETURN_IF_ERROR(app.finish());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (!render) {

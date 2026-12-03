@@ -268,10 +268,44 @@ hierro::Status run_access_invalidation(bool add_write) {
   return hierro::Ok();
 }
 
+hierro::Status run_named_blackboard() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  auto fixed = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 24, 16 });
+  auto dynamic = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  graph.bind_image("scene.color", fixed);
+  test::check(graph.find_image("scene.color") == fixed, "named image bindings resolve");
+  graph.bind_image("scene.color", dynamic);
+  test::check(graph.find_image("scene.color") == dynamic, "named image bindings can be replaced");
+  graph.bind_image("scene.color", hierro::INVALID_IMAGE_ID);
+  test::check(!graph.find_image("scene.color").has_value(), "invalid image binding unbinds");
+  test::check(
+    graph.image_extent(fixed) == hierro::Extent2D { 24, 16 },
+    "fixed image extent is exposed"
+  );
+  test::check(!graph.image_extent(dynamic).has_value(), "dynamic image extent is not exposed");
+  test::check(
+    !graph.image_extent(hierro::SWAPCHAIN_ID).has_value(),
+    "swapchain extent is not exposed"
+  );
+  test::check(
+    !graph.image_extent(hierro::INVALID_IMAGE_ID).has_value(),
+    "invalid image extent is null"
+  );
+
+  const hierro::BufferId buffer { 42 };
+  graph.bind_buffer("scene.buffer", buffer);
+  test::check(graph.find_buffer("scene.buffer") == buffer, "named buffer bindings resolve");
+  graph.bind_buffer("scene.buffer", hierro::INVALID_BUFFER_ID);
+  test::check(!graph.find_buffer("scene.buffer").has_value(), "invalid buffer binding unbinds");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run());
+  EXIT_IF_ERROR(run_named_blackboard());
   EXIT_IF_ERROR(run_access_invalidation(false));
   EXIT_IF_ERROR(run_access_invalidation(true));
   EXIT_IF_ERROR(run_multiple_depth_targets());

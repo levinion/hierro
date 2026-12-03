@@ -11,6 +11,10 @@ std::string_view WindowPlugin::name() const {
   return "window";
 }
 
+std::optional<std::string_view> WindowPlugin::slot() const {
+  return "window_provider";
+}
+
 hierro::Status WindowPlugin::build(App& app) {
   ASSIGN_OR_RETURN(auto window, Window::create(this->config_));
   this->last_extent_ = window.extent();

@@ -6,6 +6,7 @@
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -43,6 +44,14 @@ public:
   hierro::StatusOr<ImageId> add_texture(std::string_view name, TextureHandle handle);
   // Borrows a buffer for graph dependency/barrier tracking.
   BufferId add_buffer(std::string_view name, Buffer& buffer);
+
+  // Named blackboard bindings for cross-plugin dependencies.
+  void bind_image(std::string_view name, ImageId id);
+  std::optional<ImageId> find_image(std::string_view name) const;
+  void bind_buffer(std::string_view name, BufferId id);
+  std::optional<BufferId> find_buffer(std::string_view name) const;
+  // Fixed-size targets expose their extent; dynamic/swapchain ids return nullopt.
+  std::optional<hierro::Extent2D> image_extent(ImageId id) const;
 
   // Mark external-consumption roots used by dead-pass culling.
   void export_image(ImageId id);

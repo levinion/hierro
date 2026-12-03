@@ -31,11 +31,11 @@ std::string_view FlyCameraPlugin::name() const {
   return "fly_camera";
 }
 
-hierro::Status FlyCameraPlugin::build(App& app) {
-  if (!app.has_plugin<InputPlugin>()) {
-    app.add_plugin<InputPlugin>();
-  }
+std::vector<PluginId> FlyCameraPlugin::requires_plugins() const {
+  return { plugin_id<InputPlugin>(), plugin_id<TimePlugin>() };
+}
 
+hierro::Status FlyCameraPlugin::build(App& app) {
   app.add_system(Stage::Update, [this](World& world) -> hierro::Status {
     auto* input = world.try_resource<Input>();
     auto* time = world.try_resource<Time>();

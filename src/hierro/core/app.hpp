@@ -10,6 +10,7 @@
 #include <optional>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -75,7 +76,16 @@ public:
   template<typename P, typename... Args>
     requires std::derived_from<P, Plugin>
   App& add_plugin(Args&&... args) {
-    const auto hash = entt::type_hash<P>::value();
+    if (this->finished_ || this->building_) {
+      if (!this->init_error_) {
+        this->init_error_ = hierro::Error {
+          hierro::Code::FailedPrecondition,
+          "cannot add a plugin after finish or during plugin construction",
+        };
+      }
+      return *this;
+    }
+    const auto hash = plugin_id<P>();
     if (!this->plugin_hashes_.insert(hash).second) {
       if (!this->init_error_) {
         this->init_error_ =
@@ -83,28 +93,35 @@ public:
       }
       return *this;
     }
-
-    auto plugin = std::make_unique<P>(std::forward<Args>(args)...);
-    if (auto status = plugin->build(*this); !status) {
-      if (!this->init_error_) {
-        this->init_error_ = status.error();
-      }
-    }
-    this->plugins_.push_back(std::move(plugin));
+    this->plugins_.push_back(
+      PendingPlugin { hash, std::make_unique<P>(std::forward<Args>(args)...) }
+    );
     return *this;
   }
+
+  // Expands groups, validates dependencies/slots, topologically orders plugins,
+  // and builds them exactly once. Idempotent.
+  hierro::Status finish();
 
   hierro::Status update();
   hierro::Status run();
   bool should_exit() const;
 
 private:
+  struct PendingPlugin {
+    PluginId id = 0;
+    std::unique_ptr<Plugin> plugin;
+    bool expanded = false;
+  };
+
   World world_;
   Schedule schedule_;
-  std::vector<std::unique_ptr<Plugin>> plugins_;
-  std::unordered_set<entt::id_type> plugin_hashes_;
+  std::vector<PendingPlugin> plugins_;
+  std::unordered_set<PluginId> plugin_hashes_;
   std::optional<hierro::Error> init_error_;
   bool started_ = false;
+  bool finished_ = false;
+  bool building_ = false;
 };
 
 } // namespace hierro

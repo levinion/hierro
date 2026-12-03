@@ -1,4 +1,4 @@
-# Headless Vulkan tests; lavapipe works without a display or OpenEXR.
+# Headless Vulkan tests; lavapipe works without a display.
 
 function(hierro_add_test name)
   add_executable(hierro_test_${name} ${ARGN})
@@ -84,4 +84,25 @@ if(HIERRO_BUILD_SCENE)
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.bindless.spv
       ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
+endif()
+
+add_custom_target(hierro_tests)
+foreach(test_target
+  hierro_test_staging
+  hierro_test_resources
+  hierro_test_snapshot
+  hierro_test_compute
+  hierro_test_ray_query
+  hierro_test_life
+  hierro_test_resize
+  hierro_test_preserve
+  hierro_test_graphics
+  hierro_test_graph
+  hierro_test_app_loop
+  hierro_test_app_core
+)
+  add_dependencies(hierro_tests ${test_target})
+endforeach()
+if(HIERRO_BUILD_SCENE)
+  add_dependencies(hierro_tests hierro_test_scene)
 endif()

@@ -19,6 +19,6 @@ void compMain(uint3 tid : SV_DispatchThreadID) {
   }
   RWTexture2D<float4> out_tex =
     hierro_storage_image(push.out_img);
-  float c = ((tid.x + tid.y) & 1) ? 1.0 : 0.0;
+  float c = (((tid.x + tid.y) & 1u) != 0u) ? 1.0 : 0.0;
   out_tex[tid.xy] = float4(c, 1.0 - c, 1.0, 1.0);
 }

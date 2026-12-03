@@ -43,6 +43,41 @@ hierro::MeshData make_triangle() {
   return mesh;
 }
 
+hierro::ImageId add_test_color_target(hierro::App& app) {
+  const hierro::ImageId target { 1 };
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("test target requires RenderPlugin");
+    }
+    (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    return hierro::Ok();
+  });
+  return target;
+}
+
+void add_scene_render_plugins(
+  hierro::App& app,
+  hierro::ImageId target,
+  bool shadows = false,
+  bool skybox = false,
+  uint32_t shadow_resolution = 2048
+) {
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  if (shadows) {
+    hierro::DirectionalShadowConfig shadow_config;
+    shadow_config.resolution = shadow_resolution;
+    app.add_plugin<hierro::DirectionalShadowPlugin>(shadow_config);
+  }
+  hierro::ForwardPbrConfig forward_config;
+  forward_config.target = target;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward_config);
+  if (skybox) {
+    app.add_plugin<hierro::SkyboxPlugin>();
+  }
+}
+
 bool near(float a, float b) {
   return std::abs(a - b) < 0.0001f;
 }
@@ -207,16 +242,11 @@ hierro::Status run_pbr_materials() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
-  auto* render = app.world().try_resource<hierro::RenderDevice>();
-  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  hierro::MeshRenderConfig config;
-  config.target = color;
-  config.enable_shadows = false;
-  config.enable_skybox = false;
-  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
-  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
   app.add_system(hierro::Stage::Startup, setup_pbr_scene);
   RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
 
   ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
   uint32_t red_pixels = 0;
@@ -276,17 +306,11 @@ hierro::Status run_shadow_map() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
-  auto* render = app.world().try_resource<hierro::RenderDevice>();
-  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  hierro::MeshRenderConfig config;
-  config.target = color;
-  config.enable_shadows = true;
-  config.enable_skybox = false;
-  config.shadow_map_size = 512;
-  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
-  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color, true, false, 512);
   app.add_system(hierro::Stage::Startup, setup_shadow_scene);
   RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
   ASSIGN_OR_RETURN(auto shadowed, render->get_renderer().snapshot(color));
 
   app.world().registry().view<hierro::DirectionalLight>().each([](hierro::DirectionalLight& light) {
@@ -310,21 +334,18 @@ hierro::Status run_shadow_map() {
   return hierro::Ok();
 }
 
-hierro::Status run_mesh_render_plugin() {
+hierro::Status run_forward_pbr_plugin() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
 
-  auto* render = app.world().try_resource<hierro::RenderDevice>();
-  test::check(render != nullptr, "MeshRenderPlugin test has RenderDevice");
-  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  hierro::MeshRenderConfig config;
-  config.target = color;
-  config.enable_skybox = false;
-  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
   app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
   RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "Forward PBR test has RenderDevice");
 
   auto& state = app.world().resource<MeshPluginState>();
   test::check(
@@ -337,8 +358,8 @@ hierro::Status run_mesh_render_plugin() {
   };
   const bool left_red = pixel(18, 32, 0) > 140 && pixel(18, 32, 1) < 80;
   const bool right_green = pixel(46, 32, 1) > 140 && pixel(46, 32, 0) < 80;
-  test::check(left_red, "MeshRenderPlugin renders the left scene draw");
-  test::check(right_green, "MeshRenderPlugin renders the right scene draw");
+  test::check(left_red, "Forward PBR renders the left scene draw");
+  test::check(right_green, "Forward PBR renders the right scene draw");
   return hierro::Ok();
 }
 
@@ -415,6 +436,7 @@ hierro::Status run_hierarchy_and_cycle() {
 hierro::Status run_fly_camera() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::InputPlugin>();
   app.add_plugin<hierro::FlyCameraPlugin>();
   const auto camera = app.world().spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
@@ -656,14 +678,9 @@ hierro::Status run_gltf_import() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
-  auto* render = app.world().try_resource<hierro::RenderDevice>();
-  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  hierro::MeshRenderConfig config;
-  config.target = color;
-  config.enable_shadows = false;
-  config.enable_skybox = false;
-  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
-  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
+  RETURN_IF_ERROR(app.finish());
   app.world().resource<hierro::Environment>().ibl_intensity = 0.f;
 
   ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), gltf_path));
@@ -689,6 +706,7 @@ hierro::Status run_gltf_import() {
   );
 
   RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
   auto& registry = app.world().registry();
   entt::entity parent_entity = entt::null;
   entt::entity child_entity = entt::null;
@@ -739,7 +757,7 @@ hierro::Status run_gltf_import() {
       ++lit_pixels;
     }
   }
-  test::check(lit_pixels > 10, "glTF mesh renders through MeshRenderPlugin");
+  test::check(lit_pixels > 10, "glTF mesh renders through ForwardPbrPlugin");
 
   std::filesystem::remove_all(directory, fs_error);
   return hierro::Ok();
@@ -863,6 +881,7 @@ hierro::Status run_glb_embedded_textures() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  RETURN_IF_ERROR(app.finish());
   ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), glb_path));
   test::check(loaded.materials.size() == 1, "GLB imports its material");
   test::check(loaded.textures.size() == 2, "GLB decodes embedded images per color space");
@@ -938,16 +957,11 @@ hierro::Status run_ibl_metal() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
-  auto* render = app.world().try_resource<hierro::RenderDevice>();
-  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  hierro::MeshRenderConfig config;
-  config.target = color;
-  config.enable_shadows = false;
-  config.enable_skybox = false;
-  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
-  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
   app.add_system(hierro::Stage::Startup, setup_ibl_metal);
   RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
 
   ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
   const size_t center = (size_t(32) * snapshot.width + 32) * 4;
@@ -997,16 +1011,11 @@ hierro::Status run_point_light() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
-  auto* render = app.world().try_resource<hierro::RenderDevice>();
-  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  hierro::MeshRenderConfig config;
-  config.target = color;
-  config.enable_shadows = false;
-  config.enable_skybox = false;
-  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
-  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
   app.add_system(hierro::Stage::Startup, setup_point_light_scene);
   RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
 
   ASSIGN_OR_RETURN(auto lit, render->get_renderer().snapshot(color));
   app.world().registry().view<hierro::PointLight>().each([](hierro::PointLight& light) {
@@ -1042,16 +1051,11 @@ hierro::Status run_skybox() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
-  auto* render = app.world().try_resource<hierro::RenderDevice>();
-  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  hierro::MeshRenderConfig config;
-  config.target = color;
-  config.enable_shadows = false;
-  config.enable_skybox = true;
-  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
-  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color, false, true);
   app.add_system(hierro::Stage::Startup, setup_skybox_scene);
   RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
 
   ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
   const auto sample = [&snapshot](uint32_t x, uint32_t y) {
@@ -1068,15 +1072,26 @@ hierro::Status run_skybox() {
 
 hierro::Status run_default_plugins_headless() {
   hierro::App app;
-  app.add_plugin<hierro::DefaultPlugins>(
-    false,
-    hierro::WindowConfig {},
-    hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm }
-  );
+  hierro::DefaultPluginsConfig config;
+  config.windowed = false;
+  config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
+  app.add_plugin<hierro::DefaultPlugins>(config);
+  RETURN_IF_ERROR(app.finish());
   test::check(
     !app.world().has_resource<hierro::Window>(),
     "headless DefaultPlugins omits WindowPlugin"
   );
+  test::check(app.has_plugin<hierro::TimePlugin>(), "DefaultPlugins group expands TimePlugin");
+  test::check(app.has_plugin<hierro::ScenePlugin>(), "DefaultPlugins group expands ScenePlugin");
+  test::check(
+    app.has_plugin<hierro::DirectionalShadowPlugin>(),
+    "DefaultPlugins group expands DirectionalShadowPlugin"
+  );
+  test::check(
+    app.has_plugin<hierro::ForwardPbrPlugin>(),
+    "DefaultPlugins group expands ForwardPbrPlugin"
+  );
+  test::check(app.has_plugin<hierro::SkyboxPlugin>(), "DefaultPlugins group expands SkyboxPlugin");
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(
     render != nullptr && render->get_renderer().is_headless(),
@@ -1099,7 +1114,7 @@ int main() {
   EXIT_IF_ERROR(run_skybox());
   EXIT_IF_ERROR(run_pbr_materials());
   EXIT_IF_ERROR(run_shadow_map());
-  EXIT_IF_ERROR(run_mesh_render_plugin());
+  EXIT_IF_ERROR(run_forward_pbr_plugin());
   EXIT_IF_ERROR(run_fly_camera());
   EXIT_IF_ERROR(run_transform_plugin());
   EXIT_IF_ERROR(run_extract_filtering());

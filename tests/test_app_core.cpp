@@ -37,6 +37,265 @@ struct FailingPlugin final: hierro::Plugin {
   }
 };
 
+struct TagA {};
+
+struct TagB {};
+
+struct TagC {};
+
+struct TagAfterA {};
+
+struct TagAfterB {};
+
+struct TagSlotOwner {};
+
+struct TagSlotFollower {};
+
+struct TagCycleA {};
+
+struct TagCycleB {};
+
+struct TagGroup {};
+
+struct TagGroupChild {};
+
+template<typename Tag>
+struct TestPlugin final: hierro::Plugin {
+  std::string_view label;
+  std::vector<hierro::PluginId>* built_order = nullptr;
+  std::vector<hierro::PluginId> required_plugins;
+  std::vector<hierro::PluginId> after_dependencies;
+  std::vector<std::string_view> ordered_slots;
+  std::optional<std::string_view> slot_name;
+
+  TestPlugin(
+    std::string_view label_,
+    std::vector<hierro::PluginId>* built_order_,
+    std::vector<hierro::PluginId> requires_,
+    std::vector<hierro::PluginId> after_,
+    std::vector<std::string_view> after_slots_,
+    std::optional<std::string_view> slot_name_
+  ) :
+    label(label_),
+    built_order(built_order_),
+    required_plugins(std::move(requires_)),
+    after_dependencies(std::move(after_)),
+    ordered_slots(std::move(after_slots_)),
+    slot_name(slot_name_) {}
+
+  std::string_view name() const override {
+    return this->label;
+  }
+
+  std::vector<hierro::PluginId> requires_plugins() const override {
+    return this->required_plugins;
+  }
+
+  std::vector<hierro::PluginId> after_plugins() const override {
+    return this->after_dependencies;
+  }
+
+  std::vector<std::string_view> after_slots() const override {
+    return this->ordered_slots;
+  }
+
+  std::optional<std::string_view> slot() const override {
+    return this->slot_name;
+  }
+
+  hierro::Status build(hierro::App&) override {
+    if (this->built_order) {
+      this->built_order->push_back(hierro::plugin_id<Tag>());
+    }
+    return hierro::Ok();
+  }
+};
+
+struct TestGroup final: hierro::Plugin {
+  bool* expanded = nullptr;
+
+  explicit TestGroup(bool* expanded_) : expanded(expanded_) {}
+
+  std::string_view name() const override {
+    return "group";
+  }
+
+  bool is_group() const override {
+    return true;
+  }
+
+  hierro::Status build(hierro::App& app) override {
+    if (this->expanded) {
+      *this->expanded = true;
+    }
+    app.add_plugin<TestPlugin<TagGroupChild>>(
+      "group_child",
+      nullptr,
+      std::vector<hierro::PluginId> {},
+      std::vector<hierro::PluginId> {},
+      std::vector<std::string_view> {},
+      std::nullopt
+    );
+    return hierro::Ok();
+  }
+};
+
+hierro::Status run_plugin_dependency_topology() {
+  std::vector<hierro::PluginId> order;
+  hierro::App app;
+  app.add_plugin<TestPlugin<TagB>>(
+    "B",
+    &order,
+    std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagA>>() },
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> {},
+    std::nullopt
+  );
+  app.add_plugin<TestPlugin<TagA>>(
+    "A",
+    &order,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> {},
+    std::nullopt
+  );
+  RETURN_IF_ERROR(app.finish());
+  test::check(
+    order == std::vector<hierro::PluginId> {
+               hierro::plugin_id<TagA>(),
+               hierro::plugin_id<TagB>(),
+             },
+    "strong dependencies sort before dependents regardless of registration order"
+  );
+
+  std::vector<hierro::PluginId> after_order;
+  hierro::App after_app;
+  after_app.add_plugin<TestPlugin<TagAfterB>>(
+    "after_b",
+    &after_order,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagAfterA>>() },
+    std::vector<std::string_view> {},
+    std::nullopt
+  );
+  after_app.add_plugin<TestPlugin<TagAfterA>>(
+    "after_a",
+    &after_order,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> {},
+    std::nullopt
+  );
+  RETURN_IF_ERROR(after_app.finish());
+  test::check(
+    after_order == std::vector<hierro::PluginId> {
+                    hierro::plugin_id<TagAfterA>(),
+                    hierro::plugin_id<TagAfterB>(),
+                  },
+    "after_plugins soft ordering sorts registered targets first"
+  );
+
+  std::vector<hierro::PluginId> slot_order;
+  hierro::App slot_app;
+  slot_app.add_plugin<TestPlugin<TagSlotFollower>>(
+    "slot_follower",
+    &slot_order,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> { "renderer_slot" },
+    std::nullopt
+  );
+  slot_app.add_plugin<TestPlugin<TagSlotOwner>>(
+    "slot_owner",
+    &slot_order,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> {},
+    std::string_view("renderer_slot")
+  );
+  RETURN_IF_ERROR(slot_app.finish());
+  test::check(
+    slot_order == std::vector<hierro::PluginId> {
+                    hierro::plugin_id<TagSlotOwner>(),
+                    hierro::plugin_id<TagSlotFollower>(),
+                  },
+    "after_slots sorts after the slot owner"
+  );
+
+  hierro::App missing_app;
+  missing_app.add_plugin<TestPlugin<TagC>>(
+    "C",
+    nullptr,
+    std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagA>>() },
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> {},
+    std::nullopt
+  );
+  auto missing = missing_app.finish();
+  test::check(
+    !missing && missing.error().code == hierro::Code::FailedPrecondition,
+    "missing strong dependency fails finish"
+  );
+
+  hierro::App slot_conflict;
+  slot_conflict.add_plugin<TestPlugin<TagA>>(
+    "slot_a",
+    nullptr,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> {},
+    std::string_view("same_slot")
+  );
+  slot_conflict.add_plugin<TestPlugin<TagB>>(
+    "slot_b",
+    nullptr,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> {},
+    std::string_view("same_slot")
+  );
+  auto conflict = slot_conflict.finish();
+  test::check(
+    !conflict && conflict.error().code == hierro::Code::InvalidArgument,
+    "duplicate slots fail finish"
+  );
+
+  hierro::App cycle_app;
+  cycle_app.add_plugin<TestPlugin<TagCycleA>>(
+    "cycle_a",
+    nullptr,
+    std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagCycleB>>() },
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> {},
+    std::nullopt
+  );
+  cycle_app.add_plugin<TestPlugin<TagCycleB>>(
+    "cycle_b",
+    nullptr,
+    std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagCycleA>>() },
+    std::vector<hierro::PluginId> {},
+    std::vector<std::string_view> {},
+    std::nullopt
+  );
+  auto cycle = cycle_app.finish();
+  test::check(
+    !cycle && cycle.error().code == hierro::Code::InvalidArgument
+      && cycle.error().message == "plugin dependency cycle detected",
+    "plugin dependency cycles fail finish"
+  );
+
+  bool expanded = false;
+  hierro::App group_app;
+  group_app.add_plugin<TestGroup>(&expanded);
+  RETURN_IF_ERROR(group_app.finish());
+  test::check(expanded, "group build expands");
+  test::check(
+    group_app.has_plugin<TestPlugin<TagGroupChild>>(),
+    "group expansion registers child plugins"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_stage_order() {
   hierro::App app;
   std::vector<std::string> order;
@@ -164,6 +423,7 @@ hierro::Status run_require_and_each() {
 hierro::Status run_input_plugin() {
   hierro::App app;
   app.add_plugin<hierro::InputPlugin>();
+  RETURN_IF_ERROR(app.finish());
 
   auto& keys = app.world().resource<hierro::Events<hierro::KeyEvent>>();
   keys.send(hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, true });
@@ -207,13 +467,28 @@ hierro::Status run_plugins_and_errors() {
   test::check(!app.has_plugin<CountingPlugin>(), "has_plugin is false before registration");
   app.add_plugin<CountingPlugin>(&builds);
   test::check(app.has_plugin<CountingPlugin>(), "has_plugin is true after registration");
+  RETURN_IF_ERROR(app.finish());
+  test::check(builds == 1, "finish builds each registered plugin once");
+  RETURN_IF_ERROR(app.finish());
+  test::check(builds == 1, "finish is idempotent");
+
   app.add_plugin<CountingPlugin>(&builds);
-  auto duplicate = app.update();
+  auto late = app.update();
+  test::check(
+    !late && late.error().code == hierro::Code::FailedPrecondition,
+    "adding a plugin after finish fails"
+  );
+
+  int duplicate_builds = 0;
+  hierro::App duplicate_app;
+  duplicate_app.add_plugin<CountingPlugin>(&duplicate_builds);
+  duplicate_app.add_plugin<CountingPlugin>(&duplicate_builds);
+  auto duplicate = duplicate_app.finish();
   test::check(
     !duplicate && duplicate.error().code == hierro::Code::InvalidArgument,
-    "duplicate plugin registration fails update"
+    "duplicate plugin registration fails finish"
   );
-  test::check(builds == 1, "duplicate plugin is not built twice");
+  test::check(duplicate_builds == 0, "duplicate registration blocks building");
 
   hierro::App failing_app;
   failing_app.add_plugin<FailingPlugin>();
@@ -268,6 +543,7 @@ int main() {
   EXIT_IF_ERROR(run_require_and_each());
   EXIT_IF_ERROR(run_input_plugin());
   EXIT_IF_ERROR(run_plugins_and_errors());
+  EXIT_IF_ERROR(run_plugin_dependency_topology());
   EXIT_IF_ERROR(run_time_and_exit());
   return test::report();
 }

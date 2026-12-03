@@ -7,27 +7,27 @@
 
 namespace hierro {
 
+struct DefaultPluginsConfig {
+  bool windowed = true;
+  WindowConfig window {};
+  RenderConfig render {};
+  std::optional<float> fixed_delta = std::nullopt;
+  bool enable_input = true;
+  bool enable_shadows = true;
+  bool enable_forward_pbr = true;
+  bool enable_skybox = true;
+};
+
 class DefaultPlugins final: public Plugin {
 public:
-  explicit DefaultPlugins(
-    bool windowed = true,
-    WindowConfig window_config = {},
-    RenderConfig render_config = {},
-    std::optional<float> fixed_delta = std::nullopt,
-    bool enable_mesh_render = true,
-    bool enable_input = true
-  );
+  explicit DefaultPlugins(DefaultPluginsConfig config = {});
 
   std::string_view name() const override;
+  bool is_group() const override;
   hierro::Status build(App& app) override;
 
 private:
-  bool windowed_ = true;
-  WindowConfig window_config_;
-  RenderConfig render_config_;
-  std::optional<float> fixed_delta_;
-  bool enable_mesh_render_;
-  bool enable_input_;
+  DefaultPluginsConfig config_;
 };
 
 } // namespace hierro

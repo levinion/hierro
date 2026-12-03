@@ -122,7 +122,9 @@ float shadow_factor(float3 world_pos, float3 normal, float3 light_dir) {
       visibility += (projected.z - slope_bias > depth) ? 0.0 : 1.0;
     }
   }
-  return visibility / 9.0;
+  float edge = max(abs(projected.x), abs(projected.y));
+  float fade = smoothstep(0.85, 1.0, edge);
+  return lerp(visibility / 9.0, 1.0, fade);
 }
 
 float3 eval_pbr_light(

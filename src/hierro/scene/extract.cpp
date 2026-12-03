@@ -1,6 +1,7 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/render/geometry.hpp"
+#include "hierro/render/render_plugin.hpp"
 #include "hierro/render/texture.hpp"
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>
@@ -50,9 +51,34 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       ? glm::vec3(0.f, 0.f, 1.f)
       : glm::vec3(0.f, 1.f, 0.f);
     const float extent = light.shadow_extent > 0.001f ? light.shadow_extent : 10.f;
-    const glm::vec3 center(0.f);
-    const glm::vec3 light_position = center - direction * (extent * 2.f);
+    glm::vec3 center(data.camera_pos.x, 0.f, data.camera_pos.z);
+    auto light_position = center - direction * (extent * 2.f);
     auto light_view = glm::lookAt(light_position, center, up);
+
+    float shadow_resolution = 2048.f;
+    if (auto* render = registry.ctx().find<RenderDevice>()) {
+      auto& graph = render->graph();
+      if (const auto shadow_id = graph.find_image("scene.shadow_map")) {
+        if (
+          const auto shadow_extent = graph.image_extent(*shadow_id);
+          shadow_extent && shadow_extent->width > 0
+        ) {
+          shadow_resolution = float(shadow_extent->width);
+        }
+      }
+    }
+    const float texel_world = (2.f * extent) / shadow_resolution;
+    const glm::vec4 center_light = light_view * glm::vec4(center, 1.f);
+    const glm::vec3 snapped_light(
+      std::floor(center_light.x / texel_world) * texel_world,
+      std::floor(center_light.y / texel_world) * texel_world,
+      center_light.z
+    );
+    const glm::vec3 snapped_center =
+      glm::vec3(glm::inverse(light_view) * glm::vec4(snapped_light, 1.f));
+    light_position = snapped_center - direction * (extent * 2.f);
+    light_view = glm::lookAt(light_position, snapped_center, up);
+
     auto light_projection = glm::ortho(-extent, extent, -extent, extent, 0.01f, extent * 4.f);
     light_projection[1][1] *= -1.f;
     data.light_view_proj = light_projection * light_view;

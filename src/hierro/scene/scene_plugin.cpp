@@ -1,5 +1,6 @@
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/time.hpp"
 #include "hierro/core/assets.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
@@ -12,14 +13,18 @@ std::string_view ScenePlugin::name() const {
   return "scene";
 }
 
+std::vector<PluginId> ScenePlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>() };
+}
+
+std::vector<PluginId> ScenePlugin::after_plugins() const {
+  return { plugin_id<TimePlugin>() };
+}
+
 hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<Assets<StandardMaterial>>();
   app.world().ensure_resource<Environment>();
   app.world().ensure_resource<FrameSceneData>();
-
-  if (!app.has_plugin<TransformPlugin>()) {
-    app.add_plugin<TransformPlugin>();
-  }
 
   app.add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();

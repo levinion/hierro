@@ -89,6 +89,11 @@ struct RenderGraph::Impl {
   ImageId add_depth_target(Format format, hierro::Extent2D extent);
   ImageId add_texture(std::string_view name, Texture& texture);
   BufferId add_buffer(std::string_view name, Buffer& buffer);
+  void bind_image(std::string_view name, ImageId id);
+  std::optional<ImageId> find_image(std::string_view name) const;
+  void bind_buffer(std::string_view name, BufferId id);
+  std::optional<BufferId> find_buffer(std::string_view name) const;
+  std::optional<hierro::Extent2D> image_extent(ImageId id) const;
   void export_image(ImageId id);
   void export_buffer(BufferId id);
   bool is_initialized(ImageId id) const;
@@ -132,6 +137,8 @@ struct RenderGraph::Impl {
   std::unordered_map<BufferId, BufferTracingState> current_buffer_states_;
   std::unordered_set<ImageId> exported_images_;
   std::unordered_set<BufferId> exported_buffers_;
+  std::unordered_map<std::string, ImageId> named_images_;
+  std::unordered_map<std::string, BufferId> named_buffers_;
 
   ImageId register_owned(vk::ImageCreateInfo image_info);
 };
