@@ -9,6 +9,7 @@
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
 #include "hierro/renderer/context.hpp"
+#include "hierro/renderer/pipeline.hpp"
 #include "hierro/renderer/resource_id.hpp"
 #include "hierro/status.hpp"
 
@@ -68,9 +69,11 @@ public:
   }
 
   // Cached; must be called after write()/read(). Auto-bound before on_execute.
-  hierro::Status attach_pipeline(const std::filesystem::path& shader);
-  // compMain entry; declare accessed images with read()/write().
-  hierro::Status attach_compute_pipeline(const std::filesystem::path& shader);
+  hierro::Status
+  attach_pipeline(const std::filesystem::path& shader, GraphicsPipelineState state = {});
+  // Default entry is compMain; declare accessed images with read()/write().
+  hierro::Status
+  attach_compute_pipeline(const std::filesystem::path& shader, std::string entry = "compMain");
 
   Pipeline* pipeline = nullptr;
 

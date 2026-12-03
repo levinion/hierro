@@ -138,7 +138,11 @@ private:
   std::vector<std::unique_ptr<Buffer>> transient_buffers;
   std::vector<size_t> transient_offsets;
 
-  hierro::StatusOr<Pipeline*> create_pipeline(Pass& pass, const std::filesystem::path& shader);
+  hierro::StatusOr<Pipeline*> create_pipeline(
+    Pass& pass,
+    const std::filesystem::path& shader,
+    GraphicsPipelineState state = {}
+  );
 
   hierro::Status init();
   void mark_unusable(std::string_view reason);

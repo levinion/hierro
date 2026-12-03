@@ -11,15 +11,20 @@ void Pass::invalidate_graph() {
   }
 }
 
-hierro::Status Pass::attach_pipeline(const std::filesystem::path& shader) {
+hierro::Status
+Pass::attach_pipeline(const std::filesystem::path& shader, GraphicsPipelineState state) {
   if (!this->renderer_) {
     return hierro::NotInitialized("attach_pipeline: pass '" + this->name + "' has no renderer");
   }
-  ASSIGN_OR_RETURN(this->pipeline, this->renderer_->create_pipeline(*this, shader));
+  ASSIGN_OR_RETURN(
+    this->pipeline,
+    this->renderer_->create_pipeline(*this, shader, std::move(state))
+  );
   return hierro::Ok();
 }
 
-hierro::Status Pass::attach_compute_pipeline(const std::filesystem::path& shader) {
+hierro::Status
+Pass::attach_compute_pipeline(const std::filesystem::path& shader, std::string entry) {
   if (!this->renderer_) {
     return hierro::NotInitialized(
       "attach_compute_pipeline: pass '" + this->name + "' has no renderer"
@@ -28,6 +33,7 @@ hierro::Status Pass::attach_compute_pipeline(const std::filesystem::path& shader
   PipelineDesc desc;
   desc.shader = shader;
   desc.compute = true;
+  desc.compute_entry = std::move(entry);
   ASSIGN_OR_RETURN(auto* pipe, this->renderer_->create_pipeline(std::move(desc)));
   this->pipeline = pipe;
   this->is_compute_ = true;

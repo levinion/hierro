@@ -30,6 +30,7 @@ struct DeviceSupport {
 
   bool sampler_anisotropy = false;
   bool sample_rate_shading = false;
+  bool fill_mode_non_solid = false;
   bool dynamic_rendering = false;
   bool synchronization2 = false;
   bool buffer_device_address = false;
@@ -166,6 +167,7 @@ query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceK
   const auto& v11 = base.get<vk::PhysicalDeviceVulkan11Features>();
   support.sampler_anisotropy = features2.features.samplerAnisotropy == vk::True;
   support.sample_rate_shading = features2.features.sampleRateShading == vk::True;
+  support.fill_mode_non_solid = features2.features.fillModeNonSolid == vk::True;
   support.dynamic_rendering = v13.dynamicRendering == vk::True;
   support.synchronization2 = v13.synchronization2 == vk::True;
   support.buffer_device_address = v12.bufferDeviceAddress == vk::True;
@@ -398,9 +400,12 @@ hierro::Status Device::create_logical_device() {
     enabled_extensions.push_back(vk::KHRRayQueryExtensionName);
   }
 
-  auto features2 = vk::PhysicalDeviceFeatures2().setFeatures(
-    vk::PhysicalDeviceFeatures().setSamplerAnisotropy(vk::True).setSampleRateShading(vk::True)
-  );
+  auto base_features =
+    vk::PhysicalDeviceFeatures().setSamplerAnisotropy(vk::True).setSampleRateShading(vk::True);
+  if (support.fill_mode_non_solid) {
+    base_features.setFillModeNonSolid(vk::True);
+  }
+  auto features2 = vk::PhysicalDeviceFeatures2().setFeatures(base_features);
   auto v14 = vk::PhysicalDeviceVulkan14Features().setMaintenance5(vk::True);
   auto v13 = vk::PhysicalDeviceVulkan13Features().setDynamicRendering(vk::True).setSynchronization2(
     vk::True

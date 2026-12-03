@@ -117,6 +117,31 @@ namespace {
     }
     key += '|';
     key += std::to_string(static_cast<uint32_t>(desc.depth_format));
+    key += '|';
+
+    const auto& graphics = desc.graphics;
+    key += std::to_string(static_cast<uint32_t>(graphics.cull_mode));
+    key += ',';
+    key += std::to_string(static_cast<uint32_t>(graphics.front_face));
+    key += ',';
+    key += std::to_string(static_cast<uint32_t>(graphics.polygon_mode));
+    key += ',';
+    key += std::to_string(static_cast<uint32_t>(graphics.depth_compare));
+    key += ',';
+    key += graphics.depth_test ? '1' : '0';
+    key += graphics.depth_write ? '1' : '0';
+    key += ',';
+    key += std::to_string(static_cast<uint32_t>(graphics.blend));
+    key += ',';
+    auto append_string = [&key](const std::string& value) {
+      key += std::to_string(value.size());
+      key += ':';
+      key += value;
+      key += ';';
+    };
+    append_string(graphics.vertex_entry);
+    append_string(graphics.fragment_entry);
+    append_string(desc.compute_entry);
     return key;
   }
 } // namespace
@@ -148,8 +173,11 @@ hierro::StatusOr<Pipeline*> Renderer::create_pipeline(PipelineDesc desc) {
   return raw;
 }
 
-hierro::StatusOr<Pipeline*>
-Renderer::create_pipeline(Pass& pass, const std::filesystem::path& shader) {
+hierro::StatusOr<Pipeline*> Renderer::create_pipeline(
+  Pass& pass,
+  const std::filesystem::path& shader,
+  GraphicsPipelineState state
+) {
   if (pass.image_writes_.empty()) {
     return hierro::InvalidArgument(
       "create_pipeline: pass '" + pass.name + "' has no write() targets"
@@ -178,6 +206,7 @@ Renderer::create_pipeline(Pass& pass, const std::filesystem::path& shader) {
   desc.shader = shader;
   desc.color_formats = std::move(colors);
   desc.depth_format = depth;
+  desc.graphics = std::move(state);
   return this->create_pipeline(std::move(desc));
 }
 

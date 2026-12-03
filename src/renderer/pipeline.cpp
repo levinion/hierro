@@ -7,6 +7,87 @@
 #include "hierro/fs.hpp"
 
 namespace hierro {
+namespace {
+  vk::CullModeFlags to_vk_cull_mode(CullMode mode) {
+    switch (mode) {
+      case CullMode::eNone:
+        return vk::CullModeFlagBits::eNone;
+      case CullMode::eBack:
+        return vk::CullModeFlagBits::eBack;
+      case CullMode::eFront:
+        return vk::CullModeFlagBits::eFront;
+    }
+    return vk::CullModeFlagBits::eNone;
+  }
+
+  vk::FrontFace to_vk_front_face(FrontFace face) {
+    switch (face) {
+      case FrontFace::eCounterClockwise:
+        return vk::FrontFace::eCounterClockwise;
+      case FrontFace::eClockwise:
+        return vk::FrontFace::eClockwise;
+    }
+    return vk::FrontFace::eCounterClockwise;
+  }
+
+  vk::PolygonMode to_vk_polygon_mode(PolygonMode mode) {
+    switch (mode) {
+      case PolygonMode::eFill:
+        return vk::PolygonMode::eFill;
+      case PolygonMode::eLine:
+        return vk::PolygonMode::eLine;
+    }
+    return vk::PolygonMode::eFill;
+  }
+
+  vk::CompareOp to_vk_compare_op(CompareOp op) {
+    switch (op) {
+      case CompareOp::eLess:
+        return vk::CompareOp::eLess;
+      case CompareOp::eLessOrEqual:
+        return vk::CompareOp::eLessOrEqual;
+      case CompareOp::eGreater:
+        return vk::CompareOp::eGreater;
+      case CompareOp::eGreaterOrEqual:
+        return vk::CompareOp::eGreaterOrEqual;
+      case CompareOp::eAlways:
+        return vk::CompareOp::eAlways;
+    }
+    return vk::CompareOp::eLess;
+  }
+
+  vk::PipelineColorBlendAttachmentState make_blend_attachment(BlendMode mode) {
+    const auto color_write_mask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG
+      | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+    switch (mode) {
+      case BlendMode::eNone:
+        return vk::PipelineColorBlendAttachmentState().setBlendEnable(vk::False).setColorWriteMask(
+          color_write_mask
+        );
+      case BlendMode::eAlpha:
+        return vk::PipelineColorBlendAttachmentState()
+          .setBlendEnable(vk::True)
+          .setSrcColorBlendFactor(vk::BlendFactor::eSrcAlpha)
+          .setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
+          .setColorBlendOp(vk::BlendOp::eAdd)
+          .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)
+          .setDstAlphaBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
+          .setAlphaBlendOp(vk::BlendOp::eAdd)
+          .setColorWriteMask(color_write_mask);
+      case BlendMode::eAdditive:
+        return vk::PipelineColorBlendAttachmentState()
+          .setBlendEnable(vk::True)
+          .setSrcColorBlendFactor(vk::BlendFactor::eOne)
+          .setDstColorBlendFactor(vk::BlendFactor::eOne)
+          .setColorBlendOp(vk::BlendOp::eAdd)
+          .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)
+          .setDstAlphaBlendFactor(vk::BlendFactor::eOne)
+          .setAlphaBlendOp(vk::BlendOp::eAdd)
+          .setColorWriteMask(color_write_mask);
+    }
+    return vk::PipelineColorBlendAttachmentState().setColorWriteMask(color_write_mask);
+  }
+} // namespace
 
 hierro::StatusOr<std::unique_ptr<Pipeline>> Pipeline::create(
   GpuContext& gpu,
@@ -24,7 +105,7 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> Pipeline::create(
   if (desc.compute) {
     ASSIGN_OR_RETURN(
       pipeline->pipeline,
-      descriptors.create_compute_pipeline(*shader_module, "compMain")
+      descriptors.create_compute_pipeline(*shader_module, desc.compute_entry.c_str())
     );
     gpu.device->set_name(*pipeline->pipeline, "pipe:" + desc.shader.string() + ":compute");
     return pipeline;
@@ -41,15 +122,22 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> Pipeline::create(
     vk_colors.push_back(fallback_color_format);
   }
 
+  if (desc.graphics.polygon_mode == PolygonMode::eLine) {
+    const auto features = gpu.device->physical_device.getFeatures();
+    if (features.fillModeNonSolid != vk::True) {
+      return hierro::Unsupported("line polygon mode requires the device fillModeNonSolid feature");
+    }
+  }
+
   auto vert_shader_stage_info = vk::PipelineShaderStageCreateInfo()
                                   .setStage(vk::ShaderStageFlagBits::eVertex)
                                   .setModule(shader_module)
-                                  .setPName("vertMain");
+                                  .setPName(desc.graphics.vertex_entry.c_str());
 
   auto frag_shader_stage_info = vk::PipelineShaderStageCreateInfo()
                                   .setStage(vk::ShaderStageFlagBits::eFragment)
                                   .setModule(shader_module)
-                                  .setPName("fragMain");
+                                  .setPName(desc.graphics.fragment_entry.c_str());
 
   vk::PipelineShaderStageCreateInfo shader_stages[] = { vert_shader_stage_info,
                                                         frag_shader_stage_info };
@@ -74,9 +162,9 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> Pipeline::create(
   auto rasterizer = vk::PipelineRasterizationStateCreateInfo()
                       .setDepthClampEnable(vk::False)
                       .setRasterizerDiscardEnable(vk::False)
-                      .setPolygonMode(vk::PolygonMode::eFill)
-                      .setCullMode(vk::CullModeFlagBits::eNone)
-                      .setFrontFace(vk::FrontFace::eCounterClockwise)
+                      .setPolygonMode(to_vk_polygon_mode(desc.graphics.polygon_mode))
+                      .setCullMode(to_vk_cull_mode(desc.graphics.cull_mode))
+                      .setFrontFace(to_vk_front_face(desc.graphics.front_face))
                       .setDepthBiasEnable(vk::False)
                       .setLineWidth(1.0f);
 
@@ -86,12 +174,7 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> Pipeline::create(
 
   std::vector<vk::PipelineColorBlendAttachmentState> blend_attachments;
   for (size_t i = 0; i < vk_colors.size(); ++i) {
-    blend_attachments.push_back(
-      vk::PipelineColorBlendAttachmentState().setBlendEnable(vk::False).setColorWriteMask(
-        vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG
-        | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA
-      )
-    );
+    blend_attachments.push_back(make_blend_attachment(desc.graphics.blend));
   }
   auto color_blending = vk::PipelineColorBlendStateCreateInfo()
                           .setLogicOpEnable(vk::False)
@@ -101,9 +184,9 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> Pipeline::create(
 
   bool has_depth = vk_depth != vk::Format::eUndefined;
   auto depth_stencil = vk::PipelineDepthStencilStateCreateInfo()
-                         .setDepthTestEnable(has_depth)
-                         .setDepthWriteEnable(has_depth)
-                         .setDepthCompareOp(vk::CompareOp::eLess)
+                         .setDepthTestEnable(has_depth && desc.graphics.depth_test)
+                         .setDepthWriteEnable(has_depth && desc.graphics.depth_write)
+                         .setDepthCompareOp(to_vk_compare_op(desc.graphics.depth_compare))
                          .setDepthBoundsTestEnable(vk::False)
                          .setStencilTestEnable(vk::False);
 

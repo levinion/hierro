@@ -105,6 +105,18 @@ hierro::Status run() {
   }
   test::check(fixed_red, "fixed-extent graphics pass uses the target viewport/scissor");
 
+  hierro::PipelineDesc blend_desc;
+  blend_desc.shader = "shaders/geometry.spv";
+  blend_desc.color_formats = { hierro::Format::eR8G8B8A8Unorm };
+  blend_desc.graphics.blend = hierro::BlendMode::eNone;
+  ASSIGN_OR_RETURN(auto* blend_none, r->create_pipeline(blend_desc));
+  blend_desc.graphics.blend = hierro::BlendMode::eAlpha;
+  ASSIGN_OR_RETURN(auto* blend_alpha, r->create_pipeline(blend_desc));
+  test::check(
+    blend_none != blend_alpha,
+    "pipeline cache distinguishes different graphics pipeline states"
+  );
+
   auto mixed = g.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
   g.add_pass("mixed_extent").write(fixed, mixed);
   auto mixed_status = r->render_frame();
