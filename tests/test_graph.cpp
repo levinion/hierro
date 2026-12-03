@@ -160,6 +160,38 @@ hierro::Status run_fixed_depth_extent() {
   return hierro::Ok();
 }
 
+hierro::Status run_culling_keeps_load_producer() {
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  auto& graph = renderer->graph();
+  auto overlay = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  std::vector<std::string> order;
+  auto record = [&](std::string name) {
+    return [&, name](hierro::RenderContext&) -> hierro::Status {
+      order.push_back(name);
+      return hierro::Ok();
+    };
+  };
+  graph.add_pass("underlay")
+    .write_color(
+      hierro::ColorAttachment { overlay, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } }
+    )
+    .on_execute(record("underlay"));
+  graph.add_pass("overlay")
+    .write_color(hierro::ColorAttachment { overlay, hierro::LoadOp::eLoad, { 0.f, 0.f, 0.f, 1.f } })
+    .write_color(hierro::ColorAttachment { output, hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } })
+    .on_execute(record("overlay"));
+  graph.export_image(output);
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "underlay", "overlay" }),
+    "dead culling keeps the producer of an eLoad attachment"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_dead_pass_culling() {
   ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
@@ -252,6 +284,7 @@ int main() {
   EXIT_IF_ERROR(run_multiple_depth_targets());
   EXIT_IF_ERROR(run_attachment_load_ops());
   EXIT_IF_ERROR(run_fixed_depth_extent());
+  EXIT_IF_ERROR(run_culling_keeps_load_producer());
   EXIT_IF_ERROR(run_dead_pass_culling());
   return test::report();
 }

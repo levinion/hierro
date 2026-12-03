@@ -224,6 +224,16 @@ namespace {
            )
       != vk::AccessFlagBits2::eNone;
   }
+
+  bool attachment_loads(const Pass::Impl& impl, ImageId id) {
+    if (auto it = impl.depth_attachments.find(id); it != impl.depth_attachments.end()) {
+      return it->second.load_op == LoadOp::eLoad;
+    }
+    if (auto it = impl.color_attachments.find(id); it != impl.color_attachments.end()) {
+      return it->second.load_op == LoadOp::eLoad;
+    }
+    return id != SWAPCHAIN_ID && impl.preserve;
+  }
 } // namespace
 
 std::optional<vk::ImageMemoryBarrier2> RenderGraph::Impl::transition_barrier(
@@ -537,6 +547,9 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
       }
       for (auto id : impl.image_writes) {
         image_writers[id].push_back(i);
+        if (attachment_loads(impl, id)) {
+          image_readers[id].push_back(i);
+        }
       }
       for (auto id : impl.buffer_reads) {
         buffer_readers[id].push_back(i);
@@ -707,18 +720,7 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
         );
       }
       bool is_depth = is_depth_vk_format(entry->info.format);
-      bool loads_attachment = false;
-      if (is_depth) {
-        auto depth_it = pass_impl.depth_attachments.find(id);
-        loads_attachment = depth_it != pass_impl.depth_attachments.end()
-          ? depth_it->second.load_op == LoadOp::eLoad
-          : pass_impl.preserve;
-      } else {
-        auto color_it = pass_impl.color_attachments.find(id);
-        loads_attachment = color_it != pass_impl.color_attachments.end()
-          ? color_it->second.load_op == LoadOp::eLoad
-          : pass_impl.preserve;
-      }
+      bool loads_attachment = attachment_loads(pass_impl, id);
       if (!pass_impl.is_compute && is_depth) {
         if (++depth_targets > 1) {
           return hierro::InvalidArgument("pass writes multiple depth targets");
@@ -1076,9 +1078,9 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
       cb.endRendering();
     }
     for (auto id : PassInternal::get(*pass).image_writes) {
-      if (id != SWAPCHAIN_ID) {
-        active_initialized.insert(id);
-      }
+      // Swapchain content is initialized for later passes in this frame, but
+      // must not leak into the cross-frame initialized_images_ set.
+      active_initialized.insert(id);
     }
   }
 

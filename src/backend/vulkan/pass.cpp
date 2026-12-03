@@ -4,6 +4,7 @@
 #include "backend/vulkan/pass_internal.hpp"
 #include "backend/vulkan/renderer_internal.hpp"
 #include "hierro/status.hpp"
+#include <algorithm>
 #include <array>
 
 namespace hierro {
@@ -70,13 +71,21 @@ Pass& Pass::write_swapchain() {
 
 Pass& Pass::write_color(ColorAttachment attachment) {
   this->impl_->color_attachments[attachment.target] = attachment;
-  this->add_write(attachment.target);
+  if (!std::ranges::contains(this->impl_->image_writes, attachment.target)) {
+    this->add_write(attachment.target);
+  } else {
+    this->invalidate_graph();
+  }
   return *this;
 }
 
 Pass& Pass::write_depth(DepthAttachment attachment) {
   this->impl_->depth_attachments[attachment.target] = attachment;
-  this->add_write(attachment.target);
+  if (!std::ranges::contains(this->impl_->image_writes, attachment.target)) {
+    this->add_write(attachment.target);
+  } else {
+    this->invalidate_graph();
+  }
   return *this;
 }
 
