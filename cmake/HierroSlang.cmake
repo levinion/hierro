@@ -14,7 +14,7 @@ get_filename_component(HIERRO_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(HIERRO_ROOT_DIR "${HIERRO_ROOT_DIR}" CACHE INTERNAL "Hierro repository root")
 set(
   HIERRO_SHADER_INCLUDE_DIR
-  "${HIERRO_ROOT_DIR}/modules/hierro/render/shaders"
+  "${HIERRO_ROOT_DIR}/src/hierro/render/shaders"
   CACHE INTERNAL "Hierro shader include directory"
 )
 

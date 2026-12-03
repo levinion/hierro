@@ -2,7 +2,7 @@
 #include "hierro/render/vulkan/format.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/core/status.hpp"
-#include "hierro/native/vk_result.hpp"
+#include "hierro/render/vulkan/vk_result.hpp"
 #include <format>
 
 namespace hierro {

@@ -2,7 +2,7 @@
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/render/vulkan/canvas/canvas_internal.hpp"
 #include "hierro/core/status.hpp"
-#include "hierro/native/vk_result.hpp"
+#include "hierro/render/vulkan/vk_result.hpp"
 #include <algorithm>
 #include <limits>
 

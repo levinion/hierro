@@ -1,7 +1,7 @@
 #include "hierro/render/vulkan/frame_scheduler.hpp"
 #include "hierro/render/vulkan/render_graph_internal.hpp"
 #include "hierro/render/vulkan/swapchain.hpp"
-#include "hierro/native/vk_result.hpp"
+#include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/renderer.hpp"
 #include <format>
 #include <limits>

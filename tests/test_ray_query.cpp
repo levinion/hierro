@@ -1,6 +1,5 @@
 #include "hierro/hierro.hpp"
 #include "hierro/native/vulkan.hpp"
-#include "hierro/native/vk_result.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -10,6 +9,16 @@
 #include "check.hpp"
 
 namespace {
+
+template<typename T>
+hierro::StatusOr<T> vk_try(vk::ResultValue<T>&& result) {
+  if (result.result != vk::Result::eSuccess) {
+    return hierro::DeviceError(vk::to_string(result.result));
+  }
+  return std::move(result.value);
+}
+
+#define VK_ASSIGN_OR_RETURN(lhs, rexpr) ASSIGN_OR_RETURN(lhs, vk_try((rexpr)))
 
 hierro::Status run() {
   ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));

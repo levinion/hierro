@@ -7,7 +7,7 @@
 #include "hierro/render/vulkan/render_graph_internal.hpp"
 #include "hierro/render/vulkan/renderer_internal.hpp"
 #include "hierro/render/vulkan/swapchain.hpp"
-#include "hierro/native/vk_result.hpp"
+#include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/vertex.hpp"
 #include "hierro/core/status.hpp"

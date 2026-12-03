@@ -3,7 +3,7 @@
 #include "hierro/render/vulkan/image.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/core/status.hpp"
-#include "hierro/native/vk_result.hpp"
+#include "hierro/render/vulkan/vk_result.hpp"
 #include <array>
 #include <spdlog/spdlog.h>
 

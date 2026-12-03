@@ -3,7 +3,7 @@
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/render/vulkan/renderer_internal.hpp"
 #include "hierro/render/vertex.hpp"
-#include "hierro/native/vk_result.hpp"
+#include "hierro/render/vulkan/vk_result.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>

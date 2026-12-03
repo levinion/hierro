@@ -1,6 +1,6 @@
 #include "hierro/render/vulkan/instance.hpp"
 #include "hierro/core/status.hpp"
-#include "hierro/native/vk_result.hpp"
+#include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/vulkan/device.hpp"
 #include <algorithm>
 #include <cstdlib>

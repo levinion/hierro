@@ -10,7 +10,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(HIERRO_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-set(HIERRO_MODULES_DIR "${HIERRO_ROOT_DIR}/modules")
 set(HIERRO_VERSION "${PROJECT_VERSION}")
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
@@ -31,10 +30,10 @@ CPMAddPackage("gh:levinion/stb_image#main")
 CPMAddPackage("gh:tinyobjloader/tinyobjloader#release")
 CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
 
-add_subdirectory(${HIERRO_MODULES_DIR}/hierro/core)
-add_subdirectory(${HIERRO_MODULES_DIR}/hierro/render)
+add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/core)
+add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/render)
 if(HIERRO_BUILD_SCENE)
-  add_subdirectory(${HIERRO_MODULES_DIR}/hierro/scene)
+  add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/scene)
 endif()
 
 # Tests only when this repo is the top-level project: example builds pull
