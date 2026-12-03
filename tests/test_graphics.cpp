@@ -80,6 +80,39 @@ hierro::Status run() {
       && snap.pixels[i + 3] == 255;
   }
   test::check(red, "device-address geometry draws the fullscreen red triangle");
+
+  constexpr uint32_t fixed_width = 16;
+  constexpr uint32_t fixed_height = 8;
+  auto fixed = g.add_color_target(hierro::Format::eR8G8B8A8Unorm, { fixed_width, fixed_height });
+  auto& fixed_pass = g.add_pass("fixed_extent").write(fixed).clear_color(0.f, 0.f, 1.f, 1.f);
+  RETURN_IF_ERROR(fixed_pass.attach_pipeline("shaders/geometry.spv"));
+  fixed_pass.on_execute([address](hierro::RenderContext& ctx) -> hierro::Status {
+    ctx.push_data(GeometryPush { address.verts, address.indices });
+    ctx.draw(3);
+    return hierro::Ok();
+  });
+
+  RETURN_IF_ERROR(r->render_frame());
+  ASSIGN_OR_RETURN(auto fixed_snap, r->snapshot(fixed));
+  test::check(
+    fixed_snap.width == fixed_width && fixed_snap.height == fixed_height,
+    "fixed-extent graphics pass renders at the target extent"
+  );
+  bool fixed_red = fixed_snap.pixels.size() == size_t(fixed_width) * fixed_height * 4;
+  for (size_t i = 0; fixed_red && i < fixed_snap.pixels.size(); i += 4) {
+    fixed_red = fixed_snap.pixels[i] == 255 && fixed_snap.pixels[i + 1] == 0
+      && fixed_snap.pixels[i + 2] == 0 && fixed_snap.pixels[i + 3] == 255;
+  }
+  test::check(fixed_red, "fixed-extent graphics pass uses the target viewport/scissor");
+
+  auto mixed = g.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
+  g.add_pass("mixed_extent").write(fixed, mixed);
+  auto mixed_status = r->render_frame();
+  test::check(
+    !mixed_status && mixed_status.error().code == hierro::Code::InvalidArgument,
+    "pass writing targets of different extents is rejected"
+  );
+
   return hierro::Ok();
 }
 

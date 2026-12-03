@@ -4,6 +4,7 @@
 #include <vector>
 #include <optional>
 #include <functional>
+#include <unordered_set>
 #include <filesystem>
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
@@ -81,7 +82,6 @@ private:
   void invalidate_graph();
   bool is_compute_ = false;
   bool preserve_ = false;
-  std::vector<std::pair<ImageId, vk::ImageMemoryBarrier2>> image_barriers_;
   std::vector<ImageId> image_reads_;
   std::vector<ImageId> image_writes_;
   std::vector<Pass*> dependencies_;
@@ -91,7 +91,11 @@ private:
   std::optional<vk::RenderingAttachmentInfo> depth_info_;
   std::function<hierro::Status(RenderContext&)> ctx_callback_;
 
-  hierro::StatusOr<vk::RenderingInfo> build_rendering_info(RenderContext& ctx);
+  hierro::StatusOr<vk::RenderingInfo> build_rendering_info(
+    RenderContext& ctx,
+    hierro::Extent2D pass_extent,
+    const std::unordered_set<ImageId>& initialized
+  );
 };
 
 } // namespace hierro

@@ -49,22 +49,30 @@ Pass& Pass::clear_depth(float depth, uint32_t stencil) {
   return *this;
 }
 
-hierro::StatusOr<vk::RenderingInfo> Pass::build_rendering_info(RenderContext& ctx) {
-  vk::Extent2D extent { ctx.extent.width, ctx.extent.height };
+hierro::StatusOr<vk::RenderingInfo> Pass::build_rendering_info(
+  RenderContext& ctx,
+  hierro::Extent2D pass_extent,
+  const std::unordered_set<ImageId>& initialized
+) {
   this->color_infos_.clear();
   this->depth_info_.reset();
   ImageId depth_id = INVALID_IMAGE_ID;
+  bool depth_has_stencil = false;
   for (auto id : this->image_writes_) {
     ASSIGN_OR_RETURN(auto img, ctx.get_image(id));
     if (id != SWAPCHAIN_ID && is_depth_vk_format(img->image_view_info.format)) {
+      if (depth_id != INVALID_IMAGE_ID) {
+        return hierro::InvalidArgument("pass writes multiple depth targets");
+      }
       depth_id = id;
+      depth_has_stencil = has_stencil_vk_format(img->image_view_info.format);
       continue;
     }
     vk::ClearValue cv;
     if (this->clear_color_value_) {
       cv.setColor(*this->clear_color_value_);
     }
-    bool load = this->preserve_ && id != SWAPCHAIN_ID && ctx.renderer.graph().is_initialized(id);
+    bool load = this->preserve_ && id != SWAPCHAIN_ID && initialized.contains(id);
     this->color_infos_.push_back(
       vk::RenderingAttachmentInfo()
         .setImageView(*img->image_view)
@@ -82,7 +90,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::build_rendering_info(RenderContext& ct
     } else {
       cv.setDepthStencil(vk::ClearDepthStencilValue(1.f, 0));
     }
-    bool load = this->preserve_ && ctx.renderer.graph().is_initialized(depth_id);
+    bool load = this->preserve_ && initialized.contains(depth_id);
     this->depth_info_ =
       vk::RenderingAttachmentInfo()
         .setImageView(*img->image_view)
@@ -93,11 +101,14 @@ hierro::StatusOr<vk::RenderingInfo> Pass::build_rendering_info(RenderContext& ct
         .setClearValue(cv);
   }
   vk::RenderingInfo info;
-  info.setRenderArea(vk::Rect2D({ 0, 0 }, extent))
+  info.setRenderArea(vk::Rect2D({ 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height }))
     .setLayerCount(1)
     .setColorAttachments(this->color_infos_);
   if (this->depth_info_) {
     info.setPDepthAttachment(&*this->depth_info_);
+    if (depth_has_stencil) {
+      info.setPStencilAttachment(&*this->depth_info_);
+    }
   }
   return info;
 }

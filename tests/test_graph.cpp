@@ -88,6 +88,21 @@ hierro::Status run() {
   return hierro::Ok();
 }
 
+hierro::Status run_multiple_depth_targets() {
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  auto& graph = renderer->graph();
+  auto depth0 = graph.add_depth_target();
+  auto depth1 = graph.add_depth_target();
+  graph.add_pass("two_depth_targets").write(depth0, depth1);
+  auto status = renderer->render_frame();
+  test::check(
+    !status && status.error().code == hierro::Code::InvalidArgument,
+    "pass writing multiple depth targets is rejected"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_access_invalidation(bool add_write) {
   ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
@@ -142,5 +157,6 @@ int main() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_access_invalidation(false));
   EXIT_IF_ERROR(run_access_invalidation(true));
+  EXIT_IF_ERROR(run_multiple_depth_targets());
   return test::report();
 }
