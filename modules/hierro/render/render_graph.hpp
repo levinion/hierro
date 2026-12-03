@@ -1,0 +1,60 @@
+#pragma once
+
+#include "hierro/render/pass.hpp"
+#include "hierro/render/resource_id.hpp"
+#include "hierro/core/status.hpp"
+#include "hierro/core/types.hpp"
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace hierro {
+
+class Buffer;
+class Pass;
+class Renderer;
+class Texture;
+
+class RenderGraph {
+public:
+  explicit RenderGraph(Renderer& renderer);
+  ~RenderGraph();
+  RenderGraph(const RenderGraph&) = delete;
+  RenderGraph& operator=(const RenderGraph&) = delete;
+  RenderGraph(RenderGraph&&) = delete;
+  RenderGraph& operator=(RenderGraph&&) = delete;
+
+  // RAW/WAR/WAW hazards retain declaration order unless after() overrides it;
+  // an unpaired first read refers to initial or previous-frame contents.
+  Pass& add_pass(std::string name);
+  ImageId add_color_target(Format format = Format::eUndefined);
+  // Fixed-size color target; unaffected by canvas resize.
+  ImageId add_color_target(Format format, hierro::Extent2D extent);
+  ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
+  // Fixed-size target; unaffected by canvas resize.
+  ImageId add_storage_target(Format format, hierro::Extent2D extent);
+  ImageId add_depth_target(Format format = Format::eD32Sfloat);
+  // Fixed-size depth target; unaffected by canvas resize.
+  ImageId add_depth_target(Format format, hierro::Extent2D extent);
+
+  // Borrows a texture; writes are unsupported.
+  ImageId add_texture(std::string_view name, Texture& texture);
+  // Borrows a buffer for graph dependency/barrier tracking.
+  BufferId add_buffer(std::string_view name, Buffer& buffer);
+
+  // Mark external-consumption roots used by dead-pass culling.
+  void export_image(ImageId id);
+  void export_buffer(BufferId id);
+
+  bool is_initialized(ImageId id) const;
+
+  std::string describe(ImageId id) const;
+
+  struct Impl;
+
+private:
+  friend struct RenderGraphInternal;
+  std::unique_ptr<Impl> impl_;
+};
+
+} // namespace hierro

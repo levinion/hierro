@@ -2,8 +2,8 @@
 
 // libhierro stays OpenEXR-free: encoding pixels to disk is the application's job.
 
-#include <hierro/renderer/snapshot.hpp>
-#include <hierro/status.hpp>
+#include <hierro/render/snapshot.hpp>
+#include <hierro/core/status.hpp>
 #include <Iex.h>
 #include <ImfRgba.h>
 #include <ImfRgbaFile.h>

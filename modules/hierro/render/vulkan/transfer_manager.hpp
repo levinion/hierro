@@ -1,0 +1,65 @@
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <span>
+#include <vector>
+#include <vulkan/vulkan.hpp>
+#include "hierro/render/vulkan/vulkan_internal.hpp"
+#include "hierro/render/texture.hpp"
+#include "hierro/render/resource_id.hpp"
+#include "hierro/core/status.hpp"
+#include "hierro/core/types.hpp"
+
+namespace hierro {
+
+class GpuContext;
+class RenderGraph;
+class Texture;
+struct Geometry;
+struct MeshData;
+
+// Staging, upload and readback paths. Lives above GpuContext and below
+// Texture/Geometry/ResourceManager.
+class TransferManager {
+public:
+  explicit TransferManager(GpuContext& gpu) : gpu_(&gpu) {}
+
+  enum class StagingPurpose { eUpload, eReadback };
+
+  struct StagingBuffer {
+    // Large uploads are owned by the caller until its synchronous submit finishes.
+    std::unique_ptr<BufferInternal> temporary;
+    BufferInternal* buffer = nullptr;
+  };
+
+  // Uploads cache at most 16 MiB; larger requests use an exact-size temporary.
+  // Readback keeps its separate host-cached buffer.
+  hierro::StatusOr<StagingBuffer> staging_buffer(vk::DeviceSize size, StagingPurpose purpose);
+
+  hierro::Status upload_buffer_to_image(
+    vk::Buffer staging_buffer,
+    vk::Image image,
+    uint32_t width,
+    uint32_t height,
+    uint32_t mip_levels,
+    vk::Format format
+  );
+
+  hierro::Status upload_textures(std::span<const TextureUpload> uploads, RenderGraph& graph);
+
+  hierro::StatusOr<Geometry> upload_geometry(MeshData parsed);
+
+  template<typename T>
+  hierro::StatusOr<std::vector<std::vector<T>>>
+  readback_images(std::span<const ImageId> ids, RenderGraph& graph);
+
+  hierro::StatusOr<vk::Extent2D> image_extent(const RenderGraph& graph, ImageId id) const;
+
+private:
+  GpuContext* gpu_ = nullptr;
+  std::unique_ptr<BufferInternal> upload_staging_;
+  std::unique_ptr<BufferInternal> readback_staging_;
+};
+
+} // namespace hierro

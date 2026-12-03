@@ -3,18 +3,18 @@
 BUILD_TYPE ?= Release
 BUILD_DIR  ?= build
 JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-EXAMPLES   := forward deferred offscreen life ray_query
+EXAMPLES   := forward deferred offscreen life ray_query scene
 
 # Share CPM downloads across build/, examples/build/*/ trees.
 export CPM_SOURCE_CACHE ?= $(HOME)/.cache/CPM
 
 # Sources clang-format/clang-tidy operate on.
-FMT_FILES = $(shell find src include tests examples -type f \( -name '*.cpp' -o -name '*.hpp' \) \
+FMT_FILES = $(shell find modules tests examples -type f \( -name '*.cpp' -o -name '*.hpp' \) \
               -not -path '*/build/*' -not -path '*/_deps/*')
 
 # Checks for `make tidy`; override with TIDY_CHECKS=... (there is no .clang-tidy).
 TIDY_CHECKS ?= clang-analyzer-*
-TIDY_FILES = $(shell find src -name '*.cpp')
+TIDY_FILES = $(shell find modules -name '*.cpp')
 
 .DEFAULT_GOAL := help
 

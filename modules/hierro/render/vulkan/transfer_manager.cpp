@@ -1,0 +1,667 @@
+#include "hierro/render/vulkan/transfer_manager.hpp"
+
+#include "hierro/render/vulkan/gpu_context.hpp"
+#include "hierro/render/vulkan/vulkan_internal.hpp"
+#include "hierro/render/vulkan/render_graph_internal.hpp"
+#include "hierro/render/vertex.hpp"
+#include "hierro/core/status.hpp"
+#include "hierro/render/vulkan/texture_data.hpp"
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <limits>
+#include <unordered_set>
+#include <vector>
+
+namespace hierro {
+namespace {
+  template<typename T>
+  struct ReadbackTraits;
+
+  template<>
+  struct ReadbackTraits<uint8_t> {
+    static hierro::StatusOr<uint32_t> bytes_per_pixel(vk::Format format) {
+      switch (format) {
+        case vk::Format::eR8G8B8A8Unorm:
+        case vk::Format::eR8G8B8A8Srgb:
+        case vk::Format::eB8G8R8A8Unorm:
+        case vk::Format::eB8G8R8A8Srgb:
+          return 4;
+        default:
+          return hierro::Unsupported(
+            "readback<uint8_t>: unsupported image format " + std::to_string((int)format)
+            + " (need 8-bit RGBA/BGRA)"
+          );
+      }
+    }
+
+    static std::vector<uint8_t>
+    decode(const uint8_t* bytes, size_t count, uint32_t bytes_per_pixel) {
+      return std::vector<uint8_t>(bytes, bytes + count * bytes_per_pixel);
+    }
+  };
+
+  // Half-float decode without an OpenEXR dependency.
+  float half_to_float(uint16_t h) {
+    uint32_t sign = uint32_t(h & 0x8000u) << 16;
+    uint32_t exp = (h >> 10) & 0x1Fu;
+    uint32_t mant = h & 0x3FFu;
+    uint32_t bits;
+    if (exp == 0) {
+      if (mant == 0) {
+        bits = sign;
+      } else { // subnormal: normalise into a float
+        exp = 127 - 15 + 1;
+        while ((mant & 0x400u) == 0) {
+          mant <<= 1;
+          exp--;
+        }
+        mant &= 0x3FFu;
+        bits = sign | (exp << 23) | (mant << 13);
+      }
+    } else if (exp == 31) {
+      bits = sign | 0x7F800000u | (mant << 13);
+    } else {
+      bits = sign | ((exp + 127 - 15) << 23) | (mant << 13);
+    }
+    float out;
+    std::memcpy(&out, &bits, sizeof(out));
+    return out;
+  }
+
+  template<>
+  struct ReadbackTraits<float> {
+    static hierro::StatusOr<uint32_t> bytes_per_pixel(vk::Format format) {
+      switch (format) {
+        case vk::Format::eR32G32B32A32Sfloat:
+          return 16;
+        case vk::Format::eR16G16B16A16Sfloat:
+          return 8;
+        default:
+          return hierro::Unsupported(
+            "readback<float>: unsupported image format " + std::to_string((int)format)
+            + " (need RGBA32F or RGBA16F)"
+          );
+      }
+    }
+
+    static std::vector<float> decode(const uint8_t* bytes, size_t count, uint32_t bytes_per_pixel) {
+      std::vector<float> out(count * 4, 0.f);
+      if (bytes_per_pixel == 16) {
+        std::memcpy(out.data(), bytes, count * 16);
+      } else {
+        auto* halfs = reinterpret_cast<const uint16_t*>(bytes);
+        for (size_t i = 0; i < out.size(); i++) {
+          out[i] = half_to_float(halfs[i]);
+        }
+      }
+      return out;
+    }
+  };
+} // namespace
+
+hierro::StatusOr<TransferManager::StagingBuffer>
+TransferManager::staging_buffer(vk::DeviceSize size, StagingPurpose purpose) {
+  if (size == 0) {
+    return hierro::InvalidArgument("staging_buffer: zero-size request");
+  }
+  const bool upload = purpose == StagingPurpose::eUpload;
+  const auto usage =
+    upload ? vk::BufferUsageFlagBits::eTransferSrc : vk::BufferUsageFlagBits::eTransferDst;
+  const auto access =
+    upload ? BufferInternal::HostAccess::eSequentialWrite : BufferInternal::HostAccess::eRandom;
+  constexpr vk::DeviceSize kMaxCachedUploadSize = 16u << 20;
+  if (upload && size > kMaxCachedUploadSize) {
+    ASSIGN_OR_RETURN(
+      auto temporary,
+      BufferInternal::init(
+        *this->gpu_,
+        vk::BufferCreateInfo().setSize(size).setUsage(usage),
+        access
+      )
+    );
+    auto* raw = temporary.get();
+    return StagingBuffer { std::move(temporary), raw };
+  }
+  std::unique_ptr<BufferInternal>& buffer =
+    upload ? this->upload_staging_ : this->readback_staging_;
+  if (buffer != nullptr && buffer->size() >= size) {
+    return StagingBuffer { nullptr, buffer.get() };
+  }
+  vk::DeviceSize want = 1u << 20;
+  while (want < size) {
+    if (want > std::numeric_limits<vk::DeviceSize>::max() / 2) {
+      return hierro::ResourceExhausted("staging_buffer: requested size overflows VkDeviceSize");
+    }
+    want *= 2;
+  }
+  ASSIGN_OR_RETURN(
+    buffer,
+    BufferInternal::init(*this->gpu_, vk::BufferCreateInfo().setSize(want).setUsage(usage), access)
+  );
+  return StagingBuffer { nullptr, buffer.get() };
+}
+
+hierro::Status TransferManager::upload_buffer_to_image(
+  vk::Buffer staging_buffer,
+  vk::Image image,
+  uint32_t width,
+  uint32_t height,
+  uint32_t mip_levels,
+  vk::Format image_format
+) {
+  if (mip_levels == 0) {
+    return hierro::InvalidArgument("upload_buffer_to_image: mip level count must be non-zero");
+  }
+  if (mip_levels > 1) {
+    const auto properties = this->gpu_->device->physical_device.getFormatProperties(image_format);
+    if (!(properties.optimalTilingFeatures
+          & vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
+      return hierro::Unsupported("texture image format does not support linear blitting");
+    }
+  }
+
+  return this->gpu_->submit_immediate(
+    [&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      auto initialize =
+        vk::ImageMemoryBarrier2()
+          .setImage(image)
+          .setOldLayout(vk::ImageLayout::eUndefined)
+          .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+          .setSrcAccessMask({})
+          .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+          .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
+          .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+          .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 1 });
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(initialize));
+
+      auto region = vk::BufferImageCopy()
+                      .setBufferOffset(0)
+                      .setBufferRowLength(0)
+                      .setBufferImageHeight(0)
+                      .setImageSubresource(
+                        vk::ImageSubresourceLayers()
+                          .setAspectMask(vk::ImageAspectFlagBits::eColor)
+                          .setMipLevel(0)
+                          .setBaseArrayLayer(0)
+                          .setLayerCount(1)
+                      )
+                      .setImageOffset({ 0, 0, 0 })
+                      .setImageExtent({ width, height, 1 });
+      command_buffer
+        .copyBufferToImage(staging_buffer, image, vk::ImageLayout::eTransferDstOptimal, region);
+
+      auto transition = [&](
+                          uint32_t level,
+                          vk::ImageLayout old_layout,
+                          vk::ImageLayout new_layout,
+                          vk::AccessFlags2 src_access,
+                          vk::AccessFlags2 dst_access
+                        ) {
+        const auto barrier =
+          vk::ImageMemoryBarrier2()
+            .setImage(image)
+            .setOldLayout(old_layout)
+            .setNewLayout(new_layout)
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+            .setDstStageMask(
+              new_layout == vk::ImageLayout::eShaderReadOnlyOptimal
+                ? vk::PipelineStageFlagBits2::eAllCommands
+                : vk::PipelineStageFlagBits2::eTransfer
+            )
+            .setSrcAccessMask(src_access)
+            .setDstAccessMask(dst_access)
+            .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, level, 1, 0, 1 });
+        command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+      };
+
+      uint32_t mip_width = width;
+      uint32_t mip_height = height;
+      for (uint32_t level = 1; level < mip_levels; ++level) {
+        transition(
+          level - 1,
+          vk::ImageLayout::eTransferDstOptimal,
+          vk::ImageLayout::eTransferSrcOptimal,
+          vk::AccessFlagBits2::eTransferWrite,
+          vk::AccessFlagBits2::eTransferRead
+        );
+        vk::ArrayWrapper1D<vk::Offset3D, 2> src_offsets, dst_offsets;
+        src_offsets[0] = vk::Offset3D(0, 0, 0);
+        src_offsets[1] =
+          vk::Offset3D(static_cast<int32_t>(mip_width), static_cast<int32_t>(mip_height), 1);
+        dst_offsets[0] = vk::Offset3D(0, 0, 0);
+        dst_offsets[1] = vk::Offset3D(
+          static_cast<int32_t>(std::max(1u, mip_width / 2)),
+          static_cast<int32_t>(std::max(1u, mip_height / 2)),
+          1
+        );
+        vk::ImageBlit blit = { {}, src_offsets, {}, dst_offsets };
+        blit.srcSubresource =
+          vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, level - 1, 0, 1);
+        blit.dstSubresource =
+          vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, level, 0, 1);
+        command_buffer.blitImage(
+          image,
+          vk::ImageLayout::eTransferSrcOptimal,
+          image,
+          vk::ImageLayout::eTransferDstOptimal,
+          { blit },
+          vk::Filter::eLinear
+        );
+        transition(
+          level - 1,
+          vk::ImageLayout::eTransferSrcOptimal,
+          vk::ImageLayout::eShaderReadOnlyOptimal,
+          vk::AccessFlagBits2::eTransferRead,
+          vk::AccessFlagBits2::eShaderRead
+        );
+        mip_width = std::max(1u, mip_width / 2);
+        mip_height = std::max(1u, mip_height / 2);
+      }
+      transition(
+        mip_levels - 1,
+        vk::ImageLayout::eTransferDstOptimal,
+        vk::ImageLayout::eShaderReadOnlyOptimal,
+        vk::AccessFlagBits2::eTransferWrite,
+        vk::AccessFlagBits2::eShaderRead
+      );
+      return hierro::Ok();
+    }
+  );
+}
+
+hierro::Status
+TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderGraph& graph) {
+  if (uploads.empty()) {
+    return hierro::InvalidArgument("upload_textures: no textures");
+  }
+  constexpr vk::DeviceSize kAlignment = 256;
+
+  struct Copy {
+    Texture* texture = nullptr;
+    vk::DeviceSize offset = 0;
+    vk::DeviceSize size = 0;
+  };
+
+  std::vector<Copy> copies;
+  copies.reserve(uploads.size());
+  std::unordered_set<Texture*> uploaded_textures;
+  uploaded_textures.reserve(uploads.size());
+  vk::DeviceSize total = 0;
+  for (auto& upload : uploads) {
+    if (upload.texture == nullptr || upload.data == nullptr) {
+      return hierro::InvalidArgument("upload_textures: null texture or data");
+    }
+    if (TextureInternal::get(*upload.texture).image == nullptr) {
+      return hierro::InvalidArgument("upload_textures: texture has no image");
+    }
+    if (
+      TextureInternal::get(*upload.texture).image->image_view_info.subresourceRange.levelCount != 1
+    ) {
+      return hierro::InvalidArgument("upload_textures: only single-mip textures can be replaced");
+    }
+    if (!uploaded_textures.insert(upload.texture).second) {
+      return hierro::InvalidArgument("upload_textures: duplicate texture in batch");
+    }
+    const TextureInfo& info = upload.texture->info();
+    if (info.width == 0 || info.height == 0 || info.texel_bytes == 0) {
+      return hierro::InvalidArgument("upload_textures: texture has no recorded shape");
+    }
+    ASSIGN_OR_RETURN(auto size, texture_data::data_size(info.width, info.height, info.texel_bytes));
+    if (total > std::numeric_limits<vk::DeviceSize>::max() - (kAlignment - 1)) {
+      return hierro::ResourceExhausted("upload_textures: staging offset overflow");
+    }
+    total = (total + kAlignment - 1) / kAlignment * kAlignment;
+    if (size > std::numeric_limits<vk::DeviceSize>::max() - total) {
+      return hierro::ResourceExhausted("upload_textures: staging size overflow");
+    }
+    copies.push_back(Copy { upload.texture, total, size });
+    total += size;
+  }
+
+  ASSIGN_OR_RETURN(auto staging, this->staging_buffer(total, StagingPurpose::eUpload));
+  for (size_t i = 0; i < copies.size(); i++) {
+    RETURN_IF_ERROR(staging.buffer->write(copies[i].offset, uploads[i].data, copies[i].size));
+  }
+
+  std::vector<vk::ImageMemoryBarrier2> acquire;
+  acquire.reserve(copies.size());
+  for (auto& copy : copies) {
+    acquire.push_back(
+      vk::ImageMemoryBarrier2()
+        .setImage(TextureInternal::get(*copy.texture).image->image)
+        .setOldLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+        .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+        .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+        .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+        .setSrcAccessMask(vk::AccessFlagBits2::eShaderRead)
+        .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+        .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 })
+    );
+  }
+
+  RETURN_IF_ERROR(
+    this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(acquire));
+      for (auto& copy : copies) {
+        const TextureInfo& info = copy.texture->info();
+        auto region = vk::BufferImageCopy()
+                        .setBufferOffset(copy.offset)
+                        .setBufferRowLength(0)
+                        .setBufferImageHeight(0)
+                        .setImageSubresource(
+                          vk::ImageSubresourceLayers()
+                            .setAspectMask(vk::ImageAspectFlagBits::eColor)
+                            .setMipLevel(0)
+                            .setBaseArrayLayer(0)
+                            .setLayerCount(1)
+                        )
+                        .setImageOffset({ 0, 0, 0 })
+                        .setImageExtent({ info.width, info.height, 1 });
+        command_buffer.copyBufferToImage(
+          staging.buffer->buffer,
+          TextureInternal::get(*copy.texture).image->image,
+          vk::ImageLayout::eTransferDstOptimal,
+          region
+        );
+      }
+      std::vector<vk::ImageMemoryBarrier2> release;
+      release.reserve(copies.size());
+      for (auto& copy : copies) {
+        release.push_back(
+          vk::ImageMemoryBarrier2()
+            .setImage(TextureInternal::get(*copy.texture).image->image)
+            .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
+            .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+            .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+            .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
+            .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 })
+        );
+      }
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(release));
+      return hierro::Ok();
+    })
+  );
+
+  for (auto& [id, entry] : RenderGraphInternal::get(graph).registered_) {
+    if (entry.texture && uploaded_textures.contains(entry.texture)) {
+      RenderGraphInternal::get(graph).current_image_states_[id] = {
+        vk::PipelineStageFlagBits2::eAllCommands,
+        vk::AccessFlagBits2::eShaderRead,
+        vk::ImageLayout::eShaderReadOnlyOptimal,
+      };
+    }
+  }
+  return hierro::Ok();
+}
+
+hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
+  if (parsed.vertices.empty() || parsed.indices.empty()) {
+    return hierro::InvalidArgument("create_geometry: vertices and indices must be non-empty");
+  }
+  if (parsed.indices.size() > std::numeric_limits<uint32_t>::max()) {
+    return hierro::ResourceExhausted("create_geometry: index count exceeds uint32_t");
+  }
+  for (uint32_t index : parsed.indices) {
+    if (index >= parsed.vertices.size()) {
+      return hierro::InvalidArgument("create_geometry: index references a missing vertex");
+    }
+  }
+  if (parsed.vertices.size() > std::numeric_limits<vk::DeviceSize>::max() / sizeof(Vertex)) {
+    return hierro::ResourceExhausted("create_geometry: vertex buffer size overflows VkDeviceSize");
+  }
+
+  const vk::DeviceSize vertex_size = vk::DeviceSize(sizeof(Vertex)) * parsed.vertices.size();
+  const vk::DeviceSize index_size = vk::DeviceSize(sizeof(uint32_t)) * parsed.indices.size();
+  if (vertex_size > std::numeric_limits<vk::DeviceSize>::max() - 3) {
+    return hierro::ResourceExhausted("create_geometry: aligned vertex size overflows VkDeviceSize");
+  }
+  const vk::DeviceSize index_offset = (vertex_size + 3) & ~vk::DeviceSize(3);
+  if (index_offset > std::numeric_limits<vk::DeviceSize>::max() - index_size) {
+    return hierro::ResourceExhausted("create_geometry: staging buffer size overflows VkDeviceSize");
+  }
+  const vk::DeviceSize staging_size = index_offset + index_size;
+
+  vk::BufferUsageFlags usage =
+    vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+  if (this->gpu_->device->ray_query_enabled) {
+    usage |= vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR;
+  }
+
+  ASSIGN_OR_RETURN(
+    auto staging,
+    BufferInternal::init(
+      *this->gpu_,
+      vk::BufferCreateInfo().setSize(staging_size).setUsage(vk::BufferUsageFlagBits::eTransferSrc)
+    )
+  );
+  RETURN_IF_ERROR(staging->write(parsed.vertices.data(), vertex_size));
+  RETURN_IF_ERROR(staging->write(index_offset, parsed.indices.data(), index_size));
+
+  ASSIGN_OR_RETURN(
+    auto vertex_buffer,
+    BufferInternal::init_device_local(
+      *this->gpu_,
+      vk::BufferCreateInfo()
+        .setSize(vertex_size)
+        .setUsage(usage | vk::BufferUsageFlagBits::eTransferDst)
+    )
+  );
+  ASSIGN_OR_RETURN(
+    auto index_buffer,
+    BufferInternal::init_device_local(
+      *this->gpu_,
+      vk::BufferCreateInfo()
+        .setSize(index_size)
+        .setUsage(usage | vk::BufferUsageFlagBits::eTransferDst)
+    )
+  );
+
+  RETURN_IF_ERROR(
+    this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      const std::array copies {
+        vk::BufferCopy().setSrcOffset(0).setDstOffset(0).setSize(vertex_size),
+        vk::BufferCopy().setSrcOffset(index_offset).setDstOffset(0).setSize(index_size),
+      };
+      command_buffer.copyBuffer(staging->buffer, vertex_buffer->buffer, copies[0]);
+      command_buffer.copyBuffer(staging->buffer, index_buffer->buffer, copies[1]);
+
+      vk::PipelineStageFlags2 dst_stages =
+        vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader;
+      vk::AccessFlags2 dst_access = vk::AccessFlagBits2::eShaderRead;
+      if (this->gpu_->device->ray_query_enabled) {
+        dst_stages |= vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR;
+        dst_access |= vk::AccessFlagBits2::eAccelerationStructureReadKHR;
+      }
+      const auto uploaded = vk::MemoryBarrier2()
+                              .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                              .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                              .setDstStageMask(dst_stages)
+                              .setDstAccessMask(dst_access);
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setMemoryBarriers(uploaded));
+      return hierro::Ok();
+    })
+  );
+
+  auto geometry = std::make_unique<Geometry::Impl>();
+  geometry->vertex_buffer = std::move(vertex_buffer);
+  geometry->index_buffer = std::move(index_buffer);
+  geometry->index_count = static_cast<uint32_t>(parsed.indices.size());
+  return GeometryInternal::create(std::move(geometry));
+}
+
+hierro::StatusOr<vk::Extent2D>
+TransferManager::image_extent(const RenderGraph& graph, ImageId id) const {
+  auto* entry = RenderGraphInternal::get(graph).find(id);
+  if (!entry) {
+    return hierro::NotFound(RenderGraphInternal::get(graph).describe(id) + ": missing image info");
+  }
+  if (entry->borrowed) {
+    return hierro::FailedPrecondition("readback: '" + entry->name + "' is imported (no readback)");
+  }
+  uint32_t width = entry->info.extent.width;
+  uint32_t height = entry->info.extent.height;
+  if (width == 0 || height == 0) {
+    return hierro::Internal(RenderGraphInternal::get(graph).describe(id) + ": zero extent");
+  }
+  return vk::Extent2D { width, height };
+}
+
+template<typename T>
+hierro::StatusOr<std::vector<std::vector<T>>>
+TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& graph) {
+  if (ids.empty()) {
+    return hierro::InvalidArgument("readback: no images selected");
+  }
+  // Conservatively align image-to-buffer copy offsets to 256B.
+  constexpr vk::DeviceSize kAlignment = 256;
+
+  struct Copy {
+    ImageId id;
+    Image* image = nullptr;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t bytes_per_pixel = 0;
+    vk::DeviceSize offset = 0;
+  };
+
+  std::vector<Copy> copies;
+  copies.reserve(ids.size());
+  vk::DeviceSize total = 0;
+  for (auto id : ids) {
+    auto* image = RenderGraphInternal::get(graph).image_of(id);
+    if (!image) {
+      return hierro::NotFound(
+        "readback: " + RenderGraphInternal::get(graph).describe(id)
+        + " not allocated yet (call render_frame() first?)"
+      );
+    }
+    if (!RenderGraphInternal::get(graph).is_initialized(id)) {
+      return hierro::FailedPrecondition(
+        "readback: " + RenderGraphInternal::get(graph).describe(id) + " has never been written"
+      );
+    }
+    ASSIGN_OR_RETURN(
+      auto bytes_per_pixel,
+      ReadbackTraits<T>::bytes_per_pixel(image->image_view_info.format)
+    );
+    ASSIGN_OR_RETURN(auto extent, this->image_extent(graph, id));
+    const auto max_size = std::numeric_limits<vk::DeviceSize>::max();
+    if (vk::DeviceSize(extent.width) > max_size / extent.height) {
+      return hierro::ResourceExhausted("readback: image pixel count overflows VkDeviceSize");
+    }
+    const vk::DeviceSize pixels = vk::DeviceSize(extent.width) * extent.height;
+    if (pixels > max_size / bytes_per_pixel || total > max_size - (kAlignment - 1)) {
+      return hierro::ResourceExhausted("readback: staging size overflows VkDeviceSize");
+    }
+    total = (total + kAlignment - 1) / kAlignment * kAlignment;
+    const vk::DeviceSize copy_size = pixels * bytes_per_pixel;
+    if (copy_size > max_size - total) {
+      return hierro::ResourceExhausted("readback: staging size overflows VkDeviceSize");
+    }
+    copies.push_back(Copy { id, image, extent.width, extent.height, bytes_per_pixel, total });
+    total += copy_size;
+  }
+
+  ASSIGN_OR_RETURN(auto staging, this->staging_buffer(total, StagingPurpose::eReadback));
+  RETURN_IF_ERROR(
+    this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      std::vector<vk::ImageMemoryBarrier2> barriers;
+      barriers.reserve(copies.size());
+      std::unordered_set<ImageId> barrier_ids;
+      const RenderGraph::Impl::ImageTracingState transfer_read {
+        vk::PipelineStageFlagBits2::eTransfer,
+        vk::AccessFlagBits2::eTransferRead,
+        vk::ImageLayout::eTransferSrcOptimal,
+      };
+      for (auto& copy : copies) {
+        if (!barrier_ids.insert(copy.id).second) {
+          continue; // Multiple output planes can read the same image; barrier it once.
+        }
+        auto state_it = RenderGraphInternal::get(graph).current_image_states_.find(copy.id);
+        RenderGraph::Impl::ImageTracingState current =
+          state_it == RenderGraphInternal::get(graph).current_image_states_.end()
+          ? RenderGraph::Impl::ImageTracingState {}
+          : state_it->second;
+        if (
+          auto barrier = RenderGraph::Impl::transition_barrier(
+            current,
+            transfer_read,
+            copy.image->image,
+            vk::ImageSubresourceRange { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 },
+            vk::PipelineStageFlagBits2::eTopOfPipe
+          )
+        ) {
+          barriers.push_back(*barrier);
+        }
+      }
+      if (!barriers.empty()) {
+        command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barriers));
+      }
+      for (auto& copy : copies) {
+        auto region = vk::BufferImageCopy()
+                        .setBufferOffset(copy.offset)
+                        .setBufferRowLength(0)
+                        .setBufferImageHeight(0)
+                        .setImageSubresource(
+                          vk::ImageSubresourceLayers()
+                            .setAspectMask(vk::ImageAspectFlagBits::eColor)
+                            .setMipLevel(0)
+                            .setBaseArrayLayer(0)
+                            .setLayerCount(1)
+                        )
+                        .setImageOffset({ 0, 0, 0 })
+                        .setImageExtent({ copy.width, copy.height, 1 });
+        command_buffer.copyImageToBuffer(
+          copy.image->image,
+          vk::ImageLayout::eTransferSrcOptimal,
+          staging.buffer->buffer,
+          region
+        );
+      }
+      const auto host_read = vk::BufferMemoryBarrier2()
+                               .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                               .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                               .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+                               .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
+                               .setBuffer(staging.buffer->buffer)
+                               .setOffset(0)
+                               .setSize(total);
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(host_read));
+      return hierro::Ok();
+    })
+  );
+  for (auto& copy : copies) {
+    RenderGraphInternal::get(graph).current_image_states_[copy.id] = {
+      vk::PipelineStageFlagBits2::eTransfer,
+      vk::AccessFlagBits2::eTransferRead,
+      vk::ImageLayout::eTransferSrcOptimal,
+    };
+  }
+  // No-op on coherent memory.
+  RETURN_IF_ERROR(staging.buffer->invalidate());
+
+  auto mapped = staging.buffer->mapped();
+  std::vector<std::vector<T>> planes;
+  planes.reserve(copies.size());
+  for (auto& copy : copies) {
+    planes.push_back(
+      ReadbackTraits<T>::decode(
+        mapped.data() + copy.offset,
+        size_t(copy.width) * copy.height,
+        copy.bytes_per_pixel
+      )
+    );
+  }
+  return planes;
+}
+
+template hierro::StatusOr<std::vector<std::vector<uint8_t>>>
+TransferManager::readback_images<uint8_t>(std::span<const ImageId> ids, RenderGraph& graph);
+
+template hierro::StatusOr<std::vector<std::vector<float>>>
+TransferManager::readback_images<float>(std::span<const ImageId> ids, RenderGraph& graph);
+
+} // namespace hierro

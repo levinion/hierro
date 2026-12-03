@@ -1,0 +1,14 @@
+file(GLOB_RECURSE SCENE_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+add_library(hierro_scene STATIC ${SCENE_SRC})
+add_library(hierro::scene ALIAS hierro_scene)
+target_include_directories(hierro_scene PUBLIC ${HIERRO_MODULES_DIR})
+target_link_libraries(hierro_scene PUBLIC hierro::core hierro)
+target_compile_options(hierro_scene PRIVATE
+  ${HIERRO_WARNINGS}
+  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
+)
+include(${HIERRO_ROOT_DIR}/cmake/HierroSlang.cmake)
+hierro_compile_slang(hierro_scene_mesh
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_mesh.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene)

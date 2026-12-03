@@ -1,0 +1,389 @@
+#include "hierro/render/renderer.hpp"
+#include "hierro/render/vulkan/canvas/canvas_internal.hpp"
+#include "hierro/render/vulkan/format.hpp"
+#include "hierro/render/vulkan/frame_scheduler.hpp"
+#include "hierro/render/vulkan/gpu_context.hpp"
+#include "hierro/render/vulkan/vulkan_internal.hpp"
+#include "hierro/render/vulkan/render_graph_internal.hpp"
+#include "hierro/render/vulkan/renderer_internal.hpp"
+#include "hierro/render/vulkan/swapchain.hpp"
+#include "hierro/native/vk_result.hpp"
+#include "hierro/render/resource_manager.hpp"
+#include "hierro/render/vertex.hpp"
+#include "hierro/core/status.hpp"
+#include <cstring>
+#include <format>
+#include <limits>
+#include <spdlog/spdlog.h>
+#include <string_view>
+
+namespace hierro {
+namespace {
+  std::string pipeline_cache_key(const PipelineDesc& desc) {
+    std::string key = desc.shader.string();
+    key += desc.compute ? "|c|" : "|g|";
+    for (auto format : desc.color_formats) {
+      key += std::to_string(static_cast<uint32_t>(format));
+      key += ',';
+    }
+    key += '|';
+    key += std::to_string(static_cast<uint32_t>(desc.depth_format));
+    key += '|';
+
+    const auto& graphics = desc.graphics;
+    key += std::to_string(static_cast<uint32_t>(graphics.cull_mode));
+    key += ',';
+    key += std::to_string(static_cast<uint32_t>(graphics.front_face));
+    key += ',';
+    key += std::to_string(static_cast<uint32_t>(graphics.polygon_mode));
+    key += ',';
+    key += std::to_string(static_cast<uint32_t>(graphics.depth_compare));
+    key += ',';
+    key += graphics.depth_test ? '1' : '0';
+    key += graphics.depth_write ? '1' : '0';
+    key += ',';
+    key += std::to_string(static_cast<uint32_t>(graphics.blend));
+    key += ',';
+    auto append_string = [&key](const std::string& value) {
+      key += std::to_string(value.size());
+      key += ':';
+      key += value;
+      key += ';';
+    };
+    append_string(graphics.vertex_entry);
+    append_string(graphics.fragment_entry);
+    append_string(desc.compute_entry);
+    return key;
+  }
+
+  vk::SamplerCreateInfo sampler_create_info(Sampler::Preset preset) {
+    switch (preset) {
+      case Sampler::Preset::eLinearClamp:
+        return vk::SamplerCreateInfo()
+          .setMagFilter(vk::Filter::eLinear)
+          .setMinFilter(vk::Filter::eLinear)
+          .setMipmapMode(vk::SamplerMipmapMode::eLinear)
+          .setAddressModeU(vk::SamplerAddressMode::eClampToEdge)
+          .setAddressModeV(vk::SamplerAddressMode::eClampToEdge)
+          .setAddressModeW(vk::SamplerAddressMode::eClampToEdge)
+          .setMaxLod(vk::LodClampNone);
+    }
+    return vk::SamplerCreateInfo();
+  }
+} // namespace
+
+Renderer::Renderer() = default;
+
+Renderer::~Renderer() {
+  if (this->impl_ && this->impl_->scheduler) {
+    this->impl_->scheduler->wait_idle();
+    this->impl_->scheduler->reset_swapchain();
+  }
+}
+
+hierro::StatusOr<std::unique_ptr<Renderer>> Renderer::init(Canvas& canvas) {
+  std::unique_ptr<Renderer> renderer(new Renderer());
+  renderer->impl_ = std::make_unique<Impl>();
+  auto& impl = *renderer->impl_;
+  ASSIGN_OR_RETURN(impl.gpu, GpuContext::init(canvas));
+  ASSIGN_OR_RETURN(impl.descriptors, DescriptorBackend::create(*impl.gpu));
+  impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu, canvas);
+  RETURN_IF_ERROR(impl.scheduler->init());
+  impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
+  impl.graph = std::make_unique<RenderGraph>(*renderer);
+  impl.resources =
+    ResourceManagerInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors, *impl.scheduler);
+  return renderer;
+}
+
+RenderGraph& Renderer::graph() {
+  return *this->impl_->graph;
+}
+
+ResourceManager& Renderer::resources() {
+  return *this->impl_->resources;
+}
+
+bool Renderer::has_surface() const {
+  return this->impl_ && this->impl_->gpu && this->impl_->gpu->has_surface();
+}
+
+bool Renderer::is_headless() const {
+  return !this->has_surface();
+}
+
+hierro::Extent2D Renderer::get_extent() const {
+  if (auto* swapchain = this->impl_->scheduler->swapchain()) {
+    return { swapchain->extent.width, swapchain->extent.height };
+  }
+  return this->impl_->gpu->canvas->extent();
+}
+
+hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads) {
+  return this->impl_->transfer->upload_textures(uploads, *this->impl_->graph);
+}
+
+hierro::StatusOr<Geometry> Renderer::create_geometry(MeshData parsed) {
+  return this->impl_->transfer->upload_geometry(std::move(parsed));
+}
+
+hierro::StatusOr<Pipeline*> Renderer::create_pipeline(PipelineDesc desc) {
+  return RendererInternal::create_pipeline(*this, std::move(desc));
+}
+
+hierro::StatusOr<GpuAddress>
+Renderer::alloc_transient(const void* data, size_t size, size_t align) {
+  return this->impl_->scheduler->alloc_transient(data, size, align);
+}
+
+hierro::StatusOr<uint32_t> Renderer::get_sampler(Sampler sampler) {
+  return RendererInternal::get_sampler(*this, sampler);
+}
+
+hierro::StatusOr<SampledImage> Renderer::sampled(ImageId id) {
+  return RendererInternal::sampled(*this, id);
+}
+
+hierro::StatusOr<uint32_t> Renderer::storage(ImageId id) {
+  return RendererInternal::storage(*this, id);
+}
+
+hierro::Status Renderer::render_frame() {
+  return this->impl_->scheduler->render_frame(*this->impl_->graph);
+}
+
+hierro::Status Renderer::recreate_swapchain() {
+  return this->impl_->scheduler->recreate_swapchain(*this->impl_->graph);
+}
+
+template<>
+hierro::StatusOr<std::vector<std::vector<uint8_t>>>
+Renderer::readback_all<uint8_t>(std::span<const ImageId> ids) {
+  return this->impl_->transfer->readback_images<uint8_t>(ids, *this->impl_->graph);
+}
+
+template<>
+hierro::StatusOr<std::vector<std::vector<float>>>
+Renderer::readback_all<float>(std::span<const ImageId> ids) {
+  return this->impl_->transfer->readback_images<float>(ids, *this->impl_->graph);
+}
+
+template<>
+hierro::StatusOr<std::vector<uint8_t>> Renderer::readback<uint8_t>(ImageId id) {
+  const ImageId ids[] = { id };
+  ASSIGN_OR_RETURN(auto planes, this->readback_all<uint8_t>(std::span<const ImageId>(ids, 1)));
+  return std::move(planes.front());
+}
+
+template<>
+hierro::StatusOr<std::vector<float>> Renderer::readback<float>(ImageId id) {
+  const ImageId ids[] = { id };
+  ASSIGN_OR_RETURN(auto planes, this->readback_all<float>(std::span<const ImageId>(ids, 1)));
+  return std::move(planes.front());
+}
+
+hierro::StatusOr<Snapshot> Renderer::snapshot(ImageId id) {
+  ASSIGN_OR_RETURN(auto pixels, this->readback<uint8_t>(id));
+  ASSIGN_OR_RETURN(auto extent, this->impl_->transfer->image_extent(*this->impl_->graph, id));
+  if (pixels.size() != size_t(extent.width) * extent.height * 4) {
+    return hierro::Internal("snapshot: pixel count doesn't match image extent");
+  }
+  auto* image = RenderGraphInternal::get(*this->impl_->graph).image_of(id);
+  if (!image) {
+    return hierro::NotFound("snapshot: " + this->impl_->graph->describe(id) + " not allocated");
+  }
+  Snapshot snapshot;
+  snapshot.pixels = std::move(pixels);
+  snapshot.width = extent.width;
+  snapshot.height = extent.height;
+  snapshot.format = from_vk(image->image_view_info.format);
+  return snapshot;
+}
+
+Renderer::Impl& RendererInternal::get(Renderer& renderer) {
+  return *renderer.impl_;
+}
+
+const Renderer::Impl& RendererInternal::get(const Renderer& renderer) {
+  return *renderer.impl_;
+}
+
+GpuContext& RendererInternal::gpu(Renderer& renderer) {
+  return *get(renderer).gpu;
+}
+
+DescriptorBackend& RendererInternal::descriptors(Renderer& renderer) {
+  return *get(renderer).descriptors;
+}
+
+TransferManager& RendererInternal::transfer(Renderer& renderer) {
+  return *get(renderer).transfer;
+}
+
+FrameScheduler& RendererInternal::scheduler(Renderer& renderer) {
+  return *get(renderer).scheduler;
+}
+
+RenderGraph& RendererInternal::graph(Renderer& renderer) {
+  return *get(renderer).graph;
+}
+
+vk::Format RendererInternal::color_format(Renderer& renderer) {
+  auto& impl = get(renderer);
+  if (auto* swapchain = impl.scheduler->swapchain()) {
+    return swapchain->surface_format.format;
+  }
+  return CanvasInternal::get(*impl.gpu->canvas).impl->preferred_format();
+}
+
+hierro::Status RendererInternal::refresh_desc(Renderer& renderer, ImageId id, const Image& image) {
+  auto& impl = get(renderer);
+  if (auto it = impl.descriptor_cache.sampled.find(id); it != impl.descriptor_cache.sampled.end()) {
+    RETURN_IF_ERROR(impl.descriptors->update_image(it->second, image));
+  }
+  if (auto it = impl.descriptor_cache.storage.find(id); it != impl.descriptor_cache.storage.end()) {
+    RETURN_IF_ERROR(impl.descriptors->update_storage_image(it->second, image));
+  }
+  return hierro::Ok();
+}
+
+hierro::StatusOr<uint32_t>
+RendererInternal::get_desc(Renderer& renderer, ImageId id, bool storage) {
+  auto& impl = get(renderer);
+  auto& cache = storage ? impl.descriptor_cache.storage : impl.descriptor_cache.sampled;
+  if (auto it = cache.find(id); it != cache.end()) {
+    return it->second;
+  }
+  auto* image = RenderGraphInternal::get(*impl.graph).image_of(id);
+  if (!image) {
+    return hierro::NotFound("get_desc: " + impl.graph->describe(id) + " not allocated");
+  }
+  uint32_t index =
+    storage ? impl.descriptors->alloc_storage_image(*image) : impl.descriptors->alloc_image(*image);
+  if (index == UINT32_MAX) {
+    return hierro::ResourceExhausted(
+      std::string(storage ? "get_storage_image" : "get_texture") + ": descriptor slots exhausted"
+    );
+  }
+  cache[id] = index;
+  return index;
+}
+
+hierro::StatusOr<Pipeline*>
+RendererInternal::create_pipeline(Renderer& renderer, PipelineDesc desc) {
+  auto& impl = get(renderer);
+  std::string key = pipeline_cache_key(desc);
+  if (auto it = impl.pipelines.find(key); it != impl.pipelines.end()) {
+    return it->second.get();
+  }
+  ASSIGN_OR_RETURN(
+    auto pipeline,
+    create_pipeline_impl(
+      *impl.gpu,
+      *impl.descriptors,
+      std::move(desc),
+      RendererInternal::color_format(renderer)
+    )
+  );
+  Pipeline* raw = pipeline.get();
+  impl.pipelines.emplace(std::move(key), std::move(pipeline));
+  return raw;
+}
+
+hierro::StatusOr<Pipeline*> RendererInternal::create_pipeline_for_pass(
+  Renderer& renderer,
+  Pass& pass,
+  const std::filesystem::path& shader,
+  GraphicsPipelineState state
+) {
+  auto& pass_impl = PassInternal::get(pass);
+  if (pass_impl.image_writes.empty()) {
+    return hierro::InvalidArgument(
+      "create_pipeline: pass '" + pass.name + "' has no write() targets"
+    );
+  }
+  auto& graph_impl = RenderGraphInternal::get(*get(renderer).graph);
+  std::vector<Format> colors;
+  Format depth = Format::eUndefined;
+  for (auto id : pass_impl.image_writes) {
+    if (id == SWAPCHAIN_ID) {
+      colors.push_back(from_vk(RendererInternal::color_format(renderer)));
+      continue;
+    }
+    auto it = graph_impl.registered_.find(id);
+    if (it == graph_impl.registered_.end()) {
+      continue;
+    }
+    if (is_depth_vk_format(it->second.info.format)) {
+      depth = from_vk(it->second.info.format);
+    } else {
+      colors.push_back(from_vk(it->second.info.format));
+    }
+  }
+  PipelineDesc desc;
+  desc.shader = shader;
+  desc.color_formats = std::move(colors);
+  desc.depth_format = depth;
+  desc.graphics = std::move(state);
+  return RendererInternal::create_pipeline(renderer, std::move(desc));
+}
+
+void RendererInternal::push_data(
+  Renderer& renderer,
+  vk::raii::CommandBuffer& command_buffer,
+  const void* data,
+  size_t size
+) {
+  if (data == nullptr || size == 0 || size > 128 || (size % 4) != 0) {
+    spdlog::error("Renderer::push_data: invalid push data ({} bytes)", size);
+    return;
+  }
+  get(renderer).descriptors->push_data(command_buffer, data, size);
+}
+
+void RendererInternal::on_bind_pipeline(
+  Renderer& renderer,
+  vk::raii::CommandBuffer& command_buffer,
+  vk::PipelineBindPoint bind_point
+) {
+  get(renderer).descriptors->on_bind_pipeline(command_buffer, bind_point);
+}
+
+hierro::StatusOr<uint32_t> RendererInternal::get_sampler(Renderer& renderer, Sampler sampler) {
+  uint32_t index = get(renderer).descriptors->alloc_sampler(sampler_create_info(sampler.preset()));
+  if (index == UINT32_MAX) {
+    return hierro::ResourceExhausted("get_sampler: descriptor slots exhausted");
+  }
+  return index;
+}
+
+hierro::StatusOr<SampledImage> RendererInternal::sampled(Renderer& renderer, ImageId id) {
+  auto& impl = get(renderer);
+  if (auto* entry = RenderGraphInternal::get(*impl.graph).find(id); entry && entry->texture) {
+    ASSIGN_OR_RETURN(auto handles, entry->texture->handles());
+    return SampledImage { handles.texture, handles.sampler };
+  }
+  ASSIGN_OR_RETURN(auto image, RendererInternal::get_desc(renderer, id, false));
+  ASSIGN_OR_RETURN(auto sampler, RendererInternal::get_sampler(renderer, Sampler::linear_clamp()));
+  return SampledImage { image, sampler };
+}
+
+hierro::StatusOr<uint32_t> RendererInternal::storage(Renderer& renderer, ImageId id) {
+  return RendererInternal::get_desc(renderer, id, true);
+}
+
+hierro::StatusOr<GpuAddress>
+RendererInternal::alloc_transient(Renderer& renderer, const void* data, size_t size, size_t align) {
+  return get(renderer).scheduler->alloc_transient(data, size, align);
+}
+
+void RendererInternal::invalidate_graph(Renderer& renderer) {
+  RenderGraphInternal::get(*get(renderer).graph).invalidate_schedule();
+}
+
+hierro::StatusOr<vk::raii::ShaderModule>
+RendererInternal::create_shader_module(Renderer& renderer, const std::vector<char>& code) {
+  return get(renderer).gpu->create_shader_module(code);
+}
+
+} // namespace hierro

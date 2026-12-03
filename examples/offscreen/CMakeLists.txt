@@ -17,7 +17,6 @@ target_link_libraries(offscreen PRIVATE hierro)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(OpenEXR IMPORTED_TARGET REQUIRED OpenEXR)
 target_link_libraries(offscreen PRIVATE PkgConfig::OpenEXR)
-target_include_directories(offscreen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
 # shader (same source as ../forward)

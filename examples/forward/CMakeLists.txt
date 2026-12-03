@@ -14,7 +14,6 @@ endif()
 # backend sources or windowing deps here (glfw3 comes transitively). 
 add_executable(forward main.cpp)
 target_link_libraries(forward PRIVATE hierro)
-target_include_directories(forward PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
 hierro_compile_slang(shader

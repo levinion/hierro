@@ -1,0 +1,55 @@
+#pragma once
+
+#include "hierro/render/buffer.hpp"
+#include "hierro/render/geometry.hpp"
+#include "hierro/core/handle.hpp"
+#include "hierro/core/status.hpp"
+#include <filesystem>
+#include <memory>
+#include <string_view>
+
+namespace hierro {
+
+class Renderer;
+class Texture;
+struct MeshData;
+
+// Owns named textures/meshes/buffers borrowed by the graph.
+class ResourceManager {
+public:
+  ResourceManager(const ResourceManager&) = delete;
+  ResourceManager& operator=(const ResourceManager&) = delete;
+
+  ~ResourceManager();
+
+  hierro::StatusOr<TextureHandle>
+  load_texture(std::string_view name, const std::filesystem::path& path);
+  hierro::StatusOr<TextureHandle>
+  add_texture(std::string_view name, std::unique_ptr<Texture> texture);
+  TextureHandle find_texture(std::string_view name) const;
+  Texture* get(TextureHandle handle) const;
+  hierro::Status destroy(TextureHandle handle);
+
+  hierro::StatusOr<MeshHandle>
+  load_mesh(std::string_view name, const std::filesystem::path& model_path);
+  hierro::StatusOr<MeshHandle> add_mesh(std::string_view name, MeshData data);
+  MeshHandle find_mesh(std::string_view name) const;
+  Geometry* get(MeshHandle handle) const;
+  hierro::Status destroy(MeshHandle handle);
+
+  hierro::StatusOr<BufferHandle> create_buffer(std::string_view name, BufferDesc desc);
+  BufferHandle find_buffer(std::string_view name) const;
+  Buffer* get(BufferHandle handle) const;
+  hierro::Status destroy(BufferHandle handle);
+
+  struct Impl;
+
+private:
+  friend class Renderer;
+  friend struct ResourceManagerInternal;
+
+  explicit ResourceManager(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
+};
+
+} // namespace hierro

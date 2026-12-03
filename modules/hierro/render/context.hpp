@@ -1,0 +1,68 @@
+#pragma once
+
+#include "hierro/render/resource_id.hpp"
+#include "hierro/core/status.hpp"
+#include "hierro/core/types.hpp"
+#include <cstddef>
+#include <memory>
+
+namespace hierro {
+
+class Buffer;
+class Pipeline;
+
+// Per-pass recording facade. Backend command objects stay private.
+class RenderContext {
+public:
+  ~RenderContext();
+  RenderContext(const RenderContext&) = delete;
+  RenderContext& operator=(const RenderContext&) = delete;
+  RenderContext(RenderContext&&) noexcept;
+  RenderContext& operator=(RenderContext&&) noexcept;
+
+  hierro::Extent2D extent() const;
+  float aspect_ratio() const;
+
+  hierro::Status bind_pipeline(Pipeline* pipeline);
+
+  template<typename T>
+  void push_data(const T& data) {
+    static_assert(sizeof(T) <= 128, "push data exceeds 128-byte minimum limit");
+    this->push_data_bytes(&data, sizeof(T));
+  }
+
+  hierro::StatusOr<GpuAddress> upload_transient(const void* data, size_t size, size_t align = 16);
+
+  template<typename T>
+  hierro::StatusOr<GpuAddress> upload_transient(const T& data) {
+    return this->upload_transient(&data, sizeof(T), alignof(T));
+  }
+
+  // Makes prior storage writes visible to host reads from this buffer.
+  hierro::Status host_read(Buffer& buffer);
+
+  hierro::StatusOr<SampledImage> sampled(ImageId id);
+  hierro::StatusOr<uint32_t> storage(ImageId id);
+  hierro::StatusOr<uint32_t> sampler(Sampler preset);
+
+  void draw(
+    uint32_t vertex_count,
+    uint32_t instance_count = 1,
+    uint32_t first_vertex = 0,
+    uint32_t first_instance = 0
+  );
+
+  // Ceil-divides groups; rejects zero local size.
+  void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1);
+  hierro::Status dispatch_2d(uint32_t width, uint32_t height, uint32_t local_x, uint32_t local_y);
+
+  struct Impl;
+
+private:
+  friend struct RenderContextInternal;
+  explicit RenderContext(std::unique_ptr<Impl> impl);
+  void push_data_bytes(const void* data, size_t size);
+  std::unique_ptr<Impl> impl_;
+};
+
+} // namespace hierro

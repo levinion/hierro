@@ -1,0 +1,38 @@
+#include "hierro/scene/scene_plugin.hpp"
+#include "hierro/core/app.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/extract.hpp"
+#include "hierro/scene/scene.hpp"
+#include <utility>
+
+namespace hierro {
+
+std::string_view ScenePlugin::name() const {
+  return "scene";
+}
+
+hierro::Status ScenePlugin::build(App& app) {
+  app.world().ensure_resource<FrameSceneData>();
+
+  if (!app.has_plugin<TransformPlugin>()) {
+    app.add_plugin<TransformPlugin>();
+  }
+
+  app.add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return hierro::Ok();
+    }
+    if (auto* exits = world.try_resource<Events<AppExit>>(); exits && !exits->empty()) {
+      return hierro::Ok();
+    }
+    const auto extent = render->get_renderer().get_extent();
+    const float aspect = extent.height > 0 ? float(extent.width) / float(extent.height) : 1.f;
+    ASSIGN_OR_RETURN(auto data, extract_scene(world.registry(), render->resources(), aspect));
+    world.resource<FrameSceneData>() = std::move(data);
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro

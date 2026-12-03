@@ -14,7 +14,6 @@ endif()
 # backend sources or windowing deps here (glfw3 comes transitively).
 add_executable(life main.cpp)
 target_link_libraries(life PRIVATE hierro)
-target_include_directories(life PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
 # shaders: life is compute (compMain), display is graphics (vert/fragMain)

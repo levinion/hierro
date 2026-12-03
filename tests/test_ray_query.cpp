@@ -1,6 +1,6 @@
 #include "hierro/hierro.hpp"
 #include "hierro/native/vulkan.hpp"
-#include "../src/backend/vulkan/vk_result.hpp"
+#include "hierro/native/vk_result.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>

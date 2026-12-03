@@ -83,7 +83,10 @@ hierro::Status run() {
   test::check(is_solid(f1, 0, 255, 0), "second frame still green");
   ASSIGN_OR_RETURN(auto d1, r->readback<uint8_t>(depth_color));
   ASSIGN_OR_RETURN(auto positive1, r->readback<uint8_t>(control_color));
-  test::check(is_solid(d1, 255, 0, 0), "depth 0.25 survives across frames without reinitialization");
+  test::check(
+    is_solid(d1, 255, 0, 0),
+    "depth 0.25 survives across frames without reinitialization"
+  );
   test::check(is_solid(positive1, 0, 255, 0), "second-frame positive control draws green");
   return hierro::Ok();
 }

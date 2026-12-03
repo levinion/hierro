@@ -1,0 +1,67 @@
+#pragma once
+
+#include "hierro/core/status.hpp"
+#include "hierro/core/types.hpp"
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+
+namespace hierro {
+
+class Renderer;
+
+class Texture;
+
+struct TextureUpload {
+  Texture* texture = nullptr;
+  const void* data = nullptr;
+};
+
+struct TextureHandles {
+  uint32_t texture = UINT32_MAX;
+  uint32_t sampler = UINT32_MAX;
+};
+
+// Raw texels in `format`'s channel order, row-major/top-left origin.
+struct TextureDesc {
+  uint32_t width = 0;
+  uint32_t height = 0;
+  hierro::Format format = hierro::Format::eR8G8B8A8Srgb;
+  const void* data = nullptr;
+};
+
+struct TextureInfo {
+  uint32_t width = 0;
+  uint32_t height = 0;
+  hierro::Format format = hierro::Format::eUndefined;
+  uint32_t texel_bytes = 0;
+};
+
+class Texture {
+public:
+  ~Texture();
+  Texture(const Texture&) = delete;
+  Texture& operator=(const Texture&) = delete;
+  Texture(Texture&&) noexcept;
+  Texture& operator=(Texture&&) noexcept;
+
+  static hierro::StatusOr<std::unique_ptr<Texture>>
+  load(Renderer& renderer, const std::filesystem::path& path);
+
+  // Single-mip, clamp-to-edge, linear-filtered texture from raw pixels.
+  static hierro::StatusOr<std::unique_ptr<Texture>>
+  create(Renderer& renderer, const TextureDesc& desc);
+
+  const TextureInfo& info() const;
+  hierro::StatusOr<TextureHandles> handles();
+
+  struct Impl;
+
+private:
+  friend struct TextureInternal;
+  Texture();
+  explicit Texture(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
+};
+
+} // namespace hierro
