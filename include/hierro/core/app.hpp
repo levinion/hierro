@@ -67,6 +67,11 @@ public:
     return *this;
   }
 
+  template<typename P>
+  bool has_plugin() const {
+    return this->plugin_hashes_.contains(entt::type_hash<P>::value());
+  }
+
   template<typename P, typename... Args>
     requires std::derived_from<P, Plugin>
   App& add_plugin(Args&&... args) {

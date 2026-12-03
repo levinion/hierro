@@ -3,6 +3,7 @@
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/transform_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/default_plugins.hpp"
 #include <entt/entt.hpp>
 #include <string_view>
 

@@ -1,10 +1,13 @@
 #include "hierro/hierro.hpp"
-#include "hierro/app/app.hpp"
-#include <utility>
+#include <cstdint>
 
 #include "check.hpp"
 
 namespace {
+
+struct LoopState {
+  hierro::ImageId color = hierro::INVALID_IMAGE_ID;
+};
 
 hierro::Status run_spec_validation() {
   auto zero = hierro::Canvas::create(hierro::CanvasSpec::headless(0, 32));
@@ -20,32 +23,48 @@ hierro::Status run_spec_validation() {
   return hierro::Ok();
 }
 
-hierro::Status run() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(32, 32)));
-  ASSIGN_OR_RETURN(auto app, hierro::Application::init(std::move(canvas)));
-  hierro::Renderer& r = app->renderer();
-  hierro::RenderGraph& g = app->graph();
-  auto color = g.add_color_target();
-  auto& pass = g.add_pass("clear").write(color);
-  pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
-
-  test::check(app->poll(), "headless poll() true");
-
-  int n = 0;
-  bool frames_ok = true;
-  while (app->poll() && n < 5) {
-    if (!app->render_frame().has_value()) {
-      frames_ok = false;
-      break;
-    }
-    auto snap = r.snapshot(color);
-    if (!snap.has_value() || snap->pixels.size() != 32 * 32 * 4) {
-      frames_ok = false;
-      break;
-    }
-    n++;
+hierro::Status setup_loop(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("app loop test requires RenderPlugin");
   }
-  test::check(frames_ok && n == 5, "bounded 5-frame headless loop");
+  auto& graph = render->graph();
+  auto color = graph.add_color_target();
+  auto& pass = graph.add_pass("clear").write(color);
+  pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
+  world.insert_resource<LoopState>(LoopState { color });
+  return hierro::Ok();
+}
+
+hierro::Status run() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>()
+    .add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(32, 32))
+    .add_system(hierro::Stage::Startup, setup_loop);
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::Internal("app loop test has no RenderDevice");
+  }
+
+  bool frames_ok = true;
+  for (int n = 0; n < 5; ++n) {
+    if (!app.update().has_value()) {
+      frames_ok = false;
+      break;
+    }
+    const auto& state = app.world().resource<LoopState>();
+    auto snapshot = render->get_renderer().snapshot(state.color);
+    if (!snapshot.has_value() || snapshot->pixels.size() != 32 * 32 * 4) {
+      frames_ok = false;
+      break;
+    }
+  }
+  test::check(frames_ok, "bounded 5-frame offscreen update loop");
+
+  app.world().resource<hierro::Events<hierro::AppExit>>().send(hierro::AppExit { 0 });
+  RETURN_IF_ERROR(app.update());
+  test::check(app.should_exit(), "AppExit event is observable after update");
   return hierro::Ok();
 }
 

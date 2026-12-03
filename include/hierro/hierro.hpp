@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/types.hpp"
+#include "hierro/core.hpp"
 #include "hierro/fs.hpp"
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/renderer/render_plugin.hpp"
@@ -17,5 +18,4 @@
 #include "hierro/renderer/geometry.hpp"
 #include "hierro/renderer/resource_manager.hpp"
 #include "hierro/renderer/snapshot.hpp"
-#include "hierro/app/app.hpp"
 #include "hierro/status.hpp"

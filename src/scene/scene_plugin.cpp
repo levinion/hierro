@@ -14,10 +14,9 @@ std::string_view ScenePlugin::name() const {
 hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<FrameSceneData>();
 
-  app.add_system(Stage::PostUpdate, [](World& world) -> hierro::Status {
-    update_world_transforms(world.registry());
-    return hierro::Ok();
-  });
+  if (!app.has_plugin<TransformPlugin>()) {
+    app.add_plugin<TransformPlugin>();
+  }
 
   app.add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();

@@ -109,6 +109,7 @@ hierro::Status run_plugin_integration() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
   app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   app.add_system(hierro::Stage::Startup, setup_plugin_scene);
   RETURN_IF_ERROR(app.update());

@@ -134,9 +134,7 @@ hierro::Status animate_scene(hierro::World& world) {
 
 int main() {
   hierro::App app;
-  app.add_plugin<hierro::TimePlugin>()
-    .add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::windowed())
-    .add_plugin<hierro::ScenePlugin>()
+  app.add_plugin<hierro::DefaultPlugins>(hierro::CanvasSpec::windowed())
     .add_system(hierro::Stage::Startup, setup_scene)
     .add_system(hierro::Stage::Update, animate_scene);
   EXIT_IF_ERROR(app.run());

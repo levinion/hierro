@@ -16,7 +16,7 @@ endif()
 
 # CONFIGURE_DEPENDS: new .cpp files are picked up on the next build
 # without a manual re-cmake.
-file(GLOB_RECURSE LIB_SRC CONFIGURE_DEPENDS src/backend/vulkan/*.cpp src/app/*.cpp)
+file(GLOB_RECURSE LIB_SRC CONFIGURE_DEPENDS src/backend/vulkan/*.cpp)
 list(FILTER LIB_SRC EXCLUDE REGEX ".*main\\.cpp$")
 add_library(${NAME} STATIC ${LIB_SRC})
 target_include_directories(${NAME} PUBLIC include/)

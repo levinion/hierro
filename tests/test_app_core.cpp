@@ -134,7 +134,9 @@ hierro::Status run_resources_and_events() {
 hierro::Status run_plugins_and_errors() {
   int builds = 0;
   hierro::App app;
+  test::check(!app.has_plugin<CountingPlugin>(), "has_plugin is false before registration");
   app.add_plugin<CountingPlugin>(&builds);
+  test::check(app.has_plugin<CountingPlugin>(), "has_plugin is true after registration");
   app.add_plugin<CountingPlugin>(&builds);
   auto duplicate = app.update();
   test::check(
