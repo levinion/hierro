@@ -266,6 +266,16 @@ hierro::Status run_fly_camera() {
     "FlyCamera moves forward by move_speed * delta_seconds"
   );
 
+  app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
+    hierro::MouseButtonEvent { hierro::MouseButton::Right, hierro::ButtonState::Pressed }
+  );
+  app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
+    hierro::MouseMotionEvent { 100.f, 0.f, 100.f, 0.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  const auto turned_forward = glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
+  test::check(turned_forward.x > 0.f, "FlyCamera turns right for positive mouse dx");
+
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::Escape, hierro::ButtonState::Pressed, false }
   );

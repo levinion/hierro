@@ -77,7 +77,7 @@ hierro::Status FlyCameraPlugin::build(App& app) {
 
       if (look) {
         const glm::vec2 delta = input->mouse_delta();
-        fly.yaw -= delta.x * fly.look_sensitivity;
+        fly.yaw += delta.x * fly.look_sensitivity;
         fly.pitch = std::clamp(fly.pitch - delta.y * fly.look_sensitivity, -1.55f, 1.55f);
       }
 
