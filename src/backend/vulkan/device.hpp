@@ -48,28 +48,28 @@ public:
   void set_name(vk::ObjectType type, uint64_t handle, std::string_view name) const;
 
   void set_name(vk::Image image, std::string_view name) const {
-    this->set_name(vk::ObjectType::eImage, to_handle(image), name);
+    this->set_name(vk::ObjectType::eImage, nativeValue(image), name);
   }
 
   void set_name(vk::ImageView view, std::string_view name) const {
-    this->set_name(vk::ObjectType::eImageView, to_handle(view), name);
+    this->set_name(vk::ObjectType::eImageView, nativeValue(view), name);
   }
 
   void set_name(vk::Buffer buffer, std::string_view name) const {
-    this->set_name(vk::ObjectType::eBuffer, to_handle(buffer), name);
+    this->set_name(vk::ObjectType::eBuffer, nativeValue(buffer), name);
   }
 
   void set_name(vk::Pipeline pipeline, std::string_view name) const {
-    this->set_name(vk::ObjectType::ePipeline, to_handle(pipeline), name);
+    this->set_name(vk::ObjectType::ePipeline, nativeValue(pipeline), name);
   }
 
   void set_name(vk::CommandBuffer command_buffer, std::string_view name) const {
-    this->set_name(vk::ObjectType::eCommandBuffer, to_handle(command_buffer), name);
+    this->set_name(vk::ObjectType::eCommandBuffer, nativeValue(command_buffer), name);
   }
 
 private:
   template<typename Handle>
-  static uint64_t to_handle(Handle handle) {
+  static uint64_t nativeValue(Handle handle) {
     return reinterpret_cast<uint64_t>(static_cast<typename Handle::CType>(handle));
   }
 

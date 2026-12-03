@@ -27,6 +27,8 @@ struct FrameSceneData {
 };
 
 hierro::StatusOr<FrameSceneData>
+extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio);
+hierro::StatusOr<FrameSceneData>
 extract_scene(Scene& scene, ResourceManager& resources, float aspect_ratio);
 
 } // namespace hierro

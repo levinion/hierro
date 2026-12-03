@@ -135,6 +135,7 @@ target_compile_options(hierro_core PRIVATE
   ${HIERRO_WARNINGS}
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
 )
+target_link_libraries(${NAME} PUBLIC hierro::core)
 
 if(HIERRO_BUILD_SCENE)
   file(GLOB_RECURSE SCENE_SRC CONFIGURE_DEPENDS src/scene/*.cpp)

@@ -6,9 +6,8 @@
 namespace hierro {
 
 hierro::StatusOr<FrameSceneData>
-extract_scene(Scene& scene, ResourceManager& resources, float aspect_ratio) {
-  scene.update_transforms();
-  auto& registry = scene.registry();
+extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio) {
+  update_world_transforms(registry);
 
   entt::entity camera_entity = entt::null;
   for (auto entity : registry.view<const Camera>()) {
@@ -64,6 +63,11 @@ extract_scene(Scene& scene, ResourceManager& resources, float aspect_ratio) {
     data.draws.push_back(item);
   }
   return data;
+}
+
+hierro::StatusOr<FrameSceneData>
+extract_scene(Scene& scene, ResourceManager& resources, float aspect_ratio) {
+  return extract_scene(scene.registry(), resources, aspect_ratio);
 }
 
 } // namespace hierro

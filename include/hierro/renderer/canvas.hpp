@@ -60,6 +60,11 @@ struct CanvasSpec {
   headless(uint32_t w = 800, uint32_t h = 600, hierro::Format f = hierro::Format::eR8G8B8A8Srgb) {
     return CanvasSpec { Headless { w, h, f } };
   }
+
+  static CanvasSpec
+  offscreen(uint32_t w = 800, uint32_t h = 600, hierro::Format f = hierro::Format::eR8G8B8A8Srgb) {
+    return headless(w, h, f);
+  }
 };
 
 } // namespace hierro

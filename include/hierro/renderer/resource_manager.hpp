@@ -22,29 +22,18 @@ public:
 
   ~ResourceManager();
 
-  // Compatibility wrappers returning borrowed pointers.
-  hierro::StatusOr<Texture*> load_texture(std::string_view name, const std::filesystem::path& path);
-  hierro::StatusOr<Texture*> add_texture(std::string_view name, std::unique_ptr<Texture> texture);
-  Texture* find_texture(std::string_view name) const;
-
-  hierro::StatusOr<Geometry*>
-  load_mesh(std::string_view name, const std::filesystem::path& model_path);
-  hierro::StatusOr<Geometry*> add_mesh(std::string_view name, MeshData data);
-  Geometry* find_mesh(std::string_view name) const;
-
-  // Generation-handle API.
   hierro::StatusOr<TextureHandle>
-  load_texture_handle(std::string_view name, const std::filesystem::path& path);
+  load_texture(std::string_view name, const std::filesystem::path& path);
   hierro::StatusOr<TextureHandle>
-  add_texture_handle(std::string_view name, std::unique_ptr<Texture> texture);
-  TextureHandle find_texture_handle(std::string_view name) const;
+  add_texture(std::string_view name, std::unique_ptr<Texture> texture);
+  TextureHandle find_texture(std::string_view name) const;
   Texture* get(TextureHandle handle) const;
   hierro::Status destroy(TextureHandle handle);
 
   hierro::StatusOr<MeshHandle>
-  load_mesh_handle(std::string_view name, const std::filesystem::path& model_path);
-  hierro::StatusOr<MeshHandle> add_mesh_handle(std::string_view name, MeshData data);
-  MeshHandle find_mesh_handle(std::string_view name) const;
+  load_mesh(std::string_view name, const std::filesystem::path& model_path);
+  hierro::StatusOr<MeshHandle> add_mesh(std::string_view name, MeshData data);
+  MeshHandle find_mesh(std::string_view name) const;
   Geometry* get(MeshHandle handle) const;
   hierro::Status destroy(MeshHandle handle);
 

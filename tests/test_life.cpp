@@ -123,7 +123,14 @@ hierro::Status run_imported_texture() {
   std::vector<uint8_t> pixels(W * H * 4, 255);
   hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
   ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*r, desc));
-  ASSIGN_OR_RETURN(auto* owned_texture, r->resources().add_texture("white", std::move(texture)));
+  ASSIGN_OR_RETURN(
+    auto owned_texture_handle,
+    r->resources().add_texture("white", std::move(texture))
+  );
+  auto* owned_texture = r->resources().get(owned_texture_handle);
+  if (!owned_texture) {
+    return hierro::Internal("imported texture handle failed to resolve");
+  }
   auto imported = r->graph().add_texture("white", *owned_texture);
   auto output = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
 
@@ -171,8 +178,7 @@ hierro::Status run_imported_texture() {
   ASSIGN_OR_RETURN(auto updated, r->readback<uint8_t>(output));
   bool black = updated.size() == size_t(W) * H * 4;
   for (size_t i = 0; black && i < updated.size(); i += 4) {
-    black = updated[i] == 0 && updated[i + 1] == 0 && updated[i + 2] == 0
-      && updated[i + 3] == 255;
+    black = updated[i] == 0 && updated[i + 1] == 0 && updated[i + 2] == 0 && updated[i + 3] == 255;
   }
   test::check(black, "re-uploaded texture can be sampled on the next frame");
   return hierro::Ok();
@@ -184,7 +190,11 @@ hierro::Status run_imported_mips() {
   ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
   auto asset = std::filesystem::path(__FILE__).parent_path().parent_path()
     / "examples/assets/textures/texture.jpg";
-  ASSIGN_OR_RETURN(auto* texture, r->resources().load_texture("mip_jpeg", asset));
+  ASSIGN_OR_RETURN(auto texture_handle, r->resources().load_texture("mip_jpeg", asset));
+  auto* texture = r->resources().get(texture_handle);
+  if (!texture) {
+    return hierro::Internal("mip texture handle failed to resolve");
+  }
   auto imported = r->graph().add_texture("mip_jpeg", *texture);
   auto output = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
   auto& pass = r->graph().add_pass("read_imported_mip").read(imported).write(output);

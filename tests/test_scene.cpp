@@ -51,6 +51,82 @@ bool matrix_near(const glm::mat4& a, const glm::mat4& b) {
   return true;
 }
 
+struct IntegrationState {
+  hierro::ImageId color = hierro::INVALID_IMAGE_ID;
+};
+
+hierro::Status setup_plugin_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("plugin integration requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("triangle", make_triangle()));
+
+  auto& registry = world.registry();
+  const auto camera = world.spawn();
+  registry.emplace<hierro::Transform>(camera);
+  registry.emplace<hierro::WorldTransform>(camera);
+  registry.get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
+  registry.emplace<hierro::Camera>(camera);
+
+  for (float x : { -0.35f, 0.35f }) {
+    const auto entity = world.spawn();
+    registry.emplace<hierro::Transform>(entity);
+    registry.emplace<hierro::WorldTransform>(entity);
+    registry.get<hierro::Transform>(entity).position = { x, 0.f, 0.f };
+    registry.emplace<hierro::MeshRenderer>(
+      entity,
+      hierro::MeshRenderer {
+        mesh,
+        {},
+        x < 0.f ? glm::vec4(1.f, 0.f, 0.f, 1.f) : glm::vec4(0.f, 1.f, 0.f, 1.f),
+        true,
+      }
+    );
+  }
+
+  auto& graph = render->graph();
+  auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  auto& pass = graph.add_pass("plugin_scene").write(color).clear_color(0.f, 0.f, 0.f, 1.f);
+  RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene_mesh.spv"));
+  const auto* world_ptr = &world;
+  pass.on_execute([world_ptr](hierro::RenderContext& ctx) -> hierro::Status {
+    const auto& frame_data = world_ptr->resource<hierro::FrameSceneData>();
+    for (const auto& draw : frame_data.draws) {
+      SceneUbo ubo { draw.model, frame_data.view, frame_data.proj };
+      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+      ctx.push_data(ScenePush { draw.mesh.verts, draw.mesh.indices, ubo_address, draw.base_color });
+      ctx.draw(draw.mesh.index_count);
+    }
+    return hierro::Ok();
+  });
+  world.insert_resource<IntegrationState>(IntegrationState { color });
+  return hierro::Ok();
+}
+
+hierro::Status run_plugin_integration() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_system(hierro::Stage::Startup, setup_plugin_scene);
+  RETURN_IF_ERROR(app.update());
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "RenderPlugin installs RenderDevice");
+  const auto& state = app.world().resource<IntegrationState>();
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(state.color));
+  const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
+    return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
+  };
+  const bool left_red = pixel(18, 32, 0) > 200 && pixel(18, 32, 1) < 50;
+  const bool right_green = pixel(46, 32, 1) > 200 && pixel(46, 32, 0) < 50;
+  test::check(left_red, "plugin scene extracts and renders the left draw");
+  test::check(right_green, "plugin scene extracts and renders the right draw");
+  return hierro::Ok();
+}
+
 hierro::Status run_hierarchy_and_cycle() {
   hierro::Scene scene;
   const auto parent = scene.create_entity("parent");
@@ -122,8 +198,8 @@ hierro::Status run_extract_filtering() {
   hierro::Scene scene;
   auto& resources = renderer->resources();
 
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh_handle("triangle", make_triangle()));
-  ASSIGN_OR_RETURN(auto stale_mesh, resources.add_mesh_handle("stale", make_triangle()));
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto stale_mesh, resources.add_mesh("stale", make_triangle()));
   RETURN_IF_ERROR(resources.destroy(stale_mesh));
 
   const auto camera_entity = scene.create_entity("camera");
@@ -163,7 +239,7 @@ hierro::Status run_end_to_end() {
   hierro::Scene scene;
   auto& resources = renderer->resources();
 
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh_handle("triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("triangle", make_triangle()));
   const auto camera = scene.create_entity("camera");
   scene.registry().emplace<hierro::Camera>(camera);
   scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
@@ -218,6 +294,7 @@ hierro::Status run_end_to_end() {
 
 int main() {
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
+  EXIT_IF_ERROR(run_plugin_integration());
   EXIT_IF_ERROR(run_transform_plugin());
   EXIT_IF_ERROR(run_extract_filtering());
   EXIT_IF_ERROR(run_end_to_end());

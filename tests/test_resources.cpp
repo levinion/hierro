@@ -32,7 +32,7 @@ hierro::Status run_texture_lifetime() {
   auto& resources = renderer->resources();
 
   ASSIGN_OR_RETURN(auto texture, make_texture(*renderer));
-  ASSIGN_OR_RETURN(auto handle, resources.add_texture_handle("lifetime", std::move(texture)));
+  ASSIGN_OR_RETURN(auto handle, resources.add_texture("lifetime", std::move(texture)));
   test::check(handle.valid(), "texture handle is valid after registration");
   test::check(resources.get(handle) != nullptr, "texture handle resolves");
   auto* registered = resources.get(handle);
@@ -51,7 +51,7 @@ hierro::Status run_texture_lifetime() {
   );
 
   ASSIGN_OR_RETURN(auto texture_b, make_texture(*renderer));
-  ASSIGN_OR_RETURN(auto handle_b, resources.add_texture_handle("deferred", std::move(texture_b)));
+  ASSIGN_OR_RETURN(auto handle_b, resources.add_texture("deferred", std::move(texture_b)));
   auto* registered_b = resources.get(handle_b);
   ASSIGN_OR_RETURN(auto descriptor_handles_b, registered_b->handles());
   test::check(
@@ -61,7 +61,7 @@ hierro::Status run_texture_lifetime() {
 
   RETURN_IF_ERROR(renderer->render_frame());
   ASSIGN_OR_RETURN(auto texture_c, make_texture(*renderer));
-  ASSIGN_OR_RETURN(auto handle_c, resources.add_texture_handle("reused", std::move(texture_c)));
+  ASSIGN_OR_RETURN(auto handle_c, resources.add_texture("reused", std::move(texture_c)));
   auto* registered_c = resources.get(handle_c);
   ASSIGN_OR_RETURN(auto descriptor_handles_c, registered_c->handles());
   test::check(
@@ -88,7 +88,7 @@ hierro::Status run_slot_reuse() {
 
   for (uint32_t i = 0; i < kIterations; ++i) {
     ASSIGN_OR_RETURN(auto texture, make_texture(*renderer));
-    ASSIGN_OR_RETURN(auto handle, resources.add_texture_handle("slot", std::move(texture)));
+    ASSIGN_OR_RETURN(auto handle, resources.add_texture("slot", std::move(texture)));
     auto* registered = resources.get(handle);
     if (!registered) {
       return hierro::Internal("texture handle did not resolve");
@@ -147,7 +147,7 @@ hierro::Status run_buffer_and_mesh_lifetime() {
   test::check(resources.get(buffer_handle) == nullptr, "stale buffer handles remain invalid");
   RETURN_IF_ERROR(resources.destroy(buffer_handle2));
 
-  ASSIGN_OR_RETURN(auto mesh_handle, resources.add_mesh_handle("mesh", make_mesh()));
+  ASSIGN_OR_RETURN(auto mesh_handle, resources.add_mesh("mesh", make_mesh()));
   test::check(resources.get(mesh_handle) != nullptr, "mesh handle resolves");
   RETURN_IF_ERROR(resources.destroy(mesh_handle));
   test::check(resources.get(mesh_handle) == nullptr, "destroyed mesh handle resolves to null");
@@ -157,7 +157,7 @@ hierro::Status run_buffer_and_mesh_lifetime() {
     "destroying a stale mesh handle returns NotFound"
   );
 
-  ASSIGN_OR_RETURN(auto mesh_handle2, resources.add_mesh_handle("mesh", make_mesh()));
+  ASSIGN_OR_RETURN(auto mesh_handle2, resources.add_mesh("mesh", make_mesh()));
   test::check(
     mesh_handle2.index == mesh_handle.index && mesh_handle2.generation > mesh_handle.generation,
     "destroyed mesh slots are reused with a fresh generation"

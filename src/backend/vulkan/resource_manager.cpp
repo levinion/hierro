@@ -11,7 +11,7 @@
 namespace hierro {
 namespace {
   template<typename HandleT>
-  void erase_handle(std::unordered_map<std::string, HandleT>& names, HandleT handle) {
+  void erase_name_entry(std::unordered_map<std::string, HandleT>& names, HandleT handle) {
     for (auto it = names.begin(); it != names.end();) {
       if (it->second == handle) {
         it = names.erase(it);
@@ -67,8 +67,8 @@ const ResourceManager::Impl& ResourceManagerInternal::get(const ResourceManager&
 }
 
 hierro::StatusOr<TextureHandle>
-ResourceManager::load_texture_handle(std::string_view name, const std::filesystem::path& path) {
-  auto existing = this->find_texture_handle(name);
+ResourceManager::load_texture(std::string_view name, const std::filesystem::path& path) {
+  auto existing = this->find_texture(name);
   if (existing) {
     return existing;
   }
@@ -84,8 +84,8 @@ ResourceManager::load_texture_handle(std::string_view name, const std::filesyste
 }
 
 hierro::StatusOr<TextureHandle>
-ResourceManager::add_texture_handle(std::string_view name, std::unique_ptr<Texture> texture) {
-  if (this->find_texture_handle(name)) {
+ResourceManager::add_texture(std::string_view name, std::unique_ptr<Texture> texture) {
+  if (this->find_texture(name)) {
     return hierro::InvalidArgument("texture '" + std::string(name) + "' already registered");
   }
   if (!texture) {
@@ -98,7 +98,7 @@ ResourceManager::add_texture_handle(std::string_view name, std::unique_ptr<Textu
   return handle;
 }
 
-TextureHandle ResourceManager::find_texture_handle(std::string_view name) const {
+TextureHandle ResourceManager::find_texture(std::string_view name) const {
   auto it = this->impl_->texture_names.find(std::string(name));
   return it == this->impl_->texture_names.end() ? TextureHandle {} : it->second;
 }
@@ -114,7 +114,7 @@ hierro::Status ResourceManager::destroy(TextureHandle handle) {
   if (!removed || !*removed) {
     return hierro::NotFound("texture handle is invalid");
   }
-  erase_handle(impl.texture_names, handle);
+  erase_name_entry(impl.texture_names, handle);
   const uint32_t descriptor_slot = TextureInternal::get(**removed).cached_texture_handle;
   auto* descriptors = impl.descriptors;
   impl.scheduler->defer_release(
@@ -129,8 +129,8 @@ hierro::Status ResourceManager::destroy(TextureHandle handle) {
 }
 
 hierro::StatusOr<MeshHandle>
-ResourceManager::load_mesh_handle(std::string_view name, const std::filesystem::path& model_path) {
-  auto existing = this->find_mesh_handle(name);
+ResourceManager::load_mesh(std::string_view name, const std::filesystem::path& model_path) {
+  auto existing = this->find_mesh(name);
   if (existing) {
     return existing;
   }
@@ -144,9 +144,8 @@ ResourceManager::load_mesh_handle(std::string_view name, const std::filesystem::
   return handle;
 }
 
-hierro::StatusOr<MeshHandle>
-ResourceManager::add_mesh_handle(std::string_view name, MeshData data) {
-  if (this->find_mesh_handle(name)) {
+hierro::StatusOr<MeshHandle> ResourceManager::add_mesh(std::string_view name, MeshData data) {
+  if (this->find_mesh(name)) {
     return hierro::InvalidArgument("mesh '" + std::string(name) + "' already registered");
   }
   auto& impl = *this->impl_;
@@ -158,7 +157,7 @@ ResourceManager::add_mesh_handle(std::string_view name, MeshData data) {
   return handle;
 }
 
-MeshHandle ResourceManager::find_mesh_handle(std::string_view name) const {
+MeshHandle ResourceManager::find_mesh(std::string_view name) const {
   auto it = this->impl_->mesh_names.find(std::string(name));
   return it == this->impl_->mesh_names.end() ? MeshHandle {} : it->second;
 }
@@ -174,7 +173,7 @@ hierro::Status ResourceManager::destroy(MeshHandle handle) {
   if (!removed || !*removed) {
     return hierro::NotFound("mesh handle is invalid");
   }
-  erase_handle(impl.mesh_names, handle);
+  erase_name_entry(impl.mesh_names, handle);
   impl.scheduler->defer_release([mesh = std::move(removed)]() mutable { mesh.reset(); });
   return hierro::Ok();
 }
@@ -207,56 +206,9 @@ hierro::Status ResourceManager::destroy(BufferHandle handle) {
   if (!removed || !*removed) {
     return hierro::NotFound("buffer handle is invalid");
   }
-  erase_handle(impl.buffer_names, handle);
+  erase_name_entry(impl.buffer_names, handle);
   impl.scheduler->defer_release([buffer = std::move(removed)]() mutable { buffer.reset(); });
   return hierro::Ok();
-}
-
-hierro::StatusOr<Texture*>
-ResourceManager::load_texture(std::string_view name, const std::filesystem::path& path) {
-  ASSIGN_OR_RETURN(auto handle, this->load_texture_handle(name, path));
-  auto* texture = this->get(handle);
-  if (!texture) {
-    return hierro::Internal("texture handle was not registered");
-  }
-  return texture;
-}
-
-hierro::StatusOr<Texture*>
-ResourceManager::add_texture(std::string_view name, std::unique_ptr<Texture> texture) {
-  ASSIGN_OR_RETURN(auto handle, this->add_texture_handle(name, std::move(texture)));
-  auto* result = this->get(handle);
-  if (!result) {
-    return hierro::Internal("texture handle was not registered");
-  }
-  return result;
-}
-
-Texture* ResourceManager::find_texture(std::string_view name) const {
-  return this->get(this->find_texture_handle(name));
-}
-
-hierro::StatusOr<Geometry*>
-ResourceManager::load_mesh(std::string_view name, const std::filesystem::path& model_path) {
-  ASSIGN_OR_RETURN(auto handle, this->load_mesh_handle(name, model_path));
-  auto* mesh = this->get(handle);
-  if (!mesh) {
-    return hierro::Internal("mesh handle was not registered");
-  }
-  return mesh;
-}
-
-hierro::StatusOr<Geometry*> ResourceManager::add_mesh(std::string_view name, MeshData data) {
-  ASSIGN_OR_RETURN(auto handle, this->add_mesh_handle(name, std::move(data)));
-  auto* mesh = this->get(handle);
-  if (!mesh) {
-    return hierro::Internal("mesh handle was not registered");
-  }
-  return mesh;
-}
-
-Geometry* ResourceManager::find_mesh(std::string_view name) const {
-  return this->get(this->find_mesh_handle(name));
 }
 
 } // namespace hierro

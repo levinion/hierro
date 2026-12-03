@@ -29,8 +29,16 @@ struct Application {
     hierro::Renderer& r = app->renderer();
     hierro::RenderGraph& g = app->graph();
 
-    ASSIGN_OR_RETURN(auto* mesh, r.resources().load_mesh("viking", "models/viking_room.obj"));
-    ASSIGN_OR_RETURN(auto* tex, r.resources().load_texture("viking", "textures/viking_room.png"));
+    ASSIGN_OR_RETURN(auto mesh_handle, r.resources().load_mesh("viking", "models/viking_room.obj"));
+    ASSIGN_OR_RETURN(
+      auto texture_handle,
+      r.resources().load_texture("viking", "textures/viking_room.png")
+    );
+    auto* mesh = r.resources().get(mesh_handle);
+    auto* tex = r.resources().get(texture_handle);
+    if (!mesh || !tex) {
+      return hierro::Internal("example asset failed to resolve");
+    }
 
     auto viking = g.add_texture("viking", *tex);
     // Must stay single-sampled for readback().

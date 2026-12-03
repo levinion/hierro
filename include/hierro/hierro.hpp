@@ -3,6 +3,7 @@
 #include "hierro/types.hpp"
 #include "hierro/fs.hpp"
 #include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/render_plugin.hpp"
 #include "hierro/renderer/pipeline.hpp"
 #include "hierro/renderer/buffer.hpp"
 #include "hierro/renderer/handle.hpp"

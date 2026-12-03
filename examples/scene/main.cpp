@@ -1,10 +1,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <hierro/core.hpp>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
-#include <chrono>
-#include <memory>
 #include <utility>
 
 namespace {
@@ -24,6 +23,11 @@ struct Push {
   alignas(16) glm::vec4 base_color { 1.f };
 };
 
+struct SceneState {
+  entt::entity root = entt::null;
+  entt::entity child = entt::null;
+};
+
 hierro::MeshData make_triangle() {
   hierro::MeshData mesh;
   mesh.vertices = {
@@ -41,94 +45,99 @@ glm::vec4 light_direction(const hierro::FrameSceneData& data) {
   return glm::vec4(direction, 0.f);
 }
 
-} // namespace
+hierro::Status setup_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("scene example requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("triangle", make_triangle()));
 
-struct Application {
-  hierro::Status run() {
-    ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::windowed()));
-    ASSIGN_OR_RETURN(this->app, hierro::Application::init(std::move(canvas)));
-    hierro::Renderer& renderer = this->app->renderer();
-    hierro::RenderGraph& graph = this->app->graph();
+  auto& registry = world.registry();
+  const auto root = world.spawn();
+  registry.emplace<hierro::Transform>(root);
+  registry.emplace<hierro::WorldTransform>(root);
+  registry.emplace<hierro::MeshRenderer>(
+    root,
+    hierro::MeshRenderer { mesh, {}, glm::vec4(0.95f, 0.35f, 0.25f, 1.f), true }
+  );
 
-    ASSIGN_OR_RETURN(auto mesh, renderer.resources().add_mesh_handle("triangle", make_triangle()));
+  const auto child = world.spawn();
+  registry.emplace<hierro::Transform>(child);
+  registry.emplace<hierro::WorldTransform>(child);
+  auto& child_transform = registry.get<hierro::Transform>(child);
+  child_transform.position = { 1.6f, 0.f, 0.f };
+  child_transform.scale = { 0.35f, 0.35f, 0.35f };
+  registry.emplace<hierro::Parent>(child, hierro::Parent { root });
+  registry.emplace<hierro::MeshRenderer>(
+    child,
+    hierro::MeshRenderer { mesh, {}, glm::vec4(0.35f, 0.85f, 0.95f, 1.f), true }
+  );
 
-    hierro::Scene scene;
-    const auto root = scene.create_entity("root");
-    scene.registry().emplace<hierro::MeshRenderer>(
-      root,
-      hierro::MeshRenderer { mesh, {}, glm::vec4(0.95f, 0.35f, 0.25f, 1.f), true }
-    );
+  const auto camera = world.spawn();
+  registry.emplace<hierro::Transform>(camera);
+  registry.emplace<hierro::WorldTransform>(camera);
+  registry.get<hierro::Transform>(camera).position = { 0.f, 0.f, 4.f };
+  registry.emplace<hierro::Camera>(camera);
 
-    const auto child = scene.create_entity("child");
-    auto& child_transform = scene.registry().get<hierro::Transform>(child);
-    child_transform.position = { 1.6f, 0.f, 0.f };
-    child_transform.scale = { 0.35f, 0.35f, 0.35f };
-    scene.registry().emplace<hierro::Parent>(child, hierro::Parent { root });
-    scene.registry().emplace<hierro::MeshRenderer>(
-      child,
-      hierro::MeshRenderer { mesh, {}, glm::vec4(0.35f, 0.85f, 0.95f, 1.f), true }
-    );
+  const auto light = world.spawn();
+  registry.emplace<hierro::DirectionalLight>(
+    light,
+    hierro::DirectionalLight { { 0.f, 0.f, -1.f }, glm::vec3(1.f), 1.f }
+  );
 
-    const auto camera = scene.create_entity("camera");
-    scene.registry().emplace<hierro::Camera>(camera);
-    scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 4.f };
+  auto& graph = render->graph();
+  auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat);
+  auto& pass = graph.add_pass("scene")
+                 .write(depth)
+                 .write_swapchain()
+                 .clear_color(0.04f, 0.05f, 0.08f, 1.f)
+                 .clear_depth(1.f);
+  RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene.spv"));
 
-    const auto light = scene.create_entity("light");
-    scene.registry().emplace<hierro::DirectionalLight>(
-      light,
-      hierro::DirectionalLight { { 0.f, 0.f, -1.f }, glm::vec3(1.f), 1.f }
-    );
-
-    auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat);
-    auto& pass = graph.add_pass("scene")
-                   .write(depth)
-                   .write_swapchain()
-                   .clear_color(0.04f, 0.05f, 0.08f, 1.f)
-                   .clear_depth(1.f);
-    RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene.spv"));
-
-    hierro::FrameSceneData frame_data;
-    pass.on_execute([&frame_data](hierro::RenderContext& ctx) -> hierro::Status {
-      for (const auto& draw : frame_data.draws) {
-        SceneUbo ubo {
-          draw.model,
-          frame_data.view,
-          frame_data.proj,
-          light_direction(frame_data),
-          glm::vec4(frame_data.light_color * frame_data.light_intensity, 0.f),
-        };
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-        ctx.push_data(Push { draw.mesh.verts, draw.mesh.indices, ubo_address, draw.base_color });
-        ctx.draw(draw.mesh.index_count);
-      }
-      return hierro::Ok();
-    });
-
-    static auto start = std::chrono::high_resolution_clock::now();
-    while (this->app->poll()) {
-      const float elapsed =
-        std::chrono::duration<float>(std::chrono::high_resolution_clock::now() - start).count();
-      scene.registry().get<hierro::Transform>(root).rotation =
-        glm::angleAxis(elapsed * 0.6f, glm::vec3(0.f, 0.f, 1.f));
-      scene.registry().get<hierro::Transform>(child).rotation =
-        glm::angleAxis(elapsed * 1.8f, glm::vec3(0.f, 0.f, 1.f));
-
-      const auto extent = renderer.get_extent();
-      const float aspect = extent.height > 0 ? float(extent.width) / float(extent.height) : 1.f;
-      auto extracted = hierro::extract_scene(scene, renderer.resources(), aspect);
-      if (!extracted) {
-        return std::unexpected(extracted.error());
-      }
-      frame_data = std::move(*extracted);
-      RETURN_IF_ERROR(this->app->render_frame());
+  const auto* world_ptr = &world;
+  pass.on_execute([world_ptr](hierro::RenderContext& ctx) -> hierro::Status {
+    const auto& frame_data = world_ptr->resource<hierro::FrameSceneData>();
+    for (const auto& draw : frame_data.draws) {
+      SceneUbo ubo {
+        draw.model,
+        frame_data.view,
+        frame_data.proj,
+        light_direction(frame_data),
+        glm::vec4(frame_data.light_color * frame_data.light_intensity, 0.f),
+      };
+      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+      ctx.push_data(Push { draw.mesh.verts, draw.mesh.indices, ubo_address, draw.base_color });
+      ctx.draw(draw.mesh.index_count);
     }
     return hierro::Ok();
-  }
+  });
 
-  std::unique_ptr<hierro::Application> app;
-};
+  world.insert_resource<SceneState>(SceneState { root, child });
+  return hierro::Ok();
+}
+
+hierro::Status animate_scene(hierro::World& world) {
+  const auto& time = world.resource<hierro::Time>();
+  const auto& state = world.resource<SceneState>();
+  auto& registry = world.registry();
+  if (!registry.valid(state.root) || !registry.valid(state.child)) {
+    return hierro::Ok();
+  }
+  registry.get<hierro::Transform>(state.root).rotation =
+    glm::angleAxis(float(time.elapsed_seconds) * 0.6f, glm::vec3(0.f, 0.f, 1.f));
+  registry.get<hierro::Transform>(state.child).rotation =
+    glm::angleAxis(float(time.elapsed_seconds) * 1.8f, glm::vec3(0.f, 0.f, 1.f));
+  return hierro::Ok();
+}
+
+} // namespace
 
 int main() {
-  Application app;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>()
+    .add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::windowed())
+    .add_plugin<hierro::ScenePlugin>()
+    .add_system(hierro::Stage::Startup, setup_scene)
+    .add_system(hierro::Stage::Update, animate_scene);
   EXIT_IF_ERROR(app.run());
 }
