@@ -164,7 +164,7 @@ Buffer::Buffer(Buffer&&) noexcept = default;
 
 Buffer& Buffer::operator=(Buffer&&) noexcept = default;
 
-hierro::StatusOr<std::unique_ptr<Buffer>> Buffer::create(Renderer& renderer, BufferDesc desc) {
+hierro::StatusOr<std::unique_ptr<Buffer>> create_buffer(GpuContext& gpu, BufferDesc desc) {
   if (desc.size == 0) {
     return hierro::InvalidArgument("Buffer::create: size must be non-zero");
   }
@@ -188,9 +188,8 @@ hierro::StatusOr<std::unique_ptr<Buffer>> Buffer::create(Renderer& renderer, Buf
     return hierro::InvalidArgument("Buffer::create: no usage flags selected");
   }
 
-  auto& gpu = RendererInternal::gpu(renderer);
   auto info = vk::BufferCreateInfo().setSize(desc.size).setUsage(usage);
-  auto impl = std::make_unique<Impl>();
+  auto impl = std::make_unique<Buffer::Impl>();
   if (desc.host_visible) {
     auto access = desc.host_random_access ? BufferInternal::HostAccess::eRandom
                                           : BufferInternal::HostAccess::eSequentialWrite;
@@ -198,8 +197,15 @@ hierro::StatusOr<std::unique_ptr<Buffer>> Buffer::create(Renderer& renderer, Buf
   } else {
     ASSIGN_OR_RETURN(impl->buffer, BufferInternal::init_device_local(gpu, info));
   }
-  std::unique_ptr<Buffer> buffer(new Buffer(std::move(impl)));
-  return buffer;
+  return BufferInternalAccess::create(std::move(impl));
+}
+
+std::unique_ptr<Buffer> BufferInternalAccess::create(std::unique_ptr<Buffer::Impl> impl) {
+  return std::unique_ptr<Buffer>(new Buffer(std::move(impl)));
+}
+
+hierro::StatusOr<std::unique_ptr<Buffer>> Buffer::create(Renderer& renderer, BufferDesc desc) {
+  return create_buffer(RendererInternal::gpu(renderer), std::move(desc));
 }
 
 hierro::Status Buffer::write(const void* data, size_t size) {

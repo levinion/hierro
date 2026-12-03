@@ -6,6 +6,7 @@
 #include "backend/vulkan/pipeline_internal.hpp"
 #include "backend/vulkan/render_graph_internal.hpp"
 #include "backend/vulkan/renderer_internal.hpp"
+#include "backend/vulkan/resource_manager_internal.hpp"
 #include "backend/vulkan/swapchain.hpp"
 #include "backend/vulkan/texture_internal.hpp"
 #include "backend/vulkan/vk_result.hpp"
@@ -82,10 +83,6 @@ Renderer::~Renderer() {
   }
 }
 
-Renderer::Renderer(Renderer&&) noexcept = default;
-
-Renderer& Renderer::operator=(Renderer&&) noexcept = default;
-
 hierro::StatusOr<std::unique_ptr<Renderer>> Renderer::init(Canvas& canvas) {
   std::unique_ptr<Renderer> renderer(new Renderer());
   renderer->impl_ = std::make_unique<Impl>();
@@ -96,7 +93,8 @@ hierro::StatusOr<std::unique_ptr<Renderer>> Renderer::init(Canvas& canvas) {
   RETURN_IF_ERROR(impl.scheduler->init());
   impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
   impl.graph = std::make_unique<RenderGraph>(*renderer);
-  impl.resources = ResourceManager::create(*impl.gpu, *impl.transfer, *impl.descriptors);
+  impl.resources =
+    ResourceManagerInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors, *impl.scheduler);
   return renderer;
 }
 
@@ -222,6 +220,10 @@ DescriptorBackend& RendererInternal::descriptors(Renderer& renderer) {
 
 TransferManager& RendererInternal::transfer(Renderer& renderer) {
   return *get(renderer).transfer;
+}
+
+FrameScheduler& RendererInternal::scheduler(Renderer& renderer) {
+  return *get(renderer).scheduler;
 }
 
 RenderGraph& RendererInternal::graph(Renderer& renderer) {

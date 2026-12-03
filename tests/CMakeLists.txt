@@ -36,6 +36,7 @@ hierro_compile_slang(ray_query
   EXTRA_FLAGS -capability spvRayQueryKHR)
 
 hierro_add_test(staging test_staging.cpp)
+hierro_add_test(resources test_resources.cpp)
 hierro_add_test(snapshot test_snapshot.cpp)
 hierro_add_test(compute test_compute.cpp)
 add_dependencies(hierro_test_compute hierro_shader_fill hierro_shader_fill_image)

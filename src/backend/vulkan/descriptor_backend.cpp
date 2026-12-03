@@ -45,7 +45,7 @@ TextureHandles DescriptorBackend::alloc_texture(Texture& texture) {
   }
   uint32_t sampler_index = this->alloc_sampler(impl.sampler_info);
   if (sampler_index == UINT32_MAX) {
-    this->release_image_slot(image_index);
+    this->free_image(image_index);
     return {};
   }
   return TextureHandles { image_index, sampler_index };
@@ -67,10 +67,6 @@ void DescriptorBackend::remember_sampler(const vk::SamplerCreateInfo& info, uint
   if (info.pNext == nullptr) {
     this->sampler_cache_.emplace_back(info, index);
   }
-}
-
-void DescriptorBackend::release_image_slot(uint32_t index) {
-  (void)index;
 }
 
 } // namespace hierro

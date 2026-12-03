@@ -5,6 +5,7 @@
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/renderer/pipeline.hpp"
 #include "hierro/renderer/buffer.hpp"
+#include "hierro/renderer/handle.hpp"
 #include "hierro/renderer/vertex.hpp"
 #include "hierro/renderer/texture.hpp"
 #include "hierro/renderer/render_graph.hpp"

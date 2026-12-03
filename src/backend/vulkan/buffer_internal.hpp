@@ -68,8 +68,11 @@ struct Buffer::Impl {
 };
 
 struct BufferInternalAccess {
+  static std::unique_ptr<Buffer> create(std::unique_ptr<Buffer::Impl> impl);
   static Buffer::Impl& get(Buffer& buffer);
   static const Buffer::Impl& get(const Buffer& buffer);
 };
+
+hierro::StatusOr<std::unique_ptr<Buffer>> create_buffer(GpuContext& gpu, BufferDesc desc);
 
 } // namespace hierro

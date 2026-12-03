@@ -1,24 +1,20 @@
 #pragma once
 
+#include "hierro/renderer/buffer.hpp"
 #include "hierro/renderer/geometry.hpp"
+#include "hierro/renderer/handle.hpp"
 #include "hierro/status.hpp"
 #include <filesystem>
 #include <memory>
-#include <string>
 #include <string_view>
-#include <unordered_map>
 
 namespace hierro {
 
-class DescriptorBackend;
-class GpuContext;
 class Renderer;
 class Texture;
-class TransferManager;
 struct MeshData;
 
-// Owns named textures/meshes borrowed by the graph. load_*() reuses entries;
-// add_*() rejects duplicates. Returned pointers live as long as the manager.
+// Owns named textures/meshes/buffers borrowed by the graph.
 class ResourceManager {
 public:
   ResourceManager(const ResourceManager&) = delete;
@@ -26,6 +22,7 @@ public:
 
   ~ResourceManager();
 
+  // Compatibility wrappers returning borrowed pointers.
   hierro::StatusOr<Texture*> load_texture(std::string_view name, const std::filesystem::path& path);
   hierro::StatusOr<Texture*> add_texture(std::string_view name, std::unique_ptr<Texture> texture);
   Texture* find_texture(std::string_view name) const;
@@ -35,24 +32,35 @@ public:
   hierro::StatusOr<Geometry*> add_mesh(std::string_view name, MeshData data);
   Geometry* find_mesh(std::string_view name) const;
 
+  // Generation-handle API.
+  hierro::StatusOr<TextureHandle>
+  load_texture_handle(std::string_view name, const std::filesystem::path& path);
+  hierro::StatusOr<TextureHandle>
+  add_texture_handle(std::string_view name, std::unique_ptr<Texture> texture);
+  TextureHandle find_texture_handle(std::string_view name) const;
+  Texture* get(TextureHandle handle) const;
+  hierro::Status destroy(TextureHandle handle);
+
+  hierro::StatusOr<MeshHandle>
+  load_mesh_handle(std::string_view name, const std::filesystem::path& model_path);
+  hierro::StatusOr<MeshHandle> add_mesh_handle(std::string_view name, MeshData data);
+  MeshHandle find_mesh_handle(std::string_view name) const;
+  Geometry* get(MeshHandle handle) const;
+  hierro::Status destroy(MeshHandle handle);
+
+  hierro::StatusOr<BufferHandle> create_buffer(std::string_view name, BufferDesc desc);
+  BufferHandle find_buffer(std::string_view name) const;
+  Buffer* get(BufferHandle handle) const;
+  hierro::Status destroy(BufferHandle handle);
+
+  struct Impl;
+
 private:
   friend class Renderer;
-  static std::unique_ptr<ResourceManager>
-  create(GpuContext& gpu, TransferManager& transfer, DescriptorBackend& descriptors);
+  friend struct ResourceManagerInternal;
 
-  ResourceManager(GpuContext& gpu, TransferManager& transfer, DescriptorBackend& descriptors) :
-    gpu_(&gpu),
-    transfer_(&transfer),
-    descriptor_backend_(&descriptors) {}
-
-  void name_texture(Texture& texture, std::string_view name) const;
-  void name_mesh(Geometry& geometry, std::string_view name) const;
-
-  GpuContext* gpu_;
-  TransferManager* transfer_;
-  DescriptorBackend* descriptor_backend_;
-  std::unordered_map<std::string, std::unique_ptr<Texture>> textures_;
-  std::unordered_map<std::string, std::unique_ptr<Geometry>> meshes_;
+  explicit ResourceManager(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
 };
 
 } // namespace hierro

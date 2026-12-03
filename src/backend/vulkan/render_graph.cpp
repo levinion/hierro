@@ -635,7 +635,9 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
       }
       if (need_realloc) {
         spdlog::debug("realloc {} reason: {}", this->describe(id), reason);
-        entry.owned.reset();
+        auto retired = std::move(entry.owned);
+        RendererInternal::scheduler(*this->renderer_)
+          .defer_release([image = std::move(retired)]() mutable { image.reset(); });
         this->current_image_states_[id] = {};
         this->initialized_images_.erase(id);
       }
@@ -736,10 +738,6 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
 RenderGraph::RenderGraph(Renderer& renderer) : impl_(std::make_unique<Impl>(renderer)) {}
 
 RenderGraph::~RenderGraph() = default;
-
-RenderGraph::RenderGraph(RenderGraph&&) noexcept = default;
-
-RenderGraph& RenderGraph::operator=(RenderGraph&&) noexcept = default;
 
 RenderGraph::Impl& RenderGraphInternal::get(RenderGraph& graph) {
   return *graph.impl_;

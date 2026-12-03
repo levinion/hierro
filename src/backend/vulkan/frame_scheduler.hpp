@@ -4,11 +4,15 @@
 #include "backend/vulkan/gpu_context.hpp"
 #include "backend/vulkan/swapchain.hpp"
 #include "hierro/renderer/canvas.hpp"
+#include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
 #include "hierro/types.hpp"
+#include <array>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include <vulkan/vulkan_raii.hpp>
 
@@ -32,6 +36,57 @@ public:
   void wait_idle();
   void reset_swapchain();
 
+  struct DeferredAction {
+    struct Concept {
+      virtual ~Concept() = default;
+      virtual void run() = 0;
+    };
+
+    template<typename F>
+    struct Model final: Concept {
+      F fn;
+
+      explicit Model(F&& f) : fn(std::move(f)) {}
+
+      void run() override {
+        fn();
+      }
+    };
+
+    std::unique_ptr<Concept> ptr;
+
+    template<typename F>
+    explicit DeferredAction(F&& f) :
+      ptr(std::make_unique<Model<std::decay_t<F>>>(std::forward<F>(f))) {}
+
+    DeferredAction(DeferredAction&&) noexcept = default;
+    DeferredAction& operator=(DeferredAction&&) noexcept = default;
+    DeferredAction(const DeferredAction&) = delete;
+    DeferredAction& operator=(const DeferredAction&) = delete;
+
+    void run() {
+      if (this->ptr) {
+        this->ptr->run();
+      }
+    }
+  };
+
+  template<typename F>
+  void defer_release(F&& fn) {
+    // During recording, the resource can only be referenced by the command
+    // buffer being built, so waiting that slot's fence at the next begin_frame
+    // is sufficient. Outside recording, queue against the most recently
+    // submitted frame: its fence (and every earlier submission) must pass
+    // before the resource is released.
+    const uint32_t slot = this->recording_ || this->last_submitted_frame_ < 0
+      ? this->frame_index_
+      : static_cast<uint32_t>(this->last_submitted_frame_);
+    this->deferred_deletions_[slot].emplace_back(std::forward<F>(fn));
+  }
+
+  void flush_frame_deletions(uint32_t slot);
+  void flush_all_deletions();
+
 private:
   hierro::Status begin_frame(std::string_view what);
   hierro::Status present_frame(RenderGraph& graph);
@@ -53,11 +108,14 @@ private:
   std::vector<VkFence> images_in_flight_;
 
   uint32_t frame_index_ = 0;
+  int last_submitted_frame_ = -1;
+  bool recording_ = false;
   bool unusable_ = false;
   std::string unusable_reason_;
 
   std::vector<std::unique_ptr<BufferInternal>> transient_buffers_;
   std::vector<size_t> transient_offsets_;
+  std::array<std::vector<DeferredAction>, MAX_FRAMES_IN_FLIGHT> deferred_deletions_;
 };
 
 } // namespace hierro

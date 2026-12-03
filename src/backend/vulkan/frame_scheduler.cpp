@@ -26,6 +26,24 @@ void FrameScheduler::wait_idle() {
   if (this->gpu_->device && *this->gpu_->device->device) {
     this->gpu_->device->device.waitIdle();
   }
+  this->flush_all_deletions();
+}
+
+void FrameScheduler::flush_frame_deletions(uint32_t slot) {
+  if (slot >= this->deferred_deletions_.size()) {
+    return;
+  }
+  std::vector<DeferredAction> pending;
+  pending.swap(this->deferred_deletions_[slot]);
+  for (auto& action : pending) {
+    action.run();
+  }
+}
+
+void FrameScheduler::flush_all_deletions() {
+  for (uint32_t slot = 0; slot < this->deferred_deletions_.size(); ++slot) {
+    this->flush_frame_deletions(slot);
+  }
 }
 
 void FrameScheduler::reset_swapchain() {
@@ -78,7 +96,9 @@ hierro::Status FrameScheduler::begin_frame(std::string_view what) {
     this->mark_unusable(status.error().message);
     return std::unexpected(status.error());
   }
+  this->flush_frame_deletions(this->frame_index_);
   this->transient_offsets_[this->frame_index_] = 0;
+  this->recording_ = true;
   return hierro::Ok();
 }
 
@@ -139,6 +159,9 @@ hierro::Status FrameScheduler::recreate_swapchain(RenderGraph& graph) {
     return hierro::Ok();
   }
   this->wait_idle();
+  this->flush_all_deletions();
+  this->recording_ = false;
+  this->last_submitted_frame_ = -1;
   this->swapchain_ = nullptr;
   RenderGraphInternal::get(graph).reset_swapchain_states();
   this->render_finished_semaphores_.clear();
@@ -243,6 +266,8 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
     this->mark_unusable("failed to submit frame: " + vk::to_string(submit_result));
     return hierro::DeviceError(this->unusable_reason_);
   }
+  this->recording_ = false;
+  this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
   this->images_in_flight_[image_index] = *this->in_flight_fences_[this->frame_index_];
 
   auto present_info = vk::PresentInfoKHR()
@@ -302,6 +327,8 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
     this->mark_unusable("failed to submit frame: " + vk::to_string(submit_result));
     return hierro::DeviceError(this->unusable_reason_);
   }
+  this->recording_ = false;
+  this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
   auto wait_status =
     this->gpu_->wait_for_fence(*this->in_flight_fences_[this->frame_index_], "render_once: submit");
   if (!wait_status) {

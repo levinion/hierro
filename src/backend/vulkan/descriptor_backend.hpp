@@ -29,6 +29,8 @@ public:
   virtual uint32_t alloc_sampler(vk::SamplerCreateInfo info) = 0;
   virtual hierro::Status update_image(uint32_t index, const Image& image) = 0;
   virtual hierro::Status update_storage_image(uint32_t index, const Image& image) = 0;
+  virtual void free_image(uint32_t index) = 0;
+  virtual void free_storage_image(uint32_t index) = 0;
   TextureHandles alloc_texture(Texture& texture);
 
   // Command-buffer binding hooks: either a no-op or the backend's real binding.
@@ -55,9 +57,6 @@ protected:
   // these helpers around their backend-specific descriptor writes.
   std::optional<uint32_t> cached_sampler(const vk::SamplerCreateInfo& info) const;
   void remember_sampler(const vk::SamplerCreateInfo& info, uint32_t index);
-
-  // Lets alloc_texture() return a failed image slot to the backend.
-  virtual void release_image_slot(uint32_t index);
 
 private:
   std::vector<std::pair<vk::SamplerCreateInfo, uint32_t>> sampler_cache_;

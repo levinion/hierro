@@ -20,8 +20,8 @@ public:
   ~RenderGraph();
   RenderGraph(const RenderGraph&) = delete;
   RenderGraph& operator=(const RenderGraph&) = delete;
-  RenderGraph(RenderGraph&&) noexcept;
-  RenderGraph& operator=(RenderGraph&&) noexcept;
+  RenderGraph(RenderGraph&&) = delete;
+  RenderGraph& operator=(RenderGraph&&) = delete;
 
   // RAW/WAR/WAW hazards retain declaration order unless after() overrides it;
   // an unpaired first read refers to initial or previous-frame contents.

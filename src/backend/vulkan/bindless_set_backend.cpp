@@ -24,6 +24,8 @@ namespace {
     uint32_t alloc_sampler(vk::SamplerCreateInfo info) override;
     hierro::Status update_image(uint32_t index, const Image& image) override;
     hierro::Status update_storage_image(uint32_t index, const Image& image) override;
+    void free_image(uint32_t index) override;
+    void free_storage_image(uint32_t index) override;
 
     void on_begin_command_buffer(vk::raii::CommandBuffer& command_buffer) override;
     void on_bind_pipeline(
@@ -44,11 +46,9 @@ namespace {
       const vk::PipelineRenderingCreateInfo& rendering_info
     ) const override;
 
-  protected:
-    void release_image_slot(uint32_t index) override;
-
   private:
     uint32_t alloc_resource(vk::DescriptorType type, const Image& image);
+    void free_resource(uint32_t index);
     hierro::Status write_resource(uint32_t index, vk::DescriptorType type, const Image& image);
     hierro::Status write_sampler(uint32_t index, vk::SamplerCreateInfo info);
 
@@ -62,6 +62,8 @@ namespace {
     uint32_t sampler_descriptor_limit_ = 16;
     uint32_t resource_index_ = 0;
     uint32_t sampler_index_ = 0;
+    std::vector<uint32_t> free_resource_slots_;
+    std::vector<bool> allocated_slots_;
   };
 
   hierro::Status BindlessSetBackend::init() {
@@ -259,21 +261,50 @@ namespace {
   }
 
   uint32_t BindlessSetBackend::alloc_resource(vk::DescriptorType type, const Image& image) {
-    if (this->resource_index_ >= this->resource_descriptor_limit_) {
-      spdlog::error(
-        "BindlessSetBackend resource overflow (limit {})",
-        this->resource_descriptor_limit_
-      );
-      return UINT32_MAX;
+    uint32_t index = 0;
+    if (!this->free_resource_slots_.empty()) {
+      index = this->free_resource_slots_.back();
+      this->free_resource_slots_.pop_back();
+    } else {
+      if (this->resource_index_ >= this->resource_descriptor_limit_) {
+        spdlog::error(
+          "BindlessSetBackend resource overflow (limit {})",
+          this->resource_descriptor_limit_
+        );
+        return UINT32_MAX;
+      }
+      index = this->resource_index_++;
     }
-    const uint32_t index = this->resource_index_++;
+    if (this->allocated_slots_.size() <= index) {
+      this->allocated_slots_.resize(index + 1, false);
+    }
     auto status = this->write_resource(index, type, image);
     if (!status) {
-      --this->resource_index_;
+      this->free_resource_slots_.push_back(index);
       spdlog::error("BindlessSetBackend resource write failed: {}", status.error().message);
       return UINT32_MAX;
     }
+    this->allocated_slots_[index] = true;
     return index;
+  }
+
+  void BindlessSetBackend::free_resource(uint32_t index) {
+    if (
+      index == UINT32_MAX || index >= this->allocated_slots_.size()
+      || !this->allocated_slots_[index]
+    ) {
+      return;
+    }
+    this->allocated_slots_[index] = false;
+    this->free_resource_slots_.push_back(index);
+  }
+
+  void BindlessSetBackend::free_image(uint32_t index) {
+    this->free_resource(index);
+  }
+
+  void BindlessSetBackend::free_storage_image(uint32_t index) {
+    this->free_resource(index);
   }
 
   hierro::Status
@@ -302,14 +333,14 @@ namespace {
   }
 
   hierro::Status BindlessSetBackend::update_image(uint32_t index, const Image& image) {
-    if (index >= this->resource_index_) {
+    if (index >= this->allocated_slots_.size() || !this->allocated_slots_[index]) {
       return hierro::InvalidArgument("BindlessSetBackend::update_image: slot was not allocated");
     }
     return this->write_resource(index, vk::DescriptorType::eSampledImage, image);
   }
 
   hierro::Status BindlessSetBackend::update_storage_image(uint32_t index, const Image& image) {
-    if (index >= this->resource_index_) {
+    if (index >= this->allocated_slots_.size() || !this->allocated_slots_[index]) {
       return hierro::InvalidArgument(
         "BindlessSetBackend::update_storage_image: slot was not allocated"
       );
@@ -359,11 +390,6 @@ namespace {
     return hierro::Ok();
   }
 
-  void BindlessSetBackend::release_image_slot(uint32_t index) {
-    if (index != UINT32_MAX && index + 1 == this->resource_index_) {
-      --this->resource_index_;
-    }
-  }
 } // namespace
 
 hierro::StatusOr<std::unique_ptr<DescriptorBackend>> create_bindless_set_backend(GpuContext& gpu) {

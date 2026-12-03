@@ -43,6 +43,7 @@ struct RendererInternal {
   static GpuContext& gpu(Renderer& renderer);
   static DescriptorBackend& descriptors(Renderer& renderer);
   static TransferManager& transfer(Renderer& renderer);
+  static FrameScheduler& scheduler(Renderer& renderer);
   static RenderGraph& graph(Renderer& renderer);
   static vk::Format color_format(Renderer& renderer);
 
