@@ -37,6 +37,7 @@ struct MeshData {
   static MeshData triangle();
   static MeshData quad();
   static MeshData cube();
+  static MeshData sphere(uint32_t sectors = 32, uint32_t stacks = 16);
 };
 } // namespace hierro
 

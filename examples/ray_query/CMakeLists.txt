@@ -12,7 +12,7 @@ add_executable(ray_query main.cpp)
 target_link_libraries(ray_query PRIVATE hierro hierro::vulkan_native)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
-hierro_compile_slang(ray_query
+hierro_compile_slang(ray_query_example
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_query.slang
   ENTRIES compMain
   TARGET ray_query

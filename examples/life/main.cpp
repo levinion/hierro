@@ -1,11 +1,12 @@
 #include <hierro/hierro.hpp>
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 
 // GPU Game of Life: two compute passes ping-pong state, a graphics pass
 // presents. Cell state lives in the R channel.
 
-// Must match life.slang Push (std430: `uint2 dim` at offset 8, 24 bytes).
+// Must match life.slang Push (std430: `uint2 dim` at offset 8, brush at 24).
 struct LifePush {
   uint32_t src_img;
   uint32_t dst_img;
@@ -13,6 +14,9 @@ struct LifePush {
   uint32_t height;
   uint32_t init; // 1 = seed random soup, ignore src
   uint32_t step; // 0 = skip (presentation pacing), 1 = evolve
+  uint32_t brush_x;
+  uint32_t brush_y;
+  uint32_t brush_active;
 };
 
 // Must match display.slang Push (8 bytes).
@@ -24,6 +28,9 @@ struct DisplayPush {
 struct SimState {
   int frame = 0;
   hierro::Extent2D last = { 0, 0 };
+  uint32_t brush_x = 0;
+  uint32_t brush_y = 0;
+  uint32_t brush_active = 0;
 };
 
 hierro::Status setup_life(hierro::World& world) {
@@ -34,6 +41,7 @@ hierro::Status setup_life(hierro::World& world) {
   auto state_b = graph.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
 
   auto sim = std::make_shared<SimState>();
+  world.insert_resource<std::shared_ptr<SimState>>(sim);
   auto life_step = [sim](hierro::ImageId src, hierro::ImageId dst) {
     return [sim, src, dst](hierro::RenderContext& ctx) -> hierro::Status {
       ASSIGN_OR_RETURN(auto s, ctx.sampled(src));
@@ -49,6 +57,9 @@ hierro::Status setup_life(hierro::World& world) {
           ctx.extent().height,
           (sim->frame == 0 || resized) ? 1u : 0u,
           (sim->frame % 12) == 0 ? 1u : 0u,
+          sim->brush_x,
+          sim->brush_y,
+          sim->brush_active,
         }
       );
       RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8));
@@ -78,10 +89,27 @@ hierro::Status setup_life(hierro::World& world) {
   return hierro::Ok();
 }
 
+hierro::Status update_life_brush(hierro::World& world) {
+  auto* input = world.try_resource<hierro::Input>();
+  auto* sim = world.try_resource<std::shared_ptr<SimState>>();
+  if (!input || !sim || !*sim) {
+    return hierro::Ok();
+  }
+  (*sim)->brush_active = input->pressed(hierro::MouseButton::Left) ? 1u : 0u;
+  if ((*sim)->brush_active) {
+    const auto position = input->mouse_position();
+    (*sim)->brush_x = uint32_t(std::max(0.f, position.x));
+    (*sim)->brush_y = uint32_t(std::max(0.f, position.y));
+  }
+  return hierro::Ok();
+}
+
 int main() {
   hierro::App app;
-  app.add_plugin<hierro::TimePlugin>()
+  app.add_plugin<hierro::InputPlugin>()
+    .add_plugin<hierro::TimePlugin>()
     .add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::windowed(800, 600, "Life"))
-    .add_system(hierro::Stage::Startup, setup_life);
+    .add_system(hierro::Stage::Startup, setup_life)
+    .add_system(hierro::Stage::Update, update_life_brush);
   EXIT_IF_ERROR(app.run());
 }

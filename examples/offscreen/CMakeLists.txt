@@ -10,16 +10,23 @@ if(NOT TARGET hierro)
   add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_BINARY_DIR}/hierro_lib)
 endif()
 
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(OpenEXR QUIET IMPORTED_TARGET OpenEXR)
+endif()
+if(NOT OpenEXR_FOUND)
+  message(STATUS "Skipping offscreen example: OpenEXR not found")
+  return()
+endif()
+
 add_executable(offscreen main.cpp)
 target_link_libraries(offscreen PRIVATE hierro)
 
 # screenshot encoding is an example-only dep; libhierro stays OpenEXR-free
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(OpenEXR IMPORTED_TARGET REQUIRED OpenEXR)
 target_link_libraries(offscreen PRIVATE PkgConfig::OpenEXR)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
-# shader (same source as ../forward)
+# headless forward shader
 hierro_compile_slang(shader
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shader.slang
   ENTRIES vertMain fragMain

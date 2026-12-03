@@ -1,5 +1,6 @@
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/vertex.hpp"
+#include <cmath>
 
 namespace hierro {
 namespace {
@@ -51,6 +52,43 @@ MeshData MeshData::quad() {
     { 0.5f, 0.5f, 0.f },
     { -0.5f, 0.5f, 0.f }
   );
+  return mesh;
+}
+
+MeshData MeshData::sphere(uint32_t sectors, uint32_t stacks) {
+  MeshData mesh;
+  if (sectors < 3) {
+    sectors = 3;
+  }
+  if (stacks < 2) {
+    stacks = 2;
+  }
+  constexpr float radius = 0.5f;
+  constexpr float pi = 3.14159265358979323846f;
+  for (uint32_t stack = 0; stack <= stacks; ++stack) {
+    const float phi = pi * float(stack) / float(stacks);
+    const float y = std::cos(phi) * radius;
+    const float ring = std::sin(phi) * radius;
+    for (uint32_t sector = 0; sector <= sectors; ++sector) {
+      const float theta = 2.f * pi * float(sector) / float(sectors);
+      const glm::vec3 position { ring * std::cos(theta), y, ring * std::sin(theta) };
+      mesh.vertices.push_back(make_vertex(
+        position,
+        { float(sector) / float(sectors), float(stack) / float(stacks) },
+        glm::normalize(position)
+      ));
+    }
+  }
+  const uint32_t stride = sectors + 1;
+  for (uint32_t stack = 0; stack < stacks; ++stack) {
+    for (uint32_t sector = 0; sector < sectors; ++sector) {
+      const uint32_t a = stack * stride + sector;
+      const uint32_t b = a + stride;
+      const uint32_t c = b + 1;
+      const uint32_t d = a + 1;
+      mesh.indices.insert(mesh.indices.end(), { a, c, b, a, d, c });
+    }
+  }
   return mesh;
 }
 

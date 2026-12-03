@@ -1,5 +1,6 @@
 #include "hierro/hierro.hpp"
 // Regression: attach_pipeline used to fail or invoke UB on success.
+#include <cmath>
 #include <cstdint>
 #include <utility>
 #include <glm/glm.hpp>
@@ -18,6 +19,30 @@ hierro::Status run() {
 
   ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
   ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  const auto sphere = hierro::MeshData::sphere();
+  test::check(
+    sphere.vertices.size() == (32 + 1) * (16 + 1) && sphere.indices.size() == 32 * 16 * 6,
+    "MeshData::sphere has the expected vertex/index counts"
+  );
+  bool unit_normals = true;
+  for (const auto& vertex : sphere.vertices) {
+    unit_normals = unit_normals && std::abs(glm::length(vertex.normal) - 1.f) < 0.0001f;
+  }
+  test::check(unit_normals, "MeshData::sphere normals are unit length");
+  bool outward_winding = true;
+  for (size_t i = 0; i + 2 < sphere.indices.size(); i += 3) {
+    const auto& a = sphere.vertices[sphere.indices[i + 0]];
+    const auto& b = sphere.vertices[sphere.indices[i + 1]];
+    const auto& c = sphere.vertices[sphere.indices[i + 2]];
+    const glm::vec3 face = glm::cross(b.pos - a.pos, c.pos - a.pos);
+    if (glm::dot(face, face) < 1e-10f) {
+      continue;
+    }
+    const glm::vec3 normal = a.normal + b.normal + c.normal;
+    outward_winding = outward_winding && glm::dot(face, normal) > 0.f;
+  }
+  test::check(outward_winding, "MeshData::sphere triangles wind outward");
+
   hierro::BufferDesc tiny_desc;
   tiny_desc.size = 3;
   tiny_desc.usage = hierro::BufferUsage::eStorage;

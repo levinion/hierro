@@ -302,7 +302,7 @@ hierro::Status setup_ray_query(RayQueryState& state, hierro::World& world) {
   };
   vk_device.updateDescriptorSets(acceleration_write, {});
 
-  ASSIGN_OR_RETURN(auto shader_bytes, hierro::read_to_bytes("shaders/ray_query.spv"));
+  ASSIGN_OR_RETURN(auto shader_bytes, hierro::read_to_bytes("shaders/ray_query_example.spv"));
   ASSIGN_OR_RETURN(
     auto shader_module,
     hierro::native::vulkan::create_shader_module(renderer, shader_bytes)

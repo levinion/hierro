@@ -3,8 +3,7 @@
 #include <glm/glm.hpp>
 #include "save_exr.hpp"
 
-// Headless forward: single frame of viking_room to out.exr.
-// Compare ../forward/main.cpp.
+// Headless forward render: single frame of viking_room to out.exr.
 
 struct UBO {
   alignas(16) glm::mat4 model;

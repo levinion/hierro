@@ -9,6 +9,8 @@ struct Push {
   uint2 dim;
   uint init;
   uint step;
+  uint2 brush_pos;
+  uint brush_active;
 };
 
 [[vk::push_constant]]
@@ -31,6 +33,10 @@ void compMain(uint3 tid : SV_DispatchThreadID) {
   if (push.init != 0) {
     dst[tid.xy] =
       (hash(tid.xy) % 100u < 18u) ? float4(1, 1, 1, 1) : float4(0, 0, 0, 1);
+    return;
+  }
+  if (push.brush_active != 0 && all(tid.xy == push.brush_pos)) {
+    dst[tid.xy] = float4(1, 1, 1, 1);
     return;
   }
   if (push.step == 0) {

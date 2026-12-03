@@ -3,9 +3,9 @@
 BUILD_TYPE ?= Release
 BUILD_DIR  ?= build
 JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-EXAMPLES   := forward deferred offscreen life ray_query scene
+EXAMPLES   := deferred life offscreen ray_query scene
 
-# Share CPM downloads across build/, examples/build/*/ trees.
+# Share CPM downloads across build/ trees.
 export CPM_SOURCE_CACHE ?= $(HOME)/.cache/CPM
 
 # Sources clang-format/clang-tidy operate on.
@@ -52,36 +52,38 @@ tidy: init
 
 # ---- examples ------------------------------------------------------------
 .PHONY: examples
-examples:
-	$(MAKE) -C examples BUILD_TYPE=$(BUILD_TYPE)
+examples: init
+	cmake --build $(BUILD_DIR) --target hierro_examples -j $(JOBS)
 
-# make run-offscreen — build + install everything, then run one example.
+# Build one example target, install it, then run from dist/.
 .PHONY: run run-%
-run: run-forward
+run: run-scene
 
-run-%: install
+run-%: init install-resources
+	cmake --build $(BUILD_DIR) --target $* -j $(JOBS)
+	mkdir -p dist
+	install -m 755 $(BUILD_DIR)/examples/$*/$* dist/
 	cd dist && ./$*
 
 # ---- install -------------------------------------------------------------
-# Shaders land in dist/shaders through each example's own CMake build.
+# Shaders land in dist/shaders through shader compilation targets.
 .PHONY: install install-resources
 install: build examples install-resources
 	mkdir -p dist
-	install -m 755 $$(find examples/build -maxdepth 3 -name forward -type f | head -n1) dist/
-	install -m 755 $$(find examples/build -maxdepth 3 -name deferred -type f | head -n1) dist/
-	install -m 755 $$(find examples/build -maxdepth 3 -name offscreen -type f | head -n1) dist/
-	install -m 755 $$(find examples/build -maxdepth 3 -name life -type f | head -n1) dist/
-	install -m 755 $$(find examples/build -maxdepth 3 -name ray_query -type f | head -n1) dist/
-	install -m 755 $$(find examples/build -maxdepth 3 -name scene -type f | head -n1) dist/
+	install -m 755 $(BUILD_DIR)/examples/deferred/deferred dist/
+	@if [ -f $(BUILD_DIR)/examples/offscreen/offscreen ]; then install -m 755 $(BUILD_DIR)/examples/offscreen/offscreen dist/; fi
+	install -m 755 $(BUILD_DIR)/examples/life/life dist/
+	install -m 755 $(BUILD_DIR)/examples/ray_query/ray_query dist/
+	install -m 755 $(BUILD_DIR)/examples/scene/scene dist/
 
 install-resources:
+	@mkdir -p dist
 	@rsync -ar --delete examples/assets/models examples/assets/textures dist/ 2>/dev/null || true
 
 # ---- clean ---------------------------------------------------------------
 .PHONY: clean
 clean:
-	rm -rf $(BUILD_DIR) dist
-	$(MAKE) -C examples clean
+	rm -rf $(BUILD_DIR) dist examples/build
 
 # ---- help ----------------------------------------------------------------
 .PHONY: help
@@ -98,7 +100,7 @@ help:
 	@echo "  examples         build every example ($(EXAMPLES))"
 	@echo "  run-<name>       install, then run one example: $(EXAMPLES)"
 	@echo "  install          build lib + examples + shaders + assets into dist/"
-	@echo "  clean            remove $(BUILD_DIR)/, dist/, examples/build/"
+	@echo "  clean            remove $(BUILD_DIR)/, dist/, legacy examples/build/"
 	@echo "  help             this message"
 	@echo
 	@echo "Override a variable: make BUILD_TYPE=Debug test"

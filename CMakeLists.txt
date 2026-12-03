@@ -5,6 +5,7 @@ project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
 
 option(HIERRO_BUILD_TESTS "Build unit tests" ON)
 option(HIERRO_BUILD_SCENE "Build optional EnTT-backed scene module" ON)
+option(HIERRO_BUILD_EXAMPLES "Build example executables" ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 23)
@@ -34,6 +35,10 @@ add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/core)
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/render)
 if(HIERRO_BUILD_SCENE)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/scene)
+endif()
+
+if(HIERRO_BUILD_EXAMPLES AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  add_subdirectory(examples)
 endif()
 
 # Tests only when this repo is the top-level project: example builds pull
