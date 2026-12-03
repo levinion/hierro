@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hierro/renderer/canvas/canvas.hpp"
+#include "hierro/renderer/canvas.hpp"
 #include "hierro/renderer/renderer.hpp"
 #include <memory>
 

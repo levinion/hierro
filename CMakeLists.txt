@@ -15,7 +15,7 @@ endif()
 
 # CONFIGURE_DEPENDS: new .cpp files are picked up on the next build
 # without a manual re-cmake.
-file(GLOB_RECURSE LIB_SRC CONFIGURE_DEPENDS src/renderer/*.cpp src/app/*.cpp)
+file(GLOB_RECURSE LIB_SRC CONFIGURE_DEPENDS src/backend/vulkan/*.cpp src/app/*.cpp)
 list(FILTER LIB_SRC EXCLUDE REGEX ".*main\\.cpp$")
 add_library(${NAME} STATIC ${LIB_SRC})
 target_include_directories(${NAME} PUBLIC include/)
@@ -34,10 +34,12 @@ string(REPLACE "-" "_" UPPER_NAME ${UPPER_NAME})
 set(VERSION_MACRO_NAME "${UPPER_NAME}_PROJECT_VERSION")
 target_compile_definitions(${NAME} PUBLIC
   ${VERSION_MACRO_NAME}="${VERSION}"
-  VULKAN_HPP_NO_EXCEPTIONS
-  VK_ENABLE_BETA_EXTENSIONS
   GLM_FORCE_DEPTH_ZERO_TO_ONE
   GLM_ENABLE_EXPERIMENTAL
+)
+target_compile_definitions(${NAME} PRIVATE
+  VULKAN_HPP_NO_EXCEPTIONS
+  VK_ENABLE_BETA_EXTENSIONS
   GLFW_INCLUDE_VULKAN
   SPDLOG_NO_EXCEPTIONS
 )
@@ -50,17 +52,32 @@ find_package(PkgConfig QUIET)
 find_package(Vulkan QUIET)
 if(Vulkan_FOUND)
   if(TARGET Vulkan::Vulkan)
-    target_link_libraries(${NAME} PUBLIC Vulkan::Vulkan)
+    target_link_libraries(${NAME} PRIVATE Vulkan::Vulkan)
   else()
-    target_link_libraries(${NAME} PUBLIC ${Vulkan_LIBRARIES})
-    target_include_directories(${NAME} PUBLIC ${Vulkan_INCLUDE_DIRS})
+    target_link_libraries(${NAME} PRIVATE ${Vulkan_LIBRARIES})
+    target_include_directories(${NAME} PRIVATE ${Vulkan_INCLUDE_DIRS})
   endif()
 elseif(PkgConfig_FOUND)
   pkg_check_modules(vulkan REQUIRED IMPORTED_TARGET vulkan)
-  target_link_libraries(${NAME} PUBLIC PkgConfig::vulkan)
+  target_link_libraries(${NAME} PRIVATE PkgConfig::vulkan)
 else()
   message(FATAL_ERROR "Vulkan not found (install the LunarG SDK or Vulkan development files)")
 endif()
+# Explicit opt-in escape hatch for advanced consumers (ray queries, custom
+# pipelines) that need native handles.
+add_library(hierro_vulkan_native INTERFACE)
+add_library(hierro::vulkan_native ALIAS hierro_vulkan_native)
+target_include_directories(hierro_vulkan_native INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_definitions(hierro_vulkan_native INTERFACE VULKAN_HPP_NO_EXCEPTIONS)
+if(TARGET Vulkan::Vulkan)
+  target_link_libraries(hierro_vulkan_native INTERFACE Vulkan::Vulkan)
+elseif(TARGET PkgConfig::vulkan)
+  target_link_libraries(hierro_vulkan_native INTERFACE PkgConfig::vulkan)
+else()
+  target_link_libraries(hierro_vulkan_native INTERFACE ${Vulkan_LIBRARIES})
+  target_include_directories(hierro_vulkan_native INTERFACE ${Vulkan_INCLUDE_DIRS})
+endif()
+
 # no absl: errors are std::expected-based (see hierro/status.hpp),
 # maps are std::unordered_map
 # PRIVATE: spdlog is engine-src only; status.hpp (consumer-facing)
@@ -74,11 +91,10 @@ else()
   find_package(spdlog CONFIG REQUIRED)
   target_link_libraries(${NAME} PRIVATE spdlog::spdlog)
 endif()
-# PRIVATE: engine-internal headers (e.g. src/renderer/vk_result.hpp)
-# live next to their .cpp, not in the public include/ tree.
+# PRIVATE: all backend headers live under src/backend/vulkan and are included
+# as "backend/vulkan/...", never through the public include/ tree.
 target_include_directories(${NAME} PRIVATE src)
-# Windowed canvas is engine-internal (GLFW-backed WindowCanvas,
-# src/renderer/canvas.cpp), same level as the offscreen path.
+# Windowed canvas is engine-internal (GLFW-backed implementation).
 if(PkgConfig_FOUND)
   pkg_check_modules(glfw3 IMPORTED_TARGET glfw3)
 endif()
@@ -99,18 +115,16 @@ target_link_libraries(${NAME} PUBLIC glm::glm)
 # from a standalone example build (relative include would be fragile here)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/CPM.cmake)
 CPMAddPackage("gh:levinion/stb_image#main")
-# PRIVATE: stb is only used inside texture.cpp; tinyobjloader stays PUBLIC
-# because model.hpp exposes tinyobj types in its public struct.
+# PRIVATE: model parsing and allocation internals are backend-only.
 target_link_libraries(${NAME} PRIVATE stb_image)
 CPMAddPackage("gh:tinyobjloader/tinyobjloader#release")
-target_link_libraries(${NAME} PUBLIC tinyobjloader)
+target_link_libraries(${NAME} PRIVATE tinyobjloader)
 CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
-target_link_libraries(${NAME} PUBLIC VulkanMemoryAllocator)
-target_include_directories(${NAME} PUBLIC ${VulkanMemoryAllocator_SOURCE_DIR}/include)
+target_link_libraries(${NAME} PRIVATE VulkanMemoryAllocator)
+target_include_directories(${NAME} PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
 
-# Application (main loop + owned canvas) compiles straight into libhierro:
-# the windowing split that once justified a separate hierro_app target is
-# long gone (GLFW lives engine-internal in src/renderer/canvas/).
+# Application (main loop + owned canvas) compiles straight into libhierro;
+# GLFW and all native backend code stay private to src/backend/vulkan.
 # Tests only when this repo is the top-level project: example builds pull
 # this file in via add_subdirectory() and must not inherit our tests.
 if(HIERRO_BUILD_TESTS AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

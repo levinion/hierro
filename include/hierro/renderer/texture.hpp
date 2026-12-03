@@ -1,16 +1,21 @@
 #pragma once
 
-#include "hierro/renderer/image.hpp"
+#include "hierro/status.hpp"
 #include "hierro/types.hpp"
-#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <memory>
 
 namespace hierro {
 
-class DescriptorBackend;
-class GpuContext;
 class Renderer;
-class TransferManager;
+
+class Texture;
+
+struct TextureUpload {
+  Texture* texture = nullptr;
+  const void* data = nullptr;
+};
 
 struct TextureHandles {
   uint32_t texture = UINT32_MAX;
@@ -34,45 +39,29 @@ struct TextureInfo {
 
 class Texture {
 public:
-  std::unique_ptr<Image> image;
-  vk::SamplerCreateInfo sampler_info;
+  ~Texture();
+  Texture(const Texture&) = delete;
+  Texture& operator=(const Texture&) = delete;
+  Texture(Texture&&) noexcept;
+  Texture& operator=(Texture&&) noexcept;
 
-  Texture(GpuContext& gpu, TransferManager& transfer, DescriptorBackend& descriptors);
-  Texture(Renderer& renderer);
-
-  static hierro::StatusOr<std::unique_ptr<Texture>> load(
-    GpuContext& gpu,
-    TransferManager& transfer,
-    DescriptorBackend& descriptors,
-    const std::filesystem::path& path
-  );
   static hierro::StatusOr<std::unique_ptr<Texture>>
   load(Renderer& renderer, const std::filesystem::path& path);
 
   // Single-mip, clamp-to-edge, linear-filtered texture from raw pixels.
-  static hierro::StatusOr<std::unique_ptr<Texture>> create(
-    GpuContext& gpu,
-    TransferManager& transfer,
-    DescriptorBackend& descriptors,
-    const TextureDesc& desc
-  );
   static hierro::StatusOr<std::unique_ptr<Texture>>
   create(Renderer& renderer, const TextureDesc& desc);
 
-  const TextureInfo& info() const {
-    return this->info_;
-  }
-
+  const TextureInfo& info() const;
   hierro::StatusOr<TextureHandles> handles();
 
-private:
-  hierro::Status initialize_image(const TextureDesc& desc, uint32_t mip_levels);
+  struct Impl;
 
-  GpuContext* gpu_ = nullptr;
-  TransferManager* transfer_ = nullptr;
-  DescriptorBackend* descriptor_backend_ = nullptr;
-  TextureInfo info_;
-  uint32_t cached_texture_handle_ = UINT32_MAX;
-  uint32_t cached_sampler_handle_ = UINT32_MAX;
+private:
+  friend struct TextureInternal;
+  Texture();
+  explicit Texture(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
 };
+
 } // namespace hierro

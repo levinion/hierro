@@ -3,7 +3,7 @@
 
 namespace hierro {
 
-// Vulkan-free 2D extent for user code; converted at the engine boundary.
+// Backend-free 2D extent for user code; converted at the engine boundary.
 struct Extent2D {
   uint32_t width = 0;
   uint32_t height = 0;
@@ -42,8 +42,8 @@ struct SampledImage {
 };
 
 // A sampler preset. Construct via the static factories, e.g.
-// Sampler::linear_clamp(); the engine maps each to a vk::SamplerCreateInfo
-// and caches the resulting bindless descriptor.
+// Sampler::linear_clamp(); the engine maps each to native sampler state and caches
+// the resulting bindless descriptor.
 class Sampler {
 public:
   enum class Preset : uint32_t {

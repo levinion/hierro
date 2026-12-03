@@ -1,73 +1,78 @@
 #pragma once
 
-#include <vk_mem_alloc.h>
-#include <vulkan/vulkan.hpp>
-#include <span>
-#include "hierro/renderer/allocator.hpp"
 #include "hierro/status.hpp"
 #include "hierro/types.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
 
 namespace hierro {
 
-class GpuContext;
 class Renderer;
+
+enum class BufferUsage : uint32_t {
+  eStorage = 1u << 0,
+  eUniform = 1u << 1,
+  eTransferSrc = 1u << 2,
+  eTransferDst = 1u << 3,
+  eDeviceAddress = 1u << 4,
+};
+
+constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) {
+  return static_cast<BufferUsage>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+}
+
+constexpr BufferUsage operator&(BufferUsage a, BufferUsage b) {
+  return static_cast<BufferUsage>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
+}
+
+constexpr BufferUsage& operator|=(BufferUsage& a, BufferUsage b) {
+  a = a | b;
+  return a;
+}
+
+constexpr bool has_flag(BufferUsage value, BufferUsage flag) {
+  return (value & flag) == flag;
+}
+
+struct BufferDesc {
+  uint64_t size = 0;
+  BufferUsage usage = BufferUsage::eStorage;
+  bool host_visible = true;
+  bool host_random_access = false; // true: cached readback, false: sequential write
+};
 
 class Buffer {
 public:
-  // Prefer write-combined memory for uploads, cached memory for readbacks.
-  enum class HostAccess {
-    eSequentialWrite,
-    eRandom,
-  };
-
-  Buffer(GpuContext& gpu);
-  Buffer(Renderer& renderer);
-
-  static hierro::StatusOr<std::unique_ptr<Buffer>> init(
-    GpuContext& gpu,
-    vk::BufferCreateInfo info,
-    HostAccess access = HostAccess::eSequentialWrite
-  );
-  static hierro::StatusOr<std::unique_ptr<Buffer>> init(
-    Renderer& renderer,
-    vk::BufferCreateInfo info,
-    HostAccess access = HostAccess::eSequentialWrite
-  );
-  // Device-local, never mapped.
-  static hierro::StatusOr<std::unique_ptr<Buffer>>
-  init_device_local(GpuContext& gpu, vk::BufferCreateInfo info);
-  static hierro::StatusOr<std::unique_ptr<Buffer>>
-  init_device_local(Renderer& renderer, vk::BufferCreateInfo info);
+  static hierro::StatusOr<std::unique_ptr<Buffer>> create(Renderer& renderer, BufferDesc desc);
 
   ~Buffer();
+  Buffer(const Buffer&) = delete;
+  Buffer& operator=(const Buffer&) = delete;
+  Buffer(Buffer&&) noexcept;
+  Buffer& operator=(Buffer&&) noexcept;
 
-  // Bounds-checked, flushed for non-coherent memory.
+  // Bounds-checked; flushes non-coherent host writes.
   hierro::Status write(const void* data, size_t size);
   hierro::Status write(size_t offset, const void* data, size_t size);
-  // Flush a sub-range previously written via mapped(). No-op on coherent.
   hierro::Status flush(size_t offset, size_t size);
 
-  // Invalidates non-coherent host cache after GPU completion. Callers must also record a
-  // GPU-to-HOST memory dependency before the fence; invalidation alone is not synchronization.
+  // Invalidates non-coherent host caches after device completion.
   hierro::Status invalidate();
 
-  GpuAddress get_address() const;
-
-  // Logical VkBuffer size (not VMA's potentially larger allocation size).
-  vk::DeviceSize size() const;
-  // Persistently mapped allocation (empty when unmapped).
+  GpuAddress address() const;
+  uint64_t size() const;
   std::span<uint8_t> mapped();
   std::span<const uint8_t> mapped() const;
 
-  vk::Buffer buffer = nullptr;
+  struct Impl;
 
 private:
-  friend class AccelerationStructure;
-
-  GpuContext* gpu_ = nullptr;
-  std::shared_ptr<Allocator> allocator_;
-  VmaAllocation allocation_ = nullptr;
-  VmaAllocationInfo alloc_info_;
-  vk::DeviceSize size_ = 0;
+  friend class BufferInternal;
+  friend struct BufferInternalAccess;
+  explicit Buffer(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
 };
+
 } // namespace hierro

@@ -3,7 +3,7 @@
 #include "hierro/status.hpp"
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
-#include "hierro/renderer/image.hpp"
+#include "backend/vulkan/image.hpp"
 
 namespace hierro {
 

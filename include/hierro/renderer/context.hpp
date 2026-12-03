@@ -1,47 +1,35 @@
 #pragma once
 
-#include <unordered_map>
-#include <vulkan/vulkan_raii.hpp>
-#include "hierro/renderer/image.hpp"
 #include "hierro/renderer/resource_id.hpp"
+#include "hierro/status.hpp"
 #include "hierro/types.hpp"
+#include <cstddef>
+#include <memory>
 
 namespace hierro {
 
-class Renderer;
+class Buffer;
 class Pipeline;
 
-// Out-of-line bridge so this header can keep Renderer incomplete while
-// RenderContext::push_data() remains a cheap inline template.
-void push_data(Renderer& renderer, vk::raii::CommandBuffer& cmd, const void* data, size_t size);
-
+// Per-pass recording facade. Backend command objects stay private.
 class RenderContext {
 public:
-  RenderContext(
-    vk::raii::CommandBuffer& cmd_,
-    Renderer& renderer_,
-    hierro::Extent2D extent_,
-    std::unordered_map<ImageId, Image*>& images_
-  );
+  ~RenderContext();
+  RenderContext(const RenderContext&) = delete;
+  RenderContext& operator=(const RenderContext&) = delete;
+  RenderContext(RenderContext&&) noexcept;
+  RenderContext& operator=(RenderContext&&) noexcept;
 
-  vk::raii::CommandBuffer& cmd;
-  Renderer& renderer;
-  hierro::Extent2D extent;
-  std::unordered_map<ImageId, Image*>& images;
+  hierro::Extent2D extent() const;
+  float aspect_ratio() const;
 
-  hierro::Status bind_pipeline(Pipeline* p);
+  hierro::Status bind_pipeline(Pipeline* pipeline);
 
   template<typename T>
   void push_data(const T& data) {
-    static_assert(sizeof(T) <= 128, "push data exceeds 128-byte Vulkan minimum limit");
-    hierro::push_data(this->renderer, this->cmd, &data, sizeof(T));
+    static_assert(sizeof(T) <= 128, "push data exceeds 128-byte minimum limit");
+    this->push_data_bytes(&data, sizeof(T));
   }
-
-  float aspect_ratio() const {
-    return this->extent.height == 0 ? 1.f : float(this->extent.width) / float(this->extent.height);
-  }
-
-  hierro::StatusOr<Image*> get_image(ImageId id);
 
   hierro::StatusOr<GpuAddress> upload_transient(const void* data, size_t size, size_t align = 16);
 
@@ -49,6 +37,9 @@ public:
   hierro::StatusOr<GpuAddress> upload_transient(const T& data) {
     return this->upload_transient(&data, sizeof(T), alignof(T));
   }
+
+  // Makes prior storage writes visible to host reads from this buffer.
+  hierro::Status host_read(Buffer& buffer);
 
   hierro::StatusOr<SampledImage> sampled(ImageId id);
   hierro::StatusOr<uint32_t> storage(ImageId id);
@@ -64,6 +55,14 @@ public:
   // Ceil-divides groups; rejects zero local size.
   void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1);
   hierro::Status dispatch_2d(uint32_t width, uint32_t height, uint32_t local_x, uint32_t local_y);
+
+  struct Impl;
+
+private:
+  friend struct RenderContextInternal;
+  explicit RenderContext(std::unique_ptr<Impl> impl);
+  void push_data_bytes(const void* data, size_t size);
+  std::unique_ptr<Impl> impl_;
 };
 
 } // namespace hierro

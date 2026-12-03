@@ -5,10 +5,10 @@
 #include <string_view>
 #include <vector>
 #include <vulkan/vulkan_raii.hpp>
-#include "hierro/renderer/allocator.hpp"
-#include "hierro/renderer/canvas/canvas.hpp"
-#include "hierro/renderer/device.hpp"
-#include "hierro/renderer/instance.hpp"
+#include "backend/vulkan/allocator.hpp"
+#include "hierro/renderer/canvas.hpp"
+#include "backend/vulkan/device.hpp"
+#include "backend/vulkan/instance.hpp"
 #include "hierro/status.hpp"
 
 namespace hierro {

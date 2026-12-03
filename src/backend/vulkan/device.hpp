@@ -38,6 +38,8 @@ public:
   BindingModel binding_model = BindingModel::eDescriptorHeap;
   // VK_KHR_portability_subset must be enabled when the driver exposes it.
   bool portability_subset_enabled = false;
+  // Enabled only when the device supports fillModeNonSolid.
+  bool fill_mode_non_solid_enabled = false;
   // Enabled only when VK_EXT_device_fault is available.
   bool device_fault_enabled = false;
   // Optional hardware ray-query support (VK_KHR_acceleration_structure + VK_KHR_ray_query).

@@ -1,0 +1,179 @@
+#include "hierro/renderer/pass.hpp"
+#include "backend/vulkan/format.hpp"
+#include "backend/vulkan/context_internal.hpp"
+#include "backend/vulkan/pass_internal.hpp"
+#include "backend/vulkan/renderer_internal.hpp"
+#include "hierro/status.hpp"
+#include <array>
+
+namespace hierro {
+
+Pass::Pass(std::string name_) : name(std::move(name_)), impl_(std::make_unique<Impl>()) {}
+
+Pass::~Pass() = default;
+
+Pass::Pass(Pass&&) noexcept = default;
+
+Pass& Pass::operator=(Pass&&) noexcept = default;
+
+Pass::Impl& PassInternal::get(Pass& pass) {
+  return *pass.impl_;
+}
+
+const Pass::Impl& PassInternal::get(const Pass& pass) {
+  return *pass.impl_;
+}
+
+void Pass::invalidate_graph() {
+  if (this->impl_->renderer) {
+    RendererInternal::invalidate_graph(*this->impl_->renderer);
+  }
+}
+
+void Pass::add_read(ImageId id) {
+  this->impl_->image_reads.push_back(id);
+  this->invalidate_graph();
+}
+
+void Pass::add_write(ImageId id) {
+  this->impl_->image_writes.push_back(id);
+  this->invalidate_graph();
+}
+
+Pass& Pass::write_swapchain() {
+  this->add_write(SWAPCHAIN_ID);
+  return *this;
+}
+
+hierro::Status
+Pass::attach_pipeline(const std::filesystem::path& shader, GraphicsPipelineState state) {
+  if (!this->impl_->renderer) {
+    return hierro::NotInitialized("attach_pipeline: pass '" + this->name + "' has no renderer");
+  }
+  ASSIGN_OR_RETURN(
+    this->pipeline,
+    RendererInternal::create_pipeline_for_pass(
+      *this->impl_->renderer,
+      *this,
+      shader,
+      std::move(state)
+    )
+  );
+  return hierro::Ok();
+}
+
+hierro::Status
+Pass::attach_compute_pipeline(const std::filesystem::path& shader, std::string entry) {
+  if (!this->impl_->renderer) {
+    return hierro::NotInitialized(
+      "attach_compute_pipeline: pass '" + this->name + "' has no renderer"
+    );
+  }
+  PipelineDesc desc;
+  desc.shader = shader;
+  desc.compute = true;
+  desc.compute_entry = std::move(entry);
+  ASSIGN_OR_RETURN(
+    auto* pipe,
+    RendererInternal::create_pipeline(*this->impl_->renderer, std::move(desc))
+  );
+  this->pipeline = pipe;
+  this->impl_->is_compute = true;
+  return hierro::Ok();
+}
+
+Pass& Pass::on_execute(std::function<hierro::Status(RenderContext&)> cb) {
+  this->impl_->ctx_callback = std::move(cb);
+  return *this;
+}
+
+Pass& Pass::clear_color(float r, float g, float b, float a) {
+  this->impl_->clear_color_value = vk::ClearColorValue(std::array<float, 4> { r, g, b, a });
+  return *this;
+}
+
+Pass& Pass::clear_depth(float depth, uint32_t stencil) {
+  this->impl_->clear_depth_value = vk::ClearDepthStencilValue(depth, stencil);
+  return *this;
+}
+
+Pass& Pass::preserve() {
+  this->impl_->preserve = true;
+  return *this;
+}
+
+Pass& Pass::compute() {
+  this->impl_->is_compute = true;
+  return *this;
+}
+
+Pass& Pass::after(Pass& dependency) {
+  this->impl_->dependencies.push_back(&dependency);
+  this->invalidate_graph();
+  return *this;
+}
+
+hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
+  RenderContext& ctx,
+  hierro::Extent2D pass_extent,
+  const std::unordered_set<ImageId>& initialized
+) {
+  this->color_infos.clear();
+  this->depth_info.reset();
+  ImageId depth_id = INVALID_IMAGE_ID;
+  bool depth_has_stencil = false;
+  for (auto id : this->image_writes) {
+    ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, id));
+    if (id != SWAPCHAIN_ID && is_depth_vk_format(img->image_view_info.format)) {
+      if (depth_id != INVALID_IMAGE_ID) {
+        return hierro::InvalidArgument("pass writes multiple depth targets");
+      }
+      depth_id = id;
+      depth_has_stencil = has_stencil_vk_format(img->image_view_info.format);
+      continue;
+    }
+    vk::ClearValue cv;
+    if (this->clear_color_value) {
+      cv.setColor(*this->clear_color_value);
+    }
+    bool load = this->preserve && id != SWAPCHAIN_ID && initialized.contains(id);
+    this->color_infos.push_back(
+      vk::RenderingAttachmentInfo()
+        .setImageView(*img->image_view)
+        .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+        .setLoadOp(load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear)
+        .setStoreOp(vk::AttachmentStoreOp::eStore)
+        .setClearValue(cv)
+    );
+  }
+  if (depth_id != INVALID_IMAGE_ID) {
+    ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, depth_id));
+    vk::ClearValue cv;
+    if (this->clear_depth_value) {
+      cv.setDepthStencil(*this->clear_depth_value);
+    } else {
+      cv.setDepthStencil(vk::ClearDepthStencilValue(1.f, 0));
+    }
+    bool load = this->preserve && initialized.contains(depth_id);
+    this->depth_info =
+      vk::RenderingAttachmentInfo()
+        .setImageView(*img->image_view)
+        .setImageLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
+        .setLoadOp(load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear)
+        .setStoreOp(vk::AttachmentStoreOp::eStore)
+        .setClearValue(cv);
+  }
+  vk::RenderingInfo info;
+  info.setRenderArea(vk::Rect2D({ 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height }))
+    .setLayerCount(1)
+    .setColorAttachments(this->color_infos);
+  if (this->depth_info) {
+    info.setPDepthAttachment(&*this->depth_info);
+    if (depth_has_stencil) {
+      info.setPStencilAttachment(&*this->depth_info);
+    }
+  }
+  return info;
+}
+
+} // namespace hierro

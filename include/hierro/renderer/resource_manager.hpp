@@ -24,9 +24,6 @@ public:
   ResourceManager(const ResourceManager&) = delete;
   ResourceManager& operator=(const ResourceManager&) = delete;
 
-  static std::unique_ptr<ResourceManager>
-  init(GpuContext& gpu, TransferManager& transfer, DescriptorBackend& descriptors);
-  static std::unique_ptr<ResourceManager> init(Renderer& renderer);
   ~ResourceManager();
 
   hierro::StatusOr<Texture*> load_texture(std::string_view name, const std::filesystem::path& path);
@@ -39,6 +36,10 @@ public:
   Geometry* find_mesh(std::string_view name) const;
 
 private:
+  friend class Renderer;
+  static std::unique_ptr<ResourceManager>
+  create(GpuContext& gpu, TransferManager& transfer, DescriptorBackend& descriptors);
+
   ResourceManager(GpuContext& gpu, TransferManager& transfer, DescriptorBackend& descriptors) :
     gpu_(&gpu),
     transfer_(&transfer),

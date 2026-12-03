@@ -5,7 +5,8 @@
 #include <span>
 #include <vector>
 #include <vulkan/vulkan.hpp>
-#include "hierro/renderer/buffer.hpp"
+#include "backend/vulkan/buffer_internal.hpp"
+#include "hierro/renderer/texture.hpp"
 #include "hierro/renderer/resource_id.hpp"
 #include "hierro/status.hpp"
 #include "hierro/types.hpp"
@@ -18,11 +19,6 @@ class Texture;
 struct Geometry;
 struct MeshData;
 
-struct TextureUpload {
-  Texture* texture = nullptr;
-  const void* data = nullptr;
-};
-
 // Staging, upload and readback paths. Lives above GpuContext and below
 // Texture/Geometry/ResourceManager.
 class TransferManager {
@@ -33,8 +29,8 @@ public:
 
   struct StagingBuffer {
     // Large uploads are owned by the caller until its synchronous submit finishes.
-    std::unique_ptr<Buffer> temporary;
-    Buffer* buffer = nullptr;
+    std::unique_ptr<BufferInternal> temporary;
+    BufferInternal* buffer = nullptr;
   };
 
   // Uploads cache at most 16 MiB; larger requests use an exact-size temporary.
@@ -62,8 +58,8 @@ public:
 
 private:
   GpuContext* gpu_ = nullptr;
-  std::unique_ptr<Buffer> upload_staging_;
-  std::unique_ptr<Buffer> readback_staging_;
+  std::unique_ptr<BufferInternal> upload_staging_;
+  std::unique_ptr<BufferInternal> readback_staging_;
 };
 
 } // namespace hierro

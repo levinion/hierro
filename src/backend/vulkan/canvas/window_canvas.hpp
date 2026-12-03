@@ -1,31 +1,32 @@
 #pragma once
 
-#include "hierro/renderer/canvas/canvas.hpp"
+#include "backend/vulkan/canvas/canvas_internal.hpp"
+#include <vulkan/vulkan.hpp>
 
-// Defined in <GLFW/glfw3.h>; kept out of this header.
 struct GLFWwindow;
 
 namespace hierro {
 
-class WindowCanvas final: public Canvas {
+class WindowCanvasImpl final: public CanvasImpl {
 public:
-  static hierro::StatusOr<std::unique_ptr<WindowCanvas>>
+  static hierro::StatusOr<std::unique_ptr<WindowCanvasImpl>>
   create(uint32_t width = 800, uint32_t height = 600, const std::string& title = "Hierro");
-  ~WindowCanvas() override;
+  ~WindowCanvasImpl() override;
 
-  WindowCanvas(const WindowCanvas&) = delete;
-  WindowCanvas& operator=(const WindowCanvas&) = delete;
+  WindowCanvasImpl(const WindowCanvasImpl&) = delete;
+  WindowCanvasImpl& operator=(const WindowCanvasImpl&) = delete;
 
   hierro::Extent2D extent() const override;
   vk::Format preferred_format() const override;
   hierro::StatusOr<std::vector<const char*>> instance_extensions() const override;
-  hierro::StatusOr<vk::raii::SurfaceKHR> create_surface(vk::raii::Instance& instance) override;
+  hierro::StatusOr<vk::raii::SurfaceKHR>
+  create_surface(vk::raii::Instance& instance) const override;
   bool poll() override;
   bool consume_resized() override;
   bool is_minimized() const override;
 
 private:
-  WindowCanvas();
+  WindowCanvasImpl();
 
   // Never blocks: returns the last known extent while minimized.
   vk::Extent2D query_extent() const;

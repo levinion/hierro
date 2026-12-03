@@ -1,7 +1,7 @@
 #pragma once
 
 #include <vk_mem_alloc.h>
-#include "hierro/renderer/allocator.hpp"
+#include "backend/vulkan/allocator.hpp"
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
 

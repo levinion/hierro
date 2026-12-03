@@ -1,18 +1,12 @@
 #pragma once
 
 #include "hierro/status.hpp"
-#include <vulkan/vulkan_raii.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 #include "hierro/types.hpp"
-
-namespace hierro {
-class DescriptorBackend;
-class GpuContext;
-class Renderer;
-} // namespace hierro
 
 namespace hierro {
 
@@ -71,18 +65,19 @@ struct PipelineDesc {
 
 class Pipeline {
 public:
-  Pipeline() = default;
+  ~Pipeline();
+  Pipeline(const Pipeline&) = delete;
+  Pipeline& operator=(const Pipeline&) = delete;
+  Pipeline(Pipeline&&) noexcept;
+  Pipeline& operator=(Pipeline&&) noexcept;
 
-  static hierro::StatusOr<std::unique_ptr<Pipeline>> create(
-    GpuContext& gpu,
-    DescriptorBackend& descriptors,
-    PipelineDesc desc,
-    vk::Format fallback_color_format
-  );
-  static hierro::StatusOr<std::unique_ptr<Pipeline>> create(Renderer& renderer, PipelineDesc desc);
+  struct Impl;
 
-  vk::raii::Pipeline pipeline = nullptr;
-  bool is_compute = false;
+private:
+  friend struct PipelineInternal;
+  Pipeline();
+  explicit Pipeline(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
 };
 
 } // namespace hierro

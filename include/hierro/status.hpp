@@ -17,7 +17,7 @@ enum class Code {
   IoError, // file open/read/decode failed (check the file)
   Unsupported, // environment lacks the capability (change env/request)
   ResourceExhausted, // allocation failed (free resources / raise limits)
-  DeviceError, // a Vulkan call failed at runtime (drivers; often transient)
+  DeviceError, // a device call failed at runtime (drivers; often transient)
   NotInitialized, // object used before ready (init/create it first)
   Internal, // violated engine invariant (file a bug)
 };
