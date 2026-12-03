@@ -1,18 +1,52 @@
 #include "hierro/renderer/canvas/window_canvas.hpp"
 #include "hierro/status.hpp"
 #include <GLFW/glfw3.h>
+#include <mutex>
 #include <spdlog/spdlog.h>
 #include <string>
 
 namespace hierro {
+namespace {
+  std::mutex g_glfw_mutex;
+  int g_glfw_refcount = 0;
+
+  bool acquire_glfw() {
+    std::lock_guard lock(g_glfw_mutex);
+    if (g_glfw_refcount == 0) {
+      if (!glfwInit()) {
+        return false;
+      }
+      glfwSetErrorCallback([](int code, const char* desc) {
+        spdlog::error("GLFW error {}: {}", code, desc ? desc : "<null>");
+      });
+    }
+    ++g_glfw_refcount;
+    return true;
+  }
+
+  void release_glfw() {
+    std::lock_guard lock(g_glfw_mutex);
+    if (g_glfw_refcount == 0) {
+      return;
+    }
+    --g_glfw_refcount;
+    if (g_glfw_refcount == 0) {
+      glfwTerminate();
+    }
+  }
+} // namespace
 
 WindowCanvas::WindowCanvas() = default;
 
 WindowCanvas::~WindowCanvas() {
   if (this->window_) {
     glfwDestroyWindow(this->window_);
+    this->window_ = nullptr;
   }
-  glfwTerminate();
+  if (this->glfw_acquired_) {
+    this->glfw_acquired_ = false;
+    release_glfw();
+  }
 }
 
 hierro::StatusOr<std::unique_ptr<WindowCanvas>>
@@ -25,12 +59,10 @@ WindowCanvas::create(uint32_t width, uint32_t height, const std::string& title) 
   }
   auto canvas = std::unique_ptr<WindowCanvas>(new WindowCanvas());
 
-  if (!glfwInit()) {
+  if (!acquire_glfw()) {
     return hierro::Unsupported("WindowCanvas: glfwInit failed (no display?)");
   }
-  glfwSetErrorCallback([](int code, const char* desc) {
-    spdlog::error("GLFW error {}: {}", code, desc ? desc : "<null>");
-  });
+  canvas->glfw_acquired_ = true;
 
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
@@ -39,7 +71,6 @@ WindowCanvas::create(uint32_t width, uint32_t height, const std::string& title) 
   if (!canvas->window_) {
     const char* desc = nullptr;
     int code = glfwGetError(&desc);
-    glfwTerminate();
     return hierro::Unsupported(
       std::string("WindowCanvas: glfwCreateWindow failed: ") + (desc ? desc : "unknown") + " code "
       + std::to_string(code)

@@ -33,6 +33,7 @@ private:
   ::GLFWwindow* window_ = nullptr;
   vk::Extent2D last_extent_ { 0, 0 };
   bool resized_ = false;
+  bool glfw_acquired_ = false;
 };
 
 } // namespace hierro
