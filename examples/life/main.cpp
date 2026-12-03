@@ -98,8 +98,10 @@ hierro::Status update_life_brush(hierro::World& world) {
   (*sim)->brush_active = input->pressed(hierro::MouseButton::Left) ? 1u : 0u;
   if ((*sim)->brush_active) {
     const auto position = input->mouse_position();
-    (*sim)->brush_x = uint32_t(std::max(0.f, position.x));
-    (*sim)->brush_y = uint32_t(std::max(0.f, position.y));
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    const glm::vec2 scale = render ? render->get_canvas().content_scale() : glm::vec2(1.f);
+    (*sim)->brush_x = uint32_t(std::max(0.f, position.x * scale.x));
+    (*sim)->brush_y = uint32_t(std::max(0.f, position.y * scale.y));
   }
   return hierro::Ok();
 }

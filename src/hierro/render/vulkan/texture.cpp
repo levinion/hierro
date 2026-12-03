@@ -14,6 +14,7 @@
 #include <limits>
 #include <memory>
 #include <stb_image.h>
+#include <string_view>
 
 namespace hierro {
 namespace {
@@ -72,6 +73,47 @@ namespace {
     impl.info = TextureInfo { desc.width, desc.height, desc.format, *texel_bytes };
     return hierro::Ok();
   }
+
+  hierro::StatusOr<std::unique_ptr<Texture>> upload_decoded_texture(
+    GpuContext& gpu,
+    TransferManager& transfer,
+    DescriptorBackend& descriptors,
+    const stbi_uc* pixels,
+    int width,
+    int height,
+    bool srgb,
+    std::string_view source
+  ) {
+    if (!pixels || width <= 0 || height <= 0) {
+      return hierro::IoError("invalid texture dimensions: " + std::string(source));
+    }
+    auto texture = TextureInternal::create(gpu, transfer, descriptors);
+    const uint32_t tex_width = static_cast<uint32_t>(width);
+    const uint32_t tex_height = static_cast<uint32_t>(height);
+    const uint32_t mip_levels =
+      static_cast<uint32_t>(std::floor(std::log2(std::max(tex_width, tex_height)))) + 1;
+    const auto format = srgb ? Format::eR8G8B8A8Srgb : Format::eR8G8B8A8Unorm;
+    const TextureDesc desc { tex_width, tex_height, format, pixels };
+    RETURN_IF_ERROR(initialize_image(*texture, desc, mip_levels));
+
+    auto properties = gpu.device->physical_device.getProperties();
+    auto& impl = TextureInternal::get(*texture);
+    impl.sampler_info = vk::SamplerCreateInfo()
+                          .setMagFilter(vk::Filter::eLinear)
+                          .setMinFilter(vk::Filter::eLinear)
+                          .setMipmapMode(vk::SamplerMipmapMode::eLinear)
+                          .setAddressModeU(vk::SamplerAddressMode::eRepeat)
+                          .setAddressModeV(vk::SamplerAddressMode::eRepeat)
+                          .setAddressModeW(vk::SamplerAddressMode::eRepeat)
+                          .setMipLodBias(0.0f)
+                          .setAnisotropyEnable(vk::True)
+                          .setMaxAnisotropy(properties.limits.maxSamplerAnisotropy)
+                          .setCompareEnable(vk::False)
+                          .setCompareOp(vk::CompareOp::eAlways)
+                          .setMinLod(0.0f)
+                          .setMaxLod(vk::LodClampNone);
+    return texture;
+  }
 } // namespace
 
 std::unique_ptr<Texture> TextureInternal::create(
@@ -107,10 +149,9 @@ hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::load(
   GpuContext& gpu,
   TransferManager& transfer,
   DescriptorBackend& descriptors,
-  const std::filesystem::path& path
+  const std::filesystem::path& path,
+  bool srgb
 ) {
-  auto texture = TextureInternal::create(gpu, transfer, descriptors);
-
   std::string path_str = path.string();
   int tex_width, tex_height, tex_channels;
   auto* raw_pixels =
@@ -122,32 +163,54 @@ hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::load(
     );
   }
   std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(raw_pixels, &stbi_image_free);
-  if (tex_width <= 0 || tex_height <= 0) {
-    return hierro::IoError("invalid texture dimensions: " + path_str);
-  }
-  const uint32_t width = static_cast<uint32_t>(tex_width);
-  const uint32_t height = static_cast<uint32_t>(tex_height);
-  const uint32_t mip_levels =
-    static_cast<uint32_t>(std::floor(std::log2(std::max(width, height)))) + 1;
-  const TextureDesc desc { width, height, Format::eR8G8B8A8Srgb, pixels.get() };
-  RETURN_IF_ERROR(initialize_image(*texture, desc, mip_levels));
+  return upload_decoded_texture(
+    gpu,
+    transfer,
+    descriptors,
+    pixels.get(),
+    tex_width,
+    tex_height,
+    srgb,
+    path_str
+  );
+}
 
-  auto properties = gpu.device->physical_device.getProperties();
-  texture->impl_->sampler_info = vk::SamplerCreateInfo()
-                                   .setMagFilter(vk::Filter::eLinear)
-                                   .setMinFilter(vk::Filter::eLinear)
-                                   .setMipmapMode(vk::SamplerMipmapMode::eLinear)
-                                   .setAddressModeU(vk::SamplerAddressMode::eRepeat)
-                                   .setAddressModeV(vk::SamplerAddressMode::eRepeat)
-                                   .setAddressModeW(vk::SamplerAddressMode::eRepeat)
-                                   .setMipLodBias(0.0f)
-                                   .setAnisotropyEnable(vk::True)
-                                   .setMaxAnisotropy(properties.limits.maxSamplerAnisotropy)
-                                   .setCompareEnable(vk::False)
-                                   .setCompareOp(vk::CompareOp::eAlways)
-                                   .setMinLod(0.0f)
-                                   .setMaxLod(vk::LodClampNone);
-  return texture;
+hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::load_memory(
+  GpuContext& gpu,
+  TransferManager& transfer,
+  DescriptorBackend& descriptors,
+  std::span<const uint8_t> encoded_bytes,
+  bool srgb
+) {
+  if (encoded_bytes.empty() || encoded_bytes.size() > size_t(std::numeric_limits<int>::max())) {
+    return hierro::InvalidArgument("Texture::load_memory: invalid encoded byte range");
+  }
+  int tex_width, tex_height, tex_channels;
+  auto* raw_pixels = stbi_load_from_memory(
+    encoded_bytes.data(),
+    static_cast<int>(encoded_bytes.size()),
+    &tex_width,
+    &tex_height,
+    &tex_channels,
+    STBI_rgb_alpha
+  );
+  if (!raw_pixels) {
+    return hierro::IoError(
+      "failed to load in-memory texture: "
+      + std::string(stbi_failure_reason() ? stbi_failure_reason() : "unknown")
+    );
+  }
+  std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(raw_pixels, &stbi_image_free);
+  return upload_decoded_texture(
+    gpu,
+    transfer,
+    descriptors,
+    pixels.get(),
+    tex_width,
+    tex_height,
+    srgb,
+    "<memory>"
+  );
 }
 
 hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::create(
@@ -175,12 +238,24 @@ hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::create(
 }
 
 hierro::StatusOr<std::unique_ptr<Texture>>
-Texture::load(Renderer& renderer, const std::filesystem::path& path) {
+Texture::load(Renderer& renderer, const std::filesystem::path& path, bool srgb) {
   return TextureInternal::load(
     RendererInternal::gpu(renderer),
     RendererInternal::transfer(renderer),
     RendererInternal::descriptors(renderer),
-    path
+    path,
+    srgb
+  );
+}
+
+hierro::StatusOr<std::unique_ptr<Texture>>
+Texture::load_memory(Renderer& renderer, std::span<const uint8_t> encoded_bytes, bool srgb) {
+  return TextureInternal::load_memory(
+    RendererInternal::gpu(renderer),
+    RendererInternal::transfer(renderer),
+    RendererInternal::descriptors(renderer),
+    encoded_bytes,
+    srgb
   );
 }
 

@@ -42,7 +42,11 @@ float4 fragMain(VSOut input) : SV_Target {
   Texture2D<float4> position_tex = hierro_texture(push.pos_tex);
   SamplerState sampler = hierro_sampler(push.samp);
   float3 albedo = albedo_tex.Sample(sampler, input.uv).rgb;
-  float3 normal = normalize(normal_tex.Sample(sampler, input.uv).rgb);
+  float3 raw_normal = normal_tex.Sample(sampler, input.uv).rgb;
+  if (!(dot(raw_normal, raw_normal) > 1e-4)) {
+    return float4(0.03, 0.04, 0.07, 1.0);
+  }
+  float3 normal = normalize(raw_normal);
   float3 world_pos = position_tex.Sample(sampler, input.uv).rgb;
   LightUbo lights = *push.ubo;
   float3 color = albedo * 0.035;

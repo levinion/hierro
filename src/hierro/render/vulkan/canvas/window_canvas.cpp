@@ -253,6 +253,27 @@ void WindowCanvasImpl::drain_input(InputBatch& out) {
   this->pending_input_ = {};
 }
 
+glm::vec2 WindowCanvasImpl::content_scale() const {
+  if (!this->window_) {
+    return { 1.f, 1.f };
+  }
+  int framebuffer_width = 0;
+  int framebuffer_height = 0;
+  int window_width = 0;
+  int window_height = 0;
+  glfwGetFramebufferSize(this->window_, &framebuffer_width, &framebuffer_height);
+  glfwGetWindowSize(this->window_, &window_width, &window_height);
+  if (
+    window_width <= 0 || window_height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0
+  ) {
+    return { 1.f, 1.f };
+  }
+  return {
+    float(framebuffer_width) / float(window_width),
+    float(framebuffer_height) / float(window_height),
+  };
+}
+
 void WindowCanvasImpl::set_cursor_locked(bool locked) {
   this->has_cursor_pos_ = false;
   if (!this->window_) {

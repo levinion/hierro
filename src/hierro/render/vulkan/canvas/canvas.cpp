@@ -47,6 +47,10 @@ void Canvas::set_cursor_locked(bool locked) {
   this->impl_->impl->set_cursor_locked(locked);
 }
 
+glm::vec2 Canvas::content_scale() const {
+  return this->impl_->impl->content_scale();
+}
+
 hierro::StatusOr<std::unique_ptr<Canvas>> Canvas::create(const CanvasSpec& spec) {
   return std::visit(
     [](const auto& s) -> hierro::StatusOr<std::unique_ptr<Canvas>> {

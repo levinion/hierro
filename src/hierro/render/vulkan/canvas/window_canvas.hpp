@@ -26,6 +26,7 @@ public:
   bool is_minimized() const override;
   void drain_input(InputBatch& out) override;
   void set_cursor_locked(bool locked) override;
+  glm::vec2 content_scale() const override;
 
 private:
   WindowCanvasImpl();

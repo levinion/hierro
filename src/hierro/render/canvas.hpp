@@ -4,6 +4,7 @@
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <cstdint>
+#include <glm/glm.hpp>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -33,6 +34,7 @@ public:
   // Moves pending platform input events into the batch.
   void drain_input(InputBatch& out);
   void set_cursor_locked(bool locked);
+  glm::vec2 content_scale() const;
 
 private:
   friend struct CanvasInternal;

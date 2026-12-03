@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 
 namespace hierro {
 
@@ -46,7 +47,9 @@ public:
   Texture& operator=(Texture&&) noexcept;
 
   static hierro::StatusOr<std::unique_ptr<Texture>>
-  load(Renderer& renderer, const std::filesystem::path& path);
+  load(Renderer& renderer, const std::filesystem::path& path, bool srgb = true);
+  static hierro::StatusOr<std::unique_ptr<Texture>>
+  load_memory(Renderer& renderer, std::span<const uint8_t> encoded_bytes, bool srgb = true);
 
   // Single-mip, clamp-to-edge, linear-filtered texture from raw pixels.
   static hierro::StatusOr<std::unique_ptr<Texture>>

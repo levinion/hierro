@@ -27,6 +27,10 @@ public:
     return false;
   }
 
+  glm::vec2 content_scale() const override {
+    return { 1.f, 1.f };
+  }
+
 private:
   OffscreenCanvasImpl(uint32_t width, uint32_t height, hierro::Format format);
 

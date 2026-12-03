@@ -65,7 +65,7 @@ const ResourceManager::Impl& ResourceManagerInternal::get(const ResourceManager&
 }
 
 hierro::StatusOr<TextureHandle>
-ResourceManager::load_texture(std::string_view name, const std::filesystem::path& path) {
+ResourceManager::load_texture(std::string_view name, const std::filesystem::path& path, bool srgb) {
   auto existing = this->find_texture(name);
   if (existing) {
     return existing;
@@ -73,7 +73,27 @@ ResourceManager::load_texture(std::string_view name, const std::filesystem::path
   auto& impl = *this->impl_;
   ASSIGN_OR_RETURN(
     auto texture,
-    TextureInternal::load(*impl.gpu, *impl.transfer, *impl.descriptors, path)
+    TextureInternal::load(*impl.gpu, *impl.transfer, *impl.descriptors, path, srgb)
+  );
+  name_texture(impl, *texture, name);
+  auto handle = impl.textures.emplace(std::move(texture));
+  impl.texture_names.emplace(std::string(name), handle);
+  return handle;
+}
+
+hierro::StatusOr<TextureHandle> ResourceManager::load_texture_memory(
+  std::string_view name,
+  std::span<const uint8_t> encoded_bytes,
+  bool srgb
+) {
+  auto existing = this->find_texture(name);
+  if (existing) {
+    return existing;
+  }
+  auto& impl = *this->impl_;
+  ASSIGN_OR_RETURN(
+    auto texture,
+    TextureInternal::load_memory(*impl.gpu, *impl.transfer, *impl.descriptors, encoded_bytes, srgb)
   );
   name_texture(impl, *texture, name);
   auto handle = impl.textures.emplace(std::move(texture));

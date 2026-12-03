@@ -23,6 +23,10 @@ public:
 
   virtual void set_cursor_locked(bool) {}
 
+  virtual glm::vec2 content_scale() const {
+    return { 1.f, 1.f };
+  }
+
   virtual hierro::StatusOr<std::vector<const char*>> instance_extensions() const = 0;
   virtual hierro::StatusOr<vk::raii::SurfaceKHR>
   create_surface(vk::raii::Instance& instance) const = 0;

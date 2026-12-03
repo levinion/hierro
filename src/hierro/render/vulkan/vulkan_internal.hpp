@@ -227,7 +227,15 @@ struct TextureInternal {
     GpuContext& gpu,
     TransferManager& transfer,
     DescriptorBackend& descriptors,
-    const std::filesystem::path& path
+    const std::filesystem::path& path,
+    bool srgb
+  );
+  static hierro::StatusOr<std::unique_ptr<Texture>> load_memory(
+    GpuContext& gpu,
+    TransferManager& transfer,
+    DescriptorBackend& descriptors,
+    std::span<const uint8_t> encoded_bytes,
+    bool srgb
   );
   static hierro::StatusOr<std::unique_ptr<Texture>> create(
     GpuContext& gpu,

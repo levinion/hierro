@@ -6,6 +6,7 @@
 #include "hierro/core/status.hpp"
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string_view>
 
 namespace hierro {
@@ -23,7 +24,12 @@ public:
   ~ResourceManager();
 
   hierro::StatusOr<TextureHandle>
-  load_texture(std::string_view name, const std::filesystem::path& path);
+  load_texture(std::string_view name, const std::filesystem::path& path, bool srgb = true);
+  hierro::StatusOr<TextureHandle> load_texture_memory(
+    std::string_view name,
+    std::span<const uint8_t> encoded_bytes,
+    bool srgb = true
+  );
   hierro::StatusOr<TextureHandle>
   add_texture(std::string_view name, std::unique_ptr<Texture> texture);
   TextureHandle find_texture(std::string_view name) const;

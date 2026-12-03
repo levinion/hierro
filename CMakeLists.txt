@@ -30,6 +30,12 @@ CPMAddPackage("gh:skypjack/entt#v3.14.0")
 CPMAddPackage("gh:levinion/stb_image#main")
 CPMAddPackage("gh:tinyobjloader/tinyobjloader#release")
 CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
+CPMAddPackage(
+  NAME cgltf
+  GITHUB_REPOSITORY jkuhlmann/cgltf
+  GIT_TAG v1.14
+  DOWNLOAD_ONLY YES
+)
 
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/core)
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/render)

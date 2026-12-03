@@ -2,9 +2,15 @@
 #include "hierro/hierro.hpp"
 #include "hierro/scene.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <glm/glm.hpp>
+#include <iterator>
+#include <string>
 #include <glm/gtc/matrix_transform.hpp>
 #include <utility>
 #include <vector>
@@ -572,12 +578,312 @@ hierro::Status run_end_to_end() {
   return hierro::Ok();
 }
 
+hierro::Status run_gltf_import() {
+  constexpr uint32_t W = 64, H = 64;
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto directory =
+    std::filesystem::temp_directory_path() / ("hierro_gltf_" + std::to_string(unique));
+  std::error_code fs_error;
+  if (!std::filesystem::create_directories(directory, fs_error) || fs_error) {
+    return hierro::IoError("failed to create the glTF test directory");
+  }
+  const auto bin_path = directory / "triangle.bin";
+  const auto gltf_path = directory / "triangle.gltf";
+
+  const float positions[] = {
+    -0.5f, -0.5f, 0.f, 0.5f, -0.5f, 0.f, 0.f, 0.5f, 0.f,
+  };
+  const float normals[] = {
+    0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+  };
+  const uint16_t indices[] = { 0, 1, 2 };
+  {
+    std::ofstream bin(bin_path, std::ios::binary);
+    bin.write(reinterpret_cast<const char*>(positions), sizeof(positions));
+    bin.write(reinterpret_cast<const char*>(normals), sizeof(normals));
+    bin.write(reinterpret_cast<const char*>(indices), sizeof(indices));
+    if (!bin) {
+      return hierro::IoError("failed to write the glTF test binary");
+    }
+  }
+  {
+    std::ofstream gltf(gltf_path);
+    gltf << R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [
+    { "name": "parent", "translation": [ 1.0, 0.0, 0.0 ], "children": [ 1 ] },
+    { "name": "child", "translation": [ 0.0, 2.0, 0.0 ], "mesh": 0 }
+  ],
+  "materials": [
+    {
+      "name": "green",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [ 0.2, 0.9, 0.4, 1.0 ],
+        "metallicFactor": 0.8,
+        "roughnessFactor": 0.2
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        { "attributes": { "POSITION": 0, "NORMAL": 1 }, "indices": 2, "material": 0 }
+      ]
+    }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" }
+  ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 72, "byteLength": 6 }
+  ],
+  "buffers": [ { "uri": "triangle.bin", "byteLength": 78 } ]
+})";
+    if (!gltf) {
+      return hierro::IoError("failed to write the glTF test JSON");
+    }
+  }
+
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  hierro::MeshRenderConfig config;
+  config.target = color;
+  config.enable_shadows = false;
+  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
+  app.add_plugin<hierro::MeshRenderPlugin>(config);
+
+  ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), gltf_path));
+
+  hierro::DirectionalLight light;
+  light.direction = { 0.f, 0.f, -1.f };
+  light.intensity = 3.f;
+  light.cast_shadows = false;
+  app.world().spawn(light);
+  app.world().spawn(
+    hierro::Transform::looking_at({ 1.f, 2.f, 4.f }, { 1.f, 2.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+
+  RETURN_IF_ERROR(app.update());
+  auto& registry = app.world().registry();
+  entt::entity parent_entity = entt::null;
+  entt::entity child_entity = entt::null;
+  registry.view<hierro::Name>().each([&](entt::entity entity, const hierro::Name& name) {
+    if (name.value == "parent") {
+      parent_entity = entity;
+    } else if (name.value == "child") {
+      child_entity = entity;
+    }
+  });
+  test::check(parent_entity != entt::null, "glTF imports the parent node");
+  test::check(child_entity != entt::null, "glTF imports the child node");
+  test::check(loaded.materials.size() == 1, "glTF imports one PBR material");
+  auto& materials = app.world().resource<hierro::Assets<hierro::StandardMaterial>>();
+  const hierro::StandardMaterial* material =
+    loaded.materials.empty() ? nullptr : materials.get(loaded.materials.front());
+  test::check(material != nullptr, "glTF material is registered in Assets");
+  if (material) {
+    test::check(
+      std::abs(material->base_color.r - 0.2f) < 0.001f
+        && std::abs(material->base_color.g - 0.9f) < 0.001f
+        && std::abs(material->base_color.b - 0.4f) < 0.001f,
+      "glTF base color factor is imported"
+    );
+    test::check(
+      std::abs(material->metallic - 0.8f) < 0.001f && std::abs(material->roughness - 0.2f) < 0.001f,
+      "glTF metallic and roughness factors are imported"
+    );
+  }
+  test::check(
+    child_entity != entt::null && registry.all_of<hierro::WorldTransform>(child_entity),
+    "glTF nodes receive WorldTransform"
+  );
+  if (child_entity != entt::null) {
+    const auto& world_transform = registry.get<hierro::WorldTransform>(child_entity);
+    const glm::vec3 position = world_transform.matrix[3];
+    test::check(
+      std::abs(position.x - 1.f) < 0.001f && std::abs(position.y - 2.f) < 0.001f
+        && std::abs(position.z) < 0.001f,
+      "glTF parent-child transforms compose into the child world position"
+    );
+  }
+
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  size_t lit_pixels = 0;
+  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+    if (int(snapshot.pixels[i]) + int(snapshot.pixels[i + 1]) + int(snapshot.pixels[i + 2]) > 20) {
+      ++lit_pixels;
+    }
+  }
+  test::check(lit_pixels > 10, "glTF mesh renders through MeshRenderPlugin");
+
+  std::filesystem::remove_all(directory, fs_error);
+  return hierro::Ok();
+}
+
+void append_u32(std::vector<uint8_t>& bytes, uint32_t value) {
+  bytes.push_back(static_cast<uint8_t>(value & 0xffu));
+  bytes.push_back(static_cast<uint8_t>((value >> 8) & 0xffu));
+  bytes.push_back(static_cast<uint8_t>((value >> 16) & 0xffu));
+  bytes.push_back(static_cast<uint8_t>((value >> 24) & 0xffu));
+}
+
+hierro::Status run_glb_embedded_textures() {
+  // A valid 1x1 RGBA PNG stored inside the GLB's BIN chunk.
+  const uint8_t png[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+    0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+    0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78,
+    0xda, 0x63, 0x50, 0x78, 0x96, 0xf6, 0x1f, 0x00, 0x05, 0x02, 0x02, 0x6c, 0x71, 0x7b,
+    0x42, 0x54, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+  };
+  const std::string json = R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [ { "name": "glb_node", "mesh": 0 } ],
+  "materials": [
+    {
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [ 1.0, 1.0, 1.0, 1.0 ],
+        "metallicFactor": 0.8,
+        "roughnessFactor": 0.2,
+        "baseColorTexture": { "index": 0 },
+        "metallicRoughnessTexture": { "index": 0 }
+      }
+    }
+  ],
+  "textures": [ { "source": 0 } ],
+  "images": [ { "bufferView": 3, "mimeType": "image/png" } ],
+  "meshes": [
+    { "primitives": [
+      { "attributes": { "POSITION": 0, "NORMAL": 1 }, "indices": 2, "material": 0 }
+    ] }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" }
+  ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 72, "byteLength": 6 },
+    { "buffer": 0, "byteOffset": 80, "byteLength": 70 }
+  ],
+  "buffers": [ { "byteLength": 152 } ]
+})";
+
+  const float positions[] = {
+    -0.5f, -0.5f, 0.f, 0.5f, -0.5f, 0.f, 0.f, 0.5f, 0.f,
+  };
+  const float normals[] = {
+    0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+  };
+  const uint16_t indices[] = { 0, 1, 2 };
+  std::vector<uint8_t> bin;
+  bin.reserve(152);
+  for (float value : positions) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    append_u32(bin, bits);
+  }
+  for (float value : normals) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    append_u32(bin, bits);
+  }
+  for (uint16_t index : indices) {
+    bin.push_back(static_cast<uint8_t>(index & 0xffu));
+    bin.push_back(static_cast<uint8_t>(index >> 8));
+  }
+  bin.resize(80, 0);
+  bin.insert(bin.end(), std::begin(png), std::end(png));
+  bin.resize(152, 0);
+
+  std::vector<uint8_t> json_chunk(json.begin(), json.end());
+  while (json_chunk.size() % 4 != 0) {
+    json_chunk.push_back(static_cast<uint8_t>(' '));
+  }
+  while (bin.size() % 4 != 0) {
+    bin.push_back(0);
+  }
+  std::vector<uint8_t> glb;
+  append_u32(glb, 0x46546c67);
+  append_u32(glb, 2);
+  append_u32(glb, static_cast<uint32_t>(12 + 8 + json_chunk.size() + 8 + bin.size()));
+  append_u32(glb, static_cast<uint32_t>(json_chunk.size()));
+  append_u32(glb, 0x4e4f534a);
+  glb.insert(glb.end(), json_chunk.begin(), json_chunk.end());
+  append_u32(glb, static_cast<uint32_t>(bin.size()));
+  append_u32(glb, 0x004e4942);
+  glb.insert(glb.end(), bin.begin(), bin.end());
+
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto directory =
+    std::filesystem::temp_directory_path() / ("hierro_glb_" + std::to_string(unique));
+  std::error_code fs_error;
+  if (!std::filesystem::create_directories(directory, fs_error) || fs_error) {
+    return hierro::IoError("failed to create the GLB test directory");
+  }
+  const auto glb_path = directory / "embedded.glb";
+  {
+    std::ofstream file(glb_path, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+    if (!file) {
+      return hierro::IoError("failed to write the GLB test file");
+    }
+  }
+
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(8, 8));
+  ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), glb_path));
+  test::check(loaded.materials.size() == 1, "GLB imports its material");
+  test::check(loaded.textures.size() == 2, "GLB decodes embedded images per color space");
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto& materials = app.world().resource<hierro::Assets<hierro::StandardMaterial>>();
+  const hierro::StandardMaterial* material =
+    loaded.materials.empty() ? nullptr : materials.get(loaded.materials.front());
+  test::check(material != nullptr, "GLB material is registered");
+  if (material && render) {
+    auto* albedo = render->resources().get(material->albedo_texture);
+    auto* metallic_roughness = render->resources().get(material->metallic_roughness_texture);
+    test::check(albedo != nullptr, "GLB base color texture is uploaded");
+    test::check(metallic_roughness != nullptr, "GLB metallic-roughness texture is uploaded");
+    test::check(
+      albedo != nullptr && albedo->info().format == hierro::Format::eR8G8B8A8Srgb,
+      "GLB base color texture uses sRGB"
+    );
+    test::check(
+      metallic_roughness != nullptr
+        && metallic_roughness->info().format == hierro::Format::eR8G8B8A8Unorm,
+      "GLB metallic-roughness texture uses linear UNORM"
+    );
+  }
+  test::check(!loaded.meshes.empty(), "GLB imports its mesh");
+
+  std::filesystem::remove_all(directory, fs_error);
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_plugin_integration());
   EXIT_IF_ERROR(run_assets());
+  EXIT_IF_ERROR(run_gltf_import());
+  EXIT_IF_ERROR(run_glb_embedded_textures());
   EXIT_IF_ERROR(run_pbr_materials());
   EXIT_IF_ERROR(run_shadow_map());
   EXIT_IF_ERROR(run_mesh_render_plugin());
