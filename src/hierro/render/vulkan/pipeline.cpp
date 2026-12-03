@@ -143,7 +143,7 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
   }
   vk::Format vk_depth = to_vk(desc.depth_format);
   if (vk_colors.empty() && vk_depth == vk::Format::eUndefined) {
-    // Headless has no swapchain; get_color_format() falls back to the canvas.
+    // Headless has no swapchain; get_color_format() falls back to the headless format.
     vk_colors.push_back(fallback_color_format);
   }
 

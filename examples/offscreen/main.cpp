@@ -3,7 +3,7 @@
 #include <glm/glm.hpp>
 #include "save_exr.hpp"
 
-// Headless forward render: single frame of viking_room to out.exr.
+// Headless forward render: a textured sphere to out.exr.
 
 struct UBO {
   alignas(16) glm::mat4 model;
@@ -29,32 +29,32 @@ hierro::Status setup_offscreen(hierro::World& world) {
   auto& graph = render->graph();
   auto& resources = renderer.resources();
 
-  ASSIGN_OR_RETURN(auto mesh_handle, resources.load_mesh("viking", "models/viking_room.obj"));
-  ASSIGN_OR_RETURN(
-    auto texture_handle,
-    resources.load_texture("viking", "textures/viking_room.png")
-  );
+  ASSIGN_OR_RETURN(auto mesh_handle, resources.add_mesh("sphere", hierro::MeshData::sphere()));
+  ASSIGN_OR_RETURN(auto texture_handle, resources.load_texture("texture", "textures/texture.jpg"));
   ASSIGN_OR_RETURN(auto mesh_address, resources.mesh_address(mesh_handle));
-  ASSIGN_OR_RETURN(auto viking, graph.add_texture("viking", texture_handle));
+  ASSIGN_OR_RETURN(auto texture, graph.add_texture("texture", texture_handle));
   // Must stay single-sampled for readback().
   auto color = graph.add_color_target();
   auto depth = graph.add_depth_target();
 
   auto& pass = graph.add_pass("main")
-                 .read(viking)
+                 .read(texture)
                  .write(color, depth)
                  .clear_color(0.f, 0.f, 0.f, 1.f)
                  .clear_depth(1.f);
   RETURN_IF_ERROR(pass.attach_pipeline("shaders/shader.spv"));
 
-  pass.on_execute([mesh_address, viking](hierro::RenderContext& ctx) -> hierro::Status {
+  pass.on_execute([mesh_address, texture](hierro::RenderContext& ctx) -> hierro::Status {
     UBO ubo {};
-    ubo.model = glm::rotate(glm::mat4(1), glm::radians(30.f), glm::vec3(0, 0, 1));
+    ubo.model = glm::scale(
+      glm::rotate(glm::mat4(1), glm::radians(30.f), glm::vec3(0, 0, 1)),
+      glm::vec3(1.5f)
+    );
     ubo.view = glm::lookAt(glm::vec3(2, 2, 2), glm::vec3(0, 0, 0), glm::vec3(0, 0, 1));
     ubo.proj = glm::perspective(glm::radians(45.f), ctx.aspect_ratio(), 0.1f, 10.f);
     ubo.proj[1][1] *= -1;
     ASSIGN_OR_RETURN(auto ubo_addr, ctx.upload_transient(ubo));
-    ASSIGN_OR_RETURN(auto img, ctx.sampled(viking));
+    ASSIGN_OR_RETURN(auto img, ctx.sampled(texture));
     ctx.push_data(
       Push { .verts = mesh_address.verts,
              .indices = mesh_address.indices,
@@ -73,7 +73,7 @@ hierro::Status setup_offscreen(hierro::World& world) {
 int main() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>()
-    .add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(800, 600))
+    .add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 800, 600 })
     .add_system(hierro::Stage::Startup, setup_offscreen);
   EXIT_IF_ERROR(app.update());
 

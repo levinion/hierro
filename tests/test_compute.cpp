@@ -18,8 +18,7 @@ struct FillPush {
 hierro::Status run() {
   constexpr uint32_t W = 64, H = 64;
 
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
 
   hierro::BufferDesc buffer_desc;
   buffer_desc.size = W * H * sizeof(uint32_t);
@@ -76,8 +75,7 @@ struct BufferCopyPush {
 hierro::Status run_buffer_dependencies() {
   constexpr uint32_t W = 32, H = 32;
 
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
 
   hierro::BufferDesc buffer_desc;
   buffer_desc.size = W * H * sizeof(uint32_t);
@@ -144,8 +142,7 @@ hierro::Status run_buffer_dependencies() {
 hierro::Status run_storage_image() {
   constexpr uint32_t W = 64, H = 64;
 
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
 
   auto storage = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
 
@@ -189,8 +186,7 @@ hierro::Status run_storage_image() {
 }
 
 hierro::Status run_usage_validation() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 8, 8 }));
   auto target = r->graph().add_color_target();
   auto& pass = r->graph().add_pass("invalid_storage_write").write(target);
   RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill.spv"));
@@ -203,8 +199,7 @@ hierro::Status run_usage_validation() {
 }
 
 hierro::Status run_failed_frame() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 8, 8 }));
   auto target = r->graph().add_color_target();
   auto& pass = r->graph().add_pass("intentional_failure").write(target);
   pass.clear_color(1, 0, 0, 1);

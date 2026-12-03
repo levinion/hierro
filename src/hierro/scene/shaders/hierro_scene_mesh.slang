@@ -92,12 +92,17 @@ VSOutput vertMain(uint vid : SV_VertexID) {
   return o;
 }
 
-float shadow_factor(float3 world_pos) {
+float shadow_factor(float3 world_pos, float3 normal, float3 light_dir) {
   SceneUbo ubo = *push.ubo;
   if (ubo.use_shadow == 0u) {
     return 1.0;
   }
-  float4 light_space = mul(ubo.light_view_proj, float4(world_pos, 1.0));
+  float3 biased_pos = world_pos + normal * (ubo.shadow_texel * 3.0);
+  float slope_bias = max(
+    ubo.shadow_bias * (1.0 - saturate(dot(normal, light_dir))),
+    ubo.shadow_bias * 0.25
+  );
+  float4 light_space = mul(ubo.light_view_proj, float4(biased_pos, 1.0));
   float3 projected = light_space.xyz / light_space.w;
   if (
     projected.z < 0.0 || projected.z > 1.0
@@ -112,9 +117,9 @@ float shadow_factor(float3 world_pos) {
   float visibility = 0.0;
   for (int y = -1; y <= 1; ++y) {
     for (int x = -1; x <= 1; ++x) {
-      float2 offset = float2(x, y) * ubo.shadow_texel;
+      float2 offset = float2(x, y) * ubo.shadow_texel * 1.5;
       float depth = shadow_map.Sample(shadow_sampler, uv + offset).r;
-      visibility += (projected.z - ubo.shadow_bias > depth) ? 0.0 : 1.0;
+      visibility += (projected.z - slope_bias > depth) ? 0.0 : 1.0;
     }
   }
   return visibility / 9.0;
@@ -238,7 +243,7 @@ float4 fragMain(VSOutput input) : SV_Target {
   const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo.rgb, metallic);
 
   const float3 directional_light_dir = normalize(-ubo.light_dir.xyz);
-  const float visibility = shadow_factor(input.world_pos);
+  const float visibility = shadow_factor(input.world_pos, normal, directional_light_dir);
   float3 direct = eval_pbr_light(
     albedo.rgb,
     metallic,

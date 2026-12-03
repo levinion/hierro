@@ -25,7 +25,7 @@ namespace {
     glm::vec4 camera_pos { 0.f };
     float metallic = 0.f;
     float roughness = 0.5f;
-    float shadow_bias = 0.002f;
+    float shadow_bias = 0.0005f;
     float shadow_texel = 1.f / 2048.f;
     uint32_t has_albedo = 0;
     uint32_t has_metallic_roughness = 0;
@@ -124,7 +124,7 @@ hierro::Status MeshRenderPlugin::build(App& app) {
       shadow_pass.write_depth(DepthAttachment { shadow_map, LoadOp::eClear, 1.f, 0 });
       RETURN_IF_ERROR(shadow_pass.attach_pipeline(
         this->config_.shadow_shader_path,
-        GraphicsPipelineState { .cull_mode = CullMode::eFront, .fragment_entry = "" }
+        GraphicsPipelineState { .cull_mode = CullMode::eBack, .fragment_entry = "" }
       ));
       shadow_pass.on_execute([world_ptr](RenderContext& ctx) -> hierro::Status {
         const auto& frame = world_ptr->resource<FrameSceneData>();

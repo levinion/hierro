@@ -40,7 +40,7 @@ struct FrameSceneData {
   float light_intensity = 1.f;
   glm::mat4 light_view_proj { 1.f };
   bool cast_shadows = false;
-  float shadow_bias = 0.002f;
+  float shadow_bias = 0.0005f;
   std::array<PointLightData, kMaxPointLights> point_lights {};
   uint32_t point_light_count = 0;
   Environment environment;

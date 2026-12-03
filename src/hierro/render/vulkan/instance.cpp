@@ -1,8 +1,7 @@
 #include "hierro/render/vulkan/instance.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
-#include "hierro/render/canvas.hpp"
-#include "hierro/render/vulkan/canvas/canvas_internal.hpp"
+#include "hierro/core/surface_provider.hpp"
 #include <algorithm>
 #include <cstring>
 #include <spdlog/spdlog.h>
@@ -36,7 +35,7 @@ VKAPI_ATTR vk::Bool32 VKAPI_CALL debug_utils_callback(
 
 namespace hierro {
 
-hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(Canvas& canvas) {
+hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(const SurfaceProvider* provider) {
   auto instance = std::make_unique<Instance>();
 
   // App version is the lower of what the loader offers and the newest API
@@ -76,7 +75,10 @@ hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(Canvas& canvas) {
     );
   }
 
-  ASSIGN_OR_RETURN(auto extensions, CanvasInternal::get(canvas).impl->instance_extensions());
+  std::vector<const char*> extensions;
+  if (provider) {
+    ASSIGN_OR_RETURN(extensions, provider->vulkan_instance_extensions());
+  }
   VK_ASSIGN_OR_RETURN(
     auto extension_properties,
     instance->context_.enumerateInstanceExtensionProperties()

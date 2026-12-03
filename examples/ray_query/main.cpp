@@ -399,7 +399,7 @@ hierro::Status run() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>();
   app.add_plugin<hierro::RenderPlugin>(
-    hierro::CanvasSpec::offscreen(kWidth, kHeight, hierro::Format::eR8G8B8A8Unorm)
+    hierro::RenderConfig { kWidth, kHeight, hierro::Format::eR8G8B8A8Unorm }
   );
 
   RayQueryState state;

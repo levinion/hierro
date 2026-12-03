@@ -11,4 +11,5 @@
 #include "hierro/core/fs.hpp"
 #include "hierro/core/handle.hpp"
 #include "hierro/core/status.hpp"
+#include "hierro/core/surface_provider.hpp"
 #include "hierro/core/types.hpp"

@@ -23,8 +23,7 @@ struct LifePush {
 hierro::Status run() {
   constexpr uint32_t W = 16, H = 16;
 
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
   hierro::RenderGraph& g = r->graph();
 
   auto state_a = g.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
@@ -117,8 +116,7 @@ count_alive(hierro::Renderer& r, hierro::ImageId id, uint32_t w, uint32_t h, uin
 
 hierro::Status run_imported_texture() {
   constexpr uint32_t W = 8, H = 8;
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
 
   std::vector<uint8_t> pixels(W * H * 4, 255);
   hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
@@ -186,8 +184,7 @@ hierro::Status run_imported_texture() {
 
 hierro::Status run_imported_mips() {
   constexpr uint32_t W = 8, H = 8;
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
   auto asset = std::filesystem::path(__FILE__).parent_path().parent_path()
     / "examples/assets/textures/texture.jpg";
   ASSIGN_OR_RETURN(auto texture_handle, r->resources().load_texture("mip_jpeg", asset));
@@ -221,8 +218,7 @@ hierro::Status run_imported_mips() {
 hierro::Status run_soup() {
   constexpr uint32_t W = 32, H = 32;
 
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
   hierro::RenderGraph& g = r->graph();
 
   auto state_a = g.add_storage_target(hierro::Format::eR8G8B8A8Unorm);

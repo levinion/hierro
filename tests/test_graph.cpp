@@ -6,8 +6,7 @@
 namespace {
 
 hierro::Status run() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto other = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -62,7 +61,7 @@ hierro::Status run() {
   );
   test::check(order.empty(), "cycle rejected before callbacks");
 
-  ASSIGN_OR_RETURN(auto second, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto second, hierro::Renderer::init_headless({ 8, 8 }));
   auto& reordered = second->graph();
   auto source = reordered.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto output = reordered.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -87,8 +86,7 @@ hierro::Status run() {
 }
 
 hierro::Status run_multiple_depth_targets() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto depth0 = graph.add_depth_target();
   auto depth1 = graph.add_depth_target();
@@ -102,8 +100,7 @@ hierro::Status run_multiple_depth_targets() {
 }
 
 hierro::Status run_attachment_load_ops() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto cleared = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto loaded = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -137,8 +134,7 @@ hierro::Status run_attachment_load_ops() {
 }
 
 hierro::Status run_fixed_depth_extent() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 64, 64 });
   auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat, { 64, 64 });
@@ -150,19 +146,18 @@ hierro::Status run_fixed_depth_extent() {
   ASSIGN_OR_RETURN(auto first, renderer->readback<uint8_t>(color));
   test::check(first.size() == 64 * 64 * 4, "fixed targets render at their requested extent");
 
-  RETURN_IF_ERROR(canvas->resize({ 32, 32 }));
+  RETURN_IF_ERROR(renderer->resize_headless({ 32, 32 }));
   RETURN_IF_ERROR(renderer->render_frame());
   ASSIGN_OR_RETURN(auto second, renderer->readback<uint8_t>(color));
   test::check(
     second.size() == 64 * 64 * 4,
-    "fixed-size depth target keeps its extent across canvas resize"
+    "fixed-size depth target keeps its extent across headless resize"
   );
   return hierro::Ok();
 }
 
 hierro::Status run_culling_keeps_load_producer() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto overlay = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -193,8 +188,7 @@ hierro::Status run_culling_keeps_load_producer() {
 }
 
 hierro::Status run_dead_pass_culling() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto exported = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto unexported = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -228,8 +222,7 @@ hierro::Status run_dead_pass_culling() {
 }
 
 hierro::Status run_access_invalidation(bool add_write) {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto target = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   std::vector<std::string> order;

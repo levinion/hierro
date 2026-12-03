@@ -98,8 +98,8 @@ hierro::Status update_life_brush(hierro::World& world) {
   (*sim)->brush_active = input->pressed(hierro::MouseButton::Left) ? 1u : 0u;
   if ((*sim)->brush_active) {
     const auto position = input->mouse_position();
-    auto* render = world.try_resource<hierro::RenderDevice>();
-    const glm::vec2 scale = render ? render->get_canvas().content_scale() : glm::vec2(1.f);
+    auto* window = world.try_resource<hierro::Window>();
+    const glm::vec2 scale = window ? window->content_scale() : glm::vec2(1.f);
     (*sim)->brush_x = uint32_t(std::max(0.f, position.x * scale.x));
     (*sim)->brush_y = uint32_t(std::max(0.f, position.y * scale.y));
   }
@@ -109,8 +109,9 @@ hierro::Status update_life_brush(hierro::World& world) {
 int main() {
   hierro::App app;
   app.add_plugin<hierro::InputPlugin>()
+    .add_plugin<hierro::WindowPlugin>(hierro::WindowConfig { 800, 600, "Life" })
     .add_plugin<hierro::TimePlugin>()
-    .add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::windowed(800, 600, "Life"))
+    .add_plugin<hierro::RenderPlugin>()
     .add_system(hierro::Stage::Startup, setup_life)
     .add_system(hierro::Stage::Update, update_life_brush);
   EXIT_IF_ERROR(app.run());

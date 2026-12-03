@@ -16,7 +16,6 @@ target_compile_definitions(hierro PUBLIC
 target_compile_definitions(hierro PRIVATE
   VULKAN_HPP_NO_EXCEPTIONS
   VK_ENABLE_BETA_EXTENSIONS
-  GLFW_INCLUDE_VULKAN
   SPDLOG_NO_EXCEPTIONS
 )
 
@@ -45,22 +44,8 @@ else()
   target_link_libraries(hierro PRIVATE spdlog::spdlog)
 endif()
 
-if(PkgConfig_FOUND)
-  pkg_check_modules(glfw3 IMPORTED_TARGET glfw3)
-endif()
-if(PkgConfig_FOUND AND glfw3_FOUND)
-  target_link_libraries(hierro PRIVATE PkgConfig::glfw3)
-else()
-  find_package(glfw3 CONFIG REQUIRED)
-  if(TARGET glfw)
-    target_link_libraries(hierro PRIVATE glfw)
-  else()
-    target_link_libraries(hierro PRIVATE glfw3::glfw3)
-  endif()
-endif()
-
 target_link_libraries(hierro PUBLIC hierro::core glm::glm)
-target_link_libraries(hierro PRIVATE stb_image tinyobjloader VulkanMemoryAllocator)
+target_link_libraries(hierro PRIVATE stb_image VulkanMemoryAllocator)
 target_include_directories(hierro PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
 
 add_library(hierro_vulkan_native INTERFACE)

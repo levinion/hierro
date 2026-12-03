@@ -1,5 +1,4 @@
 #include "hierro/render/renderer.hpp"
-#include "hierro/render/vulkan/canvas/canvas_internal.hpp"
 #include "hierro/render/vulkan/format.hpp"
 #include "hierro/render/vulkan/frame_scheduler.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
@@ -81,13 +80,30 @@ Renderer::~Renderer() {
   }
 }
 
-hierro::StatusOr<std::unique_ptr<Renderer>> Renderer::init(Canvas& canvas) {
+hierro::StatusOr<std::unique_ptr<Renderer>>
+Renderer::init(std::shared_ptr<SurfaceProvider> provider) {
   std::unique_ptr<Renderer> renderer(new Renderer());
   renderer->impl_ = std::make_unique<Impl>();
   auto& impl = *renderer->impl_;
-  ASSIGN_OR_RETURN(impl.gpu, GpuContext::init(canvas));
+  ASSIGN_OR_RETURN(impl.gpu, GpuContext::init(std::move(provider)));
   ASSIGN_OR_RETURN(impl.descriptors, DescriptorBackend::create(*impl.gpu));
-  impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu, canvas);
+  impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu);
+  RETURN_IF_ERROR(impl.scheduler->init());
+  impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
+  impl.graph = std::make_unique<RenderGraph>(*renderer);
+  impl.resources =
+    ResourceManagerInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors, *impl.scheduler);
+  return renderer;
+}
+
+hierro::StatusOr<std::unique_ptr<Renderer>>
+Renderer::init_headless(Extent2D extent, Format format) {
+  std::unique_ptr<Renderer> renderer(new Renderer());
+  renderer->impl_ = std::make_unique<Impl>();
+  auto& impl = *renderer->impl_;
+  ASSIGN_OR_RETURN(impl.gpu, GpuContext::init_headless(extent, format));
+  ASSIGN_OR_RETURN(impl.descriptors, DescriptorBackend::create(*impl.gpu));
+  impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu);
   RETURN_IF_ERROR(impl.scheduler->init());
   impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
   impl.graph = std::make_unique<RenderGraph>(*renderer);
@@ -116,7 +132,21 @@ hierro::Extent2D Renderer::get_extent() const {
   if (auto* swapchain = this->impl_->scheduler->swapchain()) {
     return { swapchain->extent.width, swapchain->extent.height };
   }
-  return this->impl_->gpu->canvas->extent();
+  if (this->impl_->gpu->surface_provider) {
+    return this->impl_->gpu->surface_provider->extent();
+  }
+  return this->impl_->gpu->headless_extent;
+}
+
+hierro::Status Renderer::resize_headless(hierro::Extent2D extent) {
+  if (extent.width == 0 || extent.height == 0) {
+    return hierro::InvalidArgument("Renderer::resize_headless: extent must be non-zero");
+  }
+  if (this->has_surface()) {
+    return hierro::Unsupported("Renderer::resize_headless: renderer has a swapchain");
+  }
+  this->impl_->gpu->headless_extent = extent;
+  return hierro::Ok();
 }
 
 hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads) {
@@ -233,7 +263,10 @@ vk::Format RendererInternal::color_format(Renderer& renderer) {
   if (auto* swapchain = impl.scheduler->swapchain()) {
     return swapchain->surface_format.format;
   }
-  return CanvasInternal::get(*impl.gpu->canvas).impl->preferred_format();
+  if (impl.gpu->surface_provider) {
+    return vk::Format::eB8G8R8A8Srgb;
+  }
+  return to_vk(impl.gpu->headless_format);
 }
 
 hierro::Status RendererInternal::refresh_desc(Renderer& renderer, ImageId id, const Image& image) {

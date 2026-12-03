@@ -10,10 +10,10 @@ if(NOT TARGET hierro)
   add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_BINARY_DIR}/hierro_lib)
 endif()
 
-# Windowing (GLFW) is engine-internal in libhierro — no per-example
-# backend sources or windowing deps here (glfw3 comes transitively).
+# Windowing lives in the optional hierro::window module; examples link it
+# explicitly and keep no platform backend sources of their own.
 add_executable(life main.cpp)
-target_link_libraries(life PRIVATE hierro)
+target_link_libraries(life PRIVATE hierro hierro::window)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
 # shaders: life is compute (compMain), display is graphics (vert/fragMain)

@@ -6,13 +6,13 @@
 
 namespace hierro {
 
-class Canvas;
+class SurfaceProvider;
 
 class Instance {
 public:
   Instance() = default;
 
-  static hierro::StatusOr<std::unique_ptr<Instance>> init(Canvas& canvas);
+  static hierro::StatusOr<std::unique_ptr<Instance>> init(const SurfaceProvider* provider);
 
   vk::raii::Instance instance = nullptr;
   // Non-null in Debug when VK_EXT_debug_utils is available.

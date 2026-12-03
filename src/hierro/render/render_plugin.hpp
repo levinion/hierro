@@ -1,7 +1,6 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include "hierro/render/canvas.hpp"
 #include "hierro/render/renderer.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include <cstdint>
@@ -10,20 +9,14 @@
 
 namespace hierro {
 
-struct WindowResized {
-  uint32_t width = 0;
-  uint32_t height = 0;
+struct RenderConfig {
+  uint32_t width = 800;
+  uint32_t height = 600;
+  Format headless_format = Format::eR8G8B8A8Srgb;
 };
 
-// Single resource so renderer always tears down before canvas.
 struct RenderDevice {
-  std::unique_ptr<Canvas> canvas;
   std::unique_ptr<Renderer> renderer;
-  Extent2D last_extent {};
-
-  Canvas& get_canvas() {
-    return *this->canvas;
-  }
 
   Renderer& get_renderer() {
     return *this->renderer;
@@ -40,13 +33,13 @@ struct RenderDevice {
 
 class RenderPlugin final: public Plugin {
 public:
-  explicit RenderPlugin(CanvasSpec spec = CanvasSpec::windowed());
+  explicit RenderPlugin(RenderConfig config = {});
 
   std::string_view name() const override;
   hierro::Status build(App& app) override;
 
 private:
-  CanvasSpec spec_;
+  RenderConfig config_;
 };
 
 } // namespace hierro

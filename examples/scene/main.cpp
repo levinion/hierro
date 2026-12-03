@@ -26,23 +26,12 @@ hierro::Status setup_scene(hierro::World& world) {
   ASSIGN_OR_RETURN(auto ground, resources.add_mesh("ground", hierro::MeshData::quad()));
   ASSIGN_OR_RETURN(auto sphere, resources.add_mesh("sphere", hierro::MeshData::sphere()));
   ASSIGN_OR_RETURN(auto cube, resources.add_mesh("cube", hierro::MeshData::cube()));
-  ASSIGN_OR_RETURN(auto viking_mesh, resources.load_mesh("viking", "models/viking_room.obj"));
-  ASSIGN_OR_RETURN(
-    auto viking_texture,
-    resources.load_texture("viking", "textures/viking_room.png")
-  );
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
 
   hierro::StandardMaterial ground_material;
   ground_material.base_color = { 0.18f, 0.2f, 0.24f, 1.f };
   ground_material.roughness = 0.92f;
   const auto ground_handle = materials.add(ground_material);
-
-  hierro::StandardMaterial viking_material;
-  viking_material.base_color = { 1.f, 1.f, 1.f, 1.f };
-  viking_material.roughness = 0.55f;
-  viking_material.albedo_texture = viking_texture;
-  const auto viking_handle = materials.add(viking_material);
 
   hierro::StandardMaterial metal;
   metal.base_color = { 0.9f, 0.55f, 0.15f, 1.f };
@@ -76,15 +65,6 @@ hierro::Status setup_scene(hierro::World& world) {
       );
     }
   }
-
-  world.spawn(
-    hierro::Transform {
-      .position = { 3.6f, -1.f, 0.f },
-      .rotation = glm::angleAxis(glm::radians(180.f), glm::vec3(0.f, 1.f, 0.f)),
-      .scale = { 1.4f, 1.4f, 1.4f },
-    },
-    hierro::MeshRenderer { viking_mesh, {}, {}, true, viking_handle }
-  );
 
   const auto root = world.spawn(
     hierro::Transform { .position = { 0.f, 1.f, 0.f }, .scale = { 0.45f, 0.45f, 0.45f } },
@@ -161,7 +141,7 @@ hierro::Status animate_scene(hierro::World& world) {
 
 int main() {
   hierro::App app;
-  app.add_plugin<hierro::DefaultPlugins>(hierro::CanvasSpec::windowed())
+  app.add_plugin<hierro::DefaultPlugins>()
     .add_plugin<hierro::FlyCameraPlugin>()
     .add_system(hierro::Stage::Startup, setup_scene)
     .add_system(hierro::Stage::Update, animate_scene);

@@ -36,8 +36,6 @@ public:
   Texture* get(TextureHandle handle) const;
   hierro::Status destroy(TextureHandle handle);
 
-  hierro::StatusOr<MeshHandle>
-  load_mesh(std::string_view name, const std::filesystem::path& model_path);
   hierro::StatusOr<MeshHandle> add_mesh(std::string_view name, MeshData data);
   MeshHandle find_mesh(std::string_view name) const;
   Geometry* get(MeshHandle handle) const;

@@ -53,6 +53,7 @@ hierro_add_test(graphics test_graphics.cpp)
 add_dependencies(hierro_test_graphics hierro_shader_geometry)
 hierro_add_test(graph test_graph.cpp)
 hierro_add_test(app_loop test_app_loop.cpp)
+target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
 
 # Core-only test: deliberately links neither hierro nor any rendering backend.
 add_executable(hierro_test_app_core test_app_core.cpp)

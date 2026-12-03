@@ -56,13 +56,12 @@ hierro::Status check_frame(
 }
 
 hierro::Status run_resize_before_first_frame() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(64, 64)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 64, 64 }));
   auto color = r->graph().add_color_target();
   auto& clear = r->graph().add_pass("clear").write(color);
   clear.clear_color(1.f, 0.f, 0.f, 1.f);
 
-  RETURN_IF_ERROR(canvas->resize({ 48, 32 }));
+  RETURN_IF_ERROR(r->resize_headless({ 48, 32 }));
   RETURN_IF_ERROR(r->render_frame());
   ASSIGN_OR_RETURN(auto snapshot, r->snapshot(color));
   test::check(
@@ -73,8 +72,7 @@ hierro::Status run_resize_before_first_frame() {
 }
 
 hierro::Status run() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(64, 64)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 64, 64 }));
   hierro::RenderGraph& g = r->graph();
 
   auto color = g.add_color_target();
@@ -95,10 +93,10 @@ hierro::Status run() {
 
   RETURN_IF_ERROR(check_frame(*r, color, storage, 64, 64, "initial 64x64"));
 
-  RETURN_IF_ERROR(canvas->resize({ 48, 32 }));
+  RETURN_IF_ERROR(r->resize_headless({ 48, 32 }));
   RETURN_IF_ERROR(check_frame(*r, color, storage, 48, 32, "resized 48x32"));
 
-  RETURN_IF_ERROR(canvas->resize({ 80, 50 }));
+  RETURN_IF_ERROR(r->resize_headless({ 80, 50 }));
   RETURN_IF_ERROR(check_frame(*r, color, storage, 80, 50, "resized 80x50"));
 
   return hierro::Ok();

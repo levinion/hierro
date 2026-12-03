@@ -18,8 +18,7 @@ bool is_solid(const std::vector<uint8_t>& px, uint8_t r, uint8_t g, uint8_t b) {
 hierro::Status run() {
   constexpr uint32_t W = 32, H = 32;
 
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
   hierro::RenderGraph& g = r->graph();
 
   auto color = g.add_color_target();

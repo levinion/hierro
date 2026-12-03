@@ -6,7 +6,7 @@
 #include <vector>
 #include <vulkan/vulkan_raii.hpp>
 #include "hierro/render/vulkan/allocator.hpp"
-#include "hierro/render/canvas.hpp"
+#include "hierro/core/surface_provider.hpp"
 #include "hierro/render/vulkan/device.hpp"
 #include "hierro/render/vulkan/instance.hpp"
 #include "hierro/core/status.hpp"
@@ -20,7 +20,10 @@ public:
   GpuContext() = default;
   ~GpuContext();
 
-  static hierro::StatusOr<std::unique_ptr<GpuContext>> init(Canvas& canvas);
+  static hierro::StatusOr<std::unique_ptr<GpuContext>>
+  init(std::shared_ptr<SurfaceProvider> provider);
+  static hierro::StatusOr<std::unique_ptr<GpuContext>>
+  init_headless(Extent2D extent, Format format = Format::eR8G8B8A8Srgb);
 
   bool has_surface() const;
 
@@ -37,7 +40,10 @@ public:
   hierro::StatusOr<vk::raii::ShaderModule>
   create_shader_module(const std::vector<char>& code) const;
 
-  Canvas* canvas = nullptr; // borrowed
+  // Declared first so it is destroyed after the Vulkan surface and instance.
+  std::shared_ptr<SurfaceProvider> surface_provider;
+  Extent2D headless_extent { 800, 600 };
+  Format headless_format = Format::eR8G8B8A8Srgb;
   std::unique_ptr<Instance> instance;
   vk::raii::SurfaceKHR surface = nullptr;
   std::unique_ptr<Device> device;

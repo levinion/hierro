@@ -5,17 +5,22 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/mesh_render_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/window/window_plugin.hpp"
 #include <utility>
 
 namespace hierro {
 
 DefaultPlugins::DefaultPlugins(
-  CanvasSpec spec,
+  bool windowed,
+  WindowConfig window_config,
+  RenderConfig render_config,
   std::optional<float> fixed_delta,
   bool enable_mesh_render,
   bool enable_input
 ) :
-  spec_(std::move(spec)),
+  windowed_(windowed),
+  window_config_(std::move(window_config)),
+  render_config_(std::move(render_config)),
   fixed_delta_(fixed_delta),
   enable_mesh_render_(enable_mesh_render),
   enable_input_(enable_input) {}
@@ -25,14 +30,17 @@ std::string_view DefaultPlugins::name() const {
 }
 
 hierro::Status DefaultPlugins::build(App& app) {
-  if (this->enable_input_ && !app.has_plugin<InputPlugin>()) {
-    app.add_plugin<InputPlugin>();
-  }
   if (!app.has_plugin<TimePlugin>()) {
     app.add_plugin<TimePlugin>(this->fixed_delta_);
   }
+  if (this->enable_input_ && !app.has_plugin<InputPlugin>()) {
+    app.add_plugin<InputPlugin>();
+  }
+  if (this->windowed_ && !app.has_plugin<WindowPlugin>()) {
+    app.add_plugin<WindowPlugin>(this->window_config_);
+  }
   if (!app.has_plugin<RenderPlugin>()) {
-    app.add_plugin<RenderPlugin>(this->spec_);
+    app.add_plugin<RenderPlugin>(this->render_config_);
   }
   if (!app.has_plugin<ScenePlugin>()) {
     app.add_plugin<ScenePlugin>();

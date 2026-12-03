@@ -41,20 +41,17 @@ hierro::Status setup_deferred(hierro::World& world) {
   auto& graph = render->graph();
   auto& resources = renderer.resources();
 
-  ASSIGN_OR_RETURN(auto mesh_handle, resources.load_mesh("viking", "models/viking_room.obj"));
-  ASSIGN_OR_RETURN(
-    auto texture_handle,
-    resources.load_texture("viking", "textures/viking_room.png")
-  );
+  ASSIGN_OR_RETURN(auto mesh_handle, resources.add_mesh("sphere", hierro::MeshData::sphere()));
+  ASSIGN_OR_RETURN(auto texture_handle, resources.load_texture("texture", "textures/texture.jpg"));
   ASSIGN_OR_RETURN(auto mesh_address, resources.mesh_address(mesh_handle));
-  ASSIGN_OR_RETURN(auto viking, graph.add_texture("viking", texture_handle));
+  ASSIGN_OR_RETURN(auto texture, graph.add_texture("texture", texture_handle));
   auto albedo = graph.add_color_target(hierro::Format::eB8G8R8A8Unorm);
   auto normal = graph.add_color_target(hierro::Format::eR16G16B16A16F);
   auto world_pos = graph.add_color_target(hierro::Format::eR16G16B16A16F);
   auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat);
 
   auto& gpass = graph.add_pass("gbuffer")
-                  .read(viking)
+                  .read(texture)
                   .write(albedo, normal, world_pos, depth)
                   .clear_color(0.f, 0.f, 0.f, 1.f)
                   .clear_depth(1.f);
@@ -66,22 +63,27 @@ hierro::Status setup_deferred(hierro::World& world) {
   RETURN_IF_ERROR(lpass.attach_pipeline("shaders/lighting.spv"));
 
   const auto* world_ptr = &world;
-  gpass.on_execute([world_ptr, mesh_address, viking](hierro::RenderContext& ctx) -> hierro::Status {
-    const float t = float(world_ptr->resource<hierro::Time>().elapsed_seconds);
-    UBO ubo {
-      .model = glm::rotate(glm::mat4(1), t * glm::radians(30.f), glm::vec3(0, 1, 0)),
-      .view = glm::lookAt(glm::vec3(2, 2, 2), glm::vec3(0, 0, 0), glm::vec3(0, 0, 1)),
-      .proj = glm::perspective(glm::radians(45.f), ctx.aspect_ratio(), 0.1f, 10.f),
-    };
-    ubo.proj[1][1] *= -1;
-    ASSIGN_OR_RETURN(auto ubo_addr, ctx.upload_transient(ubo));
-    ASSIGN_OR_RETURN(auto img, ctx.sampled(viking));
-    ctx.push_data(
-      PushGBuffer { mesh_address.verts, mesh_address.indices, ubo_addr, img.image, img.sampler }
-    );
-    ctx.draw(mesh_address.index_count);
-    return hierro::Ok();
-  });
+  gpass.on_execute(
+    [world_ptr, mesh_address, texture](hierro::RenderContext& ctx) -> hierro::Status {
+      const float t = float(world_ptr->resource<hierro::Time>().elapsed_seconds);
+      UBO ubo {
+        .model = glm::scale(
+          glm::rotate(glm::mat4(1), t * glm::radians(30.f), glm::vec3(0, 1, 0)),
+          glm::vec3(1.5f)
+        ),
+        .view = glm::lookAt(glm::vec3(2, 2, 2), glm::vec3(0, 0, 0), glm::vec3(0, 0, 1)),
+        .proj = glm::perspective(glm::radians(45.f), ctx.aspect_ratio(), 0.1f, 10.f),
+      };
+      ubo.proj[1][1] *= -1;
+      ASSIGN_OR_RETURN(auto ubo_addr, ctx.upload_transient(ubo));
+      ASSIGN_OR_RETURN(auto img, ctx.sampled(texture));
+      ctx.push_data(
+        PushGBuffer { mesh_address.verts, mesh_address.indices, ubo_addr, img.image, img.sampler }
+      );
+      ctx.draw(mesh_address.index_count);
+      return hierro::Ok();
+    }
+  );
 
   lpass.on_execute(
     [world_ptr, albedo, normal, world_pos](hierro::RenderContext& ctx) -> hierro::Status {
@@ -117,8 +119,9 @@ hierro::Status setup_deferred(hierro::World& world) {
 
 int main() {
   hierro::App app;
-  app.add_plugin<hierro::TimePlugin>()
-    .add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::windowed())
+  app.add_plugin<hierro::WindowPlugin>(hierro::WindowConfig { 1280, 720, "Hierro Deferred" })
+    .add_plugin<hierro::TimePlugin>()
+    .add_plugin<hierro::RenderPlugin>()
     .add_system(hierro::Stage::Startup, setup_deferred);
   EXIT_IF_ERROR(app.run());
 }

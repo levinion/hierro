@@ -27,8 +27,7 @@ hierro::MeshData make_mesh() {
 }
 
 hierro::Status run_texture_lifetime() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& resources = renderer->resources();
 
   ASSIGN_OR_RETURN(auto texture, make_texture(*renderer));
@@ -75,8 +74,7 @@ hierro::Status run_texture_lifetime() {
 }
 
 hierro::Status run_slot_reuse() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& resources = renderer->resources();
 
   constexpr uint32_t kIterations = 2200;
@@ -117,8 +115,7 @@ hierro::Status run_slot_reuse() {
 }
 
 hierro::Status run_buffer_and_mesh_lifetime() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& resources = renderer->resources();
 
   hierro::BufferDesc buffer_desc;

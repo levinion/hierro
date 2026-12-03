@@ -10,12 +10,12 @@ struct LoopState {
 };
 
 hierro::Status run_spec_validation() {
-  auto zero = hierro::Canvas::create(hierro::CanvasSpec::headless(0, 32));
+  auto zero = hierro::Renderer::init_headless({ 0, 32 });
   test::check(
     !zero.has_value() && zero.error().code == hierro::Code::InvalidArgument,
     "zero extent rejected"
   );
-  auto empty_title = hierro::Canvas::create(hierro::CanvasSpec::windowed(800, 600, ""));
+  auto empty_title = hierro::Window::create(hierro::WindowConfig { 800, 600, "" });
   test::check(
     !empty_title.has_value() && empty_title.error().code == hierro::Code::InvalidArgument,
     "empty title rejected"
@@ -39,7 +39,7 @@ hierro::Status setup_loop(hierro::World& world) {
 hierro::Status run() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>()
-    .add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(32, 32))
+    .add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 })
     .add_system(hierro::Stage::Startup, setup_loop);
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();

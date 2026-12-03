@@ -3,7 +3,6 @@
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/render/vulkan/swapchain.hpp"
-#include "hierro/render/canvas.hpp"
 #include "hierro/render/renderer.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
@@ -23,7 +22,7 @@ class RenderGraph;
 // Owns frame pacing, swapchain presentation and per-frame transient uploads.
 class FrameScheduler {
 public:
-  FrameScheduler(GpuContext& gpu, Canvas& canvas);
+  explicit FrameScheduler(GpuContext& gpu);
   ~FrameScheduler();
 
   hierro::Status init();
@@ -97,7 +96,6 @@ private:
   void mark_unusable(std::string_view reason);
 
   GpuContext* gpu_;
-  Canvas* canvas_;
   std::unique_ptr<Swapchain> swapchain_;
 
   vk::raii::CommandPool command_pool_ = nullptr;

@@ -2,7 +2,7 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/time.hpp"
-#include "hierro/render/render_plugin.hpp"
+#include "hierro/window/window.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
@@ -50,8 +50,8 @@ hierro::Status FlyCameraPlugin::build(App& app) {
     }
 
     const bool look = input->pressed(MouseButton::Right);
-    if (auto* render = world.try_resource<RenderDevice>(); render && look != this->cursor_locked_) {
-      render->get_canvas().set_cursor_locked(look);
+    if (auto* window = world.try_resource<Window>(); window && look != this->cursor_locked_) {
+      window->set_cursor_locked(look);
       this->cursor_locked_ = look;
     }
 

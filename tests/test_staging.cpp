@@ -8,8 +8,7 @@
 namespace {
 
 hierro::Status run() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   const std::array<uint8_t, 4> white { 255, 255, 255, 255 };
   ASSIGN_OR_RETURN(
     auto small,

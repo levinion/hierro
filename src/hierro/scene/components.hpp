@@ -81,7 +81,7 @@ struct DirectionalLight {
   float intensity = 3.0f;
   bool cast_shadows = true;
   float shadow_extent = 10.f;
-  float shadow_bias = 0.002f;
+  float shadow_bias = 0.0005f;
 };
 
 struct PointLight {

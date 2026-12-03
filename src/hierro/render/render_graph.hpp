@@ -29,13 +29,13 @@ public:
   // an unpaired first read refers to initial or previous-frame contents.
   Pass& add_pass(std::string name);
   ImageId add_color_target(Format format = Format::eUndefined);
-  // Fixed-size color target; unaffected by canvas resize.
+  // Fixed-size color target; unaffected by headless resize.
   ImageId add_color_target(Format format, hierro::Extent2D extent);
   ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
-  // Fixed-size target; unaffected by canvas resize.
+  // Fixed-size target; unaffected by headless resize.
   ImageId add_storage_target(Format format, hierro::Extent2D extent);
   ImageId add_depth_target(Format format = Format::eD32Sfloat);
-  // Fixed-size depth target; unaffected by canvas resize.
+  // Fixed-size depth target; unaffected by headless resize.
   ImageId add_depth_target(Format format, hierro::Extent2D extent);
 
   // Borrows a texture; writes are unsupported.

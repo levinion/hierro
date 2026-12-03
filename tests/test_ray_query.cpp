@@ -21,8 +21,7 @@ hierro::StatusOr<T> vk_try(vk::ResultValue<T>&& result) {
 #define VK_ASSIGN_OR_RETURN(lhs, rexpr) ASSIGN_OR_RETURN(lhs, vk_try((rexpr)))
 
 hierro::Status run() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   if (!hierro::native::vulkan::ray_query_enabled(*renderer)) {
     printf("[SKIP] physical device does not expose VK_KHR_ray_query\n");
     return hierro::Ok();

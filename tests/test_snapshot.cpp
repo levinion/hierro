@@ -6,15 +6,14 @@ namespace {
 
 hierro::Status run() {
   {
-    auto bad = hierro::Canvas::create(hierro::CanvasSpec::headless(0, 64));
+    auto bad = hierro::Renderer::init_headless({ 0, 64 });
     test::check(
       !bad.has_value() && bad.error().code == hierro::Code::InvalidArgument,
       "headless(0, 64) rejected"
     );
   }
 
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(64, 64)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 64, 64 }));
   test::check(r->is_headless(), "is_headless");
   test::check(r->get_extent().width == 64 && r->get_extent().height == 64, "extent 64x64");
 
@@ -54,8 +53,7 @@ hierro::Status run() {
 }
 
 hierro::Status run_depth_reject() {
-  ASSIGN_OR_RETURN(auto canvas32, hierro::Canvas::create(hierro::CanvasSpec::headless(32, 32)));
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas32));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 32, 32 }));
   hierro::RenderGraph& g = r->graph();
   auto depth = g.add_depth_target(hierro::Format::eD32Sfloat);
   auto& pass = g.add_pass("clear-depth").write(depth).clear_depth(1.f);

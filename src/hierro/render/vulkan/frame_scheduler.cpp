@@ -10,7 +10,7 @@
 
 namespace hierro {
 
-FrameScheduler::FrameScheduler(GpuContext& gpu, Canvas& canvas) : gpu_(&gpu), canvas_(&canvas) {}
+FrameScheduler::FrameScheduler(GpuContext& gpu) : gpu_(&gpu) {}
 
 FrameScheduler::~FrameScheduler() = default;
 
@@ -51,7 +51,8 @@ void FrameScheduler::reset_swapchain() {
 }
 
 hierro::Status FrameScheduler::init() {
-  if (this->gpu_->has_surface() && !this->canvas_->is_minimized()) {
+  auto* surface = this->gpu_->surface_provider.get();
+  if (this->gpu_->has_surface() && surface && !surface->is_minimized()) {
     ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_));
   }
   for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
@@ -155,7 +156,8 @@ hierro::Status FrameScheduler::recreate_swapchain(RenderGraph& graph) {
   if (this->gpu_->is_headless()) {
     return hierro::Ok();
   }
-  if (this->canvas_ && this->canvas_->is_minimized()) {
+  auto* surface = this->gpu_->surface_provider.get();
+  if (surface && surface->is_minimized()) {
     return hierro::Ok();
   }
   this->wait_idle();
@@ -187,10 +189,11 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
       "use render_once() + readback() for headless/offscreen"
     );
   }
-  if (this->canvas_ && this->canvas_->is_minimized()) {
+  auto* surface = this->gpu_->surface_provider.get();
+  if (surface && surface->is_minimized()) {
     return hierro::Ok();
   }
-  const bool resized = this->canvas_ && this->canvas_->consume_resized();
+  const bool resized = surface && surface->consume_resized();
   if (!this->swapchain_ || resized) {
     auto status = this->recreate_swapchain(graph);
     if (!status) {
@@ -278,7 +281,7 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
                         .setPImageIndices(&image_index);
   result = this->gpu_->device->queue.presentKHR(present_info);
 
-  const bool resized_after_present = this->canvas_ && this->canvas_->consume_resized();
+  const bool resized_after_present = surface && surface->consume_resized();
   if (
     result == vk::Result::eSuboptimalKHR || result == vk::Result::eErrorOutOfDateKHR
     || resized_after_present

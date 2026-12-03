@@ -997,7 +997,7 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
     }
     if (!entry.owned) {
       if (!entry.fixed_extent) {
-        // The canvas may have resized after target registration but before its
+        // The headless extent may have changed after target registration but before its
         // first frame, while there was no allocated image to trigger reallocation.
         info.setExtent(cur_ext);
       }

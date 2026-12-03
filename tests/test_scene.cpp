@@ -206,7 +206,7 @@ hierro::Status run_pbr_materials() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
-  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
   hierro::MeshRenderConfig config;
@@ -275,7 +275,7 @@ hierro::Status run_shadow_map() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
-  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
   hierro::MeshRenderConfig config;
@@ -314,7 +314,7 @@ hierro::Status run_mesh_render_plugin() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
-  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "MeshRenderPlugin test has RenderDevice");
@@ -346,7 +346,7 @@ hierro::Status run_plugin_integration() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
-  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   app.add_system(hierro::Stage::Startup, setup_plugin_scene);
@@ -486,8 +486,7 @@ hierro::Status run_transform_plugin() {
 }
 
 hierro::Status run_extract_filtering() {
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::Scene scene;
   auto& resources = renderer->resources();
 
@@ -527,8 +526,7 @@ hierro::Status run_extract_filtering() {
 
 hierro::Status run_end_to_end() {
   constexpr uint32_t W = 64, H = 64;
-  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
   hierro::Scene scene;
   auto& resources = renderer->resources();
 
@@ -657,7 +655,7 @@ hierro::Status run_gltf_import() {
 
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
-  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
   hierro::MeshRenderConfig config;
@@ -864,7 +862,7 @@ hierro::Status run_glb_embedded_textures() {
 
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
-  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(8, 8));
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
   ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), glb_path));
   test::check(loaded.materials.size() == 1, "GLB imports its material");
   test::check(loaded.textures.size() == 2, "GLB decodes embedded images per color space");
@@ -939,7 +937,7 @@ hierro::Status run_ibl_metal() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
-  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
   hierro::MeshRenderConfig config;
@@ -998,7 +996,7 @@ hierro::Status run_point_light() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
-  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
   hierro::MeshRenderConfig config;
@@ -1043,7 +1041,7 @@ hierro::Status run_skybox() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
-  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
   hierro::MeshRenderConfig config;
@@ -1068,9 +1066,29 @@ hierro::Status run_skybox() {
   return hierro::Ok();
 }
 
+hierro::Status run_default_plugins_headless() {
+  hierro::App app;
+  app.add_plugin<hierro::DefaultPlugins>(
+    false,
+    hierro::WindowConfig {},
+    hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm }
+  );
+  test::check(
+    !app.world().has_resource<hierro::Window>(),
+    "headless DefaultPlugins omits WindowPlugin"
+  );
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(
+    render != nullptr && render->get_renderer().is_headless(),
+    "headless DefaultPlugins installs a headless renderer"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
+  EXIT_IF_ERROR(run_default_plugins_headless());
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_plugin_integration());
   EXIT_IF_ERROR(run_assets());

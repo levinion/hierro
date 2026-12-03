@@ -28,7 +28,6 @@ find_package(glm REQUIRED)
 include(${HIERRO_ROOT_DIR}/cmake/CPM.cmake)
 CPMAddPackage("gh:skypjack/entt#v3.14.0")
 CPMAddPackage("gh:levinion/stb_image#main")
-CPMAddPackage("gh:tinyobjloader/tinyobjloader#release")
 CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
 CPMAddPackage(
   NAME cgltf
@@ -38,6 +37,7 @@ CPMAddPackage(
 )
 
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/core)
+add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/window)
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/render)
 if(HIERRO_BUILD_SCENE)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/scene)

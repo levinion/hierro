@@ -77,8 +77,8 @@ install: build examples install-resources
 	install -m 755 $(BUILD_DIR)/examples/scene/scene dist/
 
 install-resources:
-	@mkdir -p dist
-	@rsync -ar --delete examples/assets/models examples/assets/textures dist/ 2>/dev/null || true
+	@mkdir -p dist/textures
+	@rsync -ar --delete examples/assets/textures/ dist/textures/ 2>/dev/null || true
 
 # ---- clean ---------------------------------------------------------------
 .PHONY: clean

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "hierro/render/canvas.hpp"
 #include "hierro/render/geometry.hpp"
 #include "hierro/render/pipeline.hpp"
 #include "hierro/render/render_graph.hpp"
@@ -8,6 +7,7 @@
 #include "hierro/render/snapshot.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/core/status.hpp"
+#include "hierro/core/surface_provider.hpp"
 #include "hierro/core/types.hpp"
 #include <cstddef>
 #include <filesystem>
@@ -26,7 +26,10 @@ struct MeshData;
 
 class Renderer {
 public:
-  static hierro::StatusOr<std::unique_ptr<Renderer>> init(Canvas& canvas);
+  static hierro::StatusOr<std::unique_ptr<Renderer>>
+  init(std::shared_ptr<SurfaceProvider> provider);
+  static hierro::StatusOr<std::unique_ptr<Renderer>>
+  init_headless(Extent2D extent, Format format = Format::eR8G8B8A8Srgb);
 
   ~Renderer();
   Renderer(const Renderer&) = delete;
@@ -40,8 +43,10 @@ public:
 
   bool is_headless() const;
   bool has_surface() const;
-  // Swapchain extent when windowed, canvas size when headless.
+  // Swapchain extent when windowed, configured extent when headless.
   hierro::Extent2D get_extent() const;
+  // Resizes headless/offscreen renderers.
+  hierro::Status resize_headless(hierro::Extent2D extent);
 
   // Batch replacement of existing textures (same shape and format) in one submit.
   hierro::Status upload_textures(std::span<const TextureUpload> uploads);

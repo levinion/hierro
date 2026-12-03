@@ -1,6 +1,5 @@
 #include "hierro/render/vulkan/swapchain.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
-#include "hierro/render/vulkan/canvas/canvas_internal.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include <algorithm>
@@ -107,9 +106,10 @@ vk::Extent2D Swapchain::choose_extent(vk::SurfaceCapabilitiesKHR const& capabili
     // get_extent() is unusable here — the swapchain is still null.
     uint32_t width = 800;
     uint32_t height = 600;
-    if (this->gpu_->canvas) {
-      width = this->gpu_->canvas->extent().width;
-      height = this->gpu_->canvas->extent().height;
+    if (this->gpu_->surface_provider) {
+      const auto extent = this->gpu_->surface_provider->extent();
+      width = extent.width;
+      height = extent.height;
     }
     ext.width = std::clamp<uint32_t>(
       width,
@@ -130,10 +130,7 @@ Swapchain::choose_surface_format(const std::vector<vk::SurfaceFormatKHR>& availa
   if (available_formats.empty()) {
     return hierro::Unsupported("choose_surface_format: device reports no surface formats");
   }
-  vk::Format preferred = vk::Format::eB8G8R8A8Srgb;
-  if (this->gpu_->canvas) {
-    preferred = CanvasInternal::get(*this->gpu_->canvas).impl->preferred_format();
-  }
+  const vk::Format preferred = vk::Format::eB8G8R8A8Srgb;
   if (available_formats.size() == 1 && available_formats[0].format == vk::Format::eUndefined) {
     return vk::SurfaceFormatKHR(preferred, available_formats[0].colorSpace);
   }

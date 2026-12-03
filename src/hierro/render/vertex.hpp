@@ -32,7 +32,7 @@ static_assert(offsetof(Vertex, tex_coord) == 24);
 static_assert(offsetof(Vertex, normal) == 32);
 static_assert(offsetof(Vertex, tangent) == 44);
 
-// CPU-side index/vertex data, e.g. from Model::parse() before upload.
+// CPU-side index/vertex data, e.g. generated shapes or glTF before upload.
 struct MeshData {
   std::vector<Vertex> vertices;
   std::vector<uint32_t> indices;

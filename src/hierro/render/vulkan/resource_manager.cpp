@@ -2,9 +2,9 @@
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/vulkan/descriptor_backend.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
-#include "hierro/render/vulkan/model.hpp"
 #include "hierro/render/vulkan/frame_scheduler.hpp"
 #include "hierro/render/vulkan/transfer_manager.hpp"
+#include "hierro/render/vertex.hpp"
 
 namespace hierro {
 namespace {
@@ -144,22 +144,6 @@ hierro::Status ResourceManager::destroy(TextureHandle handle) {
     }
   );
   return hierro::Ok();
-}
-
-hierro::StatusOr<MeshHandle>
-ResourceManager::load_mesh(std::string_view name, const std::filesystem::path& model_path) {
-  auto existing = this->find_mesh(name);
-  if (existing) {
-    return existing;
-  }
-  auto& impl = *this->impl_;
-  ASSIGN_OR_RETURN(auto model, Model::load(model_path));
-  ASSIGN_OR_RETURN(auto geometry, impl.transfer->upload_geometry(model->parse()));
-  auto owned = std::make_unique<Geometry>(std::move(geometry));
-  name_mesh(impl, *owned, name);
-  auto handle = impl.meshes.emplace(std::move(owned));
-  impl.mesh_names.emplace(std::string(name), handle);
-  return handle;
 }
 
 hierro::StatusOr<MeshHandle> ResourceManager::add_mesh(std::string_view name, MeshData data) {
