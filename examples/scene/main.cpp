@@ -2,7 +2,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <hierro/hierro.hpp>
-#include <hierro/scene/scene_all.hpp>
+#include <hierro/scene.hpp>
 #include <chrono>
 #include <memory>
 #include <utility>
@@ -79,10 +79,9 @@ struct Application {
       hierro::DirectionalLight { { 0.f, 0.f, -1.f }, glm::vec3(1.f), 1.f }
     );
 
-    auto color = graph.add_color_target(hierro::Format::eUndefined);
     auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat);
     auto& pass = graph.add_pass("scene")
-                   .write(color, depth)
+                   .write(depth)
                    .write_swapchain()
                    .clear_color(0.04f, 0.05f, 0.08f, 1.f)
                    .clear_depth(1.f);

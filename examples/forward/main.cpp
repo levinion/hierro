@@ -31,12 +31,11 @@ struct Application {
     ASSIGN_OR_RETURN(auto* tex, r.resources().load_texture("viking", "textures/viking_room.png"));
 
     auto viking = g.add_texture("viking", *tex);
-    auto color = g.add_color_target(hierro::Format::eUndefined);
     auto depth = g.add_depth_target(hierro::Format::eD32Sfloat);
 
     auto& pass = g.add_pass("main")
                    .read(viking)
-                   .write(color, depth)
+                   .write(depth)
                    .write_swapchain()
                    .clear_color(0.f, 0.f, 0.f, 1.f)
                    .clear_depth(1.f);

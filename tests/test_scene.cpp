@@ -1,5 +1,5 @@
 #include "hierro/hierro.hpp"
-#include "hierro/scene/scene_all.hpp"
+#include "hierro/scene.hpp"
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
