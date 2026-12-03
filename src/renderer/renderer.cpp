@@ -53,7 +53,7 @@ hierro::Status Renderer::init() {
   ASSIGN_OR_RETURN(this->surface, this->canvas->create_surface(this->instance->instance));
   ASSIGN_OR_RETURN(this->device, Device::init(*this));
   ASSIGN_OR_RETURN(this->allocator, Allocator::init(*this));
-  ASSIGN_OR_RETURN(this->descriptor_heap, DescriptorHeap::init(*this));
+  ASSIGN_OR_RETURN(this->descriptor_backend, DescriptorBackend::create(*this));
   if (this->has_surface() && !this->canvas->is_minimized()) {
     ASSIGN_OR_RETURN(this->swapchain, Swapchain::init(*this));
   }
@@ -193,9 +193,9 @@ namespace {
 } // namespace
 
 hierro::StatusOr<uint32_t> Renderer::get_sampler(Sampler sampler) {
-  uint32_t index = this->descriptor_heap->alloc_sampler(sampler_create_info(sampler.preset()));
+  uint32_t index = this->descriptor_backend->alloc_sampler(sampler_create_info(sampler.preset()));
   if (index == UINT32_MAX) {
-    return hierro::ResourceExhausted("get_sampler: descriptor heap exhausted");
+    return hierro::ResourceExhausted("get_sampler: descriptor slots exhausted");
   }
   return index;
 }
@@ -205,18 +205,7 @@ void Renderer::push_data(vk::raii::CommandBuffer& cmd, const void* data, size_t 
     spdlog::error("Renderer::push_data: invalid push data ({} bytes)", size);
     return;
   }
-  if (this->device->binding_model == BindingModel::eDescriptorHeap) {
-    cmd.pushDataEXT(vk::PushDataInfoEXT().setData({ data, size }));
-    return;
-  }
-  const vk::PipelineLayout layout = this->descriptor_heap->pipeline_layout();
-  if (!layout) {
-    spdlog::error("Renderer::push_data: bindless pipeline layout is missing");
-    return;
-  }
-  const auto stages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
-    | vk::ShaderStageFlagBits::eCompute;
-  cmd.pushConstants(layout, stages, 0, static_cast<uint32_t>(size), data);
+  this->descriptor_backend->push_data(cmd, data, size);
 }
 
 hierro::StatusOr<SampledImage> Renderer::sampled(ImageId id) {
@@ -235,10 +224,10 @@ hierro::StatusOr<uint32_t> Renderer::storage(ImageId id) {
 
 hierro::Status Renderer::refresh_desc(ImageId id, const Image& image) {
   if (auto it = this->descriptors_.sampled.find(id); it != this->descriptors_.sampled.end()) {
-    RETURN_IF_ERROR(this->descriptor_heap->update_image(it->second, image));
+    RETURN_IF_ERROR(this->descriptor_backend->update_image(it->second, image));
   }
   if (auto it = this->descriptors_.storage.find(id); it != this->descriptors_.storage.end()) {
-    RETURN_IF_ERROR(this->descriptor_heap->update_storage_image(it->second, image));
+    RETURN_IF_ERROR(this->descriptor_backend->update_storage_image(it->second, image));
   }
   return hierro::Ok();
 }
@@ -252,11 +241,11 @@ hierro::StatusOr<uint32_t> Renderer::get_desc(ImageId id, bool storage) {
   if (!img) {
     return hierro::NotFound("get_desc: " + this->render_graph->describe(id) + " not allocated");
   }
-  uint32_t index = storage ? this->descriptor_heap->alloc_storage_image(*img)
-                           : this->descriptor_heap->alloc_image(*img);
+  uint32_t index = storage ? this->descriptor_backend->alloc_storage_image(*img)
+                           : this->descriptor_backend->alloc_image(*img);
   if (index == UINT32_MAX) {
     return hierro::ResourceExhausted(
-      std::string(storage ? "get_storage_image" : "get_texture") + ": descriptor heap exhausted"
+      std::string(storage ? "get_storage_image" : "get_texture") + ": descriptor slots exhausted"
     );
   }
   cache[id] = index;

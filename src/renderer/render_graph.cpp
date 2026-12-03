@@ -598,9 +598,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
   RETURN_IF_ERROR(this->compile());
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
-  if (this->renderer_->device->binding_model == BindingModel::eDescriptorHeap) {
-    this->renderer_->descriptor_heap->bind(cb, vk::PipelineBindPoint::eGraphics);
-  }
+  this->renderer_->descriptor_backend->on_begin_command_buffer(cb);
   for (auto* pass : this->scheduled_passes_) {
     bool uses_swapchain = std::ranges::contains(pass->image_writes_, SWAPCHAIN_ID);
     if (uses_swapchain && !swapchain_image) {

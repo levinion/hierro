@@ -3,7 +3,7 @@
 #include "hierro/renderer/acceleration_structure.hpp"
 #include "hierro/renderer/buffer.hpp"
 #include "hierro/renderer/canvas/canvas.hpp"
-#include "hierro/renderer/descriptor_heap.hpp"
+#include "hierro/renderer/descriptor_backend.hpp"
 #include "hierro/renderer/device.hpp"
 #include "hierro/renderer/geometry.hpp"
 #include "hierro/renderer/instance.hpp"
@@ -84,9 +84,8 @@ public:
   hierro::StatusOr<GpuAddress> alloc_transient(const void* data, size_t size, size_t align = 16);
   hierro::StatusOr<uint32_t> get_sampler(Sampler sampler);
 
-  // Heap mode: vkCmdPushDataEXT. Bindless mode: vkCmdPushConstants through
-  // the shared set-0 pipeline layout. Maximum size is the 128-byte Vulkan
-  // guaranteed push-constant limit.
+  // Dispatches to the selected descriptor backend. Maximum size is the
+  // 128-byte Vulkan guaranteed push-constant limit.
   void push_data(vk::raii::CommandBuffer& cmd, const void* data, size_t size);
 
   // Borrowed target (see init): must outlive the renderer.
@@ -134,7 +133,7 @@ private:
   std::unique_ptr<Swapchain> swapchain;
   std::unique_ptr<RenderGraph> render_graph;
   std::unique_ptr<ResourceManager> resource_manager;
-  std::unique_ptr<DescriptorHeap> descriptor_heap;
+  std::unique_ptr<DescriptorBackend> descriptor_backend;
 
   // Keyed by shader + formats; compute and graphics never share an entry.
   std::unordered_map<std::string, std::unique_ptr<Pipeline>> pipelines;

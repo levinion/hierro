@@ -163,7 +163,7 @@ hierro::StatusOr<TextureHandles> Texture::handles() {
   if (this->cached_texture_handle_ != UINT32_MAX && this->cached_sampler_handle_ != UINT32_MAX) {
     return TextureHandles { this->cached_texture_handle_, this->cached_sampler_handle_ };
   }
-  auto handles = this->renderer_->descriptor_heap->alloc_texture(*this);
+  auto handles = this->renderer_->descriptor_backend->alloc_texture(*this);
   if (handles.texture == UINT32_MAX || handles.sampler == UINT32_MAX) {
     return hierro::ResourceExhausted("descriptor heap exhausted");
   }

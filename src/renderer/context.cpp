@@ -31,9 +31,7 @@ hierro::Status RenderContext::bind_pipeline(Pipeline* p) {
   auto bind_point =
     p->is_compute ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
   this->cmd.bindPipeline(bind_point, p->pipeline);
-  if (this->renderer.device->binding_model == BindingModel::eBindlessSet) {
-    this->renderer.descriptor_heap->bind(this->cmd, bind_point);
-  }
+  this->renderer.descriptor_backend->on_bind_pipeline(this->cmd, bind_point);
   return hierro::Ok();
 }
 
