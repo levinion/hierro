@@ -4,6 +4,7 @@ struct Vertex {
   float pos[3];
   float color[3];
   float uv[2];
+  float normal[3];
 };
 
 struct UBO {

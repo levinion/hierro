@@ -1,5 +1,6 @@
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/assets.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/scene.hpp"
@@ -12,6 +13,7 @@ std::string_view ScenePlugin::name() const {
 }
 
 hierro::Status ScenePlugin::build(App& app) {
+  app.world().ensure_resource<Assets<StandardMaterial>>();
   app.world().ensure_resource<FrameSceneData>();
 
   if (!app.has_plugin<TransformPlugin>()) {

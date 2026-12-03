@@ -10,21 +10,24 @@
 namespace hierro {
 
 struct Vertex {
-  glm::vec3 pos;
-  glm::vec3 color;
-  glm::vec2 tex_coord;
+  glm::vec3 pos { 0.f };
+  glm::vec3 color { 1.f };
+  glm::vec2 tex_coord { 0.f };
+  glm::vec3 normal { 0.f, 0.f, 1.f };
 
   bool operator==(const Vertex& other) const {
-    return pos == other.pos && color == other.color && tex_coord == other.tex_coord;
+    return pos == other.pos && color == other.color && tex_coord == other.tex_coord
+      && normal == other.normal;
   }
 };
 
 // Device-address shaders consume this packed layout as scalar float arrays.
 static_assert(std::is_standard_layout_v<Vertex>);
-static_assert(sizeof(Vertex) == 32);
+static_assert(sizeof(Vertex) == 44);
 static_assert(offsetof(Vertex, pos) == 0);
 static_assert(offsetof(Vertex, color) == 12);
 static_assert(offsetof(Vertex, tex_coord) == 24);
+static_assert(offsetof(Vertex, normal) == 32);
 
 // CPU-side index/vertex data, e.g. from Model::parse() before upload.
 struct MeshData {
@@ -41,8 +44,9 @@ namespace std {
 template<>
 struct hash<hierro::Vertex> {
   size_t operator()(hierro::Vertex const& vertex) const {
-    return ((hash<glm::vec3>()(vertex.pos) ^ (hash<glm::vec3>()(vertex.color) << 1)) >> 1)
+    size_t value = ((hash<glm::vec3>()(vertex.pos) ^ (hash<glm::vec3>()(vertex.color) << 1)) >> 1)
       ^ (hash<glm::vec2>()(vertex.tex_coord) << 1);
+    return (value ^ (hash<glm::vec3>()(vertex.normal) << 1));
   }
 };
 } // namespace std

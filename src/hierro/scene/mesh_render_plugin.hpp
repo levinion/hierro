@@ -13,6 +13,9 @@ struct MeshRenderConfig {
   std::array<float, 4> clear_color { 0.04f, 0.05f, 0.08f, 1.f };
   ImageId target = SWAPCHAIN_ID;
   bool create_depth = true;
+  uint32_t shadow_map_size = 2048;
+  bool enable_shadows = true;
+  std::filesystem::path shadow_shader_path = "shaders/hierro_scene_shadow.spv";
 };
 
 class MeshRenderPlugin final: public Plugin {

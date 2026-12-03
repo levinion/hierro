@@ -158,13 +158,16 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
                                   .setModule(shader_module)
                                   .setPName(desc.graphics.vertex_entry.c_str());
 
-  auto frag_shader_stage_info = vk::PipelineShaderStageCreateInfo()
-                                  .setStage(vk::ShaderStageFlagBits::eFragment)
-                                  .setModule(shader_module)
-                                  .setPName(desc.graphics.fragment_entry.c_str());
-
-  vk::PipelineShaderStageCreateInfo shader_stages[] = { vert_shader_stage_info,
-                                                        frag_shader_stage_info };
+  std::vector<vk::PipelineShaderStageCreateInfo> shader_stages;
+  shader_stages.push_back(vert_shader_stage_info);
+  if (!desc.graphics.fragment_entry.empty()) {
+    shader_stages.push_back(
+      vk::PipelineShaderStageCreateInfo()
+        .setStage(vk::ShaderStageFlagBits::eFragment)
+        .setModule(shader_module)
+        .setPName(desc.graphics.fragment_entry.c_str())
+    );
+  }
 
   std::vector<vk::DynamicState> dynamic_states = { vk::DynamicState::eViewport,
                                                    vk::DynamicState::eScissor };
@@ -215,8 +218,8 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
                          .setStencilTestEnable(vk::False);
 
   auto graphics_pipeline_create_info = vk::GraphicsPipelineCreateInfo()
-                                         .setStageCount(2)
-                                         .setPStages(shader_stages)
+                                         .setStageCount(static_cast<uint32_t>(shader_stages.size()))
+                                         .setPStages(shader_stages.data())
                                          .setPVertexInputState(&vertex_input_info)
                                          .setPInputAssemblyState(&input_assembly)
                                          .setPViewportState(&viewport_state)

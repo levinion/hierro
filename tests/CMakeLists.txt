@@ -78,5 +78,7 @@ if(HIERRO_BUILD_SCENE)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.bindless.spv
       ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
 endif()

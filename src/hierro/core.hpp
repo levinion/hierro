@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/app.hpp"
+#include "hierro/core/assets.hpp"
 #include "hierro/core/events.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/plugin.hpp"

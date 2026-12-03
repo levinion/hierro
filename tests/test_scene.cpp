@@ -1,6 +1,7 @@
 #include "hierro/core.hpp"
 #include "hierro/hierro.hpp"
 #include "hierro/scene.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -132,8 +133,170 @@ hierro::Status setup_mesh_plugin_scene(hierro::World& world) {
       first = entity;
     }
   }
-  world.spawn(hierro::DirectionalLight { { 0.f, 0.f, -1.f }, glm::vec3(1.f), 1.f });
+  world.spawn(hierro::DirectionalLight { { 0.f, 0.f, -1.f }, glm::vec3(1.f), 3.f });
   world.insert_resource<MeshPluginState>(MeshPluginState { first });
+  return hierro::Ok();
+}
+
+hierro::Status run_assets() {
+  hierro::Assets<hierro::StandardMaterial> assets;
+  hierro::StandardMaterial red;
+  red.base_color = { 1.f, 0.f, 0.f, 1.f };
+  auto handle = assets.add(red);
+  test::check(assets.size() == 1, "Assets::add increases size");
+  test::check(assets.get(handle) != nullptr, "Assets::get resolves a live handle");
+  test::check(assets.remove(handle), "Assets::remove destroys a live handle");
+  test::check(!assets.remove(handle), "Assets::remove rejects a stale handle");
+  test::check(assets.get(handle) == nullptr, "Assets::get rejects a stale handle");
+
+  auto replacement = assets.add(hierro::StandardMaterial {});
+  test::check(replacement.index == handle.index, "Assets reuses a freed slot");
+  test::check(replacement.generation > handle.generation, "Assets increments the generation");
+  test::check(assets.size() == 1, "Assets reports live asset count");
+  return hierro::Ok();
+}
+
+hierro::Status setup_pbr_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("PBR test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("cube", hierro::MeshData::cube()));
+  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
+
+  hierro::StandardMaterial rough_red;
+  rough_red.base_color = { 0.8f, 0.05f, 0.05f, 1.f };
+  rough_red.roughness = 0.9f;
+  hierro::StandardMaterial metal_blue;
+  metal_blue.base_color = { 0.05f, 0.15f, 0.8f, 1.f };
+  metal_blue.metallic = 1.f;
+  metal_blue.roughness = 0.1f;
+  const auto red_handle = materials.add(rough_red);
+  const auto blue_handle = materials.add(metal_blue);
+
+  auto& registry = world.registry();
+  for (auto [x, material] :
+       { std::pair { -0.75f, red_handle }, std::pair { 0.75f, blue_handle } }) {
+    world.spawn(
+      hierro::Transform { .position = { x, 0.f, 0.f } },
+      hierro::MeshRenderer { mesh, {}, {}, true, material }
+    );
+  }
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  hierro::DirectionalLight light;
+  light.direction = { 0.f, 0.f, -1.f };
+  light.intensity = 3.f;
+  light.cast_shadows = false;
+  world.spawn(light);
+  (void)registry;
+  return hierro::Ok();
+}
+
+hierro::Status run_pbr_materials() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  hierro::MeshRenderConfig config;
+  config.target = color;
+  config.enable_shadows = false;
+  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
+  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  app.add_system(hierro::Stage::Startup, setup_pbr_scene);
+  RETURN_IF_ERROR(app.update());
+
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  uint32_t red_pixels = 0;
+  uint32_t blue_pixels = 0;
+  for (size_t i = 0; i < snapshot.pixels.size(); i += 4) {
+    const auto r = snapshot.pixels[i + 0];
+    const auto b = snapshot.pixels[i + 2];
+    if (r > 50 && r > b + 20) {
+      ++red_pixels;
+    }
+    if (b > 50 && b > r + 20) {
+      ++blue_pixels;
+    }
+  }
+  test::check(red_pixels > 10, "rough red material renders red pixels");
+  test::check(blue_pixels > 10, "metallic blue material renders blue pixels");
+  return hierro::Ok();
+}
+
+hierro::Status setup_shadow_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("shadow test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(auto plane, render->resources().add_mesh("plane", hierro::MeshData::quad()));
+  ASSIGN_OR_RETURN(auto cube, render->resources().add_mesh("cube", hierro::MeshData::cube()));
+  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial gray;
+  gray.base_color = { 0.65f, 0.65f, 0.65f, 1.f };
+  gray.roughness = 0.9f;
+  const auto material = materials.add(gray);
+
+  auto floor = hierro::Transform {};
+  floor.position = { 0.f, -1.f, 0.f };
+  floor.rotation = glm::angleAxis(glm::radians(-90.f), glm::vec3(1.f, 0.f, 0.f));
+  floor.scale = { 8.f, 8.f, 8.f };
+  world.spawn(floor, hierro::MeshRenderer { plane, {}, {}, true, material });
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 1.f, 0.f }, .scale = { 0.8f, 0.8f, 0.8f } },
+    hierro::MeshRenderer { cube, {}, {}, true, material }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 3.f, 5.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  hierro::DirectionalLight light;
+  light.direction = { -0.4f, -1.f, -0.2f };
+  light.intensity = 3.f;
+  light.shadow_extent = 6.f;
+  world.spawn(light);
+  return hierro::Ok();
+}
+
+hierro::Status run_shadow_map() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  hierro::MeshRenderConfig config;
+  config.target = color;
+  config.enable_shadows = true;
+  config.shadow_map_size = 512;
+  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
+  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  app.add_system(hierro::Stage::Startup, setup_shadow_scene);
+  RETURN_IF_ERROR(app.update());
+  ASSIGN_OR_RETURN(auto shadowed, render->get_renderer().snapshot(color));
+
+  app.world().registry().view<hierro::DirectionalLight>().each([](hierro::DirectionalLight& light) {
+    light.cast_shadows = false;
+  });
+  RETURN_IF_ERROR(app.update());
+  ASSIGN_OR_RETURN(auto lit, render->get_renderer().snapshot(color));
+
+  int max_drop = 0;
+  size_t lit_pixels = 0;
+  for (size_t i = 0; i < shadowed.pixels.size() && i + 2 < lit.pixels.size(); i += 4) {
+    const int shadow_luma = shadowed.pixels[i] + shadowed.pixels[i + 1] + shadowed.pixels[i + 2];
+    const int lit_luma = lit.pixels[i] + lit.pixels[i + 1] + lit.pixels[i + 2];
+    max_drop = std::max(max_drop, lit_luma - shadow_luma);
+    if (lit_luma > 120) {
+      ++lit_pixels;
+    }
+  }
+  test::check(lit_pixels > 10, "shadow test has a lit ground region");
+  test::check(max_drop > 20, "shadow map darkens the occluded ground region");
   return hierro::Ok();
 }
 
@@ -161,8 +324,8 @@ hierro::Status run_mesh_render_plugin() {
   const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
     return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
   };
-  const bool left_red = pixel(18, 32, 0) > 200 && pixel(18, 32, 1) < 50;
-  const bool right_green = pixel(46, 32, 1) > 200 && pixel(46, 32, 0) < 50;
+  const bool left_red = pixel(18, 32, 0) > 140 && pixel(18, 32, 1) < 80;
+  const bool right_green = pixel(46, 32, 1) > 140 && pixel(46, 32, 0) < 80;
   test::check(left_red, "MeshRenderPlugin renders the left scene draw");
   test::check(right_green, "MeshRenderPlugin renders the right scene draw");
   return hierro::Ok();
@@ -414,6 +577,9 @@ hierro::Status run_end_to_end() {
 int main() {
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_plugin_integration());
+  EXIT_IF_ERROR(run_assets());
+  EXIT_IF_ERROR(run_pbr_materials());
+  EXIT_IF_ERROR(run_shadow_map());
   EXIT_IF_ERROR(run_mesh_render_plugin());
   EXIT_IF_ERROR(run_fly_camera());
   EXIT_IF_ERROR(run_transform_plugin());

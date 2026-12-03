@@ -7,6 +7,7 @@
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
 #include <utility>
 
 namespace hierro {
@@ -15,16 +16,36 @@ namespace {
     glm::mat4 model { 1.f };
     glm::mat4 view { 1.f };
     glm::mat4 proj { 1.f };
+    glm::mat4 light_view_proj { 1.f };
+    glm::mat4 normal_matrix { 1.f };
     glm::vec4 base_color { 1.f };
     glm::vec4 light_dir { 0.f, 0.f, 1.f, 0.f };
     glm::vec4 light_color { 1.f };
+    glm::vec4 emissive { 0.f };
+    glm::vec4 camera_pos { 0.f };
+    float metallic = 0.f;
+    float roughness = 0.5f;
+    float shadow_bias = 0.002f;
+    float shadow_texel = 1.f / 2048.f;
     uint32_t has_albedo = 0;
+    uint32_t has_metallic_roughness = 0;
+    uint32_t use_shadow = 0;
     uint32_t albedo_tex = UINT32_MAX;
     uint32_t albedo_samp = UINT32_MAX;
-    uint32_t padding = 0;
+    uint32_t mr_tex = UINT32_MAX;
+    uint32_t mr_samp = UINT32_MAX;
+    uint32_t shadow_tex = UINT32_MAX;
+    uint32_t shadow_samp = UINT32_MAX;
   };
 
-  static_assert(sizeof(MeshUbo) == 256);
+  static_assert(sizeof(MeshUbo) == 464);
+
+  struct alignas(16) ShadowUbo {
+    glm::mat4 model { 1.f };
+    glm::mat4 light_view_proj { 1.f };
+  };
+
+  static_assert(sizeof(ShadowUbo) == 128);
 
   struct MeshPush {
     GpuAddress verts = 0;
@@ -57,6 +78,34 @@ hierro::Status MeshRenderPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
+    const uint32_t shadow_size = std::max(1u, this->config_.shadow_map_size);
+    const bool shadows = this->config_.enable_shadows;
+    ImageId shadow_map = INVALID_IMAGE_ID;
+    auto* world_ptr = &world;
+
+    if (shadows) {
+      shadow_map = graph.add_depth_target(Format::eD32Sfloat, { shadow_size, shadow_size });
+      auto& shadow_pass = graph.add_pass("mesh_shadow");
+      shadow_pass.write_depth(DepthAttachment { shadow_map, LoadOp::eClear, 1.f, 0 });
+      RETURN_IF_ERROR(shadow_pass.attach_pipeline(
+        this->config_.shadow_shader_path,
+        GraphicsPipelineState { .cull_mode = CullMode::eFront, .fragment_entry = "" }
+      ));
+      shadow_pass.on_execute([world_ptr](RenderContext& ctx) -> hierro::Status {
+        const auto& frame = world_ptr->resource<FrameSceneData>();
+        if (!frame.cast_shadows) {
+          return hierro::Ok();
+        }
+        for (const auto& draw : frame.draws) {
+          ShadowUbo ubo { draw.model, frame.light_view_proj };
+          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+          ctx.push_data(MeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
+          ctx.draw(draw.mesh.index_count);
+        }
+        return hierro::Ok();
+      });
+    }
+
     auto& pass = graph.add_pass("mesh_render");
     pass.write_color(
       ColorAttachment { this->config_.target, LoadOp::eClear, this->config_.clear_color }
@@ -64,29 +113,57 @@ hierro::Status MeshRenderPlugin::build(App& app) {
     if (this->config_.create_depth) {
       pass.write(graph.add_depth_target(Format::eD32Sfloat));
     }
-    RETURN_IF_ERROR(pass.attach_pipeline(this->config_.shader_path));
+    if (shadows) {
+      pass.read(shadow_map);
+    }
+    RETURN_IF_ERROR(pass.attach_pipeline(
+      this->config_.shader_path,
+      GraphicsPipelineState { .cull_mode = CullMode::eBack }
+    ));
 
-    auto* world_ptr = &world;
-    pass.on_execute([world_ptr](RenderContext& ctx) -> hierro::Status {
-      const auto& frame = world_ptr->resource<FrameSceneData>();
-      for (const auto& draw : frame.draws) {
-        MeshUbo ubo;
-        ubo.model = draw.model;
-        ubo.view = frame.view;
-        ubo.proj = frame.proj;
-        ubo.base_color = draw.base_color;
-        ubo.light_dir = normalized_light_direction(frame.light_dir);
-        ubo.light_color = glm::vec4(frame.light_color * frame.light_intensity, 1.f);
-        ubo.has_albedo =
-          draw.albedo.image != UINT32_MAX && draw.albedo.sampler != UINT32_MAX ? 1u : 0u;
-        ubo.albedo_tex = draw.albedo.image;
-        ubo.albedo_samp = draw.albedo.sampler;
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-        ctx.push_data(MeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
-        ctx.draw(draw.mesh.index_count);
+    pass.on_execute(
+      [world_ptr, shadows, shadow_map, shadow_size](RenderContext& ctx) -> hierro::Status {
+        const auto& frame = world_ptr->resource<FrameSceneData>();
+        SampledImage shadow {};
+        if (shadows) {
+          ASSIGN_OR_RETURN(shadow, ctx.sampled(shadow_map));
+        }
+        for (const auto& draw : frame.draws) {
+          MeshUbo ubo;
+          ubo.model = draw.model;
+          ubo.view = frame.view;
+          ubo.proj = frame.proj;
+          ubo.light_view_proj = frame.light_view_proj;
+          ubo.normal_matrix = glm::transpose(glm::inverse(draw.model));
+          ubo.base_color = draw.base_color;
+          ubo.light_dir = normalized_light_direction(frame.light_dir);
+          ubo.light_color = glm::vec4(frame.light_color * frame.light_intensity, 1.f);
+          ubo.emissive = glm::vec4(draw.emissive, 0.f);
+          ubo.camera_pos = glm::vec4(frame.camera_pos, 1.f);
+          ubo.metallic = draw.metallic;
+          ubo.roughness = draw.roughness;
+          ubo.shadow_bias = frame.shadow_bias;
+          ubo.shadow_texel = 1.f / float(shadow_size);
+          ubo.has_albedo =
+            draw.albedo.image != UINT32_MAX && draw.albedo.sampler != UINT32_MAX ? 1u : 0u;
+          ubo.has_metallic_roughness = draw.metallic_roughness.image != UINT32_MAX
+              && draw.metallic_roughness.sampler != UINT32_MAX
+            ? 1u
+            : 0u;
+          ubo.use_shadow = shadows && frame.cast_shadows ? 1u : 0u;
+          ubo.albedo_tex = draw.albedo.image;
+          ubo.albedo_samp = draw.albedo.sampler;
+          ubo.mr_tex = draw.metallic_roughness.image;
+          ubo.mr_samp = draw.metallic_roughness.sampler;
+          ubo.shadow_tex = shadow.image;
+          ubo.shadow_samp = shadow.sampler;
+          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+          ctx.push_data(MeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
+          ctx.draw(draw.mesh.index_count);
+        }
+        return hierro::Ok();
       }
-      return hierro::Ok();
-    });
+    );
     return hierro::Ok();
   });
   return hierro::Ok();

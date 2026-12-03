@@ -40,11 +40,23 @@ struct WorldTransform {
   glm::mat4 matrix { 1.f };
 };
 
+struct StandardMaterial {
+  glm::vec4 base_color { 1.f };
+  float metallic = 0.0f;
+  float roughness = 0.5f;
+  glm::vec3 emissive { 0.f };
+  TextureHandle albedo_texture {};
+  TextureHandle metallic_roughness_texture {};
+};
+
+using MaterialHandle = Handle<StandardMaterial>;
+
 struct MeshRenderer {
   MeshHandle mesh;
   TextureHandle albedo;
   glm::vec4 base_color { 1.f };
   bool visible = true;
+  MaterialHandle material {};
 };
 
 struct Camera {
@@ -62,9 +74,12 @@ struct Camera {
 };
 
 struct DirectionalLight {
-  glm::vec3 direction { 0.f, -1.f, -1.f };
+  glm::vec3 direction { -0.4f, -1.0f, -0.5f };
   glm::vec3 color { 1.f };
-  float intensity = 1.f;
+  float intensity = 3.0f;
+  bool cast_shadows = true;
+  float shadow_extent = 10.f;
+  float shadow_bias = 0.002f;
 };
 
 } // namespace hierro

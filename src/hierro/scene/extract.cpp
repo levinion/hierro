@@ -1,7 +1,10 @@
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/components.hpp"
 #include "hierro/render/geometry.hpp"
 #include "hierro/render/texture.hpp"
+#include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 namespace hierro {
 
@@ -35,8 +38,36 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     data.light_dir = light.direction;
     data.light_color = light.color;
     data.light_intensity = light.intensity;
+    data.cast_shadows = light.cast_shadows;
+    data.shadow_bias = light.shadow_bias;
+    const float length_sq = glm::dot(light.direction, light.direction);
+    const glm::vec3 direction =
+      length_sq > 0.000001f ? glm::normalize(light.direction) : glm::vec3(0.f, -1.f, 0.f);
+    const glm::vec3 up = std::abs(glm::dot(direction, glm::vec3(0.f, 1.f, 0.f))) > 0.99f
+      ? glm::vec3(0.f, 0.f, 1.f)
+      : glm::vec3(0.f, 1.f, 0.f);
+    const float extent = light.shadow_extent > 0.001f ? light.shadow_extent : 10.f;
+    const glm::vec3 center(0.f);
+    const glm::vec3 light_position = center - direction * (extent * 2.f);
+    auto light_view = glm::lookAt(light_position, center, up);
+    auto light_projection = glm::ortho(-extent, extent, -extent, extent, 0.01f, extent * 4.f);
+    light_projection[1][1] *= -1.f;
+    data.light_view_proj = light_projection * light_view;
     break;
   }
+
+  const auto* materials = registry.ctx().find<Assets<StandardMaterial>>();
+  auto resolve_texture = [&](TextureHandle handle) -> hierro::StatusOr<SampledImage> {
+    if (!handle.valid()) {
+      return SampledImage {};
+    }
+    auto* texture = resources.get(handle);
+    if (!texture) {
+      return SampledImage {};
+    }
+    ASSIGN_OR_RETURN(auto handles, texture->handles());
+    return SampledImage { handles.texture, handles.sampler };
+  };
 
   auto view = registry.view<const WorldTransform, const MeshRenderer>();
   for (auto entity : view) {
@@ -52,13 +83,25 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
 
     DrawItem item;
     item.model = world.matrix;
-    item.base_color = renderer.base_color;
     item.mesh = mesh->address();
-    if (renderer.albedo.valid()) {
-      if (auto* texture = resources.get(renderer.albedo)) {
-        ASSIGN_OR_RETURN(auto handles, texture->handles());
-        item.albedo = SampledImage { handles.texture, handles.sampler };
-      }
+
+    const StandardMaterial* material = nullptr;
+    if (materials && renderer.material.valid()) {
+      material = materials->get(renderer.material);
+    }
+    if (material) {
+      item.base_color = material->base_color;
+      item.metallic = material->metallic;
+      item.roughness = material->roughness;
+      item.emissive = material->emissive;
+      ASSIGN_OR_RETURN(item.albedo, resolve_texture(material->albedo_texture));
+      ASSIGN_OR_RETURN(
+        item.metallic_roughness,
+        resolve_texture(material->metallic_roughness_texture)
+      );
+    } else {
+      item.base_color = renderer.base_color;
+      ASSIGN_OR_RETURN(item.albedo, resolve_texture(renderer.albedo));
     }
     data.draws.push_back(item);
   }

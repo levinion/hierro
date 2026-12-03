@@ -23,6 +23,7 @@ hierro::Status setup_scene(hierro::World& world) {
     hierro::Camera {},
     hierro::FlyCamera { .world_up = { 0.f, 0.f, 1.f } }
   );
+  world.spawn(hierro::DirectionalLight {});
   return hierro::Ok();
 }
 
