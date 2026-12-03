@@ -118,6 +118,20 @@ inline std::unexpected<Error> Internal(std::string m) {
   } \
   lhs = std::move(HIERRO_CONCAT(_hierro_or_, __LINE__).value())
 
+#define ASSIGN_OR_EXIT(lhs, rexpr) \
+  auto HIERRO_CONCAT(_hierro_exit_or_, __LINE__) = (rexpr); \
+  if (!HIERRO_CONCAT(_hierro_exit_or_, __LINE__).has_value()) { \
+    const auto& _hierro_err = HIERRO_CONCAT(_hierro_exit_or_, __LINE__).error(); \
+    std::fprintf( \
+      stderr, \
+      "error: %s: %s\n", \
+      ::hierro::to_string(_hierro_err.code), \
+      _hierro_err.message.c_str() \
+    ); \
+    std::exit(1); \
+  } \
+  lhs = std::move(HIERRO_CONCAT(_hierro_exit_or_, __LINE__).value())
+
 // Main()-level: log to stderr and exit (no logging dependency).
 #define EXIT_IF_ERROR(expr) \
   do { \

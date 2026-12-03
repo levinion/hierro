@@ -3,6 +3,7 @@
 #include "hierro/core/handle.hpp"
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <string>
@@ -21,6 +22,13 @@ struct Transform {
   glm::mat4 matrix() const {
     return glm::translate(glm::mat4(1.f), position) * glm::mat4_cast(rotation)
       * glm::scale(glm::mat4(1.f), scale);
+  }
+
+  static Transform looking_at(glm::vec3 eye, glm::vec3 target, glm::vec3 up = { 0.f, 1.f, 0.f }) {
+    Transform transform;
+    transform.position = eye;
+    transform.rotation = glm::quat_cast(glm::inverse(glm::lookAt(eye, target, up)));
+    return transform;
   }
 };
 

@@ -27,10 +27,7 @@ struct SimState {
 };
 
 hierro::Status setup_life(hierro::World& world) {
-  auto* render = world.try_resource<hierro::RenderDevice>();
-  if (!render) {
-    return hierro::FailedPrecondition("life example requires RenderPlugin");
-  }
+  ASSIGN_OR_RETURN(auto* render, world.require_resource<hierro::RenderDevice>());
   auto& graph = render->graph();
 
   auto state_a = graph.add_storage_target(hierro::Format::eR8G8B8A8Unorm);

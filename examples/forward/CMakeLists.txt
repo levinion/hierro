@@ -13,13 +13,7 @@ endif()
 # Windowing (GLFW) is engine-internal in libhierro — no per-example
 # backend sources or windowing deps here (glfw3 comes transitively). 
 add_executable(forward main.cpp)
-target_link_libraries(forward PRIVATE hierro)
-
-include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
-hierro_compile_slang(shader
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shader.slang
-  ENTRIES vertMain fragMain
-  TARGET forward)
+target_link_libraries(forward PRIVATE hierro::scene)
 
 
 # assets

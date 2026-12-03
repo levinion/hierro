@@ -1,8 +1,11 @@
 #pragma once
 
 #include <entt/entt.hpp>
+#include "hierro/core/status.hpp"
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -68,6 +71,20 @@ public:
   template<typename T>
   const T* try_resource() const {
     return this->registry_.ctx().find<T>();
+  }
+
+  template<typename T>
+  hierro::StatusOr<T*>
+  require_resource(std::string_view missing_msg = "required resource is not registered") {
+    if (auto* value = this->try_resource<T>()) {
+      return value;
+    }
+    return hierro::FailedPrecondition(std::string(missing_msg));
+  }
+
+  template<typename... Components, typename Fn>
+  void each(Fn&& fn) {
+    this->registry_.view<Components...>().each(std::forward<Fn>(fn));
   }
 
   template<typename T>

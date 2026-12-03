@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/render/pass.hpp"
+#include "hierro/core/handle.hpp"
 #include "hierro/render/resource_id.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
@@ -39,6 +40,7 @@ public:
 
   // Borrows a texture; writes are unsupported.
   ImageId add_texture(std::string_view name, Texture& texture);
+  hierro::StatusOr<ImageId> add_texture(std::string_view name, TextureHandle handle);
   // Borrows a buffer for graph dependency/barrier tracking.
   BufferId add_buffer(std::string_view name, Buffer& buffer);
 

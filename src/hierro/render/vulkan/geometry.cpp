@@ -1,6 +1,65 @@
 #include "hierro/render/vulkan/vulkan_internal.hpp"
+#include "hierro/render/vertex.hpp"
 
 namespace hierro {
+namespace {
+  Vertex make_vertex(const glm::vec3& position, const glm::vec2& uv) {
+    return Vertex { position, glm::vec3(1.f), uv };
+  }
+
+  void append_face(
+    MeshData& mesh,
+    const glm::vec3& a,
+    const glm::vec3& b,
+    const glm::vec3& c,
+    const glm::vec3& d
+  ) {
+    const uint32_t first = static_cast<uint32_t>(mesh.vertices.size());
+    mesh.vertices.push_back(make_vertex(a, { 0.f, 0.f }));
+    mesh.vertices.push_back(make_vertex(b, { 1.f, 0.f }));
+    mesh.vertices.push_back(make_vertex(c, { 1.f, 1.f }));
+    mesh.vertices.push_back(make_vertex(d, { 0.f, 1.f }));
+    mesh.indices.insert(
+      mesh.indices.end(),
+      { first, first + 1, first + 2, first, first + 2, first + 3 }
+    );
+  }
+} // namespace
+
+MeshData MeshData::triangle() {
+  MeshData mesh;
+  mesh.vertices = {
+    make_vertex({ -0.5f, -0.5f, 0.f }, { 0.f, 0.f }),
+    make_vertex({ 0.5f, -0.5f, 0.f }, { 1.f, 0.f }),
+    make_vertex({ 0.f, 0.5f, 0.f }, { 0.5f, 1.f }),
+  };
+  mesh.indices = { 0, 1, 2 };
+  return mesh;
+}
+
+MeshData MeshData::quad() {
+  MeshData mesh;
+  mesh.vertices = {
+    make_vertex({ -0.5f, -0.5f, 0.f }, { 0.f, 0.f }),
+    make_vertex({ 0.5f, -0.5f, 0.f }, { 1.f, 0.f }),
+    make_vertex({ 0.5f, 0.5f, 0.f }, { 1.f, 1.f }),
+    make_vertex({ -0.5f, 0.5f, 0.f }, { 0.f, 1.f }),
+  };
+  mesh.indices = { 0, 1, 2, 0, 2, 3 };
+  return mesh;
+}
+
+MeshData MeshData::cube() {
+  MeshData mesh;
+  constexpr float h = 0.5f;
+  append_face(mesh, { -h, -h, h }, { h, -h, h }, { h, h, h }, { -h, h, h });
+  append_face(mesh, { h, -h, -h }, { -h, -h, -h }, { -h, h, -h }, { h, h, -h });
+  append_face(mesh, { h, -h, h }, { h, -h, -h }, { h, h, -h }, { h, h, h });
+  append_face(mesh, { -h, -h, -h }, { -h, -h, h }, { -h, h, h }, { -h, h, -h });
+  append_face(mesh, { -h, h, h }, { h, h, h }, { h, h, -h }, { -h, h, -h });
+  append_face(mesh, { -h, -h, -h }, { h, -h, -h }, { h, -h, h }, { -h, -h, h });
+  return mesh;
+}
 
 Geometry::Geometry() = default;
 

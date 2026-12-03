@@ -1137,6 +1137,14 @@ ImageId RenderGraph::add_texture(std::string_view name, Texture& texture) {
   return this->impl_->add_texture(name, texture);
 }
 
+hierro::StatusOr<ImageId> RenderGraph::add_texture(std::string_view name, TextureHandle handle) {
+  auto* texture = this->impl_->renderer_->resources().get(handle);
+  if (!texture) {
+    return hierro::NotFound("texture handle is invalid");
+  }
+  return this->impl_->add_texture(name, *texture);
+}
+
 BufferId RenderGraph::add_buffer(std::string_view name, Buffer& buffer) {
   return this->impl_->add_buffer(name, buffer);
 }

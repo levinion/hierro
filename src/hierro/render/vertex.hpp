@@ -30,6 +30,10 @@ static_assert(offsetof(Vertex, tex_coord) == 24);
 struct MeshData {
   std::vector<Vertex> vertices;
   std::vector<uint32_t> indices;
+
+  static MeshData triangle();
+  static MeshData quad();
+  static MeshData cube();
 };
 } // namespace hierro
 

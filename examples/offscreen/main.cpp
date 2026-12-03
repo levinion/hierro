@@ -25,28 +25,18 @@ struct OffscreenState {
 };
 
 hierro::Status setup_offscreen(hierro::World& world) {
-  auto* render = world.try_resource<hierro::RenderDevice>();
-  if (!render) {
-    return hierro::FailedPrecondition("offscreen example requires RenderPlugin");
-  }
+  ASSIGN_OR_RETURN(auto* render, world.require_resource<hierro::RenderDevice>());
   auto& renderer = render->get_renderer();
   auto& graph = render->graph();
+  auto& resources = renderer.resources();
 
-  ASSIGN_OR_RETURN(
-    auto mesh_handle,
-    renderer.resources().load_mesh("viking", "models/viking_room.obj")
-  );
+  ASSIGN_OR_RETURN(auto mesh_handle, resources.load_mesh("viking", "models/viking_room.obj"));
   ASSIGN_OR_RETURN(
     auto texture_handle,
-    renderer.resources().load_texture("viking", "textures/viking_room.png")
+    resources.load_texture("viking", "textures/viking_room.png")
   );
-  auto* mesh = renderer.resources().get(mesh_handle);
-  auto* texture = renderer.resources().get(texture_handle);
-  if (!mesh || !texture) {
-    return hierro::Internal("offscreen example assets failed to resolve");
-  }
-
-  auto viking = graph.add_texture("viking", *texture);
+  ASSIGN_OR_RETURN(auto mesh_address, resources.mesh_address(mesh_handle));
+  ASSIGN_OR_RETURN(auto viking, graph.add_texture("viking", texture_handle));
   // Must stay single-sampled for readback().
   auto color = graph.add_color_target();
   auto depth = graph.add_depth_target();
@@ -58,7 +48,6 @@ hierro::Status setup_offscreen(hierro::World& world) {
                  .clear_depth(1.f);
   RETURN_IF_ERROR(pass.attach_pipeline("shaders/shader.spv"));
 
-  const auto mesh_address = mesh->address();
   pass.on_execute([mesh_address, viking](hierro::RenderContext& ctx) -> hierro::Status {
     UBO ubo {};
     ubo.model = glm::rotate(glm::mat4(1), glm::radians(30.f), glm::vec3(0, 0, 1));
@@ -89,15 +78,9 @@ int main() {
     .add_system(hierro::Stage::Startup, setup_offscreen);
   EXIT_IF_ERROR(app.update());
 
-  auto* render = app.world().try_resource<hierro::RenderDevice>();
-  if (!render) {
-    EXIT_IF_ERROR(hierro::Internal("offscreen example has no RenderDevice"));
-  }
+  ASSIGN_OR_EXIT(auto* render, app.world().require_resource<hierro::RenderDevice>());
   const auto& state = app.world().resource<OffscreenState>();
-  auto snapshot = render->get_renderer().snapshot(state.color);
-  if (!snapshot) {
-    EXIT_IF_ERROR(std::unexpected(snapshot.error()));
-  }
-  EXIT_IF_ERROR(save_exr("out.exr", *snapshot));
+  ASSIGN_OR_EXIT(auto snapshot, render->get_renderer().snapshot(state.color));
+  EXIT_IF_ERROR(save_exr("out.exr", snapshot));
   return 0;
 }

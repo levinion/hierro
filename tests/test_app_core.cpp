@@ -131,6 +131,36 @@ hierro::Status run_resources_and_events() {
   return hierro::Ok();
 }
 
+struct Position {
+  int x = 0;
+};
+
+struct Velocity {
+  int dx = 0;
+};
+
+hierro::Status run_require_and_each() {
+  hierro::App app;
+  app.insert_resource<int>(7);
+  ASSIGN_OR_RETURN(auto* resource, app.world().require_resource<int>());
+  test::check(resource && *resource == 7, "require_resource returns an existing resource");
+
+  auto missing = app.world().require_resource<float>("float resource is missing");
+  test::check(
+    !missing && missing.error().code == hierro::Code::FailedPrecondition,
+    "require_resource reports a missing resource"
+  );
+
+  app.world().spawn(Position { 1 }, Velocity { 2 });
+  app.world().spawn(Position { 3 }, Velocity { 4 });
+  int total = 0;
+  app.world().each<Position, Velocity>([&](Position& position, Velocity& velocity) {
+    total += position.x + velocity.dx;
+  });
+  test::check(total == 10, "world.each visits matching entities");
+  return hierro::Ok();
+}
+
 hierro::Status run_plugins_and_errors() {
   int builds = 0;
   hierro::App app;
@@ -195,6 +225,7 @@ hierro::Status run_time_and_exit() {
 int main() {
   EXIT_IF_ERROR(run_stage_order());
   EXIT_IF_ERROR(run_resources_and_events());
+  EXIT_IF_ERROR(run_require_and_each());
   EXIT_IF_ERROR(run_plugins_and_errors());
   EXIT_IF_ERROR(run_time_and_exit());
   return test::report();

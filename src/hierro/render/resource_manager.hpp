@@ -35,6 +35,7 @@ public:
   hierro::StatusOr<MeshHandle> add_mesh(std::string_view name, MeshData data);
   MeshHandle find_mesh(std::string_view name) const;
   Geometry* get(MeshHandle handle) const;
+  hierro::StatusOr<MeshAddress> mesh_address(MeshHandle handle) const;
   hierro::Status destroy(MeshHandle handle);
 
   hierro::StatusOr<BufferHandle> create_buffer(std::string_view name, BufferDesc desc);

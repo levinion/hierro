@@ -211,6 +211,14 @@ hierro::Status run_hierarchy_and_cycle() {
   const auto actual = scene.registry().get<hierro::WorldTransform>(child).matrix;
   test::check(matrix_near(expected, actual), "parent-child WorldTransform composition");
 
+  const auto look =
+    hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f });
+  const auto forward = look.rotation * glm::vec3(0.f, 0.f, -1.f);
+  test::check(
+    glm::length(forward - glm::vec3(0.f, 0.f, -1.f)) < 0.0001f,
+    "Transform::looking_at points its forward axis at the target"
+  );
+
   const auto a = scene.create_entity("cycle_a");
   const auto b = scene.create_entity("cycle_b");
   scene.registry().emplace<hierro::Parent>(a, hierro::Parent { b });

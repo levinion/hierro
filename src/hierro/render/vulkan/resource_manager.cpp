@@ -165,6 +165,14 @@ Geometry* ResourceManager::get(MeshHandle handle) const {
   return mesh ? mesh->get() : nullptr;
 }
 
+hierro::StatusOr<MeshAddress> ResourceManager::mesh_address(MeshHandle handle) const {
+  auto* mesh = this->get(handle);
+  if (!mesh) {
+    return hierro::NotFound("mesh handle is invalid");
+  }
+  return mesh->address();
+}
+
 hierro::Status ResourceManager::destroy(MeshHandle handle) {
   auto& impl = *this->impl_;
   auto removed = impl.meshes.remove(handle);

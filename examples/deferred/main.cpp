@@ -21,28 +21,18 @@ struct alignas(16) PushLight {
 };
 
 hierro::Status setup_deferred(hierro::World& world) {
-  auto* render = world.try_resource<hierro::RenderDevice>();
-  if (!render) {
-    return hierro::FailedPrecondition("deferred example requires RenderPlugin");
-  }
+  ASSIGN_OR_RETURN(auto* render, world.require_resource<hierro::RenderDevice>());
   auto& renderer = render->get_renderer();
   auto& graph = render->graph();
+  auto& resources = renderer.resources();
 
-  ASSIGN_OR_RETURN(
-    auto mesh_handle,
-    renderer.resources().load_mesh("viking", "models/viking_room.obj")
-  );
+  ASSIGN_OR_RETURN(auto mesh_handle, resources.load_mesh("viking", "models/viking_room.obj"));
   ASSIGN_OR_RETURN(
     auto texture_handle,
-    renderer.resources().load_texture("viking", "textures/viking_room.png")
+    resources.load_texture("viking", "textures/viking_room.png")
   );
-  auto* mesh = renderer.resources().get(mesh_handle);
-  auto* texture = renderer.resources().get(texture_handle);
-  if (!mesh || !texture) {
-    return hierro::Internal("deferred example assets failed to resolve");
-  }
-
-  auto viking = graph.add_texture("viking", *texture);
+  ASSIGN_OR_RETURN(auto mesh_address, resources.mesh_address(mesh_handle));
+  ASSIGN_OR_RETURN(auto viking, graph.add_texture("viking", texture_handle));
   auto albedo = graph.add_color_target(hierro::Format::eB8G8R8A8Unorm);
   auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat);
 
@@ -56,7 +46,6 @@ hierro::Status setup_deferred(hierro::World& world) {
   RETURN_IF_ERROR(gpass.attach_pipeline("shaders/gbuffer.spv"));
   RETURN_IF_ERROR(lpass.attach_pipeline("shaders/lighting.spv"));
 
-  const auto mesh_address = mesh->address();
   const auto* world_ptr = &world;
   gpass.on_execute([world_ptr, mesh_address, viking](hierro::RenderContext& ctx) -> hierro::Status {
     const float t = float(world_ptr->resource<hierro::Time>().elapsed_seconds);
