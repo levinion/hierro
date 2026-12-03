@@ -72,6 +72,7 @@ install: build examples install-resources
 	install -m 755 $$(find examples/build -maxdepth 3 -name offscreen -type f | head -n1) dist/
 	install -m 755 $$(find examples/build -maxdepth 3 -name life -type f | head -n1) dist/
 	install -m 755 $$(find examples/build -maxdepth 3 -name ray_query -type f | head -n1) dist/
+	install -m 755 $$(find examples/build -maxdepth 3 -name scene -type f | head -n1) dist/
 
 install-resources:
 	@rsync -ar --delete examples/assets/models examples/assets/textures dist/ 2>/dev/null || true

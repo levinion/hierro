@@ -1,0 +1,196 @@
+#include "hierro/hierro.hpp"
+#include "hierro/scene/scene_all.hpp"
+#include <cmath>
+#include <cstdint>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <utility>
+#include <vector>
+
+#include "check.hpp"
+
+namespace {
+
+struct SceneUbo {
+  glm::mat4 model { 1.f };
+  glm::mat4 view { 1.f };
+  glm::mat4 proj { 1.f };
+};
+
+struct ScenePush {
+  hierro::GpuAddress verts = 0;
+  hierro::GpuAddress indices = 0;
+  hierro::GpuAddress ubo = 0;
+  alignas(16) glm::vec4 base_color { 1.f };
+};
+
+hierro::MeshData make_triangle() {
+  hierro::MeshData mesh;
+  mesh.vertices = {
+    { glm::vec3(-0.25f, -0.25f, 0.f), glm::vec3(1.f), glm::vec2(0.f, 0.f) },
+    { glm::vec3(0.25f, -0.25f, 0.f), glm::vec3(1.f), glm::vec2(1.f, 0.f) },
+    { glm::vec3(0.f, 0.25f, 0.f), glm::vec3(1.f), glm::vec2(0.5f, 1.f) },
+  };
+  mesh.indices = { 0, 1, 2 };
+  return mesh;
+}
+
+bool near(float a, float b) {
+  return std::abs(a - b) < 0.0001f;
+}
+
+bool matrix_near(const glm::mat4& a, const glm::mat4& b) {
+  for (int column = 0; column < 4; ++column) {
+    for (int row = 0; row < 4; ++row) {
+      if (!near(a[column][row], b[column][row])) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+hierro::Status run_hierarchy_and_cycle() {
+  hierro::Scene scene;
+  const auto parent = scene.create_entity("parent");
+  const auto child = scene.create_entity("child");
+  auto& parent_transform = scene.registry().get<hierro::Transform>(parent);
+  parent_transform.position = { 1.f, 2.f, 3.f };
+  parent_transform.rotation = glm::angleAxis(glm::radians(30.f), glm::vec3(0.f, 1.f, 0.f));
+  parent_transform.scale = { 2.f, 1.f, 1.f };
+  auto& child_transform = scene.registry().get<hierro::Transform>(child);
+  child_transform.position = { 0.f, 1.f, 0.f };
+  child_transform.rotation = glm::angleAxis(glm::radians(-20.f), glm::vec3(1.f, 0.f, 0.f));
+  child_transform.scale = { 0.5f, 0.5f, 0.5f };
+  scene.registry().emplace<hierro::Parent>(child, hierro::Parent { parent });
+
+  scene.update_transforms();
+  const auto expected = parent_transform.matrix() * child_transform.matrix();
+  const auto actual = scene.registry().get<hierro::WorldTransform>(child).matrix;
+  test::check(matrix_near(expected, actual), "parent-child WorldTransform composition");
+
+  const auto a = scene.create_entity("cycle_a");
+  const auto b = scene.create_entity("cycle_b");
+  scene.registry().emplace<hierro::Parent>(a, hierro::Parent { b });
+  scene.registry().emplace<hierro::Parent>(b, hierro::Parent { a });
+  scene.update_transforms();
+  const auto cycle_matrix = scene.registry().get<hierro::WorldTransform>(a).matrix;
+  bool finite = true;
+  for (int column = 0; column < 4 && finite; ++column) {
+    for (int row = 0; row < 4; ++row) {
+      if (!std::isfinite(cycle_matrix[column][row])) {
+        finite = false;
+        break;
+      }
+    }
+  }
+  test::check(finite, "cyclic parent links terminate with finite transforms");
+  return hierro::Ok();
+}
+
+hierro::Status run_extract_filtering() {
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  hierro::Scene scene;
+  auto& resources = renderer->resources();
+
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh_handle("triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto stale_mesh, resources.add_mesh_handle("stale", make_triangle()));
+  RETURN_IF_ERROR(resources.destroy(stale_mesh));
+
+  const auto camera_entity = scene.create_entity("camera");
+  scene.registry().emplace<hierro::Camera>(camera_entity);
+
+  const auto visible = scene.create_entity("visible");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    visible,
+    hierro::MeshRenderer { mesh, {}, { 1.f, 0.f, 0.f, 1.f }, true }
+  );
+
+  const auto hidden = scene.create_entity("hidden");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    hidden,
+    hierro::MeshRenderer { mesh, {}, { 0.f, 1.f, 0.f, 1.f }, false }
+  );
+
+  const auto stale = scene.create_entity("stale");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    stale,
+    hierro::MeshRenderer { stale_mesh, {}, { 0.f, 0.f, 1.f, 1.f }, true }
+  );
+
+  ASSIGN_OR_RETURN(auto data, hierro::extract_scene(scene, resources, 1.f));
+  test::check(data.draws.size() == 1, "extract skips hidden and stale mesh entities");
+  test::check(
+    !data.draws.empty() && data.draws.front().mesh.index_count == 3,
+    "extract resolves a MeshAddress for visible entities"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_end_to_end() {
+  constexpr uint32_t W = 64, H = 64;
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  hierro::Scene scene;
+  auto& resources = renderer->resources();
+
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh_handle("triangle", make_triangle()));
+  const auto camera = scene.create_entity("camera");
+  scene.registry().emplace<hierro::Camera>(camera);
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
+  for (float x : { -0.35f, 0.35f }) {
+    const auto entity = scene.create_entity();
+    scene.registry().get<hierro::Transform>(entity).position = { x, 0.f, 0.f };
+    scene.registry().emplace<hierro::MeshRenderer>(
+      entity,
+      hierro::MeshRenderer {
+        mesh,
+        {},
+        x < 0.f ? glm::vec4(1.f, 0.f, 0.f, 1.f) : glm::vec4(0.f, 1.f, 0.f, 1.f),
+        true,
+      }
+    );
+  }
+  const auto light_entity = scene.create_entity("light");
+  scene.registry().emplace<hierro::DirectionalLight>(light_entity);
+
+  ASSIGN_OR_RETURN(auto data, hierro::extract_scene(scene, resources, float(W) / float(H)));
+  test::check(data.draws.size() == 2, "extract flattens all visible scene draws");
+
+  auto& graph = renderer->graph();
+  auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  auto& pass = graph.add_pass("scene").write(color).clear_color(0.f, 0.f, 0.f, 1.f);
+  RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene_mesh.spv"));
+  pass.on_execute([&data](hierro::RenderContext& ctx) -> hierro::Status {
+    for (const auto& draw : data.draws) {
+      SceneUbo ubo { draw.model, data.view, data.proj };
+      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+      ctx.push_data(ScenePush { draw.mesh.verts, draw.mesh.indices, ubo_address, draw.base_color });
+      ctx.draw(draw.mesh.index_count);
+    }
+    return hierro::Ok();
+  });
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto snapshot, renderer->snapshot(color));
+  test::check(snapshot.width == W && snapshot.height == H, "scene readback extent");
+
+  const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
+    return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
+  };
+  const bool left_red = pixel(18, 32, 0) > 200 && pixel(18, 32, 1) < 50;
+  const bool right_green = pixel(46, 32, 1) > 200 && pixel(46, 32, 0) < 50;
+  test::check(left_red, "scene draw reaches the left pixel region");
+  test::check(right_green, "scene draw reaches the right pixel region");
+  return hierro::Ok();
+}
+
+} // namespace
+
+int main() {
+  EXIT_IF_ERROR(run_hierarchy_and_cycle());
+  EXIT_IF_ERROR(run_extract_filtering());
+  EXIT_IF_ERROR(run_end_to_end());
+  return test::report();
+}

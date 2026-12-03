@@ -53,3 +53,16 @@ hierro_add_test(graphics test_graphics.cpp)
 add_dependencies(hierro_test_graphics hierro_shader_geometry)
 hierro_add_test(graph test_graph.cpp)
 hierro_add_test(app_loop test_app_loop.cpp)
+
+if(HIERRO_BUILD_SCENE)
+  hierro_compile_slang(scene_mesh
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_mesh.slang
+    ENTRIES vertMain fragMain)
+  add_executable(hierro_test_scene test_scene.cpp)
+  target_link_libraries(hierro_test_scene PRIVATE hierro::scene)
+  target_compile_options(hierro_test_scene PRIVATE ${HIERRO_WARNINGS})
+  add_test(NAME hierro_test_scene COMMAND hierro_test_scene)
+  set_tests_properties(hierro_test_scene PROPERTIES
+    FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
+  add_dependencies(hierro_test_scene hierro_shader_scene_mesh)
+endif()

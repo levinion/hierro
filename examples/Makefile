@@ -4,7 +4,7 @@
 BUILD_TYPE ?= Release
 BUILD_DIR  ?= build
 JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-EXAMPLES   := forward deferred offscreen life ray_query
+EXAMPLES   := forward deferred offscreen life ray_query scene
 
 # Share CPM downloads across standalone build trees.
 export CPM_SOURCE_CACHE ?= $(HOME)/.cache/CPM

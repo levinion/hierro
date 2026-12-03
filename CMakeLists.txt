@@ -4,6 +4,7 @@ cmake_minimum_required(VERSION 3.10)
 project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
 
 option(HIERRO_BUILD_TESTS "Build unit tests" ON)
+option(HIERRO_BUILD_SCENE "Build optional EnTT-backed scene module" ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 23)
@@ -122,6 +123,19 @@ target_link_libraries(${NAME} PRIVATE tinyobjloader)
 CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
 target_link_libraries(${NAME} PRIVATE VulkanMemoryAllocator)
 target_include_directories(${NAME} PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
+
+if(HIERRO_BUILD_SCENE)
+  CPMAddPackage("gh:skypjack/entt#v3.14.0")
+  file(GLOB_RECURSE SCENE_SRC CONFIGURE_DEPENDS src/scene/*.cpp)
+  add_library(hierro_scene STATIC ${SCENE_SRC})
+  add_library(hierro::scene ALIAS hierro_scene)
+  target_include_directories(hierro_scene PUBLIC include/)
+  target_link_libraries(hierro_scene PUBLIC hierro EnTT::EnTT)
+  target_compile_options(hierro_scene PRIVATE
+    ${HIERRO_WARNINGS}
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
+  )
+endif()
 
 # Application (main loop + owned canvas) compiles straight into libhierro;
 # GLFW and all native backend code stay private to src/backend/vulkan.
