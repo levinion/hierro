@@ -13,9 +13,9 @@ endfunction()
 
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/HierroSlang.cmake)
 
-# Every shader using the common bindless descriptors is compiled twice:
+# Shaders are compiled for both binding models:
 # heap (<name>.spv) and bindless (<name>.bindless.spv).
-foreach(s fill fill_image life_test mip_read)
+foreach(s fill fill_image buffer_copy life_test mip_read)
   hierro_compile_slang(${s}
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
     ENTRIES compMain)
@@ -39,7 +39,7 @@ hierro_add_test(staging test_staging.cpp)
 hierro_add_test(resources test_resources.cpp)
 hierro_add_test(snapshot test_snapshot.cpp)
 hierro_add_test(compute test_compute.cpp)
-add_dependencies(hierro_test_compute hierro_shader_fill hierro_shader_fill_image)
+add_dependencies(hierro_test_compute hierro_shader_fill hierro_shader_fill_image hierro_shader_buffer_copy)
 hierro_add_test(ray_query test_ray_query.cpp)
 target_link_libraries(hierro_test_ray_query PRIVATE hierro::vulkan_native)
 add_dependencies(hierro_test_ray_query hierro_shader_ray_query)

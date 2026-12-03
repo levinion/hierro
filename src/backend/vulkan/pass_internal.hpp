@@ -5,6 +5,7 @@
 #include <vulkan/vulkan_raii.hpp>
 #include <functional>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -18,8 +19,13 @@ struct Pass::Impl {
   Renderer* renderer = nullptr;
   bool is_compute = false;
   bool preserve = false;
+  bool enabled = true;
   std::vector<ImageId> image_reads;
   std::vector<ImageId> image_writes;
+  std::vector<BufferId> buffer_reads;
+  std::vector<BufferId> buffer_writes;
+  std::unordered_map<ImageId, ColorAttachment> color_attachments;
+  std::unordered_map<ImageId, DepthAttachment> depth_attachments;
   std::vector<Pass*> dependencies;
   std::optional<vk::ClearColorValue> clear_color_value;
   std::optional<vk::ClearDepthStencilValue> clear_depth_value;

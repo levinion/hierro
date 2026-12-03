@@ -1,6 +1,8 @@
 #include "hierro/hierro.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include "check.hpp"
 
@@ -63,6 +65,81 @@ struct FillImagePush {
   uint32_t width;
   uint32_t height;
 };
+
+struct BufferCopyPush {
+  hierro::GpuAddress src;
+  hierro::GpuAddress dst;
+  uint32_t width;
+  uint32_t height;
+};
+
+hierro::Status run_buffer_dependencies() {
+  constexpr uint32_t W = 32, H = 32;
+
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
+
+  hierro::BufferDesc buffer_desc;
+  buffer_desc.size = W * H * sizeof(uint32_t);
+  buffer_desc.usage = hierro::BufferUsage::eStorage | hierro::BufferUsage::eDeviceAddress;
+  buffer_desc.host_visible = true;
+  buffer_desc.host_random_access = true;
+  ASSIGN_OR_RETURN(auto src, hierro::Buffer::create(*r, buffer_desc));
+  ASSIGN_OR_RETURN(auto dst, hierro::Buffer::create(*r, buffer_desc));
+  std::ranges::fill(src->mapped(), uint8_t(0));
+  std::ranges::fill(dst->mapped(), uint8_t(0));
+
+  auto& graph = r->graph();
+  auto src_id = graph.add_buffer("src", *src);
+  auto dst_id = graph.add_buffer("dst", *dst);
+
+  std::vector<std::string> order;
+  auto* src_buffer = src.get();
+  auto* dst_buffer = dst.get();
+  auto& fill = graph.add_pass("buffer_fill").write_buffer(src_id);
+  RETURN_IF_ERROR(fill.attach_compute_pipeline("shaders/fill.spv"));
+  fill.on_execute([&, src_buffer](hierro::RenderContext& ctx) -> hierro::Status {
+    order.push_back("fill");
+    ctx.push_data(FillPush { src_buffer->address(), W, H });
+    return ctx.dispatch_2d(W, H, 8, 8);
+  });
+
+  auto& copy = graph.add_pass("buffer_copy").read_buffer(src_id).write_buffer(dst_id);
+  RETURN_IF_ERROR(copy.attach_compute_pipeline("shaders/buffer_copy.spv"));
+  copy.on_execute([&, src_buffer, dst_buffer](hierro::RenderContext& ctx) -> hierro::Status {
+    order.push_back("copy");
+    ctx.push_data(BufferCopyPush { src_buffer->address(), dst_buffer->address(), W, H });
+    RETURN_IF_ERROR(ctx.dispatch_2d(W, H, 8, 8));
+    return ctx.host_read(*dst_buffer);
+  });
+  graph.add_pass("buffer_orphan").on_execute([&](hierro::RenderContext&) -> hierro::Status {
+    order.push_back("orphan");
+    return hierro::Ok();
+  });
+  graph.export_buffer(dst_id);
+
+  RETURN_IF_ERROR(r->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "fill", "copy" }),
+    "buffer RAW dependency keeps producer before consumer"
+  );
+
+  RETURN_IF_ERROR(dst->invalidate());
+  bool ok = true;
+  auto* px = reinterpret_cast<const uint32_t*>(dst->mapped().data());
+  for (uint32_t y = 0; y < H && ok; y++) {
+    for (uint32_t x = 0; x < W; x++) {
+      const uint32_t expected = y * 100000u + x + 1u;
+      if (px[y * W + x] != expected) {
+        printf("  buffer mismatch at (%u, %u): got %u, want %u\n", x, y, px[y * W + x], expected);
+        ok = false;
+        break;
+      }
+    }
+  }
+  test::check(ok, "buffer dependency barrier preserves compute results");
+  return hierro::Ok();
+}
 
 hierro::Status run_storage_image() {
   constexpr uint32_t W = 64, H = 64;
@@ -159,6 +236,7 @@ hierro::Status run_failed_frame() {
 
 int main() {
   EXIT_IF_ERROR(run());
+  EXIT_IF_ERROR(run_buffer_dependencies());
   EXIT_IF_ERROR(run_storage_image());
   EXIT_IF_ERROR(run_usage_validation());
   EXIT_IF_ERROR(run_failed_frame());

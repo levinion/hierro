@@ -18,6 +18,19 @@ struct ImageId {
   }
 };
 
+// Opaque handle to a render-graph buffer. Graph-owned ids start at 1.
+struct BufferId {
+  uint32_t id = 0;
+
+  bool operator==(const BufferId& o) const noexcept {
+    return id == o.id;
+  }
+
+  bool operator!=(const BufferId& o) const noexcept {
+    return id != o.id;
+  }
+};
+
 } // namespace hierro
 
 template<>
@@ -27,7 +40,15 @@ struct std::hash<hierro::ImageId> {
   }
 };
 
+template<>
+struct std::hash<hierro::BufferId> {
+  size_t operator()(hierro::BufferId x) const noexcept {
+    return std::hash<uint32_t> {}(x.id);
+  }
+};
+
 namespace hierro {
 inline constexpr ImageId SWAPCHAIN_ID { 0 }; // reserved
 inline constexpr ImageId INVALID_IMAGE_ID { 0xFFFFFFFFu };
+inline constexpr BufferId INVALID_BUFFER_ID { 0xFFFFFFFFu };
 } // namespace hierro

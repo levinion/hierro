@@ -1,4 +1,5 @@
 #include "hierro/renderer/render_graph.hpp"
+#include "backend/vulkan/buffer_internal.hpp"
 #include "backend/vulkan/context_internal.hpp"
 #include "backend/vulkan/format.hpp"
 #include "backend/vulkan/image.hpp"
@@ -40,6 +41,16 @@ const RenderGraph::Impl::RegisteredImage* RenderGraph::Impl::find(ImageId id) co
   return it == this->registered_.end() ? nullptr : &it->second;
 }
 
+RenderGraph::Impl::RegisteredBuffer* RenderGraph::Impl::find_buffer(BufferId id) {
+  auto it = this->registered_buffers_.find(id);
+  return it == this->registered_buffers_.end() ? nullptr : &it->second;
+}
+
+const RenderGraph::Impl::RegisteredBuffer* RenderGraph::Impl::find_buffer(BufferId id) const {
+  auto it = this->registered_buffers_.find(id);
+  return it == this->registered_buffers_.end() ? nullptr : &it->second;
+}
+
 Image* RenderGraph::Impl::image_of(ImageId id) {
   auto* entry = this->find(id);
   if (!entry) {
@@ -57,6 +68,14 @@ std::string RenderGraph::Impl::describe(ImageId id) const {
     return "image" + std::to_string(id.id);
   }
   return entry->name + "(id=" + std::to_string(id.id) + ")";
+}
+
+std::string RenderGraph::Impl::describe(BufferId id) const {
+  auto* entry = this->find_buffer(id);
+  if (!entry) {
+    return "buffer" + std::to_string(id.id);
+  }
+  return entry->name + "(buffer id=" + std::to_string(id.id) + ")";
 }
 
 ImageId RenderGraph::Impl::register_owned(vk::ImageCreateInfo info) {
@@ -155,11 +174,45 @@ ImageId RenderGraph::Impl::add_depth_target(Format format) {
   );
 }
 
+ImageId RenderGraph::Impl::add_depth_target(Format format, hierro::Extent2D extent) {
+  ImageId id = this->add_depth_target(format);
+  if (extent.width != 0 && extent.height != 0) {
+    auto& target = this->registered_.at(id);
+    target.info.setExtent({ extent.width, extent.height, 1 });
+    target.fixed_extent = true;
+  }
+  return id;
+}
+
+BufferId RenderGraph::Impl::add_buffer(std::string_view name, Buffer& buffer) {
+  BufferId id { this->next_buffer_id_++ };
+  RegisteredBuffer entry;
+  entry.name = std::string(name);
+  entry.borrowed = &buffer;
+  if (auto& internal = BufferInternalAccess::get(buffer).buffer) {
+    entry.buffer = internal->buffer;
+    entry.size = internal->size();
+  }
+  this->registered_buffers_.emplace(id, std::move(entry));
+  this->invalidate_schedule();
+  return id;
+}
+
+void RenderGraph::Impl::export_image(ImageId id) {
+  this->exported_images_.insert(id);
+  this->invalidate_schedule();
+}
+
+void RenderGraph::Impl::export_buffer(BufferId id) {
+  this->exported_buffers_.insert(id);
+  this->invalidate_schedule();
+}
+
 namespace {
   bool is_write_access(vk::AccessFlags2 a) {
     return (
              a
-             & (vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eShaderWrite | vk::AccessFlagBits2::eTransferWrite | vk::AccessFlagBits2::eMemoryWrite)
+             & (vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eShaderWrite | vk::AccessFlagBits2::eTransferWrite | vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eHostWrite)
            )
       != vk::AccessFlagBits2::eNone;
   }
@@ -167,7 +220,7 @@ namespace {
   bool is_read_access(vk::AccessFlags2 a) {
     return (
              a
-             & (vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eMemoryRead)
+             & (vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eHostRead)
            )
       != vk::AccessFlagBits2::eNone;
   }
@@ -207,15 +260,53 @@ std::optional<vk::ImageMemoryBarrier2> RenderGraph::Impl::transition_barrier(
     .setSubresourceRange(range);
 }
 
+std::optional<vk::BufferMemoryBarrier2> transition_buffer_barrier(
+  const RenderGraph::Impl::BufferTracingState& cur,
+  const RenderGraph::Impl::BufferTracingState& exp,
+  vk::Buffer buffer
+) {
+  bool RAW = is_write_access(cur.access) && is_read_access(exp.access);
+  bool WAR = is_read_access(cur.access) && is_write_access(exp.access);
+  bool WAW = is_write_access(cur.access) && is_write_access(exp.access);
+  bool new_read_scope = is_read_access(cur.access) && !is_write_access(cur.access)
+    && is_read_access(exp.access) && !is_write_access(exp.access)
+    && ((cur.stage & exp.stage) != exp.stage || (cur.access & exp.access) != exp.access);
+  if (!RAW && !WAR && !WAW && !new_read_scope) {
+    return std::nullopt;
+  }
+  return vk::BufferMemoryBarrier2()
+    .setSrcStageMask(
+      new_read_scope ? vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eAllCommands) : cur.stage
+    )
+    .setDstStageMask(exp.stage)
+    .setSrcAccessMask(
+      new_read_scope ? vk::AccessFlags2(vk::AccessFlagBits2::eMemoryWrite) : cur.access
+    )
+    .setDstAccessMask(exp.access)
+    .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+    .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+    .setBuffer(buffer)
+    .setOffset(0)
+    .setSize(VK_WHOLE_SIZE);
+}
+
 hierro::Status RenderGraph::Impl::ensure_schedule() {
   if (!this->schedule_dirty_) {
     return hierro::Ok();
   }
   const size_t count = this->passes_.size();
+  std::vector<bool> active(count, false);
+  size_t active_count = 0;
   std::unordered_map<Pass*, size_t> indices;
   for (size_t i = 0; i < count; ++i) {
+    auto& impl = PassInternal::get(*this->passes_[i]);
     indices.emplace(this->passes_[i].get(), i);
+    if (impl.enabled) {
+      active[i] = true;
+      ++active_count;
+    }
   }
+
   std::vector<std::unordered_set<size_t>> outgoing(count);
   std::vector<size_t> indegree(count, 0);
   auto add_edge = [&](size_t from, size_t to) {
@@ -227,12 +318,12 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     auto remaining = indegree;
     std::set<size_t> ready;
     for (size_t i = 0; i < count; ++i) {
-      if (remaining[i] == 0) {
+      if (active[i] && remaining[i] == 0) {
         ready.insert(i);
       }
     }
     std::vector<size_t> order;
-    order.reserve(count);
+    order.reserve(active_count);
     while (!ready.empty()) {
       size_t i = *ready.begin(); // Stable insertion order for independent passes.
       ready.erase(ready.begin());
@@ -245,7 +336,11 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     }
     return order;
   };
+
   for (size_t i = 0; i < count; ++i) {
+    if (!active[i]) {
+      continue;
+    }
     for (auto* dependency : PassInternal::get(*this->passes_[i]).dependencies) {
       auto it = indices.find(dependency);
       if (it == indices.end()) {
@@ -253,15 +348,22 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
           "pass '" + this->passes_[i]->name + "' depends on a foreign pass"
         );
       }
+      if (!active[it->second]) {
+        continue; // Disabling an optional pass also disables edges pointing at it.
+      }
       add_edge(it->second, i);
     }
   }
-  if (topological_order().size() != count) {
+  if (topological_order().size() != active_count) {
     return hierro::InvalidArgument("render graph contains a pass dependency cycle");
   }
+
   // Only explicit paths may reverse resource hazards' declaration order.
   std::vector<std::unordered_set<size_t>> explicit_successors(count);
   for (size_t i = 0; i < count; ++i) {
+    if (!active[i]) {
+      continue;
+    }
     std::vector<size_t> pending(outgoing[i].begin(), outgoing[i].end());
     while (!pending.empty()) {
       size_t next = pending.back();
@@ -271,18 +373,23 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
       }
     }
   }
+
   using Access = std::pair<size_t, bool>; // pass index, writes?
   std::unordered_map<ImageId, std::vector<Access>> accesses;
   for (size_t i = 0; i < count; ++i) {
+    if (!active[i]) {
+      continue;
+    }
     auto& pass = *this->passes_[i];
+    auto& impl = PassInternal::get(pass);
     std::unordered_set<ImageId> seen;
-    for (auto id : PassInternal::get(pass).image_reads) {
+    for (auto id : impl.image_reads) {
       if (seen.insert(id).second) {
         accesses[id].emplace_back(i, false);
       }
     }
-    for (auto id : PassInternal::get(pass).image_writes) {
-      if (std::ranges::contains(PassInternal::get(pass).image_reads, id)) {
+    for (auto id : impl.image_writes) {
+      if (std::ranges::contains(impl.image_reads, id)) {
         return hierro::InvalidArgument(
           "pass '" + pass.name + "' reads and writes " + this->describe(id)
           + " (attachment/storage feedback is unsupported)"
@@ -293,6 +400,48 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
       }
     }
   }
+
+  struct BufferUse {
+    size_t pass = 0;
+    bool read = false;
+    bool write = false;
+  };
+
+  std::unordered_map<BufferId, std::vector<BufferUse>> buffer_uses;
+  for (size_t i = 0; i < count; ++i) {
+    if (!active[i]) {
+      continue;
+    }
+    auto& pass = *this->passes_[i];
+    auto& impl = PassInternal::get(pass);
+    std::unordered_set<BufferId> ids;
+    for (auto id : impl.buffer_reads) {
+      if (!this->find_buffer(id)) {
+        return hierro::InvalidArgument(
+          "pass '" + pass.name + "' reads " + this->describe(id) + " which was not registered"
+        );
+      }
+      ids.insert(id);
+    }
+    for (auto id : impl.buffer_writes) {
+      if (!this->find_buffer(id)) {
+        return hierro::InvalidArgument(
+          "pass '" + pass.name + "' writes " + this->describe(id) + " which was not registered"
+        );
+      }
+      ids.insert(id);
+    }
+    for (auto id : ids) {
+      buffer_uses[id].push_back(
+        BufferUse {
+          i,
+          std::ranges::contains(impl.buffer_reads, id),
+          std::ranges::contains(impl.buffer_writes, id),
+        }
+      );
+    }
+  }
+
   for (const auto& [id, uses] : accesses) {
     for (size_t a = 0; a < uses.size(); ++a) {
       for (size_t b = a + 1; b < uses.size(); ++b) {
@@ -309,14 +458,139 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
       }
     }
   }
+  for (const auto& [id, uses] : buffer_uses) {
+    for (size_t a = 0; a < uses.size(); ++a) {
+      for (size_t b = a + 1; b < uses.size(); ++b) {
+        if (!uses[a].write && !uses[b].write) {
+          continue;
+        }
+        auto earlier = uses[a].pass;
+        auto later = uses[b].pass;
+        if (explicit_successors[later].contains(earlier)) {
+          add_edge(later, earlier);
+        } else {
+          add_edge(earlier, later);
+        }
+      }
+    }
+  }
+
   auto order = topological_order();
-  if (order.size() != count) {
+  if (order.size() != active_count) {
     return hierro::InvalidArgument("render graph contains a resource dependency cycle");
   }
+
+  std::vector<size_t> topo_position(count, 0);
+  for (size_t position = 0; position < order.size(); ++position) {
+    topo_position[order[position]] = position;
+  }
+
+  std::unordered_set<size_t> roots;
+  for (size_t i = 0; i < count; ++i) {
+    if (!active[i]) {
+      continue;
+    }
+    auto& impl = PassInternal::get(*this->passes_[i]);
+    for (auto id : impl.image_writes) {
+      if (id == SWAPCHAIN_ID || this->exported_images_.contains(id)) {
+        roots.insert(i);
+      }
+    }
+    for (auto id : impl.buffer_writes) {
+      if (this->exported_buffers_.contains(id)) {
+        roots.insert(i);
+      }
+    }
+  }
+
+  std::vector<bool> keep(count, false);
+  if (roots.empty()) {
+    // Headless/offscreen graphs without explicit roots keep all enabled passes.
+    for (size_t i = 0; i < count; ++i) {
+      keep[i] = active[i];
+    }
+  } else {
+    std::vector<std::unordered_set<size_t>> predecessors(count);
+    for (size_t i = 0; i < count; ++i) {
+      if (!active[i]) {
+        continue;
+      }
+      for (auto* dependency : PassInternal::get(*this->passes_[i]).dependencies) {
+        auto it = indices.find(dependency);
+        if (it != indices.end() && active[it->second]) {
+          predecessors[i].insert(it->second);
+        }
+      }
+    }
+
+    std::unordered_map<ImageId, std::vector<size_t>> image_readers;
+    std::unordered_map<ImageId, std::vector<size_t>> image_writers;
+    std::unordered_map<BufferId, std::vector<size_t>> buffer_readers;
+    std::unordered_map<BufferId, std::vector<size_t>> buffer_writers;
+    for (size_t i = 0; i < count; ++i) {
+      if (!active[i]) {
+        continue;
+      }
+      auto& impl = PassInternal::get(*this->passes_[i]);
+      for (auto id : impl.image_reads) {
+        image_readers[id].push_back(i);
+      }
+      for (auto id : impl.image_writes) {
+        image_writers[id].push_back(i);
+      }
+      for (auto id : impl.buffer_reads) {
+        buffer_readers[id].push_back(i);
+      }
+      for (auto id : impl.buffer_writes) {
+        buffer_writers[id].push_back(i);
+      }
+    }
+
+    auto link_producers = [&](const auto& readers, const auto& writers) {
+      for (const auto& [id, read_passes] : readers) {
+        auto writer_it = writers.find(id);
+        if (writer_it == writers.end()) {
+          continue;
+        }
+        for (auto reader : read_passes) {
+          std::optional<size_t> producer;
+          for (auto writer : writer_it->second) {
+            if (topo_position[writer] >= topo_position[reader]) {
+              continue;
+            }
+            if (!producer || topo_position[writer] > topo_position[*producer]) {
+              producer = writer;
+            }
+          }
+          if (producer) {
+            predecessors[reader].insert(*producer);
+          }
+        }
+      }
+    };
+    link_producers(image_readers, image_writers);
+    link_producers(buffer_readers, buffer_writers);
+
+    std::vector<size_t> stack(roots.begin(), roots.end());
+    while (!stack.empty()) {
+      size_t pass = stack.back();
+      stack.pop_back();
+      if (keep[pass]) {
+        continue;
+      }
+      keep[pass] = true;
+      for (auto predecessor : predecessors[pass]) {
+        stack.push_back(predecessor);
+      }
+    }
+  }
+
   std::vector<Pass*> ordered;
-  ordered.reserve(count);
+  ordered.reserve(active_count);
   for (auto i : order) {
-    ordered.push_back(this->passes_[i].get());
+    if (keep[i]) {
+      ordered.push_back(this->passes_[i].get());
+    }
   }
   this->scheduled_passes_ = std::move(ordered);
   this->schedule_dirty_ = false;
@@ -329,6 +603,7 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
 
   FramePlan plan;
   plan.next_image_states = this->current_image_states_;
+  plan.next_buffer_states = this->current_buffer_states_;
   plan.next_swapchain_states = this->swapchain_states_;
   plan.next_initialized_images = this->initialized_images_;
   plan.passes.reserve(this->scheduled_passes_.size());
@@ -346,7 +621,8 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
   for (auto* pass : this->scheduled_passes_) {
     FramePlan::PassPlan pass_plan;
     pass_plan.pass = pass;
-    if (!PassInternal::get(*pass).is_compute) {
+    auto& pass_impl = PassInternal::get(*pass);
+    if (!pass_impl.is_compute) {
       ASSIGN_OR_RETURN(
         pass_plan.extent,
         this->resolve_pass_extent(*pass, table, this->renderer_->get_extent())
@@ -404,10 +680,17 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
     uint32_t depth_targets = 0;
     for (auto id : PassInternal::get(*pass).image_writes) {
       if (id == SWAPCHAIN_ID) {
+        vk::AccessFlags2 swapchain_access = vk::AccessFlagBits2::eColorAttachmentWrite;
+        auto color_it = pass_impl.color_attachments.find(SWAPCHAIN_ID);
+        if (
+          color_it != pass_impl.color_attachments.end() && color_it->second.load_op == LoadOp::eLoad
+        ) {
+          swapchain_access |= vk::AccessFlagBits2::eColorAttachmentRead;
+        }
         merge_expected(
           id,
           ImageTracingState { vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                              vk::AccessFlagBits2::eColorAttachmentWrite,
+                              swapchain_access,
                               vk::ImageLayout::eColorAttachmentOptimal }
         );
         continue;
@@ -424,7 +707,19 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
         );
       }
       bool is_depth = is_depth_vk_format(entry->info.format);
-      if (!PassInternal::get(*pass).is_compute && is_depth) {
+      bool loads_attachment = false;
+      if (is_depth) {
+        auto depth_it = pass_impl.depth_attachments.find(id);
+        loads_attachment = depth_it != pass_impl.depth_attachments.end()
+          ? depth_it->second.load_op == LoadOp::eLoad
+          : pass_impl.preserve;
+      } else {
+        auto color_it = pass_impl.color_attachments.find(id);
+        loads_attachment = color_it != pass_impl.color_attachments.end()
+          ? color_it->second.load_op == LoadOp::eLoad
+          : pass_impl.preserve;
+      }
+      if (!pass_impl.is_compute && is_depth) {
         if (++depth_targets > 1) {
           return hierro::InvalidArgument("pass writes multiple depth targets");
         }
@@ -452,7 +747,7 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
         write_stage = vk::PipelineStageFlagBits2::eEarlyFragmentTests
           | vk::PipelineStageFlagBits2::eLateFragmentTests;
         write_access = vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-        if (PassInternal::get(*pass).preserve) {
+        if (loads_attachment) {
           write_access |= vk::AccessFlagBits2::eDepthStencilAttachmentRead;
         }
         write_layout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
@@ -465,7 +760,7 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
         }
         write_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput;
         write_access = vk::AccessFlagBits2::eColorAttachmentWrite;
-        if (PassInternal::get(*pass).preserve) {
+        if (loads_attachment) {
           write_access |= vk::AccessFlagBits2::eColorAttachmentRead;
         }
         write_layout = vk::ImageLayout::eColorAttachmentOptimal;
@@ -530,7 +825,66 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
       }
     }
 
-    for (auto id : PassInternal::get(*pass).image_writes) {
+    vk::PipelineStageFlags2 buffer_stage = pass_impl.is_compute
+      ? vk::PipelineStageFlagBits2::eComputeShader
+      : vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader;
+    std::vector<std::pair<BufferId, BufferTracingState>> expected_buffers;
+    std::unordered_map<BufferId, size_t> expected_buffer_indices;
+    auto merge_expected_buffer = [&](BufferId id, const BufferTracingState& state) {
+      auto [it, inserted] = expected_buffer_indices.try_emplace(id, expected_buffers.size());
+      if (inserted) {
+        expected_buffers.emplace_back(id, state);
+        return;
+      }
+      auto& merged = expected_buffers[it->second].second;
+      merged.stage |= state.stage;
+      merged.access |= state.access;
+    };
+    for (auto id : pass_impl.buffer_reads) {
+      if (!this->find_buffer(id)) {
+        return hierro::InvalidArgument(
+          "pass '" + pass->name + "' reads " + this->describe(id) + " which was not registered"
+        );
+      }
+      merge_expected_buffer(
+        id,
+        BufferTracingState { buffer_stage, vk::AccessFlagBits2::eShaderRead }
+      );
+    }
+    for (auto id : pass_impl.buffer_writes) {
+      if (!this->find_buffer(id)) {
+        return hierro::InvalidArgument(
+          "pass '" + pass->name + "' writes " + this->describe(id) + " which was not registered"
+        );
+      }
+      merge_expected_buffer(
+        id,
+        BufferTracingState { buffer_stage, vk::AccessFlagBits2::eShaderWrite }
+      );
+    }
+    for (auto& [id, exp] : expected_buffers) {
+      auto* entry = this->find_buffer(id);
+      if (!entry) {
+        return hierro::Internal("missing buffer entry for barrier: " + this->describe(id));
+      }
+      if (!entry->buffer) {
+        return hierro::NotInitialized("buffer " + this->describe(id) + " has no native handle");
+      }
+      auto& cur = plan.next_buffer_states.try_emplace(id, entry->initial_state).first->second;
+      bool read_only_pair = is_read_access(cur.access) && !is_write_access(cur.access)
+        && is_read_access(exp.access) && !is_write_access(exp.access);
+      if (auto barrier = transition_buffer_barrier(cur, exp, entry->buffer)) {
+        pass_plan.buffer_barriers.push_back(*barrier);
+      }
+      if (read_only_pair) {
+        cur.stage |= exp.stage;
+        cur.access |= exp.access;
+      } else {
+        cur = exp;
+      }
+    }
+
+    for (auto id : pass_impl.image_writes) {
       if (id != SWAPCHAIN_ID) {
         plan.next_initialized_images.insert(id);
       }
@@ -680,8 +1034,12 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
   std::unordered_set<ImageId> active_initialized = this->initialized_images_;
   for (auto& pass_plan : plan.passes) {
     auto* pass = pass_plan.pass;
-    if (!pass_plan.image_barriers.empty()) {
-      cb.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(pass_plan.image_barriers));
+    if (!pass_plan.image_barriers.empty() || !pass_plan.buffer_barriers.empty()) {
+      cb.pipelineBarrier2(
+        vk::DependencyInfo()
+          .setImageMemoryBarriers(pass_plan.image_barriers)
+          .setBufferMemoryBarriers(pass_plan.buffer_barriers)
+      );
     }
     auto& pass_impl = PassInternal::get(*pass);
     const hierro::Extent2D pass_extent = pass_impl.is_compute ? ext : pass_plan.extent;
@@ -730,6 +1088,7 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
   VK_RETURN_IF_ERROR(cb.end());
 
   this->current_image_states_ = std::move(plan.next_image_states);
+  this->current_buffer_states_ = std::move(plan.next_buffer_states);
   this->swapchain_states_ = std::move(plan.next_swapchain_states);
   this->initialized_images_ = std::move(plan.next_initialized_images);
   return hierro::Ok();
@@ -771,8 +1130,24 @@ ImageId RenderGraph::add_depth_target(Format format) {
   return this->impl_->add_depth_target(format);
 }
 
+ImageId RenderGraph::add_depth_target(Format format, hierro::Extent2D extent) {
+  return this->impl_->add_depth_target(format, extent);
+}
+
 ImageId RenderGraph::add_texture(std::string_view name, Texture& texture) {
   return this->impl_->add_texture(name, texture);
+}
+
+BufferId RenderGraph::add_buffer(std::string_view name, Buffer& buffer) {
+  return this->impl_->add_buffer(name, buffer);
+}
+
+void RenderGraph::export_image(ImageId id) {
+  this->impl_->export_image(id);
+}
+
+void RenderGraph::export_buffer(BufferId id) {
+  this->impl_->export_buffer(id);
 }
 
 bool RenderGraph::is_initialized(ImageId id) const {

@@ -3,6 +3,8 @@
 #include "hierro/renderer/pipeline.hpp"
 #include "hierro/renderer/resource_id.hpp"
 #include "hierro/status.hpp"
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -13,6 +15,21 @@ namespace hierro {
 
 class RenderContext;
 class Renderer;
+
+enum class LoadOp : uint8_t { eClear, eLoad, eDontCare };
+
+struct ColorAttachment {
+  ImageId target = INVALID_IMAGE_ID;
+  LoadOp load_op = LoadOp::eClear;
+  std::array<float, 4> clear_color { 0.f, 0.f, 0.f, 1.f };
+};
+
+struct DepthAttachment {
+  ImageId target = INVALID_IMAGE_ID;
+  LoadOp load_op = LoadOp::eClear;
+  float clear_depth = 1.f;
+  uint32_t clear_stencil = 0;
+};
 
 class Pass {
 public:
@@ -41,6 +58,23 @@ public:
 
   Pass& write_swapchain();
 
+  Pass& write_color(ColorAttachment attachment);
+  Pass& write_depth(DepthAttachment attachment);
+
+  template<typename... T>
+    requires(... && std::is_same_v<T, BufferId>)
+  Pass& read_buffer(T... id) {
+    (this->add_read_buffer(id), ...);
+    return *this;
+  }
+
+  template<typename... T>
+    requires(... && std::is_same_v<T, BufferId>)
+  Pass& write_buffer(T... id) {
+    (this->add_write_buffer(id), ...);
+    return *this;
+  }
+
   Pass& clear_color(float r, float g, float b, float a);
   Pass& clear_depth(float depth, uint32_t stencil = 0);
 
@@ -55,6 +89,9 @@ public:
   // Explicit order, including forward-declared producers. Rejects foreign
   // passes and cycles before recording.
   Pass& after(Pass& dependency);
+
+  Pass& set_enabled(bool enabled);
+  bool enabled() const;
 
   // Cached; must be called after write()/read(). Auto-bound before on_execute.
   hierro::Status
@@ -71,6 +108,8 @@ private:
   friend struct PassInternal;
   void add_read(ImageId id);
   void add_write(ImageId id);
+  void add_read_buffer(BufferId id);
+  void add_write_buffer(BufferId id);
   void invalidate_graph();
   std::unique_ptr<Impl> impl_;
 };

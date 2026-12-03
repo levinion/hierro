@@ -15,6 +15,7 @@
 
 namespace hierro {
 
+class Buffer;
 class Renderer;
 class Texture;
 
@@ -27,16 +28,23 @@ struct RenderGraph::Impl {
     vk::ImageLayout layout = vk::ImageLayout::eUndefined;
   };
 
+  struct BufferTracingState {
+    vk::PipelineStageFlags2 stage = vk::PipelineStageFlagBits2::eNone;
+    vk::AccessFlags2 access = vk::AccessFlagBits2::eNone;
+  };
+
   struct FramePlan {
     struct PassPlan {
       Pass* pass = nullptr;
       hierro::Extent2D extent;
       std::vector<vk::ImageMemoryBarrier2> image_barriers;
+      std::vector<vk::BufferMemoryBarrier2> buffer_barriers;
     };
 
     std::vector<PassPlan> passes;
     std::optional<vk::ImageMemoryBarrier2> present_barrier;
     std::unordered_map<ImageId, ImageTracingState> next_image_states;
+    std::unordered_map<BufferId, BufferTracingState> next_buffer_states;
     std::map<vk::Image, ImageTracingState> next_swapchain_states;
     std::unordered_set<ImageId> next_initialized_images;
   };
@@ -49,6 +57,18 @@ struct RenderGraph::Impl {
     Texture* texture = nullptr;
     std::optional<ImageTracingState> initial_state;
     bool fixed_extent = false;
+  };
+
+  struct RegisteredBuffer {
+    std::string name;
+    vk::Buffer buffer = nullptr;
+    vk::DeviceSize size = 0;
+    Buffer* borrowed = nullptr;
+    BufferTracingState initial_state {
+      vk::PipelineStageFlagBits2::eAllCommands | vk::PipelineStageFlagBits2::eHost,
+      vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite
+        | vk::AccessFlagBits2::eHostWrite,
+    };
   };
 
   void invalidate_schedule() {
@@ -66,9 +86,14 @@ struct RenderGraph::Impl {
   ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
   ImageId add_storage_target(Format format, hierro::Extent2D extent);
   ImageId add_depth_target(Format format = Format::eD32Sfloat);
+  ImageId add_depth_target(Format format, hierro::Extent2D extent);
   ImageId add_texture(std::string_view name, Texture& texture);
+  BufferId add_buffer(std::string_view name, Buffer& buffer);
+  void export_image(ImageId id);
+  void export_buffer(BufferId id);
   bool is_initialized(ImageId id) const;
   std::string describe(ImageId id) const;
+  std::string describe(BufferId id) const;
 
   hierro::Status ensure_schedule();
   hierro::Status execute(vk::raii::CommandBuffer& command_buffer, Image* swapchain_image);
@@ -89,6 +114,8 @@ struct RenderGraph::Impl {
 
   RegisteredImage* find(ImageId id);
   const RegisteredImage* find(ImageId id) const;
+  RegisteredBuffer* find_buffer(BufferId id);
+  const RegisteredBuffer* find_buffer(BufferId id) const;
   Image* image_of(ImageId id);
 
   Renderer* renderer_;
@@ -100,6 +127,11 @@ struct RenderGraph::Impl {
   std::unordered_map<ImageId, ImageTracingState> current_image_states_;
   std::map<vk::Image, ImageTracingState> swapchain_states_;
   std::unordered_set<ImageId> initialized_images_;
+  std::unordered_map<BufferId, RegisteredBuffer> registered_buffers_;
+  uint32_t next_buffer_id_ = 1;
+  std::unordered_map<BufferId, BufferTracingState> current_buffer_states_;
+  std::unordered_set<ImageId> exported_images_;
+  std::unordered_set<BufferId> exported_buffers_;
 
   ImageId register_owned(vk::ImageCreateInfo image_info);
 };

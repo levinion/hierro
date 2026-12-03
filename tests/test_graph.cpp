@@ -101,6 +101,100 @@ hierro::Status run_multiple_depth_targets() {
   return hierro::Ok();
 }
 
+hierro::Status run_attachment_load_ops() {
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  auto& graph = renderer->graph();
+  auto cleared = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  auto loaded = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+
+  graph.add_pass("seed").write_color(
+    hierro::ColorAttachment { loaded, hierro::LoadOp::eClear, { 0.f, 1.f, 0.f, 1.f } }
+  );
+  graph.add_pass("mix")
+    .write_color(
+      hierro::ColorAttachment { cleared, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } }
+    )
+    .write_color(hierro::ColorAttachment { loaded, hierro::LoadOp::eLoad, { 0.f, 0.f, 0.f, 1.f } });
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto clear_pixels, renderer->readback<uint8_t>(cleared));
+  ASSIGN_OR_RETURN(auto load_pixels, renderer->readback<uint8_t>(loaded));
+
+  bool clear_ok = clear_pixels.size() == 8 * 8 * 4;
+  for (size_t i = 0; clear_ok && i < clear_pixels.size(); i += 4) {
+    clear_ok = clear_pixels[i] == 255 && clear_pixels[i + 1] == 0 && clear_pixels[i + 2] == 0
+      && clear_pixels[i + 3] == 255;
+  }
+  bool load_ok = load_pixels.size() == 8 * 8 * 4;
+  for (size_t i = 0; load_ok && i < load_pixels.size(); i += 4) {
+    load_ok = load_pixels[i] == 0 && load_pixels[i + 1] == 255 && load_pixels[i + 2] == 0
+      && load_pixels[i + 3] == 255;
+  }
+  test::check(clear_ok, "per-attachment eClear uses its own clear color");
+  test::check(load_ok, "per-attachment eLoad preserves initialized content");
+  return hierro::Ok();
+}
+
+hierro::Status run_fixed_depth_extent() {
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  auto& graph = renderer->graph();
+  auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 64, 64 });
+  auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat, { 64, 64 });
+  graph.add_pass("fixed_extent")
+    .write_color(hierro::ColorAttachment { color, hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } })
+    .write_depth(hierro::DepthAttachment { depth, hierro::LoadOp::eClear, 0.5f, 0 });
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto first, renderer->readback<uint8_t>(color));
+  test::check(first.size() == 64 * 64 * 4, "fixed targets render at their requested extent");
+
+  RETURN_IF_ERROR(canvas->resize({ 32, 32 }));
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto second, renderer->readback<uint8_t>(color));
+  test::check(
+    second.size() == 64 * 64 * 4,
+    "fixed-size depth target keeps its extent across canvas resize"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_dead_pass_culling() {
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
+  auto& graph = renderer->graph();
+  auto exported = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  auto unexported = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  std::vector<std::string> order;
+  auto record = [&](std::string name) {
+    return [&, name](hierro::RenderContext&) -> hierro::Status {
+      order.push_back(name);
+      return hierro::Ok();
+    };
+  };
+  auto& dead = graph.add_pass("dead").write(unexported).on_execute(record("dead"));
+  auto& used = graph.add_pass("used").write(exported).on_execute(record("used"));
+  test::check(dead.enabled(), "passes are enabled by default");
+  graph.export_image(exported);
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "used" }),
+    "dead passes without a root path are culled"
+  );
+
+  used.set_enabled(false);
+  test::check(!used.enabled(), "set_enabled(false) is observable");
+  order.clear();
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "dead" }),
+    "disabled exported writer is skipped and no longer roots culling"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_access_invalidation(bool add_write) {
   ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
@@ -156,5 +250,8 @@ int main() {
   EXIT_IF_ERROR(run_access_invalidation(false));
   EXIT_IF_ERROR(run_access_invalidation(true));
   EXIT_IF_ERROR(run_multiple_depth_targets());
+  EXIT_IF_ERROR(run_attachment_load_ops());
+  EXIT_IF_ERROR(run_fixed_depth_extent());
+  EXIT_IF_ERROR(run_dead_pass_culling());
   return test::report();
 }
