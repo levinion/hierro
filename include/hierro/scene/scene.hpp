@@ -1,10 +1,13 @@
 #pragma once
 
 #include "hierro/scene/components.hpp"
+#include "hierro/scene/transform_plugin.hpp"
 #include <entt/entt.hpp>
 #include <string_view>
 
 namespace hierro {
+
+void update_world_transforms(entt::registry& registry);
 
 class Scene {
 public:

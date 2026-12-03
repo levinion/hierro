@@ -54,6 +54,14 @@ add_dependencies(hierro_test_graphics hierro_shader_geometry)
 hierro_add_test(graph test_graph.cpp)
 hierro_add_test(app_loop test_app_loop.cpp)
 
+# Core-only test: deliberately links neither hierro nor any rendering backend.
+add_executable(hierro_test_app_core test_app_core.cpp)
+target_link_libraries(hierro_test_app_core PRIVATE hierro::core)
+target_compile_options(hierro_test_app_core PRIVATE ${HIERRO_WARNINGS})
+add_test(NAME hierro_test_app_core COMMAND hierro_test_app_core)
+set_tests_properties(hierro_test_app_core PROPERTIES
+  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
+
 if(HIERRO_BUILD_SCENE)
   hierro_compile_slang(scene_mesh
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_mesh.slang

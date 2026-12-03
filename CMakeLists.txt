@@ -115,6 +115,7 @@ target_link_libraries(${NAME} PUBLIC glm::glm)
 # absolute: must also work when this file is pulled in via add_subdirectory
 # from a standalone example build (relative include would be fragile here)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/CPM.cmake)
+CPMAddPackage("gh:skypjack/entt#v3.14.0")
 CPMAddPackage("gh:levinion/stb_image#main")
 # PRIVATE: model parsing and allocation internals are backend-only.
 target_link_libraries(${NAME} PRIVATE stb_image)
@@ -124,13 +125,23 @@ CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
 target_link_libraries(${NAME} PRIVATE VulkanMemoryAllocator)
 target_include_directories(${NAME} PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
 
+# Renderer-free ECS core: EnTT + glm only.
+file(GLOB_RECURSE CORE_SRC CONFIGURE_DEPENDS src/core/*.cpp)
+add_library(hierro_core STATIC ${CORE_SRC})
+add_library(hierro::core ALIAS hierro_core)
+target_include_directories(hierro_core PUBLIC include/)
+target_link_libraries(hierro_core PUBLIC EnTT::EnTT glm::glm)
+target_compile_options(hierro_core PRIVATE
+  ${HIERRO_WARNINGS}
+  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
+)
+
 if(HIERRO_BUILD_SCENE)
-  CPMAddPackage("gh:skypjack/entt#v3.14.0")
   file(GLOB_RECURSE SCENE_SRC CONFIGURE_DEPENDS src/scene/*.cpp)
   add_library(hierro_scene STATIC ${SCENE_SRC})
   add_library(hierro::scene ALIAS hierro_scene)
   target_include_directories(hierro_scene PUBLIC include/)
-  target_link_libraries(hierro_scene PUBLIC hierro EnTT::EnTT)
+  target_link_libraries(hierro_scene PUBLIC hierro::core hierro)
   target_compile_options(hierro_scene PRIVATE
     ${HIERRO_WARNINGS}
     $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>

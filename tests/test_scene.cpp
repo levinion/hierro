@@ -1,3 +1,4 @@
+#include "hierro/core.hpp"
 #include "hierro/hierro.hpp"
 #include "hierro/scene.hpp"
 #include <cmath>
@@ -85,6 +86,33 @@ hierro::Status run_hierarchy_and_cycle() {
     }
   }
   test::check(finite, "cyclic parent links terminate with finite transforms");
+  return hierro::Ok();
+}
+
+hierro::Status run_transform_plugin() {
+  hierro::App app;
+  app.add_plugin<hierro::TransformPlugin>();
+
+  auto& registry = app.world().registry();
+  const auto parent = app.world().spawn();
+  registry.emplace<hierro::Transform>(parent);
+  registry.emplace<hierro::WorldTransform>(parent);
+  registry.get<hierro::Transform>(parent).position = { 1.f, 0.f, 0.f };
+
+  const auto child = app.world().spawn();
+  registry.emplace<hierro::Transform>(child);
+  registry.emplace<hierro::WorldTransform>(child);
+  registry.get<hierro::Transform>(child).position = { 0.f, 2.f, 0.f };
+  registry.emplace<hierro::Parent>(child, hierro::Parent { parent });
+
+  RETURN_IF_ERROR(app.update());
+  const auto expected = registry.get<hierro::Transform>(parent).matrix()
+    * registry.get<hierro::Transform>(child).matrix();
+  const auto actual = registry.get<hierro::WorldTransform>(child).matrix;
+  test::check(
+    matrix_near(expected, actual),
+    "TransformPlugin updates WorldTransform in PostUpdate"
+  );
   return hierro::Ok();
 }
 
@@ -190,6 +218,7 @@ hierro::Status run_end_to_end() {
 
 int main() {
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
+  EXIT_IF_ERROR(run_transform_plugin());
   EXIT_IF_ERROR(run_extract_filtering());
   EXIT_IF_ERROR(run_end_to_end());
   return test::report();

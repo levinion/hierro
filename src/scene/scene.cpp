@@ -28,18 +28,18 @@ const entt::registry& Scene::registry() const {
   return this->registry_;
 }
 
-void Scene::update_transforms() {
+void update_world_transforms(entt::registry& registry) {
   std::unordered_set<entt::entity> visiting;
   std::unordered_set<entt::entity> visited;
 
   std::function<glm::mat4(entt::entity)> update = [&](entt::entity entity) -> glm::mat4 {
-    if (!this->registry_.valid(entity)) {
+    if (!registry.valid(entity)) {
       return glm::mat4(1.f);
     }
     if (visited.contains(entity)) {
-      return this->registry_.get<WorldTransform>(entity).matrix;
+      return registry.get<WorldTransform>(entity).matrix;
     }
-    if (!this->registry_.all_of<Transform, WorldTransform>(entity)) {
+    if (!registry.all_of<Transform, WorldTransform>(entity)) {
       return glm::mat4(1.f);
     }
     if (visiting.contains(entity)) {
@@ -47,13 +47,13 @@ void Scene::update_transforms() {
     }
 
     visiting.insert(entity);
-    const glm::mat4 local = this->registry_.get<Transform>(entity).matrix();
+    const glm::mat4 local = registry.get<Transform>(entity).matrix();
     glm::mat4 world = local;
-    if (const auto* parent = this->registry_.try_get<Parent>(entity)) {
+    if (const auto* parent = registry.try_get<Parent>(entity)) {
       const auto parent_entity = parent->entity;
       if (
-        parent_entity != entt::null && this->registry_.valid(parent_entity)
-        && this->registry_.all_of<Transform, WorldTransform>(parent_entity)
+        parent_entity != entt::null && registry.valid(parent_entity)
+        && registry.all_of<Transform, WorldTransform>(parent_entity)
         && !visiting.contains(parent_entity)
       ) {
         world = update(parent_entity) * local;
@@ -61,13 +61,17 @@ void Scene::update_transforms() {
     }
     visiting.erase(entity);
     visited.insert(entity);
-    this->registry_.get<WorldTransform>(entity).matrix = world;
+    registry.get<WorldTransform>(entity).matrix = world;
     return world;
   };
 
-  for (auto entity : this->registry_.view<Transform, WorldTransform>()) {
+  for (auto entity : registry.view<Transform, WorldTransform>()) {
     update(entity);
   }
+}
+
+void Scene::update_transforms() {
+  update_world_transforms(this->registry_);
 }
 
 } // namespace hierro
