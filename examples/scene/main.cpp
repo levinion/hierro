@@ -1,5 +1,6 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <cmath>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
 
@@ -10,6 +11,13 @@ struct Spin {
 
 struct SunState {
   bool paused = false;
+};
+
+struct Orbit {
+  glm::vec3 center { 0.f };
+  float radius = 4.f;
+  float speed = 0.5f;
+  float phase = 0.f;
 };
 
 hierro::Status setup_scene(hierro::World& world) {
@@ -96,6 +104,29 @@ hierro::Status setup_scene(hierro::World& world) {
     hierro::FlyCamera {}
   );
   world.spawn(hierro::DirectionalLight {});
+  world.spawn(
+    hierro::Transform {},
+    hierro::PointLight {
+      .color = { 1.f, 0.32f, 0.08f },
+      .intensity = 16.f,
+      .range = 11.f,
+    },
+    Orbit { .center = { -2.4f, 1.2f, 0.f }, .radius = 4.2f, .speed = 0.55f, .phase = 0.f }
+  );
+  world.spawn(
+    hierro::Transform {},
+    hierro::PointLight {
+      .color = { 0.08f, 0.55f, 1.f },
+      .intensity = 14.f,
+      .range = 11.f,
+    },
+    Orbit {
+      .center = { -2.4f, 1.1f, 0.f },
+      .radius = 4.2f,
+      .speed = 0.55f,
+      .phase = 3.14159265f,
+    }
+  );
   world.insert_resource<SunState>(SunState {});
   return hierro::Ok();
 }
@@ -118,6 +149,11 @@ hierro::Status animate_scene(hierro::World& world) {
   world.each<hierro::Transform, Spin>([&](hierro::Transform& transform, Spin& spin) {
     transform.rotation =
       glm::angleAxis(float(time.elapsed_seconds) * spin.speed, glm::vec3(0.f, 1.f, 0.f));
+  });
+  world.each<hierro::Transform, Orbit>([&](hierro::Transform& transform, const Orbit& orbit) {
+    const float angle = float(time.elapsed_seconds) * orbit.speed + orbit.phase;
+    transform.position =
+      orbit.center + glm::vec3(std::cos(angle) * orbit.radius, 0.f, std::sin(angle) * orbit.radius);
   });
   return hierro::Ok();
 }

@@ -5,6 +5,7 @@ struct Vertex {
   float color[3];
   float tex_coord[2];
   float normal[3];
+  float tangent[4];
 };
 
 struct Push {

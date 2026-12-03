@@ -104,6 +104,8 @@ MeshData Model::parse() {
     }
   }
 
-  return { std::move(vertices), std::move(indices) };
+  MeshData mesh { std::move(vertices), std::move(indices) };
+  compute_tangents(mesh);
+  return mesh;
 }
 } // namespace hierro

@@ -29,6 +29,16 @@ hierro::Status run() {
     unit_normals = unit_normals && std::abs(glm::length(vertex.normal) - 1.f) < 0.0001f;
   }
   test::check(unit_normals, "MeshData::sphere normals are unit length");
+  bool unit_tangents = true;
+  bool orthogonal_tangents = true;
+  for (const auto& vertex : sphere.vertices) {
+    const glm::vec3 tangent = glm::vec3(vertex.tangent);
+    unit_tangents = unit_tangents && std::abs(glm::length(tangent) - 1.f) < 0.0001f;
+    orthogonal_tangents =
+      orthogonal_tangents && std::abs(glm::dot(tangent, vertex.normal)) < 0.0001f;
+  }
+  test::check(unit_tangents, "MeshData::sphere tangents are unit length");
+  test::check(orthogonal_tangents, "MeshData::sphere tangents are orthogonal to normals");
   bool outward_winding = true;
   for (size_t i = 0; i + 2 < sphere.indices.size(); i += 3) {
     const auto& a = sphere.vertices[sphere.indices[i + 0]];

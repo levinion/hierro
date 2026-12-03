@@ -32,6 +32,9 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   data.view = glm::inverse(camera_world);
   data.proj = camera.projection(aspect_ratio);
   data.camera_pos = glm::vec3(camera_world[3]);
+  if (const auto* environment = registry.ctx().find<Environment>()) {
+    data.environment = *environment;
+  }
 
   for (auto entity : registry.view<const DirectionalLight>()) {
     const auto& light = registry.get<DirectionalLight>(entity);
@@ -54,6 +57,20 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     light_projection[1][1] *= -1.f;
     data.light_view_proj = light_projection * light_view;
     break;
+  }
+
+  for (auto entity : registry.view<const WorldTransform, const PointLight>()) {
+    if (data.point_light_count >= FrameSceneData::kMaxPointLights) {
+      break;
+    }
+    const auto& light = registry.get<PointLight>(entity);
+    const auto& world = registry.get<WorldTransform>(entity);
+    const auto& position = world.matrix[3];
+    data.point_lights[data.point_light_count] = PointLightData {
+      glm::vec4(position.x, position.y, position.z, light.range),
+      glm::vec4(light.color, light.intensity),
+    };
+    ++data.point_light_count;
   }
 
   const auto* materials = registry.ctx().find<Assets<StandardMaterial>>();
@@ -99,6 +116,8 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
         item.metallic_roughness,
         resolve_texture(material->metallic_roughness_texture)
       );
+      ASSIGN_OR_RETURN(item.normal_map, resolve_texture(material->normal_texture));
+      item.normal_scale = material->normal_scale;
     } else {
       item.base_color = renderer.base_color;
       ASSIGN_OR_RETURN(item.albedo, resolve_texture(renderer.albedo));

@@ -12,7 +12,13 @@ include(${HIERRO_ROOT_DIR}/cmake/HierroSlang.cmake)
 hierro_compile_slang(hierro_scene_mesh
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_mesh.slang
   ENTRIES vertMain fragMain
-  TARGET hierro_scene)
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang)
+hierro_compile_slang(hierro_scene_skybox
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_skybox.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang)
 hierro_compile_slang(hierro_scene_shadow
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_shadow.slang
   ENTRIES vertMain

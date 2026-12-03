@@ -16,6 +16,8 @@ struct MeshRenderConfig {
   uint32_t shadow_map_size = 2048;
   bool enable_shadows = true;
   std::filesystem::path shadow_shader_path = "shaders/hierro_scene_shadow.spv";
+  std::filesystem::path skybox_shader_path = "shaders/hierro_scene_skybox.spv";
+  bool enable_skybox = true;
 };
 
 class MeshRenderPlugin final: public Plugin {

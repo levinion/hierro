@@ -14,6 +14,7 @@ std::string_view ScenePlugin::name() const {
 
 hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<Assets<StandardMaterial>>();
+  app.world().ensure_resource<Environment>();
   app.world().ensure_resource<FrameSceneData>();
 
   if (!app.has_plugin<TransformPlugin>()) {

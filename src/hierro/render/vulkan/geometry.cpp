@@ -28,6 +28,63 @@ namespace {
   }
 } // namespace
 
+void compute_tangents(MeshData& mesh) {
+  const size_t vertex_count = mesh.vertices.size();
+  if (vertex_count == 0) {
+    return;
+  }
+  std::vector<glm::vec3> tangent_sums(vertex_count, glm::vec3(0.f));
+  std::vector<glm::vec3> bitangent_sums(vertex_count, glm::vec3(0.f));
+
+  for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+    const uint32_t index0 = mesh.indices[i + 0];
+    const uint32_t index1 = mesh.indices[i + 1];
+    const uint32_t index2 = mesh.indices[i + 2];
+    if (index0 >= vertex_count || index1 >= vertex_count || index2 >= vertex_count) {
+      continue;
+    }
+    const Vertex& a = mesh.vertices[index0];
+    const Vertex& b = mesh.vertices[index1];
+    const Vertex& c = mesh.vertices[index2];
+    const glm::vec3 edge1 = b.pos - a.pos;
+    const glm::vec3 edge2 = c.pos - a.pos;
+    const glm::vec2 delta_uv1 = b.tex_coord - a.tex_coord;
+    const glm::vec2 delta_uv2 = c.tex_coord - a.tex_coord;
+    const float determinant = delta_uv1.x * delta_uv2.y - delta_uv1.y * delta_uv2.x;
+    if (std::abs(determinant) < 1e-12f) {
+      continue;
+    }
+    const float inverse = 1.f / determinant;
+    const glm::vec3 tangent = (edge1 * delta_uv2.y - edge2 * delta_uv1.y) * inverse;
+    const glm::vec3 bitangent = (edge2 * delta_uv1.x - edge1 * delta_uv2.x) * inverse;
+    tangent_sums[index0] += tangent;
+    tangent_sums[index1] += tangent;
+    tangent_sums[index2] += tangent;
+    bitangent_sums[index0] += bitangent;
+    bitangent_sums[index1] += bitangent;
+    bitangent_sums[index2] += bitangent;
+  }
+
+  for (size_t i = 0; i < vertex_count; ++i) {
+    Vertex& vertex = mesh.vertices[i];
+    glm::vec3 normal = vertex.normal;
+    const float normal_length = glm::length(normal);
+    normal = normal_length > 1e-8f ? normal / normal_length : glm::vec3(0.f, 0.f, 1.f);
+    vertex.normal = normal;
+
+    glm::vec3 tangent = tangent_sums[i] - normal * glm::dot(normal, tangent_sums[i]);
+    if (glm::length(tangent) < 1e-8f) {
+      const glm::vec3 axis =
+        std::abs(normal.x) < 0.9f ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
+      tangent = glm::cross(normal, axis);
+    }
+    tangent = glm::normalize(tangent);
+    const glm::vec3 bitangent = bitangent_sums[i];
+    const float handedness = glm::dot(glm::cross(normal, tangent), bitangent) < 0.f ? -1.f : 1.f;
+    vertex.tangent = glm::vec4(tangent, handedness);
+  }
+}
+
 MeshData MeshData::triangle() {
   MeshData mesh;
   const glm::vec3 a { -0.5f, -0.5f, 0.f };
@@ -40,6 +97,7 @@ MeshData MeshData::triangle() {
     make_vertex(c, { 0.5f, 1.f }, normal),
   };
   mesh.indices = { 0, 1, 2 };
+  compute_tangents(mesh);
   return mesh;
 }
 
@@ -52,6 +110,7 @@ MeshData MeshData::quad() {
     { 0.5f, 0.5f, 0.f },
     { -0.5f, 0.5f, 0.f }
   );
+  compute_tangents(mesh);
   return mesh;
 }
 
@@ -89,6 +148,7 @@ MeshData MeshData::sphere(uint32_t sectors, uint32_t stacks) {
       mesh.indices.insert(mesh.indices.end(), { a, c, b, a, d, c });
     }
   }
+  compute_tangents(mesh);
   return mesh;
 }
 
@@ -101,6 +161,7 @@ MeshData MeshData::cube() {
   append_face(mesh, { -h, -h, -h }, { -h, -h, h }, { -h, h, h }, { -h, h, -h });
   append_face(mesh, { -h, h, h }, { h, h, h }, { h, h, -h }, { -h, h, -h });
   append_face(mesh, { -h, -h, -h }, { h, -h, -h }, { h, -h, h }, { -h, -h, h });
+  compute_tangents(mesh);
   return mesh;
 }
 

@@ -163,6 +163,7 @@ hierro::Status run_assets() {
 }
 
 hierro::Status setup_pbr_scene(hierro::World& world) {
+  world.resource<hierro::Environment>().ibl_intensity = 0.f;
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("PBR test requires RenderPlugin");
@@ -211,6 +212,7 @@ hierro::Status run_pbr_materials() {
   hierro::MeshRenderConfig config;
   config.target = color;
   config.enable_shadows = false;
+  config.enable_skybox = false;
   config.clear_color = { 0.f, 0.f, 0.f, 1.f };
   app.add_plugin<hierro::MeshRenderPlugin>(config);
   app.add_system(hierro::Stage::Startup, setup_pbr_scene);
@@ -235,6 +237,7 @@ hierro::Status run_pbr_materials() {
 }
 
 hierro::Status setup_shadow_scene(hierro::World& world) {
+  world.resource<hierro::Environment>().ibl_intensity = 0.f;
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("shadow test requires RenderPlugin");
@@ -278,6 +281,7 @@ hierro::Status run_shadow_map() {
   hierro::MeshRenderConfig config;
   config.target = color;
   config.enable_shadows = true;
+  config.enable_skybox = false;
   config.shadow_map_size = 512;
   config.clear_color = { 0.f, 0.f, 0.f, 1.f };
   app.add_plugin<hierro::MeshRenderPlugin>(config);
@@ -317,6 +321,7 @@ hierro::Status run_mesh_render_plugin() {
   auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
   hierro::MeshRenderConfig config;
   config.target = color;
+  config.enable_skybox = false;
   app.add_plugin<hierro::MeshRenderPlugin>(config);
   app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
   RETURN_IF_ERROR(app.update());
@@ -658,10 +663,22 @@ hierro::Status run_gltf_import() {
   hierro::MeshRenderConfig config;
   config.target = color;
   config.enable_shadows = false;
+  config.enable_skybox = false;
   config.clear_color = { 0.f, 0.f, 0.f, 1.f };
   app.add_plugin<hierro::MeshRenderPlugin>(config);
+  app.world().resource<hierro::Environment>().ibl_intensity = 0.f;
 
   ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), gltf_path));
+  const auto second_gltf_path = directory / "triangle_two.gltf";
+  std::filesystem::copy_file(gltf_path, second_gltf_path, fs_error);
+  if (fs_error) {
+    return hierro::IoError("failed to copy the second glTF test file");
+  }
+  ASSIGN_OR_RETURN(auto second_loaded, hierro::load_gltf(app.world(), second_gltf_path));
+  test::check(
+    second_loaded.meshes.size() == loaded.meshes.size(),
+    "loading two glTF files with empty prefixes avoids name collisions"
+  );
 
   hierro::DirectionalLight light;
   light.direction = { 0.f, 0.f, -1.f };
@@ -678,9 +695,9 @@ hierro::Status run_gltf_import() {
   entt::entity parent_entity = entt::null;
   entt::entity child_entity = entt::null;
   registry.view<hierro::Name>().each([&](entt::entity entity, const hierro::Name& name) {
-    if (name.value == "parent") {
+    if (name.value.ends_with("parent")) {
       parent_entity = entity;
-    } else if (name.value == "child") {
+    } else if (name.value.ends_with("child")) {
       child_entity = entity;
     }
   });
@@ -759,7 +776,8 @@ hierro::Status run_glb_embedded_textures() {
         "roughnessFactor": 0.2,
         "baseColorTexture": { "index": 0 },
         "metallicRoughnessTexture": { "index": 0 }
-      }
+      },
+      "normalTexture": { "index": 0, "scale": 0.5 }
     }
   ],
   "textures": [ { "source": 0 } ],
@@ -869,10 +887,184 @@ hierro::Status run_glb_embedded_textures() {
         && metallic_roughness->info().format == hierro::Format::eR8G8B8A8Unorm,
       "GLB metallic-roughness texture uses linear UNORM"
     );
+    test::check(
+      material->normal_texture.valid() && std::abs(material->normal_scale - 0.5f) < 0.001f,
+      "GLB normal texture and scale are imported"
+    );
+    auto* normal = render->resources().get(material->normal_texture);
+    test::check(
+      normal != nullptr && normal->info().format == hierro::Format::eR8G8B8A8Unorm,
+      "GLB normal texture uses linear UNORM"
+    );
   }
   test::check(!loaded.meshes.empty(), "GLB imports its mesh");
 
   std::filesystem::remove_all(directory, fs_error);
+  return hierro::Ok();
+}
+
+hierro::Status setup_ibl_metal(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("IBL test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(
+    auto sphere,
+    render->resources().add_mesh("ibl_sphere", hierro::MeshData::sphere())
+  );
+  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial metal;
+  metal.base_color = { 1.f, 1.f, 1.f, 1.f };
+  metal.metallic = 1.f;
+  metal.roughness = 0.1f;
+  world.spawn(
+    hierro::Transform {},
+    hierro::MeshRenderer { sphere, {}, {}, true, materials.add(metal) }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  auto& environment = world.resource<hierro::Environment>();
+  environment.ibl_intensity = 1.f;
+  environment.draw_skybox = false;
+  hierro::DirectionalLight light;
+  light.intensity = 0.f;
+  light.cast_shadows = false;
+  world.spawn(light);
+  return hierro::Ok();
+}
+
+hierro::Status run_ibl_metal() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  hierro::MeshRenderConfig config;
+  config.target = color;
+  config.enable_shadows = false;
+  config.enable_skybox = false;
+  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
+  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  app.add_system(hierro::Stage::Startup, setup_ibl_metal);
+  RETURN_IF_ERROR(app.update());
+
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  const size_t center = (size_t(32) * snapshot.width + 32) * 4;
+  const int luma = int(snapshot.pixels[center]) + int(snapshot.pixels[center + 1])
+    + int(snapshot.pixels[center + 2]);
+  test::check(luma > 30, "metallic sphere reflects the procedural sky IBL");
+  return hierro::Ok();
+}
+
+hierro::Status setup_point_light_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("point light test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(
+    auto sphere,
+    render->resources().add_mesh("point_sphere", hierro::MeshData::sphere())
+  );
+  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial material;
+  material.base_color = { 0.8f, 0.8f, 0.8f, 1.f };
+  material.roughness = 0.55f;
+  world.spawn(
+    hierro::Transform {},
+    hierro::MeshRenderer { sphere, {}, {}, true, materials.add(material) }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  auto& environment = world.resource<hierro::Environment>();
+  environment.ibl_intensity = 0.f;
+  environment.draw_skybox = false;
+  hierro::DirectionalLight light;
+  light.intensity = 0.f;
+  light.cast_shadows = false;
+  world.spawn(light);
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 1.2f } },
+    hierro::PointLight { .color = { 1.f, 0.04f, 0.01f }, .intensity = 15.f, .range = 8.f }
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_point_light() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  hierro::MeshRenderConfig config;
+  config.target = color;
+  config.enable_shadows = false;
+  config.enable_skybox = false;
+  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
+  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  app.add_system(hierro::Stage::Startup, setup_point_light_scene);
+  RETURN_IF_ERROR(app.update());
+
+  ASSIGN_OR_RETURN(auto lit, render->get_renderer().snapshot(color));
+  app.world().registry().view<hierro::PointLight>().each([](hierro::PointLight& light) {
+    light.intensity = 0.f;
+  });
+  RETURN_IF_ERROR(app.update());
+  ASSIGN_OR_RETURN(auto dark, render->get_renderer().snapshot(color));
+
+  const size_t center = (size_t(32) * lit.width + 32) * 4;
+  const int lit_r = int(lit.pixels[center]);
+  const int lit_g = int(lit.pixels[center + 1]);
+  const int lit_b = int(lit.pixels[center + 2]);
+  const int lit_luma = lit_r + lit_g + lit_b;
+  const int dark_luma =
+    int(dark.pixels[center]) + int(dark.pixels[center + 1]) + int(dark.pixels[center + 2]);
+  test::check(lit_r > lit_g + 20 && lit_r > lit_b + 20, "point light tints the mesh red");
+  test::check(lit_luma > dark_luma + 20, "point light brightens the mesh");
+  return hierro::Ok();
+}
+
+hierro::Status setup_skybox_scene(hierro::World& world) {
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  auto& environment = world.resource<hierro::Environment>();
+  environment.draw_skybox = true;
+  return hierro::Ok();
+}
+
+hierro::Status run_skybox() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  hierro::MeshRenderConfig config;
+  config.target = color;
+  config.enable_shadows = false;
+  config.enable_skybox = true;
+  config.clear_color = { 0.f, 0.f, 0.f, 1.f };
+  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  app.add_system(hierro::Stage::Startup, setup_skybox_scene);
+  RETURN_IF_ERROR(app.update());
+
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  const auto sample = [&snapshot](uint32_t x, uint32_t y) {
+    const size_t index = (size_t(y) * snapshot.width + x) * 4;
+    return int(snapshot.pixels[index]) + int(snapshot.pixels[index + 1])
+      + int(snapshot.pixels[index + 2]);
+  };
+  const int top = sample(32, 4);
+  const int bottom = sample(32, H - 5);
+  test::check(top > 15, "skybox renders a non-black sky");
+  test::check(std::abs(top - bottom) > 10, "skybox renders a vertical sky gradient");
   return hierro::Ok();
 }
 
@@ -884,6 +1076,9 @@ int main() {
   EXIT_IF_ERROR(run_assets());
   EXIT_IF_ERROR(run_gltf_import());
   EXIT_IF_ERROR(run_glb_embedded_textures());
+  EXIT_IF_ERROR(run_ibl_metal());
+  EXIT_IF_ERROR(run_point_light());
+  EXIT_IF_ERROR(run_skybox());
   EXIT_IF_ERROR(run_pbr_materials());
   EXIT_IF_ERROR(run_shadow_map());
   EXIT_IF_ERROR(run_mesh_render_plugin());

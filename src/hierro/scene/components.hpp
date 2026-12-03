@@ -47,6 +47,8 @@ struct StandardMaterial {
   glm::vec3 emissive { 0.f };
   TextureHandle albedo_texture {};
   TextureHandle metallic_roughness_texture {};
+  TextureHandle normal_texture {};
+  float normal_scale = 1.f;
 };
 
 using MaterialHandle = Handle<StandardMaterial>;
@@ -80,6 +82,20 @@ struct DirectionalLight {
   bool cast_shadows = true;
   float shadow_extent = 10.f;
   float shadow_bias = 0.002f;
+};
+
+struct PointLight {
+  glm::vec3 color { 1.f };
+  float intensity = 8.f;
+  float range = 10.f;
+};
+
+struct Environment {
+  glm::vec3 sky_zenith { 0.12f, 0.32f, 0.72f };
+  glm::vec3 sky_horizon { 0.60f, 0.76f, 0.92f };
+  glm::vec3 ground_color { 0.14f, 0.12f, 0.11f };
+  float ibl_intensity = 0.85f;
+  bool draw_skybox = true;
 };
 
 } // namespace hierro

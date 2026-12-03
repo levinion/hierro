@@ -5,6 +5,7 @@
 #include "hierro/render/texture.hpp"
 #include "hierro/scene/scene.hpp"
 #include "hierro/core/status.hpp"
+#include <array>
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -19,9 +20,18 @@ struct DrawItem {
   MeshAddress mesh;
   SampledImage albedo; // { UINT32_MAX, UINT32_MAX } when untextured.
   SampledImage metallic_roughness; // { UINT32_MAX, UINT32_MAX } when absent.
+  SampledImage normal_map; // { UINT32_MAX, UINT32_MAX } when absent.
+  float normal_scale = 1.f;
+};
+
+struct PointLightData {
+  glm::vec4 position_range { 0.f };
+  glm::vec4 color_intensity { 0.f };
 };
 
 struct FrameSceneData {
+  static constexpr uint32_t kMaxPointLights = 8;
+
   glm::mat4 view { 1.f };
   glm::mat4 proj { 1.f };
   glm::vec3 camera_pos { 0.f };
@@ -31,6 +41,9 @@ struct FrameSceneData {
   glm::mat4 light_view_proj { 1.f };
   bool cast_shadows = false;
   float shadow_bias = 0.002f;
+  std::array<PointLightData, kMaxPointLights> point_lights {};
+  uint32_t point_light_count = 0;
+  Environment environment;
   std::vector<DrawItem> draws;
 };
 

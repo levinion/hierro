@@ -118,7 +118,10 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
     );
   }
 
-  const std::string prefix(name_prefix);
+  std::string prefix = name_prefix.empty() ? path.stem().string() : std::string(name_prefix);
+  if (prefix.empty()) {
+    prefix = "gltf";
+  }
   const auto scoped_name = [&prefix](std::string_view base) {
     return prefix.empty() ? std::string(base) : prefix + "." + std::string(base);
   };
@@ -148,7 +151,7 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
       if (!buffer || !buffer->data) {
         return hierro::IoError("glTF image '" + name + "' has no decoded buffer data");
       }
-      if (view->offset + view->size > buffer->size) {
+      if (view->offset > buffer->size || view->size > buffer->size - view->offset) {
         return hierro::IoError("glTF image '" + name + "' buffer view is out of bounds");
       }
       const auto* bytes = static_cast<const uint8_t*>(buffer->data) + view->offset;
@@ -203,6 +206,8 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
       source.emissive_factor[1],
       source.emissive_factor[2],
     };
+    ASSIGN_OR_RETURN(material.normal_texture, load_texture_view(source.normal_texture, false));
+    material.normal_scale = source.normal_texture.scale;
     auto handle = material_assets.add(std::move(material));
     material_cache.emplace(&source, handle);
     loaded.materials.push_back(handle);
@@ -234,6 +239,7 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
         continue;
       }
       const auto* normal_attribute = find_attribute(primitive, cgltf_attribute_type_normal);
+      const auto* tangent_attribute = find_attribute(primitive, cgltf_attribute_type_tangent);
       const auto* uv_attribute = find_attribute(primitive, cgltf_attribute_type_texcoord, 0);
       const auto* color_attribute = find_attribute(primitive, cgltf_attribute_type_color, 0);
 
@@ -251,6 +257,12 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
             return hierro::InvalidArgument("failed to read glTF NORMAL accessor");
           }
           vertex.normal = { values[0], values[1], values[2] };
+        }
+        if (tangent_attribute && tangent_attribute->data) {
+          if (!cgltf_accessor_read_float(tangent_attribute->data, i, values, 4)) {
+            return hierro::InvalidArgument("failed to read glTF TANGENT accessor");
+          }
+          vertex.tangent = { values[0], values[1], values[2], values[3] };
         }
         if (uv_attribute && uv_attribute->data) {
           if (!cgltf_accessor_read_float(uv_attribute->data, i, values, 2)) {
@@ -313,6 +325,9 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
           b.normal = normal;
           c.normal = normal;
         }
+      }
+      if (!tangent_attribute || !tangent_attribute->data) {
+        compute_tangents(mesh);
       }
 
       const auto mesh_name =
