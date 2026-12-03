@@ -52,7 +52,7 @@ struct SceneUbo {
   uint normal_tex;
   uint normal_samp;
   uint point_light_count;
-  uint point_light_pad0;
+  uint apply_tonemap;
   uint point_light_pad1;
   PointLightData point_lights[8];
 };
@@ -285,6 +285,7 @@ float4 fragMain(VSOutput input) : SV_Target {
 
   const float3 ibl =
     environment_lighting(ubo, albedo.rgb, metallic, roughness, f0, normal, view_dir);
-  const float3 color = aces_filmic(ibl + direct + ubo.emissive.rgb);
+  const float3 hdr = ibl + direct + ubo.emissive.rgb;
+  const float3 color = ubo.apply_tonemap != 0u ? aces_filmic(hdr) : hdr;
   return float4(color, albedo.a);
 }

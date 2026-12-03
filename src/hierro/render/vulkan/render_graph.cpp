@@ -142,6 +142,21 @@ ImageId RenderGraph::Impl::add_color_target(Format format, hierro::Extent2D exte
   return id;
 }
 
+ImageId RenderGraph::Impl::add_color_target_scaled(Format format, uint32_t divisor) {
+  ImageId id = this->add_color_target(format);
+  auto& target = this->registered_.at(id);
+  target.extent_divisor = divisor == 0 ? 1u : divisor;
+  const auto base = this->renderer_->get_extent();
+  target.info.setExtent(
+    {
+      std::max(1u, base.width / target.extent_divisor),
+      std::max(1u, base.height / target.extent_divisor),
+      1,
+    }
+  );
+  return id;
+}
+
 ImageId RenderGraph::Impl::add_storage_target(Format format) {
   vk::Format vk_fmt = to_vk(format);
   if (vk_fmt == vk::Format::eUndefined) {
@@ -974,7 +989,15 @@ hierro::StatusOr<hierro::Extent2D> RenderGraph::Impl::resolve_pass_extent(
       if (!entry) {
         return hierro::Internal("missing image info for pass extent: " + this->describe(id));
       }
-      current = { entry->info.extent.width, entry->info.extent.height };
+      if (entry->fixed_extent) {
+        current = { entry->info.extent.width, entry->info.extent.height };
+      } else {
+        const uint32_t divisor = std::max(1u, entry->extent_divisor);
+        current = {
+          std::max(1u, fallback.width / divisor),
+          std::max(1u, fallback.height / divisor),
+        };
+      }
     }
     if (current.width == 0 || current.height == 0) {
       return hierro::Internal("pass '" + pass.name + "' writes a zero-sized target");
@@ -1001,12 +1024,17 @@ hierro::StatusOr<hierro::Extent2D> RenderGraph::Impl::resolve_pass_extent(
 
 hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* swapchain_image) {
   hierro::Extent2D ext = this->renderer_->get_extent();
-  vk::Extent3D cur_ext { ext.width, ext.height, 1 };
   for (auto& [id, entry] : this->registered_) {
     if (entry.borrowed) {
       continue;
     }
     auto& info = entry.info;
+    const uint32_t divisor = std::max(1u, entry.extent_divisor);
+    const vk::Extent3D cur_ext {
+      std::max(1u, ext.width / divisor),
+      std::max(1u, ext.height / divisor),
+      1,
+    };
     if (entry.owned && !entry.fixed_extent) {
       bool need_realloc = false;
       std::string reason;
@@ -1158,6 +1186,10 @@ ImageId RenderGraph::add_color_target(Format format) {
 
 ImageId RenderGraph::add_color_target(Format format, hierro::Extent2D extent) {
   return this->impl_->add_color_target(format, extent);
+}
+
+ImageId RenderGraph::add_color_target_scaled(Format format, uint32_t divisor) {
+  return this->impl_->add_color_target_scaled(format, divisor);
 }
 
 ImageId RenderGraph::add_storage_target(Format format) {

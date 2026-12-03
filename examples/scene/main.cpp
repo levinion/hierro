@@ -79,6 +79,15 @@ hierro::Status setup_scene(hierro::World& world) {
     Spin { 1.8f }
   );
 
+  hierro::StandardMaterial glow_material;
+  glow_material.base_color = { 0.15f, 0.35f, 0.2f, 1.f };
+  glow_material.roughness = 0.4f;
+  glow_material.emissive = { 4.f, 1.5f, 0.25f };
+  world.spawn(
+    hierro::Transform { .position = { 2.8f, 1.3f, 2.4f }, .scale = { 0.6f, 0.6f, 0.6f } },
+    hierro::MeshRenderer { sphere, {}, {}, true, materials.add(glow_material) }
+  );
+
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 3.f, 10.f }, { 0.f, 0.6f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera {},
@@ -148,6 +157,10 @@ int main(int argc, char** argv) {
       config.enable_shadows = false;
     } else if (argument == "--no-skybox") {
       config.enable_skybox = false;
+    } else if (argument == "--no-post-process") {
+      config.enable_post_process = false;
+    } else if (argument == "--no-bloom") {
+      config.enable_bloom = false;
     }
   }
 

@@ -21,6 +21,8 @@ public:
   RenderContext& operator=(RenderContext&&) noexcept;
 
   hierro::Extent2D extent() const;
+  // Alias used by full-screen passes; equals extent().
+  hierro::Extent2D pass_extent() const;
   float aspect_ratio() const;
 
   hierro::Status bind_pipeline(Pipeline* pipeline);

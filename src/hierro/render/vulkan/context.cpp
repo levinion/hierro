@@ -49,6 +49,10 @@ hierro::Extent2D RenderContext::extent() const {
   return this->impl_->extent;
 }
 
+hierro::Extent2D RenderContext::pass_extent() const {
+  return this->impl_->extent;
+}
+
 float RenderContext::aspect_ratio() const {
   return this->impl_->extent.height == 0
     ? 1.f

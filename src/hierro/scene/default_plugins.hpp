@@ -16,6 +16,8 @@ struct DefaultPluginsConfig {
   bool enable_shadows = true;
   bool enable_forward_pbr = true;
   bool enable_skybox = true;
+  bool enable_post_process = true;
+  bool enable_bloom = true;
 };
 
 class DefaultPlugins final: public Plugin {

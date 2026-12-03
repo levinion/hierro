@@ -5,6 +5,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/directional_shadow_plugin.hpp"
 #include "hierro/scene/forward_pbr_plugin.hpp"
+#include "hierro/scene/post_process_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/skybox_plugin.hpp"
 #include "hierro/scene/transform_plugin.hpp"
@@ -46,10 +47,17 @@ hierro::Status DefaultPlugins::build(App& app) {
     app.add_plugin<DirectionalShadowPlugin>();
   }
   if (this->config_.enable_forward_pbr && !app.has_plugin<ForwardPbrPlugin>()) {
-    app.add_plugin<ForwardPbrPlugin>();
+    ForwardPbrConfig forward;
+    forward.hdr_target = this->config_.enable_post_process;
+    app.add_plugin<ForwardPbrPlugin>(forward);
   }
   if (this->config_.enable_skybox && !app.has_plugin<SkyboxPlugin>()) {
     app.add_plugin<SkyboxPlugin>();
+  }
+  if (this->config_.enable_post_process && !app.has_plugin<PostProcessPlugin>()) {
+    PostProcessConfig post;
+    post.enable_bloom = this->config_.enable_bloom;
+    app.add_plugin<PostProcessPlugin>(post);
   }
   return hierro::Ok();
 }

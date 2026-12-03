@@ -32,6 +32,9 @@ public:
   ImageId add_color_target(Format format = Format::eUndefined);
   // Fixed-size color target; unaffected by headless resize.
   ImageId add_color_target(Format format, hierro::Extent2D extent);
+  // Dynamic target whose size follows the swapchain/headless extent divided by
+  // divisor (clamped to at least one pixel).
+  ImageId add_color_target_scaled(Format format, uint32_t divisor);
   ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
   // Fixed-size target; unaffected by headless resize.
   ImageId add_storage_target(Format format, hierro::Extent2D extent);

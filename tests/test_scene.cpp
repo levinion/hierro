@@ -1092,6 +1092,10 @@ hierro::Status run_default_plugins_headless() {
     "DefaultPlugins group expands ForwardPbrPlugin"
   );
   test::check(app.has_plugin<hierro::SkyboxPlugin>(), "DefaultPlugins group expands SkyboxPlugin");
+  test::check(
+    app.has_plugin<hierro::PostProcessPlugin>(),
+    "DefaultPlugins group expands PostProcessPlugin"
+  );
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(
     render != nullptr && render->get_renderer().is_headless(),
@@ -1100,10 +1104,97 @@ hierro::Status run_default_plugins_headless() {
   return hierro::Ok();
 }
 
+hierro::Status run_shadow_texel_snapping() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  hierro::Scene scene;
+  const auto camera = scene.create_entity("camera");
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 0.f };
+  scene.registry().emplace<hierro::Camera>(camera);
+  const auto light = scene.create_entity("light");
+  hierro::DirectionalLight directional;
+  directional.direction = { -0.4f, -1.f, -0.2f };
+  directional.shadow_extent = 6.f;
+  scene.registry().emplace<hierro::DirectionalLight>(light, directional);
+
+  ASSIGN_OR_RETURN(auto first, hierro::extract_scene(scene, renderer->resources(), 1.f));
+  scene.registry().get<hierro::Transform>(camera).position.x += 0.0001f;
+  ASSIGN_OR_RETURN(auto second, hierro::extract_scene(scene, renderer->resources(), 1.f));
+  test::check(
+    matrix_near(first.light_view_proj, second.light_view_proj),
+    "sub-texel camera motion leaves the shadow light matrix snapped"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_scene_render_plugin_topology() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  // Deliberately register the render stack in reverse dependency order.
+  app.add_plugin<hierro::PostProcessPlugin>();
+  app.add_plugin<hierro::SkyboxPlugin>();
+  app.add_plugin<hierro::ForwardPbrPlugin>();
+  app.add_plugin<hierro::DirectionalShadowPlugin>();
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  test::check(app.has_plugin<hierro::DirectionalShadowPlugin>(), "shadow plugin is built");
+  test::check(app.has_plugin<hierro::ForwardPbrPlugin>(), "forward plugin is built");
+  test::check(app.has_plugin<hierro::SkyboxPlugin>(), "skybox plugin is built");
+  test::check(app.has_plugin<hierro::PostProcessPlugin>(), "post process plugin is built");
+  return hierro::Ok();
+}
+
+hierro::Status run_post_process_hdr() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("post-process test requires RenderPlugin");
+    }
+    auto& graph = render->graph();
+    (void)graph.add_color_target(hierro::Format::eR16G16B16A16F);
+    (void)graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    return hierro::Ok();
+  });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = hierro::ImageId { 1 };
+  forward.hdr_target = false;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  hierro::PostProcessConfig post;
+  post.output_target = hierro::ImageId { 2 };
+  post.enable_bloom = true;
+  app.add_plugin<hierro::PostProcessPlugin>(post);
+  app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  RETURN_IF_ERROR(app.update());
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "post-process test has RenderDevice");
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 2 }));
+  test::check(snapshot.width == W && snapshot.height == H, "post-process output extent");
+  bool non_black = false;
+  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+      non_black = true;
+      break;
+    }
+  }
+  test::check(non_black, "post-process HDR output is not black");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run_default_plugins_headless());
+  EXIT_IF_ERROR(run_shadow_texel_snapping());
+  EXIT_IF_ERROR(run_scene_render_plugin_topology());
+  EXIT_IF_ERROR(run_post_process_hdr());
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_plugin_integration());
   EXIT_IF_ERROR(run_assets());

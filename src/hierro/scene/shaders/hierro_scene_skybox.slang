@@ -49,5 +49,6 @@ float4 fragMain(VSOutput input) : SV_Target {
     ubo.sun_dir.xyz,
     ubo.sun_color.rgb
   );
-  return float4(aces_filmic(color), 1.0);
+  const float3 output = ubo.camera_pos.w > 0.5 ? aces_filmic(color) : color;
+  return float4(output, 1.0);
 }

@@ -46,7 +46,7 @@ namespace detail {
     uint32_t normal_tex = UINT32_MAX;
     uint32_t normal_samp = UINT32_MAX;
     uint32_t point_light_count = 0;
-    uint32_t point_light_pad0 = 0;
+    uint32_t apply_tonemap = 0;
     uint32_t point_light_pad1 = 0;
     alignas(16) std::array<PointLightData, FrameSceneData::kMaxPointLights> point_lights {};
   };

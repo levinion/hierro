@@ -301,11 +301,46 @@ hierro::Status run_named_blackboard() {
   return hierro::Ok();
 }
 
+hierro::Status run_scaled_targets() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  auto& graph = renderer->graph();
+  auto half = graph.add_color_target_scaled(hierro::Format::eR8G8B8A8Unorm, 2);
+  auto eighth = graph.add_color_target_scaled(hierro::Format::eR8G8B8A8Unorm, 8);
+  graph.add_pass("half_clear")
+    .write_color(hierro::ColorAttachment { half, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } });
+  graph.add_pass("eighth_clear")
+    .write_color(
+      hierro::ColorAttachment { eighth, hierro::LoadOp::eClear, { 0.f, 1.f, 0.f, 1.f } }
+    );
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto half_snapshot, renderer->snapshot(half));
+  ASSIGN_OR_RETURN(auto eighth_snapshot, renderer->snapshot(eighth));
+  test::check(
+    half_snapshot.width == 32 && half_snapshot.height == 32,
+    "scaled target divides the dynamic extent"
+  );
+  test::check(
+    eighth_snapshot.width == 8 && eighth_snapshot.height == 8,
+    "scaled target supports larger divisors"
+  );
+
+  RETURN_IF_ERROR(renderer->resize_headless({ 8, 8 }));
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto min_snapshot, renderer->snapshot(eighth));
+  test::check(
+    min_snapshot.width == 1 && min_snapshot.height == 1,
+    "scaled targets clamp to at least one pixel"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_named_blackboard());
+  EXIT_IF_ERROR(run_scaled_targets());
   EXIT_IF_ERROR(run_access_invalidation(false));
   EXIT_IF_ERROR(run_access_invalidation(true));
   EXIT_IF_ERROR(run_multiple_depth_targets());

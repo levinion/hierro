@@ -83,6 +83,10 @@ if(HIERRO_BUILD_SCENE)
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.bindless.spv
       ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
 endif()
 

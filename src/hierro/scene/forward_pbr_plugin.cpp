@@ -48,10 +48,16 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       }
     }
 
+    ImageId color_target = this->config_.target;
+    bool apply_tonemap = false;
+    if (this->config_.hdr_target && color_target == SWAPCHAIN_ID) {
+      color_target = graph.add_color_target(this->config_.hdr_format);
+    } else {
+      apply_tonemap = color_target == SWAPCHAIN_ID;
+    }
+
     auto& pass = graph.add_pass("mesh_render");
-    pass.write_color(
-      ColorAttachment { this->config_.target, LoadOp::eClear, this->config_.clear_color }
-    );
+    pass.write_color(ColorAttachment { color_target, LoadOp::eClear, this->config_.clear_color });
     ImageId depth = INVALID_IMAGE_ID;
     if (this->config_.create_depth) {
       depth = graph.add_depth_target(Format::eD32Sfloat);
@@ -60,7 +66,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     if (has_shadow) {
       pass.read(*shadow_id);
     }
-    graph.bind_image(this->config_.color_output_name, this->config_.target);
+    graph.bind_image(this->config_.color_output_name, color_target);
     if (depth != INVALID_IMAGE_ID) {
       graph.bind_image(this->config_.depth_output_name, depth);
     }
@@ -70,7 +76,9 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     ));
 
     pass.on_execute(
-      [world_ptr, has_shadow, shadow_id, shadow_resolution](RenderContext& ctx) -> hierro::Status {
+      [world_ptr, has_shadow, shadow_id, shadow_resolution, apply_tonemap](
+        RenderContext& ctx
+      ) -> hierro::Status {
         const auto& frame = world_ptr->resource<FrameSceneData>();
         SampledImage shadow {};
         if (has_shadow) {
@@ -122,6 +130,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
           for (uint32_t i = 0; i < ubo.point_light_count; ++i) {
             ubo.point_lights[i] = frame.point_lights[i];
           }
+          ubo.apply_tonemap = apply_tonemap ? 1u : 0u;
           ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(detail::SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
           ctx.draw(draw.mesh.index_count);

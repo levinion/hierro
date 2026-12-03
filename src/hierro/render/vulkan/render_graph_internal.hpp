@@ -57,6 +57,7 @@ struct RenderGraph::Impl {
     Texture* texture = nullptr;
     std::optional<ImageTracingState> initial_state;
     bool fixed_extent = false;
+    uint32_t extent_divisor = 1;
   };
 
   struct RegisteredBuffer {
@@ -83,6 +84,7 @@ struct RenderGraph::Impl {
   ImageId add_target(vk::Format format, vk::ImageUsageFlags usage);
   ImageId add_color_target(Format format = Format::eUndefined);
   ImageId add_color_target(Format format, hierro::Extent2D extent);
+  ImageId add_color_target_scaled(Format format, uint32_t divisor);
   ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
   ImageId add_storage_target(Format format, hierro::Extent2D extent);
   ImageId add_depth_target(Format format = Format::eD32Sfloat);

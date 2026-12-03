@@ -17,6 +17,10 @@ std::string_view SkyboxPlugin::name() const {
   return "skybox";
 }
 
+std::optional<std::string_view> SkyboxPlugin::slot() const {
+  return "skybox";
+}
+
 std::vector<PluginId> SkyboxPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
@@ -37,6 +41,7 @@ hierro::Status SkyboxPlugin::build(App& app) {
       return hierro::Ok();
     }
     const auto depth_target = graph.find_image(this->config_.depth_target_name);
+    const bool apply_tonemap = *color_target == SWAPCHAIN_ID;
     auto* world_ptr = &world;
 
     auto& skybox = graph.add_pass("mesh_skybox");
@@ -51,14 +56,14 @@ hierro::Status SkyboxPlugin::build(App& app) {
       .depth_write = false,
     };
     RETURN_IF_ERROR(skybox.attach_pipeline(this->config_.shader_path, state));
-    skybox.on_execute([world_ptr](RenderContext& ctx) -> hierro::Status {
+    skybox.on_execute([world_ptr, apply_tonemap](RenderContext& ctx) -> hierro::Status {
       const auto& frame = world_ptr->resource<FrameSceneData>();
       if (!frame.environment.draw_skybox) {
         return hierro::Ok();
       }
       detail::SceneSkyUbo ubo;
       ubo.inv_view_proj = glm::inverse(frame.proj * frame.view);
-      ubo.camera_pos = glm::vec4(frame.camera_pos, 1.f);
+      ubo.camera_pos = glm::vec4(frame.camera_pos, apply_tonemap ? 1.f : 0.f);
       ubo.sky_zenith = glm::vec4(frame.environment.sky_zenith, 0.f);
       ubo.sky_horizon = glm::vec4(frame.environment.sky_horizon, 0.f);
       ubo.ground_color = glm::vec4(frame.environment.ground_color, 0.f);
