@@ -8,7 +8,7 @@ struct PointLightData {
 
 struct DeferredLightingUbo {
   float4x4 inv_view_proj;
-  float4x4 light_view_proj;
+  float4x4 view;
   float4 camera_pos;
   float4 light_dir;
   float4 light_color;
@@ -27,6 +27,7 @@ struct DeferredLightingUbo {
   uint pad0;
   uint pad1;
   PointLightData point_lights[8];
+  CascadeData cascades;
 };
 
 struct Push {
@@ -90,16 +91,13 @@ float4 fragMain(VSOut input) : SV_Target {
   const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
 
   const float3 directional_light_dir = normalize(-ubo.light_dir.xyz);
-  const float visibility = shadow_factor(
+  const float visibility = cascaded_shadow_factor(
+    ubo.cascades,
+    ubo.view,
     world_pos,
     normal,
     directional_light_dir,
-    ubo.light_view_proj,
-    ubo.shadow_bias,
-    ubo.shadow_texel,
-    ubo.use_shadow,
-    push.shadow_tex,
-    push.shadow_samp
+    ubo.shadow_bias
   );
   float3 direct = eval_pbr_light(
     albedo,
@@ -150,7 +148,14 @@ float4 fragMain(VSOut input) : SV_Target {
     ubo.sun_color.rgb,
     ubo.ibl_intensity
   );
-  const float3 hdr = ibl + direct + emissive_mask.rgb;
+  float3 hdr = ibl + direct + emissive_mask.rgb;
+  if (ubo.cascades.debug != 0u && ubo.cascades.count > 0u) {
+    hdr = lerp(
+      hdr,
+      cascade_debug_color(ubo.cascades, ubo.view, world_pos) * 0.6,
+      0.15
+    );
+  }
   const float3 color = ubo.apply_tonemap != 0u ? aces_filmic(hdr) : hdr;
   return float4(color, 1.0);
 }

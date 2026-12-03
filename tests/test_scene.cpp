@@ -61,14 +61,16 @@ void add_scene_render_plugins(
   hierro::ImageId target,
   bool shadows = false,
   bool skybox = false,
-  uint32_t shadow_resolution = 2048
+  uint32_t shadow_resolution = 2048,
+  uint32_t shadow_cascades = 1
 ) {
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::TransformPlugin>();
   if (shadows) {
-    hierro::DirectionalShadowConfig shadow_config;
+    hierro::CascadedShadowConfig shadow_config;
     shadow_config.resolution = shadow_resolution;
-    app.add_plugin<hierro::DirectionalShadowPlugin>(shadow_config);
+    shadow_config.cascade_count = shadow_cascades;
+    app.add_plugin<hierro::CascadedShadowPlugin>(shadow_config);
   }
   hierro::ForwardPbrConfig forward_config;
   forward_config.target = target;
@@ -296,18 +298,18 @@ hierro::Status setup_shadow_scene(hierro::World& world) {
   hierro::DirectionalLight light;
   light.direction = { -0.4f, -1.f, -0.2f };
   light.intensity = 3.f;
-  light.shadow_extent = 6.f;
+  light.shadow_max_distance = 20.f;
   world.spawn(light);
   return hierro::Ok();
 }
 
-hierro::Status run_shadow_map() {
+hierro::Status run_shadow_map_layers(uint32_t cascade_count) {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   const auto color = add_test_color_target(app);
-  add_scene_render_plugins(app, color, true, false, 512);
+  add_scene_render_plugins(app, color, true, false, 512, cascade_count);
   app.add_system(hierro::Stage::Startup, setup_shadow_scene);
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
@@ -329,8 +331,22 @@ hierro::Status run_shadow_map() {
       ++lit_pixels;
     }
   }
-  test::check(lit_pixels > 10, "shadow test has a lit ground region");
-  test::check(max_drop > 20, "shadow map darkens the occluded ground region");
+  test::check(
+    lit_pixels > 10,
+    cascade_count == 1 ? "shadow test has a lit ground region"
+                       : "cascaded shadow test has a lit ground region"
+  );
+  test::check(
+    max_drop > 20,
+    cascade_count == 1 ? "shadow map darkens the occluded ground region"
+                       : "cascaded shadow maps darken the occluded ground region"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_shadow_map() {
+  RETURN_IF_ERROR(run_shadow_map_layers(1));
+  RETURN_IF_ERROR(run_shadow_map_layers(4));
   return hierro::Ok();
 }
 
@@ -1084,8 +1100,8 @@ hierro::Status run_default_plugins_headless() {
   test::check(app.has_plugin<hierro::TimePlugin>(), "DefaultPlugins group expands TimePlugin");
   test::check(app.has_plugin<hierro::ScenePlugin>(), "DefaultPlugins group expands ScenePlugin");
   test::check(
-    app.has_plugin<hierro::DirectionalShadowPlugin>(),
-    "DefaultPlugins group expands DirectionalShadowPlugin"
+    app.has_plugin<hierro::CascadedShadowPlugin>(),
+    "DefaultPlugins group expands CascadedShadowPlugin"
   );
   test::check(
     app.has_plugin<hierro::ForwardPbrPlugin>(),
@@ -1113,14 +1129,14 @@ hierro::Status run_shadow_texel_snapping() {
   const auto light = scene.create_entity("light");
   hierro::DirectionalLight directional;
   directional.direction = { -0.4f, -1.f, -0.2f };
-  directional.shadow_extent = 6.f;
+  directional.shadow_max_distance = 6.f;
   scene.registry().emplace<hierro::DirectionalLight>(light, directional);
 
   ASSIGN_OR_RETURN(auto first, hierro::extract_scene(scene, renderer->resources(), 1.f));
   scene.registry().get<hierro::Transform>(camera).position.x += 0.0001f;
   ASSIGN_OR_RETURN(auto second, hierro::extract_scene(scene, renderer->resources(), 1.f));
   test::check(
-    matrix_near(first.light_view_proj, second.light_view_proj),
+    matrix_near(first.cascade_view_proj[0], second.cascade_view_proj[0]),
     "sub-texel camera motion leaves the shadow light matrix snapped"
   );
   return hierro::Ok();
@@ -1134,11 +1150,11 @@ hierro::Status run_scene_render_plugin_topology() {
   app.add_plugin<hierro::PostProcessPlugin>();
   app.add_plugin<hierro::SkyboxPlugin>();
   app.add_plugin<hierro::ForwardPbrPlugin>();
-  app.add_plugin<hierro::DirectionalShadowPlugin>();
+  app.add_plugin<hierro::CascadedShadowPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::TransformPlugin>();
   RETURN_IF_ERROR(app.finish());
-  test::check(app.has_plugin<hierro::DirectionalShadowPlugin>(), "shadow plugin is built");
+  test::check(app.has_plugin<hierro::CascadedShadowPlugin>(), "cascaded shadow plugin is built");
   test::check(app.has_plugin<hierro::ForwardPbrPlugin>(), "forward plugin is built");
   test::check(app.has_plugin<hierro::SkyboxPlugin>(), "skybox plugin is built");
   test::check(app.has_plugin<hierro::PostProcessPlugin>(), "post process plugin is built");
@@ -1221,11 +1237,14 @@ hierro::Status run_deferred_taa_topology() {
   app.add_plugin<hierro::TaaPlugin>();
   app.add_plugin<hierro::SkyboxPlugin>();
   app.add_plugin<hierro::DeferredPbrPlugin>();
-  app.add_plugin<hierro::DirectionalShadowPlugin>();
+  app.add_plugin<hierro::CascadedShadowPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::TransformPlugin>();
   RETURN_IF_ERROR(app.finish());
-  test::check(app.has_plugin<hierro::DirectionalShadowPlugin>(), "deferred shadow plugin is built");
+  test::check(
+    app.has_plugin<hierro::CascadedShadowPlugin>(),
+    "deferred cascaded shadow plugin is built"
+  );
   test::check(app.has_plugin<hierro::DeferredPbrPlugin>(), "deferred plugin is built");
   test::check(app.has_plugin<hierro::TaaPlugin>(), "TAA plugin is built");
   test::check(app.has_plugin<hierro::PostProcessPlugin>(), "post process plugin is built");
@@ -1312,6 +1331,31 @@ hierro::Status run_deferred_pbr() {
   return hierro::Ok();
 }
 
+hierro::Status run_cascaded_shadow_splits() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  hierro::Scene scene;
+  const auto camera = scene.create_entity("camera");
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 5.f };
+  scene.registry().emplace<hierro::Camera>(camera);
+  const auto light = scene.create_entity("light");
+  hierro::DirectionalLight directional;
+  directional.direction = { -0.4f, -1.f, -0.2f };
+  directional.shadow_max_distance = 20.f;
+  scene.registry().emplace<hierro::DirectionalLight>(light, directional);
+  hierro::CascadedShadowSettings settings;
+  settings.cascade_count = 4;
+  settings.max_distance = 20.f;
+  scene.registry().ctx().emplace<hierro::CascadedShadowSettings>(settings);
+  ASSIGN_OR_RETURN(auto data, hierro::extract_scene(scene, renderer->resources(), 1.f));
+  test::check(data.shadow_cascade_count == 4, "cascaded shadows expose four layers");
+  bool increasing = true;
+  for (uint32_t i = 1; i < data.shadow_cascade_count; ++i) {
+    increasing = increasing && data.cascade_split_depths[i] > data.cascade_split_depths[i - 1];
+  }
+  test::check(increasing, "cascade split depths increase monotonically");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1323,6 +1367,7 @@ int main() {
   EXIT_IF_ERROR(run_invalid_default_plugins_modes());
   EXIT_IF_ERROR(run_deferred_taa_topology());
   EXIT_IF_ERROR(run_deferred_pbr());
+  EXIT_IF_ERROR(run_cascaded_shadow_splits());
   EXIT_IF_ERROR(run_taa_jitter());
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_plugin_integration());

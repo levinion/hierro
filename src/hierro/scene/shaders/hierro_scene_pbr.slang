@@ -5,6 +5,135 @@
 
 // Shared PBR primitives used by forward and deferred lighting.
 
+
+struct CascadeData {
+  float4x4 view_proj[4];
+  float splits[4];
+  float texel_scale[4];
+  uint shadow_tex[4];
+  uint shadow_samp[4];
+  uint count;
+  float blend;
+  uint debug;
+  float inv_resolution;
+};
+
+float sample_cascade_pcf(
+  CascadeData cascades,
+  uint cascade,
+  float3 world_pos,
+  float3 normal,
+  float3 light_dir,
+  float shadow_bias
+) {
+  const float3 biased_pos =
+    world_pos + normal * (shadow_bias * cascades.texel_scale[cascade] * 48.0);
+  const float slope_bias = max(
+    shadow_bias * cascades.texel_scale[cascade]
+      * (1.0 - saturate(dot(normal, light_dir))),
+    shadow_bias * cascades.texel_scale[cascade] * 0.25
+  );
+  const float4 light_space =
+    mul(cascades.view_proj[cascade], float4(biased_pos, 1.0));
+  const float3 projected = light_space.xyz / light_space.w;
+  const float edge = max(abs(projected.x), abs(projected.y));
+  if (
+    projected.z < 0.0 || projected.z > 1.0 || edge > 1.0
+  ) {
+    return 1.0;
+  }
+  const float2 uv = float2(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
+  Texture2D<float4> shadow_map = hierro_texture(cascades.shadow_tex[cascade]);
+  SamplerState shadow_sampler = hierro_sampler(cascades.shadow_samp[cascade]);
+  float visibility = 0.0;
+  for (int y = -1; y <= 1; ++y) {
+    for (int x = -1; x <= 1; ++x) {
+      const float2 offset =
+        float2(x, y) * cascades.inv_resolution * 1.5;
+      const float depth = shadow_map.Sample(shadow_sampler, uv + offset).r;
+      visibility += (projected.z - slope_bias > depth) ? 0.0 : 1.0;
+    }
+  }
+  const float fade = smoothstep(0.85, 1.0, edge);
+  return lerp(visibility / 9.0, 1.0, fade);
+}
+
+uint cascade_for_depth(CascadeData cascades, float view_depth) {
+  if (cascades.count == 0u || view_depth > cascades.splits[cascades.count - 1u]) {
+    return 0xffffffffu;
+  }
+  for (uint i = 0u; i < cascades.count && i < 4u; ++i) {
+    if (view_depth <= cascades.splits[i]) {
+      return i;
+    }
+  }
+  return 0xffffffffu;
+}
+
+float cascaded_shadow_factor(
+  CascadeData cascades,
+  float4x4 view,
+  float3 world_pos,
+  float3 normal,
+  float3 light_dir,
+  float shadow_bias
+) {
+  const float view_depth = -mul(view, float4(world_pos, 1.0)).z;
+  const uint cascade = cascade_for_depth(cascades, view_depth);
+  if (cascade == 0xffffffffu) {
+    return 1.0;
+  }
+  float visibility = sample_cascade_pcf(
+    cascades,
+    cascade,
+    world_pos,
+    normal,
+    light_dir,
+    shadow_bias
+  );
+  if (cascade + 1u < cascades.count && cascades.blend > 0.0) {
+    const float previous_split = cascade == 0u ? 0.0 : cascades.splits[cascade - 1u];
+    const float span = max(cascades.splits[cascade] - previous_split, 1e-4);
+    const float blend_start = cascades.splits[cascade] - span * cascades.blend;
+    if (view_depth > blend_start) {
+      const float next_visibility = sample_cascade_pcf(
+        cascades,
+        cascade + 1u,
+        world_pos,
+        normal,
+        light_dir,
+        shadow_bias
+      );
+      const float blend = smoothstep(blend_start, cascades.splits[cascade], view_depth);
+      visibility = lerp(visibility, next_visibility, blend);
+    }
+  }
+  const float last_start = cascades.splits[cascades.count - 1u] * 0.9;
+  if (cascade == cascades.count - 1u && view_depth > last_start) {
+    visibility = lerp(
+      visibility,
+      1.0,
+      smoothstep(last_start, cascades.splits[cascades.count - 1u], view_depth)
+    );
+  }
+  return saturate(visibility);
+}
+
+float3 cascade_debug_color(CascadeData cascades, float4x4 view, float3 world_pos) {
+  const float view_depth = -mul(view, float4(world_pos, 1.0)).z;
+  const uint cascade = cascade_for_depth(cascades, view_depth);
+  if (cascade == 0u) {
+    return float3(0.15, 0.9, 0.3);
+  }
+  if (cascade == 1u) {
+    return float3(0.2, 0.5, 1.0);
+  }
+  if (cascade == 2u) {
+    return float3(1.0, 0.85, 0.2);
+  }
+  return float3(1.0, 0.25, 0.2);
+}
+
 float point_light_attenuation(float distance_to_light, float range) {
   if (distance_to_light <= 0.0001 || range <= 0.0001) {
     return 0.0;
@@ -76,48 +205,4 @@ float3 environment_lighting(
   const float3 irradiance = environment_irradiance(normal, sky_zenith, sky_horizon, ground_color);
   const float3 diffuse = irradiance * albedo * (1.0 - metallic);
   return (diffuse + specular) * ibl_intensity;
-}
-
-float shadow_factor(
-  float3 world_pos,
-  float3 normal,
-  float3 light_dir,
-  float4x4 light_view_proj,
-  float shadow_bias,
-  float shadow_texel,
-  uint use_shadow,
-  uint shadow_tex,
-  uint shadow_samp
-) {
-  if (use_shadow == 0u) {
-    return 1.0;
-  }
-  const float3 biased_pos = world_pos + normal * (shadow_texel * 3.0);
-  const float slope_bias = max(
-    shadow_bias * (1.0 - saturate(dot(normal, light_dir))),
-    shadow_bias * 0.25
-  );
-  const float4 light_space = mul(light_view_proj, float4(biased_pos, 1.0));
-  const float3 projected = light_space.xyz / light_space.w;
-  if (
-    projected.z < 0.0 || projected.z > 1.0
-    || abs(projected.x) > 1.0 || abs(projected.y) > 1.0
-  ) {
-    return 1.0;
-  }
-
-  const float2 uv = float2(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
-  Texture2D<float4> shadow_map = hierro_texture(shadow_tex);
-  SamplerState shadow_sampler = hierro_sampler(shadow_samp);
-  float visibility = 0.0;
-  for (int y = -1; y <= 1; ++y) {
-    for (int x = -1; x <= 1; ++x) {
-      const float2 offset = float2(x, y) * shadow_texel * 1.5;
-      const float depth = shadow_map.Sample(shadow_sampler, uv + offset).r;
-      visibility += (projected.z - slope_bias > depth) ? 0.0 : 1.0;
-    }
-  }
-  const float edge = max(abs(projected.x), abs(projected.y));
-  const float fade = smoothstep(0.85, 1.0, edge);
-  return lerp(visibility / 9.0, 1.0, fade);
 }

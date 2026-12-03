@@ -8,11 +8,30 @@
 namespace hierro {
 namespace detail {
 
+  struct alignas(16) CascadeData {
+    std::array<glm::mat4, FrameSceneData::kMaxShadowCascades> view_proj {};
+    std::array<float, FrameSceneData::kMaxShadowCascades> splits {};
+    std::array<float, FrameSceneData::kMaxShadowCascades> texel_scale {};
+    std::array<uint32_t, FrameSceneData::kMaxShadowCascades> shadow_tex { UINT32_MAX,
+                                                                          UINT32_MAX,
+                                                                          UINT32_MAX,
+                                                                          UINT32_MAX };
+    std::array<uint32_t, FrameSceneData::kMaxShadowCascades> shadow_samp { UINT32_MAX,
+                                                                           UINT32_MAX,
+                                                                           UINT32_MAX,
+                                                                           UINT32_MAX };
+    uint32_t count = 0;
+    float blend = 0.1f;
+    uint32_t debug = 0;
+    float inv_resolution = 1.f / 2048.f;
+  };
+
+  static_assert(sizeof(CascadeData) == 336);
+
   struct alignas(16) SceneMeshUbo {
     glm::mat4 model { 1.f };
     glm::mat4 view { 1.f };
     glm::mat4 proj { 1.f };
-    glm::mat4 light_view_proj { 1.f };
     glm::mat4 normal_matrix { 1.f };
     glm::vec4 base_color { 1.f };
     glm::vec4 light_dir { 0.f, 0.f, 1.f, 0.f };
@@ -49,11 +68,12 @@ namespace detail {
     uint32_t apply_tonemap = 0;
     uint32_t point_light_pad1 = 0;
     alignas(16) std::array<PointLightData, FrameSceneData::kMaxPointLights> point_lights {};
+    alignas(16) CascadeData cascades {};
   };
 
-  static_assert(sizeof(SceneMeshUbo) == 832);
-  static_assert(offsetof(SceneMeshUbo, sky_zenith) == 464);
-  static_assert(offsetof(SceneMeshUbo, point_lights) == 576);
+  static_assert(sizeof(SceneMeshUbo) == 1104);
+  static_assert(offsetof(SceneMeshUbo, sky_zenith) == 400);
+  static_assert(offsetof(SceneMeshUbo, point_lights) == 512);
 
   struct alignas(16) SceneSkyUbo {
     glm::mat4 inv_view_proj { 1.f };
@@ -89,7 +109,7 @@ namespace detail {
 
   struct alignas(16) DeferredLightingUbo {
     glm::mat4 inv_view_proj { 1.f };
-    glm::mat4 light_view_proj { 1.f };
+    glm::mat4 view { 1.f };
     glm::vec4 camera_pos { 0.f };
     glm::vec4 light_dir { 0.f, 0.f, 1.f, 0.f };
     glm::vec4 light_color { 1.f };
@@ -108,9 +128,10 @@ namespace detail {
     uint32_t pad0 = 0;
     uint32_t pad1 = 0;
     alignas(16) std::array<PointLightData, FrameSceneData::kMaxPointLights> point_lights {};
+    alignas(16) CascadeData cascades {};
   };
 
-  static_assert(sizeof(DeferredLightingUbo) == 560);
+  static_assert(sizeof(DeferredLightingUbo) == 896);
 
   struct DeferredLightingPush {
     uint32_t albedo_tex = UINT32_MAX;
@@ -128,7 +149,7 @@ namespace detail {
 
   struct alignas(16) SceneShadowUbo {
     glm::mat4 model { 1.f };
-    glm::mat4 light_view_proj { 1.f };
+    glm::mat4 cascade_view_proj { 1.f };
   };
 
   static_assert(sizeof(SceneShadowUbo) == 128);

@@ -17,6 +17,9 @@ struct DefaultPluginsConfig {
   std::optional<float> fixed_delta = std::nullopt;
   bool enable_input = true;
   bool enable_shadows = true;
+  uint32_t shadow_cascades = 4;
+  uint32_t shadow_resolution = 2048;
+  bool debug_shadow_cascades = false;
   bool enable_main_renderer = true;
   MainRendererMode renderer = MainRendererMode::Forward;
   AntiAliasingMode aa = AntiAliasingMode::None;

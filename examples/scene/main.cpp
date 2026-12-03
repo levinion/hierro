@@ -1,7 +1,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string_view>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
@@ -157,6 +159,7 @@ void print_usage() {
     "usage: scene [options]\n"
     "  --renderer forward|deferred\n"
     "  --aa none|msaa|taa\n"
+    "  --shadow-cascades 1..4  --debug-cascades\n"
     "  --no-shadows  --no-skybox  --no-post-process  --no-bloom\n"
   );
 }
@@ -192,6 +195,11 @@ int main(int argc, char** argv) {
         print_usage();
         return 1;
       }
+    } else if (argument == "--shadow-cascades" && i + 1 < argc) {
+      const int value = std::atoi(argv[++i]);
+      config.shadow_cascades = static_cast<uint32_t>(std::clamp(value, 1, 4));
+    } else if (argument == "--debug-cascades") {
+      config.debug_shadow_cascades = true;
     } else if (argument == "--no-shadows") {
       config.enable_shadows = false;
     } else if (argument == "--no-skybox") {

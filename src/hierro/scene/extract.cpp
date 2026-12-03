@@ -3,6 +3,7 @@
 #include "hierro/render/geometry.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/scene/cascaded_shadow_plugin.hpp"
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -80,43 +81,87 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     data.light_intensity = light.intensity;
     data.cast_shadows = light.cast_shadows;
     data.shadow_bias = light.shadow_bias;
+    if (!light.cast_shadows) {
+      break;
+    }
+    CascadedShadowSettings settings;
+    if (const auto* active = registry.ctx().find<CascadedShadowSettings>()) {
+      settings = *active;
+    }
+    const uint32_t cascade_count = std::clamp(settings.cascade_count, 1u, 4u);
+    const float split_lambda = std::clamp(settings.split_lambda, 0.f, 1.f);
+    const float near_z = std::max(camera.near_plane, 0.05f);
+    const float shadow_distance = std::min(settings.max_distance, light.shadow_max_distance);
+    const float far_z = std::clamp(shadow_distance, near_z + 0.1f, camera.far_plane);
+    float shadow_resolution = 2048.f;
+    if (auto* render = registry.ctx().find<RenderDevice>()) {
+      auto& graph = render->graph();
+      if (const auto shadow_id = graph.find_image("scene.shadow_map.0")) {
+        if (const auto extent = graph.image_extent(*shadow_id); extent && extent->width > 0) {
+          shadow_resolution = float(extent->width);
+        }
+      }
+    }
+
     const float length_sq = glm::dot(light.direction, light.direction);
     const glm::vec3 direction =
       length_sq > 0.000001f ? glm::normalize(light.direction) : glm::vec3(0.f, -1.f, 0.f);
     const glm::vec3 up = std::abs(glm::dot(direction, glm::vec3(0.f, 1.f, 0.f))) > 0.99f
       ? glm::vec3(0.f, 0.f, 1.f)
       : glm::vec3(0.f, 1.f, 0.f);
-    const float extent = light.shadow_extent > 0.001f ? light.shadow_extent : 10.f;
-    const glm::vec3 center(data.camera_pos.x, 0.f, data.camera_pos.z);
-    float shadow_resolution = 2048.f;
-    if (auto* render = registry.ctx().find<RenderDevice>()) {
-      auto& graph = render->graph();
-      if (const auto shadow_id = graph.find_image("scene.shadow_map")) {
-        if (
-          const auto shadow_extent = graph.image_extent(*shadow_id);
-          shadow_extent && shadow_extent->width > 0
-        ) {
-          shadow_resolution = float(shadow_extent->width);
+    const float tan_half_fov = std::tan(glm::radians(camera.fov_y_deg) * 0.5f);
+    float split_near = near_z;
+    for (uint32_t i = 0; i < cascade_count; ++i) {
+      const float p = float(i + 1) / float(cascade_count);
+      const float log_split = near_z * std::pow(far_z / near_z, p);
+      const float uniform_split = near_z + (far_z - near_z) * p;
+      const float split_far = glm::mix(uniform_split, log_split, split_lambda);
+      const float current_near = split_near;
+      split_near = split_far;
+
+      std::array<glm::vec3, 8> corners {};
+      size_t corner_index = 0;
+      for (const float depth : { current_near, split_far }) {
+        const float h = depth * tan_half_fov;
+        const float w = h * aspect_ratio;
+        for (float y : { -h, h }) {
+          for (float x : { -w, w }) {
+            corners[corner_index++] = glm::vec3(camera_world * glm::vec4(x, y, -depth, 1.f));
+          }
         }
       }
-    }
-    const glm::mat4 origin_light_view =
-      glm::lookAt(-direction * (extent * 2.f), glm::vec3(0.f), up);
-    const float texel_world = (2.f * extent) / shadow_resolution;
-    const glm::vec4 center_light = origin_light_view * glm::vec4(center, 1.f);
-    const glm::vec3 snapped_light(
-      std::floor(center_light.x / texel_world) * texel_world,
-      std::floor(center_light.y / texel_world) * texel_world,
-      center_light.z
-    );
-    const glm::vec3 snapped_center =
-      glm::vec3(glm::inverse(origin_light_view) * glm::vec4(snapped_light, 1.f));
-    const glm::vec3 light_position = snapped_center - direction * (extent * 2.f);
-    const glm::mat4 light_view = glm::lookAt(light_position, snapped_center, up);
+      glm::vec3 center(0.f);
+      for (const auto& corner : corners) {
+        center += corner;
+      }
+      center /= float(corners.size());
+      float radius = 0.f;
+      for (const auto& corner : corners) {
+        radius = std::max(radius, glm::length(corner - center));
+      }
+      radius = std::ceil(radius * 16.f) / 16.f;
 
-    auto light_projection = glm::ortho(-extent, extent, -extent, extent, 0.01f, extent * 4.f);
-    light_projection[1][1] *= -1.f;
-    data.light_view_proj = light_projection * light_view;
+      const float texel_world = (2.f * radius) / shadow_resolution;
+      const glm::mat4 origin_light_view =
+        glm::lookAt(-direction * (radius * 2.f), glm::vec3(0.f), up);
+      const glm::vec4 center_light = origin_light_view * glm::vec4(center, 1.f);
+      const glm::vec3 snapped_light(
+        std::floor(center_light.x / texel_world) * texel_world,
+        std::floor(center_light.y / texel_world) * texel_world,
+        center_light.z
+      );
+      const glm::vec3 snapped_center =
+        glm::vec3(glm::inverse(origin_light_view) * glm::vec4(snapped_light, 1.f));
+      const glm::vec3 light_pos = snapped_center - direction * (radius * 3.f);
+      auto light_projection = glm::ortho(-radius, radius, -radius, radius, 0.01f, radius * 5.f);
+      light_projection[1][1] *= -1.f;
+      data.cascade_view_proj[i] = light_projection * glm::lookAt(light_pos, snapped_center, up);
+      data.cascade_split_depths[i] = split_far;
+      data.cascade_world_texel[i] = texel_world;
+    }
+    data.shadow_cascade_count = cascade_count;
+    data.shadow_cascade_blend = std::clamp(settings.cascade_blend, 0.f, 0.3f);
+    data.debug_shadow_cascades = settings.debug_cascades;
     break;
   }
 

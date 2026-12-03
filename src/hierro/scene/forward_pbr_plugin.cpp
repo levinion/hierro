@@ -39,12 +39,20 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     }
     auto& graph = render->graph();
     auto* world_ptr = &world;
-    const auto shadow_id = graph.find_image(this->config_.shadow_input_name);
-    const bool has_shadow = shadow_id.has_value();
+    std::array<ImageId, 4> shadow_maps {};
+    uint32_t shadow_cascade_count = 0;
     uint32_t shadow_resolution = 2048;
-    if (has_shadow) {
-      if (const auto extent = graph.image_extent(*shadow_id); extent && extent->width > 0) {
-        shadow_resolution = extent->width;
+    for (uint32_t i = 0; i < shadow_maps.size(); ++i) {
+      const auto shadow =
+        graph.find_image(this->config_.shadow_input_prefix + "." + std::to_string(i));
+      if (!shadow) {
+        continue;
+      }
+      shadow_maps[shadow_cascade_count++] = *shadow;
+      if (shadow_cascade_count == 1) {
+        if (const auto extent = graph.image_extent(*shadow); extent && extent->width > 0) {
+          shadow_resolution = extent->width;
+        }
       }
     }
 
@@ -90,8 +98,8 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     if (depth != INVALID_IMAGE_ID) {
       pass.write(depth);
     }
-    if (has_shadow) {
-      pass.read(*shadow_id);
+    for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
+      pass.read(shadow_maps[i]);
     }
     graph.bind_image(this->config_.color_output_name, color_target);
     if (depth != INVALID_IMAGE_ID) {
@@ -109,20 +117,19 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     ));
 
     pass.on_execute(
-      [world_ptr, has_shadow, shadow_id, shadow_resolution, apply_tonemap](
+      [world_ptr, shadow_maps, shadow_cascade_count, shadow_resolution, apply_tonemap](
         RenderContext& ctx
       ) -> hierro::Status {
         const auto& frame = world_ptr->resource<FrameSceneData>();
-        SampledImage shadow {};
-        if (has_shadow) {
-          ASSIGN_OR_RETURN(shadow, ctx.sampled(*shadow_id));
+        std::array<SampledImage, 4> shadows {};
+        for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
+          ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
         }
         for (const auto& draw : frame.draws) {
           detail::SceneMeshUbo ubo;
           ubo.model = draw.model;
           ubo.view = frame.view;
           ubo.proj = frame.proj;
-          ubo.light_view_proj = frame.light_view_proj;
           ubo.normal_matrix = glm::transpose(glm::inverse(draw.model));
           ubo.base_color = draw.base_color;
           ubo.light_dir = detail::normalized_light_direction(frame.light_dir);
@@ -139,13 +146,13 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
               && draw.metallic_roughness.sampler != UINT32_MAX
             ? 1u
             : 0u;
-          ubo.use_shadow = has_shadow && frame.cast_shadows ? 1u : 0u;
+          ubo.use_shadow = 0;
           ubo.albedo_tex = draw.albedo.image;
           ubo.albedo_samp = draw.albedo.sampler;
           ubo.mr_tex = draw.metallic_roughness.image;
           ubo.mr_samp = draw.metallic_roughness.sampler;
-          ubo.shadow_tex = shadow.image;
-          ubo.shadow_samp = shadow.sampler;
+          ubo.shadow_tex = shadows[0].image;
+          ubo.shadow_samp = shadows[0].sampler;
           ubo.sky_zenith = glm::vec4(frame.environment.sky_zenith, 0.f);
           ubo.sky_horizon = glm::vec4(frame.environment.sky_horizon, 0.f);
           ubo.ground_color = glm::vec4(frame.environment.ground_color, 0.f);
@@ -164,6 +171,19 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
             ubo.point_lights[i] = frame.point_lights[i];
           }
           ubo.apply_tonemap = apply_tonemap ? 1u : 0u;
+          ubo.cascades.count =
+            frame.cast_shadows ? std::min(shadow_cascade_count, frame.shadow_cascade_count) : 0u;
+          ubo.cascades.blend = frame.shadow_cascade_blend;
+          ubo.cascades.debug = frame.debug_shadow_cascades ? 1u : 0u;
+          ubo.cascades.inv_resolution = 1.f / float(shadow_resolution);
+          const float base_texel = std::max(frame.cascade_world_texel[0], 1e-6f);
+          for (uint32_t i = 0; i < ubo.cascades.count && i < 4; ++i) {
+            ubo.cascades.view_proj[i] = frame.cascade_view_proj[i];
+            ubo.cascades.splits[i] = frame.cascade_split_depths[i];
+            ubo.cascades.texel_scale[i] = frame.cascade_world_texel[i] / base_texel;
+            ubo.cascades.shadow_tex[i] = shadows[i].image;
+            ubo.cascades.shadow_samp[i] = shadows[i].sampler;
+          }
           ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(detail::SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
           ctx.draw(draw.mesh.index_count);

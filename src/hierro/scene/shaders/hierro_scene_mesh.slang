@@ -19,7 +19,6 @@ struct SceneUbo {
   float4x4 model;
   float4x4 view;
   float4x4 proj;
-  float4x4 light_view_proj;
   float4x4 normal_matrix;
   float4 base_color;
   float4 light_dir;
@@ -56,6 +55,7 @@ struct SceneUbo {
   uint apply_tonemap;
   uint point_light_pad1;
   PointLightData point_lights[8];
+  CascadeData cascades;
 };
 
 struct Push {
@@ -151,16 +151,13 @@ float4 fragMain(VSOutput input) : SV_Target {
   const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo.rgb, metallic);
 
   const float3 directional_light_dir = normalize(-ubo.light_dir.xyz);
-  const float visibility = shadow_factor(
+  const float visibility = cascaded_shadow_factor(
+    ubo.cascades,
+    ubo.view,
     input.world_pos,
     normal,
     directional_light_dir,
-    ubo.light_view_proj,
-    ubo.shadow_bias,
-    ubo.shadow_texel,
-    ubo.use_shadow,
-    ubo.shadow_tex,
-    ubo.shadow_samp
+    ubo.shadow_bias
   );
   float3 direct = eval_pbr_light(
     albedo.rgb,
@@ -211,7 +208,14 @@ float4 fragMain(VSOutput input) : SV_Target {
     ubo.sun_color.rgb,
     ubo.ibl_intensity
   );
-  const float3 hdr = ibl + direct + ubo.emissive.rgb;
+  float3 hdr = ibl + direct + ubo.emissive.rgb;
+  if (ubo.cascades.debug != 0u && ubo.cascades.count > 0u) {
+    hdr = lerp(
+      hdr,
+      cascade_debug_color(ubo.cascades, ubo.view, input.world_pos) * 0.6,
+      0.15
+    );
+  }
   const float3 color = ubo.apply_tonemap != 0u ? aces_filmic(hdr) : hdr;
   return float4(color, albedo.a);
 }

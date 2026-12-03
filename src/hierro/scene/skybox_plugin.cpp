@@ -68,7 +68,7 @@ hierro::Status SkyboxPlugin::build(App& app) {
         return hierro::Ok();
       }
       detail::SceneSkyUbo ubo;
-      ubo.inv_view_proj = glm::inverse(frame.proj * frame.view);
+      ubo.inv_view_proj = glm::inverse(frame.proj_unjittered * frame.view);
       ubo.camera_pos = glm::vec4(frame.camera_pos, apply_tonemap ? 1.f : 0.f);
       ubo.sky_zenith = glm::vec4(frame.environment.sky_zenith, 0.f);
       ubo.sky_horizon = glm::vec4(frame.environment.sky_horizon, 0.f);

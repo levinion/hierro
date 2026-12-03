@@ -3,7 +3,7 @@
 #include "hierro/core/input.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/render_plugin.hpp"
-#include "hierro/scene/directional_shadow_plugin.hpp"
+#include "hierro/scene/cascaded_shadow_plugin.hpp"
 #include "hierro/scene/deferred_pbr_plugin.hpp"
 #include "hierro/scene/forward_pbr_plugin.hpp"
 #include "hierro/scene/post_process_plugin.hpp"
@@ -12,6 +12,7 @@
 #include "hierro/scene/skybox_plugin.hpp"
 #include "hierro/scene/transform_plugin.hpp"
 #include "hierro/window/window_plugin.hpp"
+#include <algorithm>
 #include <utility>
 
 namespace hierro {
@@ -54,8 +55,12 @@ hierro::Status DefaultPlugins::build(App& app) {
   if (!app.has_plugin<TransformPlugin>()) {
     app.add_plugin<TransformPlugin>();
   }
-  if (this->config_.enable_shadows && !app.has_plugin<DirectionalShadowPlugin>()) {
-    app.add_plugin<DirectionalShadowPlugin>();
+  if (this->config_.enable_shadows && !app.has_plugin<CascadedShadowPlugin>()) {
+    CascadedShadowConfig shadow;
+    shadow.cascade_count = std::clamp(this->config_.shadow_cascades, 1u, 4u);
+    shadow.resolution = this->config_.shadow_resolution;
+    shadow.debug_cascades = this->config_.debug_shadow_cascades;
+    app.add_plugin<CascadedShadowPlugin>(shadow);
   }
   if (this->config_.enable_main_renderer && this->config_.renderer == MainRendererMode::Forward) {
     if (!app.has_plugin<ForwardPbrPlugin>()) {
