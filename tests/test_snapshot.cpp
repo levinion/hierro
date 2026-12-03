@@ -1,6 +1,4 @@
-#include "hierro/renderer/renderer.hpp"
-#include "hierro/renderer/render_graph.hpp"
-#include "hierro/status.hpp"
+#include "hierro/hierro.hpp"
 
 #include "check.hpp"
 

@@ -46,18 +46,19 @@ struct Application {
         ASSIGN_OR_RETURN(auto s, ctx.sampled(src));
         ASSIGN_OR_RETURN(uint32_t d, ctx.storage(dst));
         // Resize reallocates with undefined content, so any extent change reseeds.
-        bool resized = ctx.extent.width != sim->last.width || ctx.extent.height != sim->last.height;
+        bool resized =
+          ctx.extent().width != sim->last.width || ctx.extent().height != sim->last.height;
         ctx.push_data(
           LifePush {
             s.image,
             d,
-            ctx.extent.width,
-            ctx.extent.height,
+            ctx.extent().width,
+            ctx.extent().height,
             (sim->frame == 0 || resized) ? 1u : 0u,
             (sim->frame % 12) == 0 ? 1u : 0u,
           }
         );
-        RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8));
+        RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8));
         return hierro::Ok();
       };
     };
@@ -77,7 +78,7 @@ struct Application {
       ctx.push_data(DisplayPush { img.image, img.sampler });
       ctx.draw(3);
       sim->frame++;
-      sim->last = ctx.extent;
+      sim->last = ctx.extent();
       return hierro::Ok();
     });
 

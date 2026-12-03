@@ -1,42 +1,10 @@
-#include "hierro/renderer/renderer.hpp"
-#include "hierro/renderer/canvas/canvas.hpp"
-#include "hierro/status.hpp"
+#include "hierro/hierro.hpp"
 #include <cstdint>
 #include <vector>
-#include <vulkan/vulkan.hpp>
-#include <vulkan/vulkan_raii.hpp>
 
 #include "check.hpp"
 
 namespace {
-
-class ResizableCanvas final: public hierro::Canvas {
-public:
-  explicit ResizableCanvas(uint32_t w, uint32_t h) : extent_(w, h) {}
-
-  void set_extent(uint32_t w, uint32_t h) {
-    this->extent_ = hierro::Extent2D { w, h };
-  }
-
-  hierro::Extent2D extent() const override {
-    return this->extent_;
-  }
-
-  vk::Format preferred_format() const override {
-    return vk::Format::eR8G8B8A8Unorm;
-  }
-
-  hierro::StatusOr<std::vector<const char*>> instance_extensions() const override {
-    return std::vector<const char*> {};
-  }
-
-  hierro::StatusOr<vk::raii::SurfaceKHR> create_surface(vk::raii::Instance&) override {
-    return vk::raii::SurfaceKHR(nullptr);
-  }
-
-private:
-  hierro::Extent2D extent_;
-};
 
 // Mirrors fill_image.slang Push (std430: uint2 dim at offset 8, 16 bytes).
 struct FillPush {
@@ -88,13 +56,13 @@ hierro::Status check_frame(
 }
 
 hierro::Status run_resize_before_first_frame() {
-  ResizableCanvas canvas(64, 64);
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(canvas));
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(64, 64)));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
   auto color = r->graph().add_color_target();
   auto& clear = r->graph().add_pass("clear").write(color);
   clear.clear_color(1.f, 0.f, 0.f, 1.f);
 
-  canvas.set_extent(48, 32);
+  RETURN_IF_ERROR(canvas->resize({ 48, 32 }));
   RETURN_IF_ERROR(r->render_frame());
   ASSIGN_OR_RETURN(auto snapshot, r->snapshot(color));
   test::check(
@@ -105,8 +73,8 @@ hierro::Status run_resize_before_first_frame() {
 }
 
 hierro::Status run() {
-  ResizableCanvas canvas(64, 64);
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(canvas));
+  ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(64, 64)));
+  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
   hierro::RenderGraph& g = r->graph();
 
   auto color = g.add_color_target();
@@ -120,17 +88,17 @@ hierro::Status run() {
   RETURN_IF_ERROR(fill.attach_compute_pipeline("shaders/fill_image.spv"));
   fill.on_execute([storage](hierro::RenderContext& ctx) -> hierro::Status {
     ASSIGN_OR_RETURN(uint32_t handle, ctx.storage(storage));
-    ctx.push_data(FillPush { handle, 0, ctx.extent.width, ctx.extent.height });
-    RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8));
+    ctx.push_data(FillPush { handle, 0, ctx.extent().width, ctx.extent().height });
+    RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8));
     return hierro::Ok();
   });
 
   RETURN_IF_ERROR(check_frame(*r, color, storage, 64, 64, "initial 64x64"));
 
-  canvas.set_extent(48, 32);
+  RETURN_IF_ERROR(canvas->resize({ 48, 32 }));
   RETURN_IF_ERROR(check_frame(*r, color, storage, 48, 32, "resized 48x32"));
 
-  canvas.set_extent(80, 50);
+  RETURN_IF_ERROR(canvas->resize({ 80, 50 }));
   RETURN_IF_ERROR(check_frame(*r, color, storage, 80, 50, "resized 80x50"));
 
   return hierro::Ok();

@@ -1,6 +1,4 @@
-#include "hierro/renderer/renderer.hpp"
-#include "hierro/renderer/resource_manager.hpp"
-#include "hierro/status.hpp"
+#include "hierro/hierro.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -42,13 +40,13 @@ hierro::Status run() {
         LifePush {
           s.image,
           d,
-          ctx.extent.width,
-          ctx.extent.height,
+          ctx.extent().width,
+          ctx.extent().height,
           frame == 0 ? 2u : 0u,
           frame == 0 ? 0u : 1u,
         }
       );
-      RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8));
+      RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8));
       return hierro::Ok();
     };
   };
@@ -134,8 +132,8 @@ hierro::Status run_imported_texture() {
   pass.on_execute([imported, output](hierro::RenderContext& ctx) -> hierro::Status {
     ASSIGN_OR_RETURN(auto src, ctx.sampled(imported));
     ASSIGN_OR_RETURN(uint32_t dst, ctx.storage(output));
-    ctx.push_data(LifePush { src.image, dst, ctx.extent.width, ctx.extent.height, 0, 1 });
-    return ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8);
+    ctx.push_data(LifePush { src.image, dst, ctx.extent().width, ctx.extent().height, 0, 1 });
+    return ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8);
   });
   auto probe = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
   auto& read_pass = r->graph().add_pass("read_output").read(output).write(probe);
@@ -143,8 +141,8 @@ hierro::Status run_imported_texture() {
   read_pass.on_execute([output, probe](hierro::RenderContext& ctx) -> hierro::Status {
     ASSIGN_OR_RETURN(auto src, ctx.sampled(output));
     ASSIGN_OR_RETURN(uint32_t dst, ctx.storage(probe));
-    ctx.push_data(LifePush { src.image, dst, ctx.extent.width, ctx.extent.height, 0, 1 });
-    return ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8);
+    ctx.push_data(LifePush { src.image, dst, ctx.extent().width, ctx.extent().height, 0, 1 });
+    return ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8);
   });
 
   RETURN_IF_ERROR(r->render_frame());
@@ -197,8 +195,8 @@ hierro::Status run_imported_mips() {
     struct Push {
       uint32_t src, dst, width, height;
     };
-    ctx.push_data(Push { sampled.image, storage, ctx.extent.width, ctx.extent.height });
-    return ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8);
+    ctx.push_data(Push { sampled.image, storage, ctx.extent().width, ctx.extent().height });
+    return ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8);
   });
   RETURN_IF_ERROR(r->render_frame());
   ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(output));
@@ -229,13 +227,13 @@ hierro::Status run_soup() {
         LifePush {
           s2.image,
           d2,
-          ctx.extent.width,
-          ctx.extent.height,
+          ctx.extent().width,
+          ctx.extent().height,
           frame == 0 ? 1u : 0u,
           frame == 0 ? 0u : 1u,
         }
       );
-      RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent.width, ctx.extent.height, 8, 8));
+      RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8));
       return hierro::Ok();
     };
   };

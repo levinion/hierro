@@ -1,8 +1,5 @@
+#include "hierro/hierro.hpp"
 // Regression: attach_pipeline used to fail or invoke UB on success.
-#include "hierro/renderer/renderer.hpp"
-#include "hierro/renderer/render_graph.hpp"
-#include "hierro/renderer/vertex.hpp"
-#include "hierro/status.hpp"
 #include <cstdint>
 #include <utility>
 #include <glm/glm.hpp>
@@ -21,20 +18,17 @@ hierro::Status run() {
 
   ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
   ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
-  ASSIGN_OR_RETURN(
-    auto tiny_buffer,
-    hierro::Buffer::init(
-      *r,
-      vk::BufferCreateInfo().setSize(3).setUsage(vk::BufferUsageFlagBits::eStorageBuffer)
-    )
-  );
+  hierro::BufferDesc tiny_desc;
+  tiny_desc.size = 3;
+  tiny_desc.usage = hierro::BufferUsage::eStorage;
+  ASSIGN_OR_RETURN(auto tiny_buffer, hierro::Buffer::create(*r, tiny_desc));
   test::check(
     tiny_buffer->size() == 3 && tiny_buffer->mapped().size() == 3,
-    "buffer reports logical VkBuffer size"
+    "buffer reports logical size"
   );
   const uint8_t byte = 0x7f;
   auto out_of_bounds = tiny_buffer->write(3, &byte, 1);
-  test::check(!out_of_bounds, "buffer writes reject ranges beyond logical VkBuffer size");
+  test::check(!out_of_bounds, "buffer writes reject ranges beyond logical size");
 
   hierro::MeshData mesh;
   mesh.vertices = {
@@ -86,17 +80,26 @@ hierro::Status run() {
   auto fixed = g.add_color_target(hierro::Format::eR8G8B8A8Unorm, { fixed_width, fixed_height });
   auto& fixed_pass = g.add_pass("fixed_extent").write(fixed).clear_color(0.f, 0.f, 1.f, 1.f);
   RETURN_IF_ERROR(fixed_pass.attach_pipeline("shaders/geometry.spv"));
-  fixed_pass.on_execute([address](hierro::RenderContext& ctx) -> hierro::Status {
-    ctx.push_data(GeometryPush { address.verts, address.indices });
-    ctx.draw(3);
-    return hierro::Ok();
-  });
+  bool fixed_context_extent = false;
+  fixed_pass.on_execute(
+    [address, &fixed_context_extent](hierro::RenderContext& ctx) -> hierro::Status {
+      fixed_context_extent =
+        ctx.extent().width == fixed_width && ctx.extent().height == fixed_height;
+      ctx.push_data(GeometryPush { address.verts, address.indices });
+      ctx.draw(3);
+      return hierro::Ok();
+    }
+  );
 
   RETURN_IF_ERROR(r->render_frame());
   ASSIGN_OR_RETURN(auto fixed_snap, r->snapshot(fixed));
   test::check(
     fixed_snap.width == fixed_width && fixed_snap.height == fixed_height,
     "fixed-extent graphics pass renders at the target extent"
+  );
+  test::check(
+    fixed_context_extent,
+    "fixed-extent graphics pass reports the target extent through RenderContext"
   );
   bool fixed_red = fixed_snap.pixels.size() == size_t(fixed_width) * fixed_height * 4;
   for (size_t i = 0; fixed_red && i < fixed_snap.pixels.size(); i += 4) {

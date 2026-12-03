@@ -1,9 +1,6 @@
-#include "hierro/renderer/buffer.hpp"
-#include "hierro/renderer/renderer.hpp"
-#include "hierro/status.hpp"
+#include "hierro/hierro.hpp"
 #include <algorithm>
 #include <cstdint>
-#include <vulkan/vulkan.hpp>
 
 #include "check.hpp"
 
@@ -22,37 +19,22 @@ hierro::Status run() {
   ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(W, H)));
   ASSIGN_OR_RETURN(auto r, hierro::Renderer::init(*canvas));
 
-  ASSIGN_OR_RETURN(
-    auto buf,
-    hierro::Buffer::init(
-      *r,
-      vk::BufferCreateInfo()
-        .setSize(W * H * sizeof(uint32_t))
-        .setUsage(
-          vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress
-        )
-    )
-  );
+  hierro::BufferDesc buffer_desc;
+  buffer_desc.size = W * H * sizeof(uint32_t);
+  buffer_desc.usage = hierro::BufferUsage::eStorage | hierro::BufferUsage::eDeviceAddress;
+  buffer_desc.host_visible = true;
+  buffer_desc.host_random_access = true;
+  ASSIGN_OR_RETURN(auto buf, hierro::Buffer::create(*r, buffer_desc));
   std::ranges::fill(buf->mapped(), uint8_t(0));
 
   auto& pass = r->graph().add_pass("fill");
   RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill.spv"));
-  hierro::GpuAddress addr = buf->get_address();
-  const vk::Buffer raw_buffer = buf->buffer;
-  const vk::DeviceSize buffer_size = buf->size();
-  pass.on_execute([addr, raw_buffer, buffer_size](hierro::RenderContext& ctx) -> hierro::Status {
+  hierro::GpuAddress addr = buf->address();
+  auto* buffer = buf.get();
+  pass.on_execute([addr, buffer](hierro::RenderContext& ctx) -> hierro::Status {
     ctx.push_data(FillPush { addr, W, H });
     RETURN_IF_ERROR(ctx.dispatch_2d(W, H, 8, 8));
-    const auto host_read = vk::BufferMemoryBarrier2()
-                             .setSrcStageMask(vk::PipelineStageFlagBits2::eComputeShader)
-                             .setSrcAccessMask(vk::AccessFlagBits2::eShaderWrite)
-                             .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
-                             .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
-                             .setBuffer(raw_buffer)
-                             .setOffset(0)
-                             .setSize(buffer_size);
-    ctx.cmd.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(host_read));
-    return hierro::Ok();
+    return ctx.host_read(*buffer);
   });
 
   RETURN_IF_ERROR(r->render_frame());

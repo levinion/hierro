@@ -15,9 +15,6 @@ endif()
 add_executable(deferred main.cpp)
 target_link_libraries(deferred PRIVATE hierro)
 target_include_directories(deferred PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-target_compile_definitions(deferred PRIVATE
-  VULKAN_HPP_NO_EXCEPTIONS GLM_FORCE_DEPTH_ZERO_TO_ONE
-  GLM_ENABLE_EXPERIMENTAL GLFW_INCLUDE_VULKAN SPDLOG_NO_EXCEPTIONS)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
 hierro_compile_slang(gbuffer

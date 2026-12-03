@@ -1,5 +1,4 @@
-#include "hierro/renderer/renderer.hpp"
-#include "hierro/status.hpp"
+#include "hierro/hierro.hpp"
 #include <cstdint>
 #include <vector>
 

@@ -15,9 +15,6 @@ endif()
 add_executable(forward main.cpp)
 target_link_libraries(forward PRIVATE hierro)
 target_include_directories(forward PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-target_compile_definitions(forward PRIVATE
-  VULKAN_HPP_NO_EXCEPTIONS GLM_FORCE_DEPTH_ZERO_TO_ONE
-  GLM_ENABLE_EXPERIMENTAL GLFW_INCLUDE_VULKAN SPDLOG_NO_EXCEPTIONS)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
 hierro_compile_slang(shader

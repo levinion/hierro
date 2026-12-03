@@ -18,9 +18,6 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(OpenEXR IMPORTED_TARGET REQUIRED OpenEXR)
 target_link_libraries(offscreen PRIVATE PkgConfig::OpenEXR)
 target_include_directories(offscreen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-target_compile_definitions(offscreen PRIVATE
-  VULKAN_HPP_NO_EXCEPTIONS GLM_FORCE_DEPTH_ZERO_TO_ONE
-  GLM_ENABLE_EXPERIMENTAL GLFW_INCLUDE_VULKAN SPDLOG_NO_EXCEPTIONS)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
 # shader (same source as ../forward)
