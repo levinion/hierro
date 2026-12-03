@@ -1,5 +1,7 @@
 // Fullscreen present for the Life state: alive cells warm white,
 // dead cells deep blue-black.
+#include "bindless.slang"
+
 struct Push {
   uint tex;
   uint samp;
@@ -24,8 +26,8 @@ VSOut vertMain(uint vid : SV_VertexID) {
 
 [shader("fragment")]
 float4 fragMain(VSOut i) : SV_Target {
-  Texture2D<float4> state = (DescriptorHandle<Texture2D<float4>>)push.tex;
-  SamplerState samp = (DescriptorHandle<SamplerState>)push.samp;
+  Texture2D<float4> state = hierro_texture(push.tex);
+  SamplerState samp = hierro_sampler(push.samp);
   float v = state.Sample(samp, i.uv).r;
   float3 c = lerp(float3(0.02, 0.03, 0.08), float3(0.9, 1.0, 0.95), v);
   return float4(c, 1.0);

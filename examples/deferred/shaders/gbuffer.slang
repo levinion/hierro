@@ -1,3 +1,5 @@
+#include "bindless.slang"
+
 struct Vertex {
   float pos[3];
   float color[3];
@@ -41,7 +43,7 @@ VSOut vertMain(uint vid : SV_VertexID) {
 
 [shader("fragment")]
 float4 fragMain(VSOut i) : SV_Target {
-  Texture2D tex = (DescriptorHandle<Texture2D>)push.tex;
-  SamplerState samp = (DescriptorHandle<SamplerState>)push.samp;
+  Texture2D<float4> tex = hierro_texture(push.tex);
+  SamplerState samp = hierro_sampler(push.samp);
   return tex.Sample(samp, i.uv);
 }

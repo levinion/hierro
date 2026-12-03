@@ -11,6 +11,10 @@ namespace hierro {
 class Renderer;
 class Pipeline;
 
+// Out-of-line bridge so this header can keep Renderer incomplete while
+// RenderContext::push_data() remains a cheap inline template.
+void push_data(Renderer& renderer, vk::raii::CommandBuffer& cmd, const void* data, size_t size);
+
 class RenderContext {
 public:
   RenderContext(
@@ -29,7 +33,8 @@ public:
 
   template<typename T>
   void push_data(const T& data) {
-    this->cmd.pushDataEXT(vk::PushDataInfoEXT().setData({ &data, sizeof(T) }));
+    static_assert(sizeof(T) <= 128, "push data exceeds 128-byte Vulkan minimum limit");
+    hierro::push_data(this->renderer, this->cmd, &data, sizeof(T));
   }
 
   float aspect_ratio() const {

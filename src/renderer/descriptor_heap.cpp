@@ -1,14 +1,19 @@
 #include "hierro/renderer/descriptor_heap.hpp"
+#include "hierro/renderer/device.hpp"
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
-#include <algorithm>
+#include <array>
 #include <bit>
 #include <limits>
 #include <spdlog/spdlog.h>
 
 namespace hierro {
 namespace {
+  constexpr uint32_t kBindlessSampledBinding = 0;
+  constexpr uint32_t kBindlessStorageBinding = 1;
+  constexpr uint32_t kBindlessSamplerBinding = 2;
+
   bool checked_add(vk::DeviceSize a, vk::DeviceSize b, vk::DeviceSize& out) {
     if (a > std::numeric_limits<vk::DeviceSize>::max() - b) {
       return false;
@@ -61,6 +66,10 @@ namespace {
 
 hierro::StatusOr<std::unique_ptr<DescriptorHeap>> DescriptorHeap::init(Renderer& renderer) {
   auto heap = std::make_unique<DescriptorHeap>(renderer);
+  if (renderer.device->binding_model == BindingModel::eBindlessSet) {
+    RETURN_IF_ERROR(heap->init_bindless());
+    return heap;
+  }
 
   auto properties = renderer.device->physical_device.getProperties2<
     vk::PhysicalDeviceProperties2,
@@ -150,7 +159,128 @@ hierro::StatusOr<std::unique_ptr<DescriptorHeap>> DescriptorHeap::init(Renderer&
   return heap;
 }
 
-void DescriptorHeap::bind(vk::raii::CommandBuffer& command_buffer) {
+hierro::Status DescriptorHeap::init_bindless() {
+  auto& device = this->renderer_->device->device;
+
+  std::array<vk::DescriptorSetLayoutBinding, 3> bindings = {
+    vk::DescriptorSetLayoutBinding()
+      .setBinding(kBindlessSampledBinding)
+      .setDescriptorType(vk::DescriptorType::eSampledImage)
+      .setDescriptorCount(static_cast<uint32_t>(this->resource_descriptor_limit_))
+      .setStageFlags(
+        vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
+        | vk::ShaderStageFlagBits::eCompute
+      ),
+    vk::DescriptorSetLayoutBinding()
+      .setBinding(kBindlessStorageBinding)
+      .setDescriptorType(vk::DescriptorType::eStorageImage)
+      .setDescriptorCount(static_cast<uint32_t>(this->resource_descriptor_limit_))
+      .setStageFlags(
+        vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
+        | vk::ShaderStageFlagBits::eCompute
+      ),
+    vk::DescriptorSetLayoutBinding()
+      .setBinding(kBindlessSamplerBinding)
+      .setDescriptorType(vk::DescriptorType::eSampler)
+      .setDescriptorCount(static_cast<uint32_t>(this->sampler_descriptor_limit_))
+      .setStageFlags(
+        vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
+        | vk::ShaderStageFlagBits::eCompute
+      ),
+  };
+  std::array<vk::DescriptorBindingFlags, 3> binding_flags = {
+    vk::DescriptorBindingFlagBits::ePartiallyBound
+      | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
+    vk::DescriptorBindingFlagBits::ePartiallyBound
+      | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
+    vk::DescriptorBindingFlagBits::ePartiallyBound
+      | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
+  };
+  auto binding_flags_info =
+    vk::DescriptorSetLayoutBindingFlagsCreateInfo().setBindingFlags(binding_flags);
+
+  VK_ASSIGN_OR_RETURN(
+    this->bindless_set_layout_,
+    device.createDescriptorSetLayout(
+      vk::DescriptorSetLayoutCreateInfo()
+        .setFlags(vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool)
+        .setPNext(&binding_flags_info)
+        .setBindings(bindings)
+    )
+  );
+
+  std::array<vk::DescriptorPoolSize, 3> pool_sizes = {
+    vk::DescriptorPoolSize()
+      .setType(vk::DescriptorType::eSampledImage)
+      .setDescriptorCount(static_cast<uint32_t>(this->resource_descriptor_limit_)),
+    vk::DescriptorPoolSize()
+      .setType(vk::DescriptorType::eStorageImage)
+      .setDescriptorCount(static_cast<uint32_t>(this->resource_descriptor_limit_)),
+    vk::DescriptorPoolSize()
+      .setType(vk::DescriptorType::eSampler)
+      .setDescriptorCount(static_cast<uint32_t>(this->sampler_descriptor_limit_)),
+  };
+  VK_ASSIGN_OR_RETURN(
+    this->bindless_pool_,
+    device.createDescriptorPool(
+      vk::DescriptorPoolCreateInfo()
+        .setFlags(
+          vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind
+          | vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet
+        )
+        .setMaxSets(1)
+        .setPoolSizes(pool_sizes)
+    )
+  );
+
+  const std::array<vk::DescriptorSetLayout, 1> set_layouts { *this->bindless_set_layout_ };
+  VK_ASSIGN_OR_RETURN(
+    auto sets,
+    device.allocateDescriptorSets(
+      vk::DescriptorSetAllocateInfo()
+        .setDescriptorPool(*this->bindless_pool_)
+        .setSetLayouts(set_layouts)
+    )
+  );
+  if (sets.empty()) {
+    return hierro::Internal("DescriptorHeap: descriptor set allocation returned no sets");
+  }
+  this->bindless_set_ = std::move(sets.front());
+
+  auto push_range = vk::PushConstantRange()
+                      .setStageFlags(
+                        vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
+                        | vk::ShaderStageFlagBits::eCompute
+                      )
+                      .setOffset(0)
+                      .setSize(128);
+  VK_ASSIGN_OR_RETURN(
+    this->bindless_pipeline_layout_,
+    device.createPipelineLayout(
+      vk::PipelineLayoutCreateInfo().setSetLayouts(set_layouts).setPushConstantRanges(push_range)
+    )
+  );
+
+  spdlog::debug(
+    "DescriptorHeap: bindless set 0 (sampled={}, storage={}, samplers={})",
+    this->resource_descriptor_limit_,
+    this->resource_descriptor_limit_,
+    this->sampler_descriptor_limit_
+  );
+  return hierro::Ok();
+}
+
+void DescriptorHeap::bind(
+  vk::raii::CommandBuffer& command_buffer,
+  vk::PipelineBindPoint bind_point
+) {
+  if (this->renderer_->device->binding_model == BindingModel::eBindlessSet) {
+    const std::array<vk::DescriptorSet, 1> descriptor_sets { *this->bindless_set_ };
+    command_buffer
+      .bindDescriptorSets(bind_point, *this->bindless_pipeline_layout_, 0, descriptor_sets, {});
+    return;
+  }
+
   auto resource_heap_info =
     vk::BindHeapInfoEXT()
       .setHeapRange(
@@ -175,21 +305,28 @@ void DescriptorHeap::bind(vk::raii::CommandBuffer& command_buffer) {
   command_buffer.bindSamplerHeapEXT(sampler_heap_info);
 }
 
-uint32_t DescriptorHeap::alloc_image(vk::ImageViewCreateInfo info) {
-  return this->alloc_resource(vk::DescriptorType::eSampledImage, info);
+vk::PipelineLayout DescriptorHeap::pipeline_layout() const {
+  if (this->renderer_->device->binding_model != BindingModel::eBindlessSet) {
+    return nullptr;
+  }
+  return *this->bindless_pipeline_layout_;
 }
 
-uint32_t DescriptorHeap::alloc_storage_image(vk::ImageViewCreateInfo info) {
-  return this->alloc_resource(vk::DescriptorType::eStorageImage, info);
+uint32_t DescriptorHeap::alloc_image(const Image& image) {
+  return this->alloc_resource(vk::DescriptorType::eSampledImage, image);
 }
 
-uint32_t DescriptorHeap::alloc_resource(vk::DescriptorType type, vk::ImageViewCreateInfo info) {
+uint32_t DescriptorHeap::alloc_storage_image(const Image& image) {
+  return this->alloc_resource(vk::DescriptorType::eStorageImage, image);
+}
+
+uint32_t DescriptorHeap::alloc_resource(vk::DescriptorType type, const Image& image) {
   if (this->resource_index_ >= this->resource_descriptor_limit_) {
     spdlog::error("DescriptorHeap resource overflow (limit {})", this->resource_descriptor_limit_);
     return UINT32_MAX;
   }
   const uint32_t index = this->resource_index_++;
-  auto status = this->write_resource(index, type, info);
+  auto status = this->write_resource(index, type, image);
   if (!status) {
     --this->resource_index_;
     spdlog::error("DescriptorHeap resource write failed: {}", status.error().message);
@@ -198,14 +335,33 @@ uint32_t DescriptorHeap::alloc_resource(vk::DescriptorType type, vk::ImageViewCr
   return index;
 }
 
-hierro::Status DescriptorHeap::write_resource(
-  uint32_t index,
-  vk::DescriptorType type,
-  vk::ImageViewCreateInfo info
-) {
+hierro::Status
+DescriptorHeap::write_resource(uint32_t index, vk::DescriptorType type, const Image& image) {
   if (index >= this->resource_descriptor_limit_) {
     return hierro::ResourceExhausted("DescriptorHeap resource index out of range");
   }
+
+  if (this->renderer_->device->binding_model == BindingModel::eBindlessSet) {
+    auto layout = type == vk::DescriptorType::eStorageImage
+      ? vk::ImageLayout::eGeneral
+      : vk::ImageLayout::eShaderReadOnlyOptimal;
+    auto image_info =
+      vk::DescriptorImageInfo().setImageView(*image.image_view).setImageLayout(layout);
+    const uint32_t binding =
+      type == vk::DescriptorType::eStorageImage ? kBindlessStorageBinding : kBindlessSampledBinding;
+    const std::array writes {
+      vk::WriteDescriptorSet()
+        .setDstSet(*this->bindless_set_)
+        .setDstBinding(binding)
+        .setDstArrayElement(index)
+        .setDescriptorCount(1)
+        .setDescriptorType(type)
+        .setPImageInfo(&image_info),
+    };
+    this->renderer_->device->device.updateDescriptorSets(writes, {});
+    return hierro::Ok();
+  }
+
   auto mapped = this->resource_heap_buffer->mapped();
   if (mapped.empty()) {
     return hierro::NotInitialized("DescriptorHeap: resource heap unmapped");
@@ -218,8 +374,9 @@ hierro::Status DescriptorHeap::write_resource(
   }
   auto layout = type == vk::DescriptorType::eStorageImage ? vk::ImageLayout::eGeneral
                                                           : vk::ImageLayout::eShaderReadOnlyOptimal;
-  auto image = vk::ImageDescriptorInfoEXT().setPView(&info).setLayout(layout);
-  auto descriptor_data = vk::ResourceDescriptorDataEXT().setPImage(&image);
+  auto image_descriptor =
+    vk::ImageDescriptorInfoEXT().setPView(&image.image_view_info).setLayout(layout);
+  auto descriptor_data = vk::ResourceDescriptorDataEXT().setPImage(&image_descriptor);
   auto descriptor_info = vk::ResourceDescriptorInfoEXT().setType(type).setData(descriptor_data);
   auto heap_address_range =
     vk::HostAddressRangeEXT().setAddress(mapped.data() + offset).setSize(size);
@@ -229,18 +386,18 @@ hierro::Status DescriptorHeap::write_resource(
   return this->resource_heap_buffer->flush(offset, size);
 }
 
-hierro::Status DescriptorHeap::update_image(uint32_t index, vk::ImageViewCreateInfo info) {
+hierro::Status DescriptorHeap::update_image(uint32_t index, const Image& image) {
   if (index >= this->resource_index_) {
     return hierro::InvalidArgument("DescriptorHeap::update_image: slot was not allocated");
   }
-  return this->write_resource(index, vk::DescriptorType::eSampledImage, info);
+  return this->write_resource(index, vk::DescriptorType::eSampledImage, image);
 }
 
-hierro::Status DescriptorHeap::update_storage_image(uint32_t index, vk::ImageViewCreateInfo info) {
+hierro::Status DescriptorHeap::update_storage_image(uint32_t index, const Image& image) {
   if (index >= this->resource_index_) {
     return hierro::InvalidArgument("DescriptorHeap::update_storage_image: slot was not allocated");
   }
-  return this->write_resource(index, vk::DescriptorType::eStorageImage, info);
+  return this->write_resource(index, vk::DescriptorType::eStorageImage, image);
 }
 
 uint32_t DescriptorHeap::alloc_sampler(vk::SamplerCreateInfo info) {
@@ -272,6 +429,24 @@ hierro::Status DescriptorHeap::write_sampler(uint32_t index, vk::SamplerCreateIn
   if (index >= this->sampler_descriptor_limit_) {
     return hierro::ResourceExhausted("DescriptorHeap sampler index out of range");
   }
+
+  if (this->renderer_->device->binding_model == BindingModel::eBindlessSet) {
+    VK_ASSIGN_OR_RETURN(auto sampler, this->renderer_->device->device.createSampler(info));
+    this->owned_samplers_.emplace_back(std::move(sampler));
+    auto sampler_info = vk::DescriptorImageInfo().setSampler(*this->owned_samplers_.back());
+    const std::array writes {
+      vk::WriteDescriptorSet()
+        .setDstSet(*this->bindless_set_)
+        .setDstBinding(kBindlessSamplerBinding)
+        .setDstArrayElement(index)
+        .setDescriptorCount(1)
+        .setDescriptorType(vk::DescriptorType::eSampler)
+        .setPImageInfo(&sampler_info),
+    };
+    this->renderer_->device->device.updateDescriptorSets(writes, {});
+    return hierro::Ok();
+  }
+
   auto mapped = this->sampler_heap_buffer->mapped();
   if (mapped.empty()) {
     return hierro::NotInitialized("DescriptorHeap: sampler heap unmapped");
@@ -291,7 +466,7 @@ hierro::Status DescriptorHeap::write_sampler(uint32_t index, vk::SamplerCreateIn
 }
 
 TextureHandles DescriptorHeap::alloc_texture(Texture& texture) {
-  uint32_t t = this->alloc_image(texture.image->image_view_info);
+  uint32_t t = this->alloc_image(*texture.image);
   if (t == UINT32_MAX) {
     return {};
   }

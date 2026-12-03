@@ -1,6 +1,8 @@
 // Conway's Game of Life, one generation per dispatch. State lives in R
 // (0.0 dead / 1.0 alive); src is sampled (texel fetch, no sampler needed),
 // dst is a UAV. init seeds a random soup so no CPU upload path is needed.
+#include "bindless.slang"
+
 struct Push {
   uint src_img;
   uint dst_img;
@@ -25,7 +27,7 @@ void compMain(uint3 tid : SV_DispatchThreadID) {
     return;
   }
   RWTexture2D<float4> dst =
-    (DescriptorHandle<RWTexture2D<float4>>)push.dst_img;
+    hierro_storage_image(push.dst_img);
   if (push.init != 0) {
     dst[tid.xy] =
       (hash(tid.xy) % 100u < 18u) ? float4(1, 1, 1, 1) : float4(0, 0, 0, 1);
@@ -34,7 +36,7 @@ void compMain(uint3 tid : SV_DispatchThreadID) {
   if (push.step == 0) {
     return;
   }
-  Texture2D<float4> src = (DescriptorHandle<Texture2D<float4>>)push.src_img;
+  Texture2D<float4> src = hierro_texture(push.src_img);
   int w = int(push.dim.x);
   int h = int(push.dim.y);
   // Dead-border semantics: out-of-range neighbours count as dead.

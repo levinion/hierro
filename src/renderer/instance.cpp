@@ -2,6 +2,8 @@
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
 #include "hierro/renderer/renderer.hpp"
+#include <algorithm>
+#include <cstring>
 #include <spdlog/spdlog.h>
 
 #ifdef NDEBUG
@@ -36,11 +38,25 @@ namespace hierro {
 hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(Renderer& renderer) {
   auto instance = std::make_unique<Instance>(renderer);
 
+  // App version is the lower of what the loader offers and the newest API
+  // Hierro knows how to negotiate. 1.3 is the hard floor for both backends.
+  uint32_t loader_version = VK_API_VERSION_1_0;
+  const VkResult version_result = vkEnumerateInstanceVersion(&loader_version);
+  if (version_result != VK_SUCCESS) {
+    return hierro::Unsupported(
+      "vkEnumerateInstanceVersion failed: " + std::to_string(static_cast<int>(version_result))
+    );
+  }
+  const uint32_t api_version = std::min(loader_version, static_cast<uint32_t>(vk::ApiVersion14));
+  if (api_version < VK_API_VERSION_1_3) {
+    return hierro::Unsupported("Vulkan 1.3 or newer is required by the loader");
+  }
+
   auto app_info = vk::ApplicationInfo()
                     .setPApplicationName("Hierro")
                     .setPEngineName("Hierro")
                     .setEngineVersion(VK_MAKE_VERSION(1, 0, 0))
-                    .setApiVersion(vk::ApiVersion14);
+                    .setApiVersion(api_version);
 
   std::vector<char const*> layers;
   if (enable_validation_layers) {
@@ -92,7 +108,25 @@ hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(Renderer& renderer) {
     }
   }
 
+  // Portability enumeration is required to see MoltenVK/portability-only
+  // devices on macOS. Enable it whenever the loader advertises it.
+  vk::InstanceCreateFlags instance_flags;
+  bool has_portability_enumeration =
+    std::ranges::any_of(extension_properties, [](auto const& property) {
+      return strcmp(property.extensionName, vk::KHRPortabilityEnumerationExtensionName) == 0;
+    });
+  if (has_portability_enumeration) {
+    const bool already_enabled = std::ranges::any_of(extensions, [](const char* extension) {
+      return strcmp(extension, vk::KHRPortabilityEnumerationExtensionName) == 0;
+    });
+    if (!already_enabled) {
+      extensions.push_back(vk::KHRPortabilityEnumerationExtensionName);
+    }
+    instance_flags |= vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR;
+  }
+
   auto create_info = vk::InstanceCreateInfo()
+                       .setFlags(instance_flags)
                        .setPApplicationInfo(&app_info)
                        .setEnabledExtensionCount(extensions.size())
                        .setPpEnabledExtensionNames(extensions.data())

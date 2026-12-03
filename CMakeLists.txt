@@ -6,9 +6,10 @@ project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
 option(HIERRO_BUILD_TESTS "Build unit tests" ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-if(CMAKE_BUILD_TYPE MATCHES 'Release')
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
 endif()
 
@@ -34,31 +35,64 @@ set(VERSION_MACRO_NAME "${UPPER_NAME}_PROJECT_VERSION")
 target_compile_definitions(${NAME} PUBLIC
   ${VERSION_MACRO_NAME}="${VERSION}"
   VULKAN_HPP_NO_EXCEPTIONS
+  VK_ENABLE_BETA_EXTENSIONS
   GLM_FORCE_DEPTH_ZERO_TO_ONE
   GLM_ENABLE_EXPERIMENTAL
   GLFW_INCLUDE_VULKAN
   SPDLOG_NO_EXCEPTIONS
 )
-find_package(PkgConfig REQUIRED)
-function(target_add_dependence target pkgname)
-  pkg_check_modules(${pkgname} REQUIRED ${pkgname})
-  target_link_libraries(${target} PRIVATE ${${pkgname}_LIBRARIES})
-  target_include_directories(${target} PUBLIC ${${pkgname}_INCLUDE_DIRS})
-endfunction()
-target_add_dependence(${NAME} vulkan)
+find_package(PkgConfig QUIET)
+
+# Vulkan: prefer the SDK's CMake package. LunarG's macOS SDK ships no
+# vulkan.pc, while pkg-config remains the fallback for distro packages.
+# Headers must provide VK_EXT_descriptor_heap and
+# VK_KHR_shader_untyped_pointers (Vulkan-Headers 1.4.369 or newer).
+find_package(Vulkan QUIET)
+if(Vulkan_FOUND)
+  if(TARGET Vulkan::Vulkan)
+    target_link_libraries(${NAME} PUBLIC Vulkan::Vulkan)
+  else()
+    target_link_libraries(${NAME} PUBLIC ${Vulkan_LIBRARIES})
+    target_include_directories(${NAME} PUBLIC ${Vulkan_INCLUDE_DIRS})
+  endif()
+elseif(PkgConfig_FOUND)
+  pkg_check_modules(vulkan REQUIRED IMPORTED_TARGET vulkan)
+  target_link_libraries(${NAME} PUBLIC PkgConfig::vulkan)
+else()
+  message(FATAL_ERROR "Vulkan not found (install the LunarG SDK or Vulkan development files)")
+endif()
 # no absl: errors are std::expected-based (see hierro/status.hpp),
 # maps are std::unordered_map
 # PRIVATE: spdlog is engine-src only; status.hpp (consumer-facing)
 # logs via fprintf so consumers never need spdlog headers.
-pkg_check_modules(spdlog REQUIRED spdlog)
-target_link_libraries(${NAME} PRIVATE ${spdlog_LIBRARIES})
-target_include_directories(${NAME} PRIVATE ${spdlog_INCLUDE_DIRS})
+if(PkgConfig_FOUND)
+  pkg_check_modules(spdlog IMPORTED_TARGET spdlog)
+endif()
+if(PkgConfig_FOUND AND spdlog_FOUND)
+  target_link_libraries(${NAME} PRIVATE PkgConfig::spdlog)
+else()
+  find_package(spdlog CONFIG REQUIRED)
+  target_link_libraries(${NAME} PRIVATE spdlog::spdlog)
+endif()
 # PRIVATE: engine-internal headers (e.g. src/renderer/vk_result.hpp)
 # live next to their .cpp, not in the public include/ tree.
 target_include_directories(${NAME} PRIVATE src)
 # Windowed canvas is engine-internal (GLFW-backed WindowCanvas,
 # src/renderer/canvas.cpp), same level as the offscreen path.
-target_add_dependence(${NAME} glfw3)
+if(PkgConfig_FOUND)
+  pkg_check_modules(glfw3 IMPORTED_TARGET glfw3)
+endif()
+if(PkgConfig_FOUND AND glfw3_FOUND)
+  target_link_libraries(${NAME} PRIVATE PkgConfig::glfw3)
+else()
+  find_package(glfw3 CONFIG REQUIRED)
+  if(TARGET glfw)
+    target_link_libraries(${NAME} PRIVATE glfw)
+  else()
+    target_link_libraries(${NAME} PRIVATE glfw3::glfw3)
+  endif()
+endif()
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 find_package(glm REQUIRED)
 target_link_libraries(${NAME} PUBLIC glm::glm)
 # absolute: must also work when this file is pulled in via add_subdirectory

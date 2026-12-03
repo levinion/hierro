@@ -2,6 +2,8 @@
 // examples/life/shaders/life.slang, plus init==2 which seeds a glider
 // (init==1 keeps the random soup). A glider has period 4 and translates
 // by (+1,+1), so exact pixel assertions are possible.
+#include "bindless.slang"
+
 struct Push {
   uint src_img;
   uint dst_img;
@@ -50,7 +52,7 @@ void compMain(uint3 tid : SV_DispatchThreadID) {
     return;
   }
   RWTexture2D<float4> dst =
-    (DescriptorHandle<RWTexture2D<float4>>)push.dst_img;
+    hierro_storage_image(push.dst_img);
   if (push.init == 2) {
     // Glider (period 4, translates (+1,+1) per period):
     //   .X.
@@ -71,7 +73,7 @@ void compMain(uint3 tid : SV_DispatchThreadID) {
   if (push.step == 0) {
     return;
   }
-  Texture2D<float4> src = (DescriptorHandle<Texture2D<float4>>)push.src_img;
+  Texture2D<float4> src = hierro_texture(push.src_img);
   float next = life_next(src, tid.xy, push.dim);
   dst[tid.xy] = float4(next, next, next, 1.0);
 }

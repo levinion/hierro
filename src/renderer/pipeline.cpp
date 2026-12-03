@@ -1,36 +1,75 @@
 #include "hierro/renderer/pipeline.hpp"
 #include "hierro/renderer/format.hpp"
 
+#include "hierro/renderer/device.hpp"
 #include "hierro/renderer/renderer.hpp"
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
 #include "hierro/fs.hpp"
 
 namespace hierro {
+namespace {
+  hierro::StatusOr<std::filesystem::path>
+  resolve_shader_path(const std::filesystem::path& path, BindingModel model) {
+    if (model != BindingModel::eBindlessSet) {
+      return path;
+    }
+    auto bindless = path;
+    bindless.replace_extension(".bindless.spv");
+    std::error_code error;
+    if (!std::filesystem::exists(bindless, error)) {
+      return hierro::NotFound(
+        "bindless shader not found: " + bindless.string()
+        + " (the device selected the bindless descriptor set backend; "
+          "rebuild the shaders so the .bindless.spv variant is generated)"
+      );
+    }
+    return bindless;
+  }
+} // namespace
 
 hierro::StatusOr<std::unique_ptr<Pipeline>>
 Pipeline::create(Renderer& renderer_, PipelineDesc desc) {
   auto pipeline = std::make_unique<Pipeline>();
   pipeline->is_compute = desc.compute;
 
-  ASSIGN_OR_RETURN(auto shader_code, hierro::read_to_bytes(desc.shader));
+  ASSIGN_OR_RETURN(
+    auto shader_path,
+    resolve_shader_path(desc.shader, renderer_.device->binding_model)
+  );
+  ASSIGN_OR_RETURN(auto shader_code, hierro::read_to_bytes(shader_path));
   ASSIGN_OR_RETURN(auto shader_module, renderer_.create_shader_module(shader_code));
+
+  const bool bindless = renderer_.device->binding_model == BindingModel::eBindlessSet;
+  const vk::PipelineLayout pipeline_layout =
+    bindless ? renderer_.descriptor_heap->pipeline_layout() : vk::PipelineLayout {};
+  if (bindless && !pipeline_layout) {
+    return hierro::NotInitialized("Pipeline::create: bindless pipeline layout is missing");
+  }
 
   if (desc.compute) {
     auto comp_stage = vk::PipelineShaderStageCreateInfo()
                         .setStage(vk::ShaderStageFlagBits::eCompute)
                         .setModule(shader_module)
                         .setPName("compMain");
-    auto compute_info = vk::ComputePipelineCreateInfo().setStage(comp_stage).setLayout(nullptr);
-    auto flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(
-      vk::PipelineCreateFlagBits2KHR::eDescriptorHeapEXT
-    );
-    vk::StructureChain chain = { compute_info, flags2 };
-    VK_ASSIGN_OR_RETURN(
-      pipeline->pipeline,
-      renderer_.device->device
-        .createComputePipeline(nullptr, chain.get<vk::ComputePipelineCreateInfo>())
-    );
+    auto compute_info =
+      vk::ComputePipelineCreateInfo().setStage(comp_stage).setLayout(pipeline_layout);
+    if (bindless) {
+      VK_ASSIGN_OR_RETURN(
+        pipeline->pipeline,
+        renderer_.device->device.createComputePipeline(nullptr, compute_info)
+      );
+    } else {
+      auto flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(
+        vk::PipelineCreateFlagBits2KHR::eDescriptorHeapEXT
+      );
+      vk::StructureChain chain = { compute_info, flags2 };
+      VK_ASSIGN_OR_RETURN(
+        pipeline->pipeline,
+        renderer_.device->device
+          .createComputePipeline(nullptr, chain.get<vk::ComputePipelineCreateInfo>())
+      );
+    }
     renderer_.device->set_name(*pipeline->pipeline, "pipe:" + desc.shader.string() + ":compute");
     return pipeline;
   }
@@ -123,7 +162,7 @@ Pipeline::create(Renderer& renderer_, PipelineDesc desc) {
                                          .setPColorBlendState(&color_blending)
                                          .setPDynamicState(&dynamic_state)
                                          .setPDepthStencilState(&depth_stencil)
-                                         .setLayout(nullptr)
+                                         .setLayout(pipeline_layout)
                                          .setRenderPass(nullptr)
                                          .setSubpass(0);
 
@@ -132,21 +171,31 @@ Pipeline::create(Renderer& renderer_, PipelineDesc desc) {
                                           .setPColorAttachmentFormats(vk_colors.data())
                                           .setDepthAttachmentFormat(vk_depth);
 
-  auto pipeline_flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(
-    vk::PipelineCreateFlagBits2KHR::eDescriptorHeapEXT
-  );
-
-  vk::StructureChain pipeline_create_info_chain = { graphics_pipeline_create_info,
-                                                    pipeline_rendering_create_info,
-                                                    pipeline_flags2 };
-
-  VK_ASSIGN_OR_RETURN(
-    pipeline->pipeline,
-    renderer_.device->device.createGraphicsPipeline(
-      nullptr,
-      pipeline_create_info_chain.get<vk::GraphicsPipelineCreateInfo>()
-    )
-  );
+  if (bindless) {
+    vk::StructureChain pipeline_create_info_chain = { graphics_pipeline_create_info,
+                                                      pipeline_rendering_create_info };
+    VK_ASSIGN_OR_RETURN(
+      pipeline->pipeline,
+      renderer_.device->device.createGraphicsPipeline(
+        nullptr,
+        pipeline_create_info_chain.get<vk::GraphicsPipelineCreateInfo>()
+      )
+    );
+  } else {
+    auto pipeline_flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(
+      vk::PipelineCreateFlagBits2KHR::eDescriptorHeapEXT
+    );
+    vk::StructureChain pipeline_create_info_chain = { graphics_pipeline_create_info,
+                                                      pipeline_rendering_create_info,
+                                                      pipeline_flags2 };
+    VK_ASSIGN_OR_RETURN(
+      pipeline->pipeline,
+      renderer_.device->device.createGraphicsPipeline(
+        nullptr,
+        pipeline_create_info_chain.get<vk::GraphicsPipelineCreateInfo>()
+      )
+    );
+  }
   renderer_.device->set_name(*pipeline->pipeline, "pipe:" + desc.shader.string() + ":graphics");
   return pipeline;
 }

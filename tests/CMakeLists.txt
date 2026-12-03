@@ -14,61 +14,43 @@ function(hierro_add_test name)
     FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
 endfunction()
 
-find_program(
-  SLANGC_EXECUTABLE
-  slangc
-  HINTS
-  /opt/shader-slang-bin/bin
-  /usr/local/bin
-)
-if(NOT SLANGC_EXECUTABLE)
-  message(FATAL_ERROR "slangc not found (required to build test shaders)")
-endif()
-set(COMPUTE_SLANG_FLAGS
-  "-target;spirv;-profile;spirv_1_6;-g;-capability;spvDescriptorHeapEXT;-capability;SPV_KHR_untyped_pointers;-capability;SPV_KHR_physical_storage_buffer;-emit-spirv-directly;-fvk-use-entrypoint-name;-entry;compMain")
-foreach(s fill fill_image life_test mip_read)
-  add_custom_command(
-    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/${s}.spv
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-    COMMAND ${SLANGC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang ${COMPUTE_SLANG_FLAGS} -o ${CMAKE_CURRENT_BINARY_DIR}/shaders/${s}.spv
-    COMMENT "Compiling compute test shader ${s}"
-  )
-endforeach()
-add_custom_command(
-  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/ray_query.spv
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_query.slang
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-  COMMAND ${SLANGC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_query.slang -target spirv -profile spirv_1_6 -g -capability spvRayQueryKHR -emit-spirv-directly -fvk-use-entrypoint-name -entry compMain -o ${CMAKE_CURRENT_BINARY_DIR}/shaders/ray_query.spv
-  COMMENT "Compiling hardware ray-query test shader"
-)
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/HierroSlang.cmake)
 
-set(GRAPHICS_SLANG_FLAGS
-  "-target;spirv;-profile;spirv_1_6;-g;-capability;spvDescriptorHeapEXT;-capability;SPV_KHR_untyped_pointers;-capability;SPV_KHR_physical_storage_buffer;-emit-spirv-directly;-fvk-use-entrypoint-name;-entry;vertMain;-entry;fragMain")
-foreach(s geometry depth_preserve)
-  add_custom_command(
-    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/${s}.spv
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-    COMMAND ${SLANGC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang ${GRAPHICS_SLANG_FLAGS} -o ${CMAKE_CURRENT_BINARY_DIR}/shaders/${s}.spv
-    COMMENT "Compiling graphics test shader ${s}"
-  )
+# Every shader using the common bindless descriptors is compiled twice:
+# heap (<name>.spv) and bindless (<name>.bindless.spv).
+foreach(s fill fill_image life_test mip_read)
+  hierro_compile_slang(${s}
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
+    ENTRIES compMain)
 endforeach()
+foreach(s geometry depth_preserve)
+  hierro_compile_slang(${s}
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
+    ENTRIES vertMain fragMain)
+endforeach()
+
+# Hardware ray-query shaders use a private descriptor layout and push
+# constants, so they only need the plain SPIR-V variant.
+hierro_compile_slang(ray_query
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_query.slang
+  ENTRIES compMain
+  NO_BINDLESS
+  NO_DESCRIPTOR_HEAP
+  EXTRA_FLAGS -capability spvRayQueryKHR)
 
 hierro_add_test(staging test_staging.cpp)
 hierro_add_test(snapshot test_snapshot.cpp)
-hierro_add_test(compute test_compute.cpp
-  ${CMAKE_CURRENT_BINARY_DIR}/shaders/fill.spv
-  ${CMAKE_CURRENT_BINARY_DIR}/shaders/fill_image.spv)
-hierro_add_test(ray_query test_ray_query.cpp
-  ${CMAKE_CURRENT_BINARY_DIR}/shaders/ray_query.spv)
-hierro_add_test(life test_life.cpp
-  ${CMAKE_CURRENT_BINARY_DIR}/shaders/life_test.spv
-  ${CMAKE_CURRENT_BINARY_DIR}/shaders/mip_read.spv)
-hierro_add_test(resize test_resize.cpp ${CMAKE_CURRENT_BINARY_DIR}/shaders/fill_image.spv)
-hierro_add_test(preserve test_preserve.cpp
-  ${CMAKE_CURRENT_BINARY_DIR}/shaders/depth_preserve.spv)
-hierro_add_test(graphics test_graphics.cpp
-  ${CMAKE_CURRENT_BINARY_DIR}/shaders/geometry.spv)
+hierro_add_test(compute test_compute.cpp)
+add_dependencies(hierro_test_compute hierro_shader_fill hierro_shader_fill_image)
+hierro_add_test(ray_query test_ray_query.cpp)
+add_dependencies(hierro_test_ray_query hierro_shader_ray_query)
+hierro_add_test(life test_life.cpp)
+add_dependencies(hierro_test_life hierro_shader_life_test hierro_shader_mip_read)
+hierro_add_test(resize test_resize.cpp)
+add_dependencies(hierro_test_resize hierro_shader_fill_image)
+hierro_add_test(preserve test_preserve.cpp)
+add_dependencies(hierro_test_preserve hierro_shader_depth_preserve)
+hierro_add_test(graphics test_graphics.cpp)
+add_dependencies(hierro_test_graphics hierro_shader_geometry)
 hierro_add_test(graph test_graph.cpp)
 hierro_add_test(app_loop test_app_loop.cpp)

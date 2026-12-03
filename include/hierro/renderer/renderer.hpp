@@ -84,6 +84,11 @@ public:
   hierro::StatusOr<GpuAddress> alloc_transient(const void* data, size_t size, size_t align = 16);
   hierro::StatusOr<uint32_t> get_sampler(Sampler sampler);
 
+  // Heap mode: vkCmdPushDataEXT. Bindless mode: vkCmdPushConstants through
+  // the shared set-0 pipeline layout. Maximum size is the 128-byte Vulkan
+  // guaranteed push-constant limit.
+  void push_data(vk::raii::CommandBuffer& cmd, const void* data, size_t size);
+
   // Borrowed target (see init): must outlive the renderer.
   Canvas* canvas = nullptr;
   // Raw handles read directly by Buffer/Image/Swapchain/Allocator.
@@ -98,9 +103,10 @@ private:
   friend class Pipeline;
   friend class Pass;
   friend class RenderGraph;
+  friend class RenderContext;
 
   hierro::StatusOr<uint32_t> get_desc(ImageId id, bool storage);
-  hierro::Status refresh_desc(ImageId id, vk::ImageViewCreateInfo info);
+  hierro::Status refresh_desc(ImageId id, const Image& image);
 
   // Descriptor indices stay stable across target reallocations.
   struct DescriptorCache {

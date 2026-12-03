@@ -3,11 +3,73 @@
 #include "renderer/vk_result.hpp"
 #include "hierro/renderer/device.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <optional>
+#include <spdlog/spdlog.h>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace hierro {
+
+// Everything probed once per physical device. pick_physical_device() fills
+// this in, create_logical_device() consumes it, so the two decisions cannot
+// drift apart.
+struct DeviceSupport {
+  vk::PhysicalDeviceProperties properties;
+  std::vector<std::string> extensions;
+
+  uint32_t api_version = 0;
+  uint32_t queue_family = ~0u;
+
+  bool device_fault = false;
+  bool ray_query = false;
+  bool heap = false;
+  bool bindless = false;
+
+  bool sampler_anisotropy = false;
+  bool sample_rate_shading = false;
+  bool dynamic_rendering = false;
+  bool synchronization2 = false;
+  bool buffer_device_address = false;
+  bool shader_draw_parameters = false;
+  bool extended_dynamic_state = false;
+  bool runtime_descriptor_array = false;
+
+  bool maintenance5 = false;
+  bool descriptor_heap_feature = false;
+  bool shader_untyped_pointers_feature = false;
+  bool acceleration_structure_feature = false;
+  bool ray_query_feature = false;
+  bool device_fault_feature = false;
+
+  bool descriptor_binding_sampled_image_update_after_bind = false;
+  bool descriptor_binding_storage_image_update_after_bind = false;
+  bool descriptor_binding_partially_bound = false;
+  bool shader_sampled_image_array_non_uniform_indexing = false;
+  bool shader_storage_image_array_non_uniform_indexing = false;
+
+  bool portability_subset_extension = false;
+  bool device_fault_extension = false;
+  bool acceleration_structure_extension = false;
+  bool deferred_host_operations_extension = false;
+  bool ray_query_extension = false;
+  bool descriptor_heap_extension = false;
+  bool shader_untyped_pointers_extension = false;
+  bool extended_dynamic_state_extension = false;
+
+  bool has_extension(std::string_view name) const {
+    return std::ranges::find(this->extensions, std::string(name)) != this->extensions.end();
+  }
+
+  bool has_common_features() const {
+    return this->api_version >= VK_API_VERSION_1_3 && this->queue_family != ~0u
+      && this->sampler_anisotropy && this->sample_rate_shading && this->dynamic_rendering
+      && this->synchronization2 && this->buffer_device_address && this->shader_draw_parameters
+      && this->extended_dynamic_state && this->runtime_descriptor_array;
+  }
+};
 
 namespace {
   // Headless devices need no swapchain extension.
@@ -15,34 +77,180 @@ namespace {
     return headless && ext == vk::KHRSwapchainExtensionName;
   }
 
-  // Shared core/engine feature chain; ray-query and fault extensions are optional.
-  struct DeviceFeatures {
-    vk::PhysicalDeviceFeatures2 features2 = vk::PhysicalDeviceFeatures2().setFeatures(
-      vk::PhysicalDeviceFeatures().setSamplerAnisotropy(vk::True).setSampleRateShading(vk::True)
-    );
-    vk::PhysicalDeviceVulkan14Features v14 =
-      vk::PhysicalDeviceVulkan14Features().setMaintenance5(vk::True);
-    vk::PhysicalDeviceVulkan13Features v13 =
-      vk::PhysicalDeviceVulkan13Features().setDynamicRendering(vk::True).setSynchronization2(
-        vk::True
-      );
-    vk::PhysicalDeviceVulkan12Features v12 = vk::PhysicalDeviceVulkan12Features()
-                                               .setRuntimeDescriptorArray(vk::True)
-                                               .setBufferDeviceAddress(vk::True);
-    vk::PhysicalDeviceVulkan11Features v11 =
-      vk::PhysicalDeviceVulkan11Features().setShaderDrawParameters(vk::True);
-    vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT ext_dynamic =
-      vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT().setExtendedDynamicState(vk::True);
-    vk::PhysicalDeviceDescriptorHeapFeaturesEXT heap =
-      vk::PhysicalDeviceDescriptorHeapFeaturesEXT().setDescriptorHeap(vk::True);
-    vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR untyped =
-      vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR().setShaderUntypedPointers(vk::True);
-    vk::PhysicalDeviceAccelerationStructureFeaturesKHR acceleration_structure;
-    vk::PhysicalDeviceRayQueryFeaturesKHR ray_query;
-    vk::PhysicalDeviceFaultFeaturesEXT fault =
-      vk::PhysicalDeviceFaultFeaturesEXT().setDeviceFault(vk::True);
+  int device_type_rank(vk::PhysicalDeviceType type) {
+    switch (type) {
+      case vk::PhysicalDeviceType::eDiscreteGpu:
+        return 4;
+      case vk::PhysicalDeviceType::eIntegratedGpu:
+        return 3;
+      case vk::PhysicalDeviceType::eVirtualGpu:
+        return 2;
+      case vk::PhysicalDeviceType::eCpu:
+        return 1;
+      default:
+        return 0;
+    }
+  }
+
+  const char* binding_model_name(BindingModel model) {
+    return model == BindingModel::eDescriptorHeap ? "descriptor_heap" : "bindless_set";
+  }
+
+  struct SelectedDevice {
+    DeviceSupport support;
+    BindingModel model = BindingModel::eBindlessSet;
+    int score = 0;
   };
 } // namespace
+
+// Probes one physical device for both binding models. Queue selection and
+// every optional extension/feature are recorded here.
+hierro::StatusOr<DeviceSupport>
+query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceKHR surface) {
+  DeviceSupport support;
+  support.properties = device.getProperties();
+  support.api_version = support.properties.apiVersion;
+
+  VK_ASSIGN_OR_RETURN(auto extensions, device.enumerateDeviceExtensionProperties());
+  support.extensions.reserve(extensions.size());
+  for (auto const& extension : extensions) {
+    support.extensions.emplace_back(extension.extensionName);
+  }
+
+  support.portability_subset_extension =
+    support.has_extension(vk::KHRPortabilitySubsetExtensionName);
+  support.device_fault_extension = support.has_extension(vk::EXTDeviceFaultExtensionName);
+  support.acceleration_structure_extension =
+    support.has_extension(vk::KHRAccelerationStructureExtensionName);
+  support.deferred_host_operations_extension =
+    support.has_extension(vk::KHRDeferredHostOperationsExtensionName);
+  support.ray_query_extension = support.has_extension(vk::KHRRayQueryExtensionName);
+  support.descriptor_heap_extension = support.has_extension(vk::EXTDescriptorHeapExtensionName);
+  support.shader_untyped_pointers_extension =
+    support.has_extension(vk::KHRShaderUntypedPointersExtensionName);
+  support.extended_dynamic_state_extension =
+    support.has_extension(vk::EXTExtendedDynamicStateExtensionName);
+
+  // A graphics+compute queue that can also present (when windowed).
+  auto queue_families = device.getQueueFamilyProperties();
+  const auto required_queues =
+    vk::QueueFlagBits(vk::QueueFlagBits::eGraphics) | vk::QueueFlagBits::eCompute;
+  for (uint32_t index = 0; index < queue_families.size(); ++index) {
+    if ((queue_families[index].queueFlags & required_queues) != required_queues) {
+      continue;
+    }
+    if (headless) {
+      support.queue_family = index;
+      break;
+    }
+    auto presents = device.getSurfaceSupportKHR(index, surface);
+    if (presents.result == vk::Result::eSuccess && presents.value) {
+      support.queue_family = index;
+      break;
+    }
+  }
+
+  // Feature queries that are core in 1.3+ are only valid on such devices.
+  if (support.api_version < VK_API_VERSION_1_3) {
+    return support;
+  }
+
+  auto base = device.getFeatures2<
+    vk::PhysicalDeviceFeatures2,
+    vk::PhysicalDeviceVulkan13Features,
+    vk::PhysicalDeviceVulkan12Features,
+    vk::PhysicalDeviceVulkan11Features>();
+  const auto& features2 = base.get<vk::PhysicalDeviceFeatures2>();
+  const auto& v13 = base.get<vk::PhysicalDeviceVulkan13Features>();
+  const auto& v12 = base.get<vk::PhysicalDeviceVulkan12Features>();
+  const auto& v11 = base.get<vk::PhysicalDeviceVulkan11Features>();
+  support.sampler_anisotropy = features2.features.samplerAnisotropy == vk::True;
+  support.sample_rate_shading = features2.features.sampleRateShading == vk::True;
+  support.dynamic_rendering = v13.dynamicRendering == vk::True;
+  support.synchronization2 = v13.synchronization2 == vk::True;
+  support.buffer_device_address = v12.bufferDeviceAddress == vk::True;
+  support.runtime_descriptor_array = v12.runtimeDescriptorArray == vk::True;
+  support.shader_draw_parameters = v11.shaderDrawParameters == vk::True;
+  support.descriptor_binding_sampled_image_update_after_bind =
+    v12.descriptorBindingSampledImageUpdateAfterBind == vk::True;
+  support.descriptor_binding_storage_image_update_after_bind =
+    v12.descriptorBindingStorageImageUpdateAfterBind == vk::True;
+  support.descriptor_binding_partially_bound = v12.descriptorBindingPartiallyBound == vk::True;
+  support.shader_sampled_image_array_non_uniform_indexing =
+    v12.shaderSampledImageArrayNonUniformIndexing == vk::True;
+  support.shader_storage_image_array_non_uniform_indexing =
+    v12.shaderStorageImageArrayNonUniformIndexing == vk::True;
+
+  if (support.extended_dynamic_state_extension) {
+    auto extended = device.getFeatures2<
+      vk::PhysicalDeviceFeatures2,
+      vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>();
+    support.extended_dynamic_state =
+      extended.get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>().extendedDynamicState
+      == vk::True;
+  }
+
+  if (support.api_version >= VK_API_VERSION_1_4) {
+    auto v14 =
+      device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan14Features>();
+    support.maintenance5 = v14.get<vk::PhysicalDeviceVulkan14Features>().maintenance5 == vk::True;
+  }
+
+  if (support.descriptor_heap_extension) {
+    auto heap =
+      device
+        .getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceDescriptorHeapFeaturesEXT>();
+    support.descriptor_heap_feature =
+      heap.get<vk::PhysicalDeviceDescriptorHeapFeaturesEXT>().descriptorHeap == vk::True;
+  }
+  if (support.shader_untyped_pointers_extension) {
+    auto untyped = device.getFeatures2<
+      vk::PhysicalDeviceFeatures2,
+      vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR>();
+    support.shader_untyped_pointers_feature =
+      untyped.get<vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR>().shaderUntypedPointers
+      == vk::True;
+  }
+  if (support.acceleration_structure_extension) {
+    auto accel = device.getFeatures2<
+      vk::PhysicalDeviceFeatures2,
+      vk::PhysicalDeviceAccelerationStructureFeaturesKHR>();
+    support.acceleration_structure_feature =
+      accel.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>().accelerationStructure
+      == vk::True;
+  }
+  if (support.ray_query_extension) {
+    auto ray_query =
+      device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceRayQueryFeaturesKHR>();
+    support.ray_query_feature =
+      ray_query.get<vk::PhysicalDeviceRayQueryFeaturesKHR>().rayQuery == vk::True;
+  }
+  if (support.device_fault_extension) {
+    auto fault =
+      device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceFaultFeaturesEXT>();
+    support.device_fault_feature =
+      fault.get<vk::PhysicalDeviceFaultFeaturesEXT>().deviceFault == vk::True;
+  }
+
+  const bool common = support.has_common_features();
+  support.heap = common && support.api_version >= VK_API_VERSION_1_4 && support.maintenance5
+    && support.descriptor_heap_extension && support.shader_untyped_pointers_extension
+    && support.descriptor_heap_feature && support.shader_untyped_pointers_feature;
+  support.bindless = common && support.runtime_descriptor_array
+    && support.descriptor_binding_sampled_image_update_after_bind
+    && support.descriptor_binding_storage_image_update_after_bind
+    && support.descriptor_binding_partially_bound
+    && support.shader_sampled_image_array_non_uniform_indexing
+    && support.shader_storage_image_array_non_uniform_indexing;
+  support.ray_query = common && support.acceleration_structure_extension
+    && support.deferred_host_operations_extension && support.ray_query_extension
+    && support.acceleration_structure_feature && support.ray_query_feature;
+  support.device_fault = support.device_fault_extension && support.device_fault_feature;
+
+  return support;
+}
+
+Device::Device(Renderer& renderer) : renderer_(&renderer) {}
 
 hierro::StatusOr<std::unique_ptr<Device>> Device::init(Renderer& renderer) {
   auto device = std::make_unique<Device>(renderer);
@@ -50,6 +258,8 @@ hierro::StatusOr<std::unique_ptr<Device>> Device::init(Renderer& renderer) {
   RETURN_IF_ERROR(device->create_logical_device());
   return device;
 }
+
+Device::~Device() = default;
 
 hierro::Status Device::pick_physical_device() {
   VK_ASSIGN_OR_RETURN(
@@ -59,45 +269,105 @@ hierro::Status Device::pick_physical_device() {
   if (physical_devices.empty()) {
     return hierro::Unsupported("failed to find GPUs with Vulkan support!");
   }
-  for (auto& device : physical_devices) {
-    ASSIGN_OR_RETURN(auto suitable, is_device_suitable(device));
-    if (suitable) {
-      this->physical_device = device;
-      return hierro::Ok();
+
+  enum class RequestedModel { eAuto, eHeap, eBindless };
+  RequestedModel requested = RequestedModel::eAuto;
+  if (const char* env = std::getenv("HIERRO_BINDING_MODEL"); env != nullptr && *env != '\0') {
+    const std::string_view value(env);
+    if (value == "heap") {
+      requested = RequestedModel::eHeap;
+    } else if (value == "bindless") {
+      requested = RequestedModel::eBindless;
+    } else {
+      return hierro::InvalidArgument(
+        "HIERRO_BINDING_MODEL must be 'heap' or 'bindless', got '" + std::string(value) + "'"
+      );
     }
   }
-  return hierro::Unsupported("failed to find a suitable GPU!");
+
+  const bool headless = !this->renderer_->has_surface();
+  std::optional<SelectedDevice> selected;
+  for (auto& physical_device : physical_devices) {
+    ASSIGN_OR_RETURN(
+      auto support,
+      query_device_support(physical_device, headless, *this->renderer_->surface)
+    );
+    if (!support.has_common_features()) {
+      continue;
+    }
+
+    std::optional<BindingModel> model;
+    if (requested == RequestedModel::eHeap) {
+      if (support.heap) {
+        model = BindingModel::eDescriptorHeap;
+      }
+    } else if (requested == RequestedModel::eBindless) {
+      if (support.bindless) {
+        model = BindingModel::eBindlessSet;
+      }
+    } else if (support.heap) {
+      model = BindingModel::eDescriptorHeap;
+    } else if (support.bindless) {
+      model = BindingModel::eBindlessSet;
+    }
+    if (!model) {
+      continue;
+    }
+
+    const int score = device_type_rank(support.properties.deviceType) * 10
+      + (support.ray_query ? 2 : 0) + (*model == BindingModel::eDescriptorHeap ? 1 : 0);
+    if (!selected || score > selected->score) {
+      selected = SelectedDevice { std::move(support), *model, score };
+      this->physical_device = physical_device;
+    }
+  }
+
+  if (!selected) {
+    if (requested == RequestedModel::eHeap) {
+      return hierro::Unsupported(
+        "HIERRO_BINDING_MODEL=heap but no device supports VK_EXT_descriptor_heap "
+        "(requires Vulkan 1.4, VK_EXT_descriptor_heap and VK_KHR_shader_untyped_pointers)"
+      );
+    }
+    if (requested == RequestedModel::eBindless) {
+      return hierro::Unsupported(
+        "HIERRO_BINDING_MODEL=bindless but no device supports the required "
+        "Vulkan 1.3 descriptor-indexing features"
+      );
+    }
+    return hierro::Unsupported(
+      "failed to find a suitable GPU (requires Vulkan 1.3, a graphics+compute queue and "
+      "descriptor binding support)"
+    );
+  }
+
+  this->binding_model = selected->model;
+  this->portability_subset_enabled = selected->support.portability_subset_extension;
+  this->ray_query_enabled = selected->support.ray_query;
+  this->device_fault_enabled = selected->support.device_fault;
+  this->support_ = std::make_unique<DeviceSupport>(std::move(selected->support));
+
+  spdlog::info(
+    "GPU '{}' ({}) using binding model {}",
+    this->support_->properties.deviceName.data(),
+    vk::to_string(this->support_->properties.deviceType),
+    binding_model_name(this->binding_model)
+  );
+  if (this->portability_subset_enabled) {
+    spdlog::debug("VK_KHR_portability_subset will be enabled");
+  }
+  if (this->ray_query_enabled) {
+    spdlog::debug("hardware ray query enabled");
+  }
+  return hierro::Ok();
 }
 
 hierro::Status Device::create_logical_device() {
-  std::vector<vk::QueueFamilyProperties> queue_family_properties =
-    this->physical_device.getQueueFamilyProperties();
-
-  for (uint32_t qfp_index = 0; qfp_index < queue_family_properties.size(); qfp_index++) {
-    const auto required_queues =
-      vk::QueueFlags(vk::QueueFlagBits::eGraphics) | vk::QueueFlagBits::eCompute;
-    if ((queue_family_properties[qfp_index].queueFlags & required_queues) == required_queues) {
-      if (!this->renderer_->has_surface()) {
-        this->queue_index = qfp_index;
-        break;
-      }
-      VK_ASSIGN_OR_RETURN(
-        auto is_surface_supported,
-        this->physical_device.getSurfaceSupportKHR(qfp_index, this->renderer_->surface)
-      );
-      if (is_surface_supported) {
-        this->queue_index = qfp_index;
-        break;
-      }
-    }
+  if (!this->support_) {
+    return hierro::NotInitialized("create_logical_device: no probed device");
   }
-  if (this->queue_index == static_cast<uint32_t>(~0)) {
-    return hierro::Unsupported(
-      this->renderer_->has_surface()
-        ? "Could not find a graphics+compute queue that supports presentation"
-        : "Could not find a graphics+compute queue"
-    );
-  }
+  const DeviceSupport& support = *this->support_;
+  this->queue_index = support.queue_family;
 
   float queue_priority = 0.5f;
   auto device_queue_create_info = vk::DeviceQueueCreateInfo()
@@ -105,55 +375,26 @@ hierro::Status Device::create_logical_device() {
                                     .setQueueCount(1)
                                     .setPQueuePriorities(&queue_priority);
 
-  VK_ASSIGN_OR_RETURN(
-    auto available_extensions,
-    this->physical_device.enumerateDeviceExtensionProperties()
-  );
-  bool fault_ext_available = std::ranges::any_of(available_extensions, [](auto const& e) {
-    return strcmp(e.extensionName, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) == 0;
-  });
-  this->device_fault_enabled = false;
-  if (fault_ext_available) {
-    // Query fault features only when the extension exists.
-    auto fault_support =
-      this->physical_device
-        .getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceFaultFeaturesEXT>();
-    this->device_fault_enabled =
-      fault_support.get<vk::PhysicalDeviceFaultFeaturesEXT>().deviceFault == vk::True;
-  }
-
-  auto has_extension = [&available_extensions](const char* name) {
-    return std::ranges::any_of(available_extensions, [name](auto const& ext) {
-      return strcmp(ext.extensionName, name) == 0;
-    });
-  };
-  this->ray_query_enabled = false;
-  bool ray_query_extensions_available = has_extension(vk::KHRAccelerationStructureExtensionName)
-    && has_extension(vk::KHRDeferredHostOperationsExtensionName)
-    && has_extension(vk::KHRRayQueryExtensionName);
-  if (ray_query_extensions_available) {
-    auto ray_query_support = this->physical_device.getFeatures2<
-      vk::PhysicalDeviceFeatures2,
-      vk::PhysicalDeviceAccelerationStructureFeaturesKHR,
-      vk::PhysicalDeviceRayQueryFeaturesKHR>();
-    const bool queue_supports_compute =
-      !!(queue_family_properties[this->queue_index].queueFlags & vk::QueueFlagBits::eCompute);
-    this->ray_query_enabled = queue_supports_compute
-      && ray_query_support.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>()
-           .accelerationStructure
-      && ray_query_support.get<vk::PhysicalDeviceRayQueryFeaturesKHR>().rayQuery;
-  }
-
-  bool headless = !this->renderer_->has_surface();
+  const bool headless = !this->renderer_->has_surface();
   std::vector<const char*> enabled_extensions;
-  for (auto ext : this->required_device_extension_) {
-    if (skip_for_headless(ext, headless)) {
+  for (auto extension : this->required_device_extension_) {
+    if (skip_for_headless(extension, headless)) {
       continue;
     }
-    enabled_extensions.push_back(ext);
+    enabled_extensions.push_back(extension);
+  }
+  if (support.portability_subset_extension) {
+    enabled_extensions.push_back(vk::KHRPortabilitySubsetExtensionName);
+  }
+  if (support.extended_dynamic_state_extension) {
+    enabled_extensions.push_back(vk::EXTExtendedDynamicStateExtensionName);
+  }
+  if (this->binding_model == BindingModel::eDescriptorHeap) {
+    enabled_extensions.push_back(vk::EXTDescriptorHeapExtensionName);
+    enabled_extensions.push_back(vk::KHRShaderUntypedPointersExtensionName);
   }
   if (this->device_fault_enabled) {
-    enabled_extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+    enabled_extensions.push_back(vk::EXTDeviceFaultExtensionName);
   }
   if (this->ray_query_enabled) {
     enabled_extensions.push_back(vk::KHRAccelerationStructureExtensionName);
@@ -161,22 +402,51 @@ hierro::Status Device::create_logical_device() {
     enabled_extensions.push_back(vk::KHRRayQueryExtensionName);
   }
 
-  DeviceFeatures features;
-  features.acceleration_structure.setAccelerationStructure(this->ray_query_enabled);
-  features.ray_query.setRayQuery(this->ray_query_enabled);
+  auto features2 = vk::PhysicalDeviceFeatures2().setFeatures(
+    vk::PhysicalDeviceFeatures().setSamplerAnisotropy(vk::True).setSampleRateShading(vk::True)
+  );
+  auto v14 = vk::PhysicalDeviceVulkan14Features().setMaintenance5(vk::True);
+  auto v13 = vk::PhysicalDeviceVulkan13Features().setDynamicRendering(vk::True).setSynchronization2(
+    vk::True
+  );
+  auto v12 =
+    vk::PhysicalDeviceVulkan12Features().setRuntimeDescriptorArray(vk::True).setBufferDeviceAddress(
+      vk::True
+    );
+  auto v11 = vk::PhysicalDeviceVulkan11Features().setShaderDrawParameters(vk::True);
+  auto ext_dynamic =
+    vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT().setExtendedDynamicState(vk::True);
+  auto heap = vk::PhysicalDeviceDescriptorHeapFeaturesEXT().setDescriptorHeap(vk::True);
+  auto untyped =
+    vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR().setShaderUntypedPointers(vk::True);
+  auto acceleration_structure =
+    vk::PhysicalDeviceAccelerationStructureFeaturesKHR().setAccelerationStructure(
+      this->ray_query_enabled
+    );
+  auto ray_query = vk::PhysicalDeviceRayQueryFeaturesKHR().setRayQuery(this->ray_query_enabled);
+  auto fault = vk::PhysicalDeviceFaultFeaturesEXT().setDeviceFault(this->device_fault_enabled);
+
+  if (this->binding_model == BindingModel::eBindlessSet) {
+    v12.setDescriptorBindingSampledImageUpdateAfterBind(vk::True)
+      .setDescriptorBindingStorageImageUpdateAfterBind(vk::True)
+      .setDescriptorBindingPartiallyBound(vk::True)
+      .setShaderSampledImageArrayNonUniformIndexing(vk::True)
+      .setShaderStorageImageArrayNonUniformIndexing(vk::True);
+  }
+
   auto feature_chain = vk::StructureChain {
-    features.features2,
-    features.v14,
-    features.v13,
-    features.v12,
-    features.v11,
-    features.ext_dynamic,
-    features.heap,
-    features.untyped,
-    features.acceleration_structure,
-    features.ray_query,
-    features.fault,
+    features2, v14,   v13, v12, v11, ext_dynamic, heap, untyped, acceleration_structure,
+    ray_query, fault,
   };
+  if (this->binding_model != BindingModel::eDescriptorHeap) {
+    // Bindless set mode must not advertise descriptor-heap/v14 features.
+    feature_chain.unlink<vk::PhysicalDeviceVulkan14Features>();
+    feature_chain.unlink<vk::PhysicalDeviceDescriptorHeapFeaturesEXT>();
+    feature_chain.unlink<vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR>();
+  }
+  if (!support.extended_dynamic_state_extension) {
+    feature_chain.unlink<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>();
+  }
   if (!this->ray_query_enabled) {
     feature_chain.unlink<vk::PhysicalDeviceRayQueryFeaturesKHR>();
     feature_chain.unlink<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>();
@@ -184,6 +454,7 @@ hierro::Status Device::create_logical_device() {
   if (!this->device_fault_enabled) {
     feature_chain.unlink<vk::PhysicalDeviceFaultFeaturesEXT>();
   }
+
   auto device_create_info =
     vk::DeviceCreateInfo()
       .setPQueueCreateInfos(&device_queue_create_info)
@@ -195,7 +466,6 @@ hierro::Status Device::create_logical_device() {
   VK_ASSIGN_OR_RETURN(this->device, this->physical_device.createDevice(device_create_info));
 
   this->queue = this->device.getQueue(this->queue_index, 0);
-
   return hierro::Ok();
 }
 
@@ -210,80 +480,4 @@ void Device::set_name(vk::ObjectType type, uint64_t handle, std::string_view nam
     );
   this->device.setDebugUtilsObjectNameEXT(info);
 }
-
-hierro::StatusOr<bool> Device::is_device_suitable(vk::raii::PhysicalDevice& device) {
-  bool supportsVulkan1_4 = device.getProperties().apiVersion >= VK_API_VERSION_1_4;
-
-  auto queue_families = device.getQueueFamilyProperties();
-  const bool headless = !this->renderer_->has_surface();
-  bool supports_queue = false;
-  const auto required_queues =
-    vk::QueueFlags(vk::QueueFlagBits::eGraphics) | vk::QueueFlagBits::eCompute;
-  for (uint32_t index = 0; index < queue_families.size(); ++index) {
-    if ((queue_families[index].queueFlags & required_queues) != required_queues) {
-      continue;
-    }
-    if (headless) {
-      supports_queue = true;
-      break;
-    }
-    VK_ASSIGN_OR_RETURN(
-      auto presents,
-      device.getSurfaceSupportKHR(index, this->renderer_->surface)
-    );
-    if (presents) {
-      supports_queue = true;
-      break;
-    }
-  }
-
-  VK_ASSIGN_OR_RETURN(
-    auto available_device_extensions,
-    device.enumerateDeviceExtensionProperties()
-  );
-  // Must mirror create_logical_device().
-  auto supports_all_required_extensions = std::ranges::all_of(
-    this->required_device_extension_,
-    [&available_device_extensions, headless](auto const& required_device_extension) {
-      if (skip_for_headless(required_device_extension, headless)) {
-        return true;
-      }
-      return std::ranges::any_of(
-        available_device_extensions,
-        [required_device_extension](auto const& available_device_extension) {
-          return strcmp(available_device_extension.extensionName, required_device_extension) == 0;
-        }
-      );
-    }
-  );
-
-  // Must mirror create_logical_device() (except opportunistic deviceFault).
-  auto features = device.template getFeatures2<
-    vk::PhysicalDeviceFeatures2,
-    vk::PhysicalDeviceVulkan14Features,
-    vk::PhysicalDeviceVulkan13Features,
-    vk::PhysicalDeviceVulkan12Features,
-    vk::PhysicalDeviceVulkan11Features,
-    vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT,
-    vk::PhysicalDeviceDescriptorHeapFeaturesEXT,
-    vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR>();
-  bool supports_required_features =
-    features.template get<vk::PhysicalDeviceFeatures2>().features.samplerAnisotropy
-    && features.template get<vk::PhysicalDeviceFeatures2>().features.sampleRateShading
-    && features.template get<vk::PhysicalDeviceVulkan14Features>().maintenance5
-    && features.template get<vk::PhysicalDeviceVulkan13Features>().dynamicRendering
-    && features.template get<vk::PhysicalDeviceVulkan13Features>().synchronization2
-    && features.template get<vk::PhysicalDeviceVulkan12Features>().runtimeDescriptorArray
-    && features.template get<vk::PhysicalDeviceVulkan12Features>().bufferDeviceAddress
-    && features.template get<vk::PhysicalDeviceVulkan11Features>().shaderDrawParameters
-    && features.template get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>()
-         .extendedDynamicState
-    && features.template get<vk::PhysicalDeviceDescriptorHeapFeaturesEXT>().descriptorHeap
-    && features.template get<vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR>()
-         .shaderUntypedPointers;
-
-  return supportsVulkan1_4 && supports_queue && supports_all_required_extensions
-    && supports_required_features;
-}
-
 } // namespace hierro

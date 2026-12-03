@@ -66,11 +66,12 @@ run-%: install
 # Shaders land in dist/shaders through each example's own CMake build.
 .PHONY: install install-resources
 install: build examples install-resources
-	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name forward -type f | head -n1)
-	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name deferred -type f | head -n1)
-	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name offscreen -type f | head -n1)
-	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name life -type f | head -n1)
-	install -Dm 755 -t dist $$(find examples/build -maxdepth 3 -name ray_query -type f | head -n1)
+	mkdir -p dist
+	install -m 755 $$(find examples/build -maxdepth 3 -name forward -type f | head -n1) dist/
+	install -m 755 $$(find examples/build -maxdepth 3 -name deferred -type f | head -n1) dist/
+	install -m 755 $$(find examples/build -maxdepth 3 -name offscreen -type f | head -n1) dist/
+	install -m 755 $$(find examples/build -maxdepth 3 -name life -type f | head -n1) dist/
+	install -m 755 $$(find examples/build -maxdepth 3 -name ray_query -type f | head -n1) dist/
 
 install-resources:
 	@rsync -ar --delete examples/assets/models examples/assets/textures dist/ 2>/dev/null || true
@@ -103,4 +104,4 @@ help:
 
 cmake/CPM.cmake:
 	mkdir -p cmake
-	wget -O $@ https://github.com/cpm-cmake/CPM.cmake/releases/latest/download/get_cpm.cmake
+	curl -fsSL -o $@ https://github.com/cpm-cmake/CPM.cmake/releases/latest/download/get_cpm.cmake

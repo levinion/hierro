@@ -1,3 +1,5 @@
+#include "bindless.slang"
+
 struct PushLight {
   uint albedo_tex;
   uint normal_tex;
@@ -23,7 +25,7 @@ VSOut vertMain(uint vid: SV_VertexID) {
 
 [shader("fragment")]
 float4 fragMain(VSOut i) : SV_Target {
-  Texture2D albedo = (DescriptorHandle<Texture2D>)push.albedo_tex;
-  SamplerState samp = (DescriptorHandle<SamplerState>)push.samp;
+  Texture2D<float4> albedo = hierro_texture(push.albedo_tex);
+  SamplerState samp = hierro_sampler(push.samp);
   return albedo.Sample(samp, i.uv);
 }

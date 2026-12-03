@@ -28,6 +28,10 @@ file(DOWNLOAD
 # so reload is safe); also drop the stale OFF default only when env is set.
 if(DEFINED ENV{CPM_SOURCE_CACHE} AND NOT "$ENV{CPM_SOURCE_CACHE}" STREQUAL "")
   unset(CPM_SOURCE_CACHE CACHE)
+  # Upstream only caches the location it was first loaded from; without
+  # clearing it a build configured before CPM_SOURCE_CACHE was set would
+  # early-return from the include below and leave CPMAddPackage undefined.
+  unset(CPM_DIRECTORY CACHE)
 endif()
 
 include(${CPM_DOWNLOAD_LOCATION})

@@ -3,16 +3,31 @@
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
 #include <cstdint>
+#include <memory>
 #include <string_view>
+#include <vector>
 #include "hierro/status.hpp"
 
 namespace hierro {
 
 class Renderer;
 
+// How descriptor access is encoded in shaders.
+//   eDescriptorHeap: VK_EXT_descriptor_heap + VK_KHR_shader_untyped_pointers
+//                    (Vulkan 1.4; Linux/Windows drivers).
+//   eBindlessSet:    standard Vulkan 1.2/1.3 descriptor-indexing set
+//                    (macOS KosmicKrisp/MoltenVK and other older devices).
+enum class BindingModel {
+  eDescriptorHeap,
+  eBindlessSet,
+};
+
+struct DeviceSupport;
+
 class Device {
 public:
-  Device(Renderer& renderer_) : renderer_(&renderer_) {}
+  explicit Device(Renderer& renderer_);
+  ~Device();
 
   static hierro::StatusOr<std::unique_ptr<Device>> init(Renderer& renderer_);
 
@@ -20,6 +35,9 @@ public:
   vk::raii::Device device = nullptr;
   vk::raii::Queue queue = nullptr;
   uint32_t queue_index = ~0;
+  BindingModel binding_model = BindingModel::eDescriptorHeap;
+  // VK_KHR_portability_subset must be enabled when the driver exposes it.
+  bool portability_subset_enabled = false;
   // Enabled only when VK_EXT_device_fault is available.
   bool device_fault_enabled = false;
   // Optional hardware ray-query support (VK_KHR_acceleration_structure + VK_KHR_ray_query).
@@ -54,17 +72,14 @@ private:
   }
 
   Renderer* renderer_ = nullptr;
+  std::unique_ptr<DeviceSupport> support_;
 
-  // VK_EXT_device_fault is optional.
-  std::vector<const char*> required_device_extension_ = {
-    vk::KHRSwapchainExtensionName,           vk::KHRSynchronization2ExtensionName,
-    vk::KHRMaintenance5ExtensionName,        vk::EXTDescriptorHeapExtensionName,
-    vk::KHRBufferDeviceAddressExtensionName, vk::KHRShaderUntypedPointersExtensionName
-  };
+  // Core-only extensions live here. Synchronization2, buffer device address,
+  // maintenance5 and the descriptor-heap extensions are negotiated per binding
+  // model in create_logical_device().
+  std::vector<const char*> required_device_extension_ = { vk::KHRSwapchainExtensionName };
 
   hierro::Status pick_physical_device();
   hierro::Status create_logical_device();
-
-  hierro::StatusOr<bool> is_device_suitable(vk::raii::PhysicalDevice& device);
 };
 } // namespace hierro

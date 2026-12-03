@@ -1,6 +1,8 @@
 // Compute storage-image smoke test: writes an exact-value pattern
 // (0.0/1.0 only, so UNORM rounding can't blur the verification) into a
 // UAV bound through the descriptor heap — the SSRT write path.
+#include "bindless.slang"
+
 struct Push {
   uint out_img;
   uint2 dim;
@@ -16,7 +18,7 @@ void compMain(uint3 tid : SV_DispatchThreadID) {
     return;
   }
   RWTexture2D<float4> out_tex =
-    (DescriptorHandle<RWTexture2D<float4>>)push.out_img;
+    hierro_storage_image(push.out_img);
   float c = ((tid.x + tid.y) & 1) ? 1.0 : 0.0;
   out_tex[tid.xy] = float4(c, 1.0 - c, 1.0, 1.0);
 }

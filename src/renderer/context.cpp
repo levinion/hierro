@@ -6,6 +6,10 @@
 
 namespace hierro {
 
+void push_data(Renderer& renderer, vk::raii::CommandBuffer& cmd, const void* data, size_t size) {
+  renderer.push_data(cmd, data, size);
+}
+
 RenderContext::RenderContext(
   vk::raii::CommandBuffer& cmd_,
   Renderer& renderer_,
@@ -27,6 +31,9 @@ hierro::Status RenderContext::bind_pipeline(Pipeline* p) {
   auto bind_point =
     p->is_compute ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
   this->cmd.bindPipeline(bind_point, p->pipeline);
+  if (this->renderer.device->binding_model == BindingModel::eBindlessSet) {
+    this->renderer.descriptor_heap->bind(this->cmd, bind_point);
+  }
   return hierro::Ok();
 }
 

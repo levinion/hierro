@@ -528,7 +528,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
       ASSIGN_OR_RETURN(entry.owned, Image::init(*this->renderer_, info));
       this->renderer_->device->set_name(entry.owned->image, "rt:" + entry.name);
       this->renderer_->device->set_name(*entry.owned->image_view, "rt:" + entry.name + ".view");
-      RETURN_IF_ERROR(this->renderer_->refresh_desc(id, entry.owned->image_view_info));
+      RETURN_IF_ERROR(this->renderer_->refresh_desc(id, *entry.owned));
     }
   }
   std::unordered_map<ImageId, Image*> table;
@@ -598,7 +598,9 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
   RETURN_IF_ERROR(this->compile());
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
-  this->renderer_->descriptor_heap->bind(cb);
+  if (this->renderer_->device->binding_model == BindingModel::eDescriptorHeap) {
+    this->renderer_->descriptor_heap->bind(cb, vk::PipelineBindPoint::eGraphics);
+  }
   for (auto* pass : this->scheduled_passes_) {
     bool uses_swapchain = std::ranges::contains(pass->image_writes_, SWAPCHAIN_ID);
     if (uses_swapchain && !swapchain_image) {

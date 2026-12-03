@@ -200,6 +200,25 @@ hierro::StatusOr<uint32_t> Renderer::get_sampler(Sampler sampler) {
   return index;
 }
 
+void Renderer::push_data(vk::raii::CommandBuffer& cmd, const void* data, size_t size) {
+  if (data == nullptr || size == 0 || size > 128 || (size % 4) != 0) {
+    spdlog::error("Renderer::push_data: invalid push data ({} bytes)", size);
+    return;
+  }
+  if (this->device->binding_model == BindingModel::eDescriptorHeap) {
+    cmd.pushDataEXT(vk::PushDataInfoEXT().setData({ data, size }));
+    return;
+  }
+  const vk::PipelineLayout layout = this->descriptor_heap->pipeline_layout();
+  if (!layout) {
+    spdlog::error("Renderer::push_data: bindless pipeline layout is missing");
+    return;
+  }
+  const auto stages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
+    | vk::ShaderStageFlagBits::eCompute;
+  cmd.pushConstants(layout, stages, 0, static_cast<uint32_t>(size), data);
+}
+
 hierro::StatusOr<SampledImage> Renderer::sampled(ImageId id) {
   if (auto* entry = this->render_graph->find(id); entry && entry->texture) {
     ASSIGN_OR_RETURN(auto handles, entry->texture->handles());
@@ -214,12 +233,12 @@ hierro::StatusOr<uint32_t> Renderer::storage(ImageId id) {
   return this->get_desc(id, true);
 }
 
-hierro::Status Renderer::refresh_desc(ImageId id, vk::ImageViewCreateInfo info) {
+hierro::Status Renderer::refresh_desc(ImageId id, const Image& image) {
   if (auto it = this->descriptors_.sampled.find(id); it != this->descriptors_.sampled.end()) {
-    RETURN_IF_ERROR(this->descriptor_heap->update_image(it->second, info));
+    RETURN_IF_ERROR(this->descriptor_heap->update_image(it->second, image));
   }
   if (auto it = this->descriptors_.storage.find(id); it != this->descriptors_.storage.end()) {
-    RETURN_IF_ERROR(this->descriptor_heap->update_storage_image(it->second, info));
+    RETURN_IF_ERROR(this->descriptor_heap->update_storage_image(it->second, image));
   }
   return hierro::Ok();
 }
@@ -233,8 +252,8 @@ hierro::StatusOr<uint32_t> Renderer::get_desc(ImageId id, bool storage) {
   if (!img) {
     return hierro::NotFound("get_desc: " + this->render_graph->describe(id) + " not allocated");
   }
-  uint32_t index = storage ? this->descriptor_heap->alloc_storage_image(img->image_view_info)
-                           : this->descriptor_heap->alloc_image(img->image_view_info);
+  uint32_t index = storage ? this->descriptor_heap->alloc_storage_image(*img)
+                           : this->descriptor_heap->alloc_image(*img);
   if (index == UINT32_MAX) {
     return hierro::ResourceExhausted(
       std::string(storage ? "get_storage_image" : "get_texture") + ": descriptor heap exhausted"
