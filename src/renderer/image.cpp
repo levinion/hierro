@@ -1,17 +1,16 @@
 #include "hierro/renderer/image.hpp"
 #include "hierro/renderer/format.hpp"
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/gpu_context.hpp"
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
 #include <format>
 
 namespace hierro {
 
-Image::Image(Renderer& renderer_) : allocator_(renderer_.allocator) {}
+Image::Image(GpuContext& gpu) : gpu_(&gpu), allocator_(gpu.allocator) {}
 
-hierro::StatusOr<std::unique_ptr<Image>>
-Image::init(Renderer& renderer_, vk::ImageCreateInfo info) {
-  auto image = std::make_unique<Image>(renderer_);
+hierro::StatusOr<std::unique_ptr<Image>> Image::init(GpuContext& gpu, vk::ImageCreateInfo info) {
+  auto image = std::make_unique<Image>(gpu);
 
   // Let VMA choose dedicated allocation only when Vulkan/device requirements recommend it.
   auto alloc_info = VmaAllocationCreateInfo();
@@ -59,19 +58,16 @@ Image::init(Renderer& renderer_, vk::ImageCreateInfo info) {
 
   VK_ASSIGN_OR_RETURN(
     image->image_view,
-    renderer_.device->device.createImageView(image->image_view_info)
+    gpu.device->device.createImageView(image->image_view_info)
   );
 
   return image;
 }
 
 hierro::StatusOr<std::unique_ptr<Image>>
-Image::borrow(Renderer& renderer_, vk::Image image, vk::ImageViewCreateInfo image_view_info_) {
+Image::borrow(GpuContext& gpu, vk::Image image, vk::ImageViewCreateInfo image_view_info_) {
   auto image_ = std::unique_ptr<Image>(new Image(std::move(image)));
-  VK_ASSIGN_OR_RETURN(
-    image_->image_view,
-    renderer_.device->device.createImageView(image_view_info_)
-  );
+  VK_ASSIGN_OR_RETURN(image_->image_view, gpu.device->device.createImageView(image_view_info_));
   image_->image_view_info = image_view_info_;
   return image_;
 }

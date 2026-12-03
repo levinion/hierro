@@ -1,5 +1,5 @@
 #include "hierro/renderer/swapchain.hpp"
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/gpu_context.hpp"
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
 #include <algorithm>
@@ -7,8 +7,8 @@
 
 namespace hierro {
 
-hierro::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(Renderer& renderer) {
-  auto swapchain = std::make_unique<Swapchain>(renderer);
+hierro::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(GpuContext& gpu) {
+  auto swapchain = std::make_unique<Swapchain>(gpu);
   RETURN_IF_ERROR(swapchain->init());
   return swapchain;
 }
@@ -16,7 +16,7 @@ hierro::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(Renderer& renderer)
 hierro::Status Swapchain::init() {
   VK_ASSIGN_OR_RETURN(
     auto surface_capabilities,
-    this->renderer_->device->physical_device.getSurfaceCapabilitiesKHR(this->renderer_->surface)
+    this->gpu_->device->physical_device.getSurfaceCapabilitiesKHR(*this->gpu_->surface)
   );
 
   this->extent = this->choose_extent(surface_capabilities);
@@ -46,14 +46,14 @@ hierro::Status Swapchain::init() {
 
   VK_ASSIGN_OR_RETURN(
     auto available_formats,
-    this->renderer_->device->physical_device.getSurfaceFormatsKHR(this->renderer_->surface)
+    this->gpu_->device->physical_device.getSurfaceFormatsKHR(*this->gpu_->surface)
   );
   ASSIGN_OR_RETURN(this->surface_format, this->choose_surface_format(available_formats));
 
   auto present_mode = this->choose_present_mode();
 
   auto swap_chain_create_info = vk::SwapchainCreateInfoKHR()
-                                  .setSurface(this->renderer_->surface)
+                                  .setSurface(*this->gpu_->surface)
                                   .setMinImageCount(min_image_count)
                                   .setImageFormat(this->surface_format.format)
                                   .setImageColorSpace(this->surface_format.colorSpace)
@@ -69,7 +69,7 @@ hierro::Status Swapchain::init() {
 
   VK_ASSIGN_OR_RETURN(
     this->swapchain,
-    this->renderer_->device->device.createSwapchainKHR(swap_chain_create_info)
+    this->gpu_->device->device.createSwapchainKHR(swap_chain_create_info)
   );
 
   VK_ASSIGN_OR_RETURN(auto images_, this->swapchain.getImages());
@@ -77,7 +77,7 @@ hierro::Status Swapchain::init() {
     ASSIGN_OR_RETURN(
       auto image,
       Image::borrow(
-        *this->renderer_,
+        *this->gpu_,
         image_,
         vk::ImageViewCreateInfo()
           .setViewType(vk::ImageViewType::e2D)
@@ -88,10 +88,7 @@ hierro::Status Swapchain::init() {
     );
     this->images.emplace_back(std::move(image));
     const auto index = this->images.size() - 1;
-    this->renderer_->device->set_name(
-      this->images[index]->image,
-      "swapchain:" + std::to_string(index)
-    );
+    this->gpu_->device->set_name(this->images[index]->image, "swapchain:" + std::to_string(index));
   }
 
   return hierro::Ok();
@@ -109,9 +106,9 @@ vk::Extent2D Swapchain::choose_extent(vk::SurfaceCapabilitiesKHR const& capabili
     // get_extent() is unusable here — the swapchain is still null.
     uint32_t width = 800;
     uint32_t height = 600;
-    if (this->renderer_->canvas) {
-      width = this->renderer_->canvas->extent().width;
-      height = this->renderer_->canvas->extent().height;
+    if (this->gpu_->canvas) {
+      width = this->gpu_->canvas->extent().width;
+      height = this->gpu_->canvas->extent().height;
     }
     ext.width = std::clamp<uint32_t>(
       width,
@@ -133,8 +130,8 @@ Swapchain::choose_surface_format(const std::vector<vk::SurfaceFormatKHR>& availa
     return hierro::Unsupported("choose_surface_format: device reports no surface formats");
   }
   vk::Format preferred = vk::Format::eB8G8R8A8Srgb;
-  if (this->renderer_->canvas) {
-    preferred = this->renderer_->canvas->preferred_format();
+  if (this->gpu_->canvas) {
+    preferred = this->gpu_->canvas->preferred_format();
   }
   if (available_formats.size() == 1 && available_formats[0].format == vk::Format::eUndefined) {
     return vk::SurfaceFormatKHR(preferred, available_formats[0].colorSpace);

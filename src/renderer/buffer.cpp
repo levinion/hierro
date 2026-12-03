@@ -1,14 +1,14 @@
 #include "hierro/renderer/buffer.hpp"
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/gpu_context.hpp"
 #include <cstring>
 
 namespace hierro {
 
-Buffer::Buffer(Renderer& renderer_) : renderer_(&renderer_), allocator_(renderer_.allocator) {}
+Buffer::Buffer(GpuContext& gpu) : gpu_(&gpu), allocator_(gpu.allocator) {}
 
 hierro::StatusOr<std::unique_ptr<Buffer>>
-Buffer::init(Renderer& renderer_, vk::BufferCreateInfo info, HostAccess access) {
-  auto buffer = std::make_unique<Buffer>(renderer_);
+Buffer::init(GpuContext& gpu, vk::BufferCreateInfo info, HostAccess access) {
+  auto buffer = std::make_unique<Buffer>(gpu);
 
   // Must stay host-visible: callers rely on mapped() being non-empty
   // (transient ring, descriptor heaps, staging, readback). Do NOT add
@@ -85,8 +85,8 @@ Buffer::~Buffer() {
 }
 
 hierro::StatusOr<std::unique_ptr<Buffer>>
-Buffer::init_device_local(Renderer& renderer_, vk::BufferCreateInfo info) {
-  auto buffer = std::make_unique<Buffer>(renderer_);
+Buffer::init_device_local(GpuContext& gpu, vk::BufferCreateInfo info) {
+  auto buffer = std::make_unique<Buffer>(gpu);
 
   auto alloc_info = VmaAllocationCreateInfo();
   alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
@@ -129,7 +129,7 @@ hierro::Status Buffer::flush(size_t offset, size_t size) {
 
 GpuAddress Buffer::get_address() const {
   auto address_info = vk::BufferDeviceAddressInfo().setBuffer(this->buffer);
-  return static_cast<GpuAddress>(this->renderer_->device->device.getBufferAddress(address_info));
+  return static_cast<GpuAddress>(this->gpu_->device->device.getBufferAddress(address_info));
 }
 
 vk::DeviceSize Buffer::size() const {

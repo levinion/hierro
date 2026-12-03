@@ -2,31 +2,31 @@
 #include "hierro/renderer/format.hpp"
 
 #include "hierro/renderer/descriptor_backend.hpp"
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/gpu_context.hpp"
 #include "hierro/status.hpp"
-#include "renderer/vk_result.hpp"
 #include "hierro/fs.hpp"
 
 namespace hierro {
 
-hierro::StatusOr<std::unique_ptr<Pipeline>>
-Pipeline::create(Renderer& renderer_, PipelineDesc desc) {
+hierro::StatusOr<std::unique_ptr<Pipeline>> Pipeline::create(
+  GpuContext& gpu,
+  DescriptorBackend& descriptors,
+  PipelineDesc desc,
+  vk::Format fallback_color_format
+) {
   auto pipeline = std::make_unique<Pipeline>();
   pipeline->is_compute = desc.compute;
 
-  ASSIGN_OR_RETURN(
-    auto shader_path,
-    renderer_.descriptor_backend->resolve_shader_path(desc.shader)
-  );
+  ASSIGN_OR_RETURN(auto shader_path, descriptors.resolve_shader_path(desc.shader));
   ASSIGN_OR_RETURN(auto shader_code, hierro::read_to_bytes(shader_path));
-  ASSIGN_OR_RETURN(auto shader_module, renderer_.create_shader_module(shader_code));
+  ASSIGN_OR_RETURN(auto shader_module, gpu.create_shader_module(shader_code));
 
   if (desc.compute) {
     ASSIGN_OR_RETURN(
       pipeline->pipeline,
-      renderer_.descriptor_backend->create_compute_pipeline(*shader_module, "compMain")
+      descriptors.create_compute_pipeline(*shader_module, "compMain")
     );
-    renderer_.device->set_name(*pipeline->pipeline, "pipe:" + desc.shader.string() + ":compute");
+    gpu.device->set_name(*pipeline->pipeline, "pipe:" + desc.shader.string() + ":compute");
     return pipeline;
   }
 
@@ -38,7 +38,7 @@ Pipeline::create(Renderer& renderer_, PipelineDesc desc) {
   vk::Format vk_depth = to_vk(desc.depth_format);
   if (vk_colors.empty() && vk_depth == vk::Format::eUndefined) {
     // Headless has no swapchain; get_color_format() falls back to the canvas.
-    vk_colors.push_back(renderer_.get_color_format());
+    vk_colors.push_back(fallback_color_format);
   }
 
   auto vert_shader_stage_info = vk::PipelineShaderStageCreateInfo()
@@ -128,10 +128,10 @@ Pipeline::create(Renderer& renderer_, PipelineDesc desc) {
 
   ASSIGN_OR_RETURN(
     pipeline->pipeline,
-    renderer_.descriptor_backend
-      ->create_graphics_pipeline(graphics_pipeline_create_info, pipeline_rendering_create_info)
+    descriptors
+      .create_graphics_pipeline(graphics_pipeline_create_info, pipeline_rendering_create_info)
   );
-  renderer_.device->set_name(*pipeline->pipeline, "pipe:" + desc.shader.string() + ":graphics");
+  gpu.device->set_name(*pipeline->pipeline, "pipe:" + desc.shader.string() + ":graphics");
   return pipeline;
 }
 } // namespace hierro

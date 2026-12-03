@@ -12,8 +12,8 @@
 
 namespace hierro {
 
+class GpuContext;
 class Image;
-class Renderer;
 
 // Uniform binding-model interface. Device probing decides which implementation
 // is created; every other subsystem talks to this class only.
@@ -21,7 +21,7 @@ class DescriptorBackend {
 public:
   virtual ~DescriptorBackend() = default;
 
-  static hierro::StatusOr<std::unique_ptr<DescriptorBackend>> create(Renderer& renderer);
+  static hierro::StatusOr<std::unique_ptr<DescriptorBackend>> create(GpuContext& gpu);
 
   // Resource and sampler slot management (a future free-list only touches this layer).
   virtual uint32_t alloc_image(const Image& image) = 0;

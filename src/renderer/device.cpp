@@ -1,4 +1,4 @@
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/instance.hpp"
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
 #include "hierro/renderer/device.hpp"
@@ -250,10 +250,12 @@ query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceK
   return support;
 }
 
-Device::Device(Renderer& renderer) : renderer_(&renderer) {}
+Device::Device(Instance& instance, VkSurfaceKHR surface) :
+  instance_(&instance),
+  surface_(surface) {}
 
-hierro::StatusOr<std::unique_ptr<Device>> Device::init(Renderer& renderer) {
-  auto device = std::make_unique<Device>(renderer);
+hierro::StatusOr<std::unique_ptr<Device>> Device::init(Instance& instance, VkSurfaceKHR surface) {
+  auto device = std::make_unique<Device>(instance, surface);
   RETURN_IF_ERROR(device->pick_physical_device());
   RETURN_IF_ERROR(device->create_logical_device());
   return device;
@@ -262,10 +264,7 @@ hierro::StatusOr<std::unique_ptr<Device>> Device::init(Renderer& renderer) {
 Device::~Device() = default;
 
 hierro::Status Device::pick_physical_device() {
-  VK_ASSIGN_OR_RETURN(
-    auto physical_devices,
-    this->renderer_->instance->instance.enumeratePhysicalDevices()
-  );
+  VK_ASSIGN_OR_RETURN(auto physical_devices, this->instance_->instance.enumeratePhysicalDevices());
   if (physical_devices.empty()) {
     return hierro::Unsupported("failed to find GPUs with Vulkan support!");
   }
@@ -285,13 +284,10 @@ hierro::Status Device::pick_physical_device() {
     }
   }
 
-  const bool headless = !this->renderer_->has_surface();
+  const bool headless = this->surface_ == VK_NULL_HANDLE;
   std::optional<SelectedDevice> selected;
   for (auto& physical_device : physical_devices) {
-    ASSIGN_OR_RETURN(
-      auto support,
-      query_device_support(physical_device, headless, *this->renderer_->surface)
-    );
+    ASSIGN_OR_RETURN(auto support, query_device_support(physical_device, headless, this->surface_));
     if (!support.has_common_features()) {
       continue;
     }
@@ -375,7 +371,7 @@ hierro::Status Device::create_logical_device() {
                                     .setQueueCount(1)
                                     .setPQueuePriorities(&queue_priority);
 
-  const bool headless = !this->renderer_->has_surface();
+  const bool headless = this->surface_ == VK_NULL_HANDLE;
   std::vector<const char*> enabled_extensions;
   for (auto extension : this->required_device_extension_) {
     if (skip_for_headless(extension, headless)) {
@@ -470,7 +466,7 @@ hierro::Status Device::create_logical_device() {
 }
 
 void Device::set_name(vk::ObjectType type, uint64_t handle, std::string_view name) const {
-  if (!this->renderer_->instance->debug_utils_enabled || handle == 0) {
+  if (!this->instance_->debug_utils_enabled || handle == 0) {
     return;
   }
   std::string owned(name);

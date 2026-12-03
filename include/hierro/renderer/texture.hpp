@@ -7,7 +7,10 @@
 
 namespace hierro {
 
+class DescriptorBackend;
+class GpuContext;
 class Renderer;
+class TransferManager;
 
 struct TextureHandles {
   uint32_t texture = UINT32_MAX;
@@ -34,14 +37,27 @@ public:
   std::unique_ptr<Image> image;
   vk::SamplerCreateInfo sampler_info;
 
-  Texture(Renderer& renderer_) : renderer_(&renderer_) {}
+  Texture(GpuContext& gpu, TransferManager& transfer, DescriptorBackend& descriptors);
+  Texture(Renderer& renderer);
 
+  static hierro::StatusOr<std::unique_ptr<Texture>> load(
+    GpuContext& gpu,
+    TransferManager& transfer,
+    DescriptorBackend& descriptors,
+    const std::filesystem::path& path
+  );
   static hierro::StatusOr<std::unique_ptr<Texture>>
-  load(Renderer& renderer_, const std::filesystem::path& path);
+  load(Renderer& renderer, const std::filesystem::path& path);
 
   // Single-mip, clamp-to-edge, linear-filtered texture from raw pixels.
+  static hierro::StatusOr<std::unique_ptr<Texture>> create(
+    GpuContext& gpu,
+    TransferManager& transfer,
+    DescriptorBackend& descriptors,
+    const TextureDesc& desc
+  );
   static hierro::StatusOr<std::unique_ptr<Texture>>
-  create(Renderer& renderer_, const TextureDesc& desc);
+  create(Renderer& renderer, const TextureDesc& desc);
 
   const TextureInfo& info() const {
     return this->info_;
@@ -50,11 +66,11 @@ public:
   hierro::StatusOr<TextureHandles> handles();
 
 private:
-  friend class Renderer;
-
   hierro::Status initialize_image(const TextureDesc& desc, uint32_t mip_levels);
 
-  Renderer* renderer_;
+  GpuContext* gpu_ = nullptr;
+  TransferManager* transfer_ = nullptr;
+  DescriptorBackend* descriptor_backend_ = nullptr;
   TextureInfo info_;
   uint32_t cached_texture_handle_ = UINT32_MAX;
   uint32_t cached_sampler_handle_ = UINT32_MAX;

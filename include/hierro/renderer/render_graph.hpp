@@ -41,6 +41,7 @@ public:
 private:
   friend class Renderer;
   friend class Pass;
+  friend class TransferManager;
 
   void invalidate_schedule() {
     this->schedule_dirty_ = true;

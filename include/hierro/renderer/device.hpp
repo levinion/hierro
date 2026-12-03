@@ -10,7 +10,7 @@
 
 namespace hierro {
 
-class Renderer;
+class Instance;
 
 // How descriptor access is encoded in shaders.
 //   eDescriptorHeap: VK_EXT_descriptor_heap + VK_KHR_shader_untyped_pointers
@@ -26,10 +26,10 @@ struct DeviceSupport;
 
 class Device {
 public:
-  explicit Device(Renderer& renderer_);
+  Device(Instance& instance, VkSurfaceKHR surface);
   ~Device();
 
-  static hierro::StatusOr<std::unique_ptr<Device>> init(Renderer& renderer_);
+  static hierro::StatusOr<std::unique_ptr<Device>> init(Instance& instance, VkSurfaceKHR surface);
 
   vk::raii::PhysicalDevice physical_device = nullptr;
   vk::raii::Device device = nullptr;
@@ -71,7 +71,8 @@ private:
     return reinterpret_cast<uint64_t>(static_cast<typename Handle::CType>(handle));
   }
 
-  Renderer* renderer_ = nullptr;
+  Instance* instance_ = nullptr;
+  VkSurfaceKHR surface_ = VK_NULL_HANDLE;
   std::unique_ptr<DeviceSupport> support_;
 
   // Core-only extensions live here. Synchronization2, buffer device address,

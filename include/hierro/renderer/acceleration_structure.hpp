@@ -10,6 +10,7 @@
 
 namespace hierro {
 
+class GpuContext;
 class Renderer;
 class AccelerationStructure;
 
@@ -54,6 +55,10 @@ struct RayTracingInstance {
 class AccelerationStructure {
 public:
   static hierro::StatusOr<std::unique_ptr<AccelerationStructure>>
+  build_bottom_level(GpuContext& gpu, const Geometry& geometry);
+  static hierro::StatusOr<std::unique_ptr<AccelerationStructure>>
+  build_top_level(GpuContext& gpu, std::span<const RayTracingInstance> instances);
+  static hierro::StatusOr<std::unique_ptr<AccelerationStructure>>
   build_bottom_level(Renderer& renderer, const Geometry& geometry);
   static hierro::StatusOr<std::unique_ptr<AccelerationStructure>>
   build_top_level(Renderer& renderer, std::span<const RayTracingInstance> instances);
@@ -72,13 +77,13 @@ public:
 
 private:
   static hierro::StatusOr<std::unique_ptr<AccelerationStructure>> build(
-    Renderer& renderer,
+    GpuContext& gpu,
     vk::AccelerationStructureTypeKHR type,
     const vk::AccelerationStructureGeometryKHR& geometry,
     uint32_t primitive_count
   );
 
-  Renderer* renderer_ = nullptr;
+  GpuContext* gpu_ = nullptr;
   vk::AccelerationStructureTypeKHR type_ = vk::AccelerationStructureTypeKHR::eBottomLevel;
   std::unique_ptr<Buffer> storage_;
   vk::raii::AccelerationStructureKHR structure_ = nullptr;

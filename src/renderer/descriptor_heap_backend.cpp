@@ -2,7 +2,7 @@
 #include "hierro/renderer/buffer.hpp"
 #include "hierro/renderer/device.hpp"
 #include "hierro/renderer/image.hpp"
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/gpu_context.hpp"
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
 #include <limits>
@@ -48,7 +48,7 @@ namespace {
 
   class DescriptorHeapBackend final: public DescriptorBackend {
   public:
-    explicit DescriptorHeapBackend(Renderer& renderer) : renderer_(&renderer) {}
+    explicit DescriptorHeapBackend(GpuContext& gpu) : gpu_(&gpu) {}
 
     hierro::Status init();
 
@@ -85,7 +85,7 @@ namespace {
     hierro::Status write_resource(uint32_t index, vk::DescriptorType type, const Image& image);
     hierro::Status write_sampler(uint32_t index, vk::SamplerCreateInfo info);
 
-    Renderer* renderer_ = nullptr;
+    GpuContext* gpu_ = nullptr;
     vk::PhysicalDeviceDescriptorHeapPropertiesEXT properties_;
     vk::DeviceSize resource_descriptor_limit_ =
       2048; // demo needs <10 descriptors; full 64K would waste ~4MB VRAM
@@ -101,7 +101,7 @@ namespace {
   };
 
   hierro::Status DescriptorHeapBackend::init() {
-    auto properties = this->renderer_->device->physical_device.getProperties2<
+    auto properties = this->gpu_->device->physical_device.getProperties2<
       vk::PhysicalDeviceProperties2,
       vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
     this->properties_ = properties.get<vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
@@ -131,7 +131,7 @@ namespace {
       ASSIGN_OR_RETURN(
         buffer,
         Buffer::init(
-          *this->renderer_,
+          *this->gpu_,
           vk::BufferCreateInfo()
             .setSize(buffer_size)
             .setUsage(
@@ -153,7 +153,7 @@ namespace {
       if (base_offset > buffer->size() || range_size > buffer->size() - base_offset) {
         return hierro::Internal(std::string(name) + ": aligned heap range exceeds buffer");
       }
-      this->renderer_->device->set_name(buffer->buffer, name);
+      this->gpu_->device->set_name(buffer->buffer, name);
       return hierro::Ok();
     };
 
@@ -250,7 +250,7 @@ namespace {
     vk::StructureChain chain = { compute_info, flags2 };
     VK_ASSIGN_OR_RETURN(
       auto pipeline,
-      this->renderer_->device->device
+      this->gpu_->device->device
         .createComputePipeline(nullptr, chain.get<vk::ComputePipelineCreateInfo>())
     );
     return pipeline;
@@ -267,7 +267,7 @@ namespace {
     vk::StructureChain chain = { pipeline_info, rendering_info, flags2 };
     VK_ASSIGN_OR_RETURN(
       auto pipeline,
-      this->renderer_->device->device
+      this->gpu_->device->device
         .createGraphicsPipeline(nullptr, chain.get<vk::GraphicsPipelineCreateInfo>())
     );
     return pipeline;
@@ -328,7 +328,7 @@ namespace {
     auto descriptor_info = vk::ResourceDescriptorInfoEXT().setType(type).setData(descriptor_data);
     auto heap_address_range =
       vk::HostAddressRangeEXT().setAddress(mapped.data() + offset).setSize(size);
-    VK_RETURN_IF_ERROR(this->renderer_->device->device
+    VK_RETURN_IF_ERROR(this->gpu_->device->device
                          .writeResourceDescriptorsEXT({ descriptor_info }, { heap_address_range }));
     // Host writes require a flush on non-coherent memory.
     return this->resource_heap_buffer_->flush(offset, size);
@@ -391,7 +391,7 @@ namespace {
     auto heap_address_range =
       vk::HostAddressRangeEXT().setAddress(mapped.data() + offset).setSize(size);
     VK_RETURN_IF_ERROR(
-      this->renderer_->device->device.writeSamplerDescriptorsEXT({ info }, { heap_address_range })
+      this->gpu_->device->device.writeSamplerDescriptorsEXT({ info }, { heap_address_range })
     );
     return this->sampler_heap_buffer_->flush(offset, size);
   }
@@ -404,8 +404,8 @@ namespace {
 } // namespace
 
 hierro::StatusOr<std::unique_ptr<DescriptorBackend>>
-create_descriptor_heap_backend(Renderer& renderer) {
-  auto backend = std::make_unique<DescriptorHeapBackend>(renderer);
+create_descriptor_heap_backend(GpuContext& gpu) {
+  auto backend = std::make_unique<DescriptorHeapBackend>(gpu);
   RETURN_IF_ERROR(backend->init());
   return backend;
 }

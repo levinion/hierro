@@ -10,8 +10,11 @@
 
 namespace hierro {
 
+class DescriptorBackend;
+class GpuContext;
 class Renderer;
 class Texture;
+class TransferManager;
 struct MeshData;
 
 // Owns named textures/meshes borrowed by the graph. load_*() reuses entries;
@@ -21,6 +24,8 @@ public:
   ResourceManager(const ResourceManager&) = delete;
   ResourceManager& operator=(const ResourceManager&) = delete;
 
+  static std::unique_ptr<ResourceManager>
+  init(GpuContext& gpu, TransferManager& transfer, DescriptorBackend& descriptors);
   static std::unique_ptr<ResourceManager> init(Renderer& renderer);
   ~ResourceManager();
 
@@ -34,12 +39,17 @@ public:
   Geometry* find_mesh(std::string_view name) const;
 
 private:
-  explicit ResourceManager(Renderer& renderer) : renderer_(&renderer) {}
+  ResourceManager(GpuContext& gpu, TransferManager& transfer, DescriptorBackend& descriptors) :
+    gpu_(&gpu),
+    transfer_(&transfer),
+    descriptor_backend_(&descriptors) {}
 
   void name_texture(Texture& texture, std::string_view name) const;
   void name_mesh(Geometry& geometry, std::string_view name) const;
 
-  Renderer* renderer_;
+  GpuContext* gpu_;
+  TransferManager* transfer_;
+  DescriptorBackend* descriptor_backend_;
   std::unordered_map<std::string, std::unique_ptr<Texture>> textures_;
   std::unordered_map<std::string, std::unique_ptr<Geometry>> meshes_;
 };

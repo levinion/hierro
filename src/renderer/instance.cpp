@@ -1,7 +1,7 @@
 #include "hierro/renderer/instance.hpp"
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/canvas/canvas.hpp"
 #include <algorithm>
 #include <cstring>
 #include <spdlog/spdlog.h>
@@ -35,8 +35,8 @@ VKAPI_ATTR vk::Bool32 VKAPI_CALL debug_utils_callback(
 
 namespace hierro {
 
-hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(Renderer& renderer) {
-  auto instance = std::make_unique<Instance>(renderer);
+hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(Canvas& canvas) {
+  auto instance = std::make_unique<Instance>();
 
   // App version is the lower of what the loader offers and the newest API
   // Hierro knows how to negotiate. 1.3 is the hard floor for both backends.
@@ -75,10 +75,7 @@ hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(Renderer& renderer) {
     );
   }
 
-  if (!instance->renderer_->canvas) {
-    return hierro::NotInitialized("Instance::init: renderer canvas is null");
-  }
-  ASSIGN_OR_RETURN(auto extensions, instance->renderer_->canvas->instance_extensions());
+  ASSIGN_OR_RETURN(auto extensions, canvas.instance_extensions());
   VK_ASSIGN_OR_RETURN(
     auto extension_properties,
     instance->context_.enumerateInstanceExtensionProperties()

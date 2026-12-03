@@ -9,6 +9,9 @@
 
 namespace hierro {
 
+class GpuContext;
+class Renderer;
+
 class Buffer {
 public:
   // Prefer write-combined memory for uploads, cached memory for readbacks.
@@ -17,16 +20,24 @@ public:
     eRandom,
   };
 
-  Buffer(Renderer& renderer_);
+  Buffer(GpuContext& gpu);
+  Buffer(Renderer& renderer);
 
   static hierro::StatusOr<std::unique_ptr<Buffer>> init(
-    Renderer& renderer_,
+    GpuContext& gpu,
+    vk::BufferCreateInfo info,
+    HostAccess access = HostAccess::eSequentialWrite
+  );
+  static hierro::StatusOr<std::unique_ptr<Buffer>> init(
+    Renderer& renderer,
     vk::BufferCreateInfo info,
     HostAccess access = HostAccess::eSequentialWrite
   );
   // Device-local, never mapped.
   static hierro::StatusOr<std::unique_ptr<Buffer>>
-  init_device_local(Renderer& renderer_, vk::BufferCreateInfo info);
+  init_device_local(GpuContext& gpu, vk::BufferCreateInfo info);
+  static hierro::StatusOr<std::unique_ptr<Buffer>>
+  init_device_local(Renderer& renderer, vk::BufferCreateInfo info);
 
   ~Buffer();
 
@@ -53,7 +64,7 @@ public:
 private:
   friend class AccelerationStructure;
 
-  Renderer* renderer_ = nullptr;
+  GpuContext* gpu_ = nullptr;
   std::shared_ptr<Allocator> allocator_;
   VmaAllocation allocation_ = nullptr;
   VmaAllocationInfo alloc_info_;

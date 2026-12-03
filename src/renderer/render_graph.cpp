@@ -525,9 +525,12 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
         info.setExtent(cur_ext);
       }
       spdlog::debug("allocating {} format {}", this->describe(id), (int)info.format);
-      ASSIGN_OR_RETURN(entry.owned, Image::init(*this->renderer_, info));
-      this->renderer_->device->set_name(entry.owned->image, "rt:" + entry.name);
-      this->renderer_->device->set_name(*entry.owned->image_view, "rt:" + entry.name + ".view");
+      ASSIGN_OR_RETURN(entry.owned, Image::init(this->renderer_->gpu(), info));
+      this->renderer_->gpu().device->set_name(entry.owned->image, "rt:" + entry.name);
+      this->renderer_->gpu().device->set_name(
+        *entry.owned->image_view,
+        "rt:" + entry.name + ".view"
+      );
       RETURN_IF_ERROR(this->renderer_->refresh_desc(id, *entry.owned));
     }
   }
@@ -598,7 +601,7 @@ hierro::Status RenderGraph::execute(vk::raii::CommandBuffer& cb, Image* swapchai
   RETURN_IF_ERROR(this->compile());
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
-  this->renderer_->descriptor_backend->on_begin_command_buffer(cb);
+  this->renderer_->descriptors().on_begin_command_buffer(cb);
   for (auto* pass : this->scheduled_passes_) {
     bool uses_swapchain = std::ranges::contains(pass->image_writes_, SWAPCHAIN_ID);
     if (uses_swapchain && !swapchain_image) {

@@ -7,16 +7,16 @@
 
 namespace hierro {
 
-class Renderer;
+class GpuContext;
 
 class Swapchain {
 public:
-  Swapchain(Renderer& renderer_) : renderer_(&renderer_) {}
+  explicit Swapchain(GpuContext& gpu) : gpu_(&gpu) {}
 
-  static hierro::StatusOr<std::unique_ptr<Swapchain>> init(Renderer& renderer);
+  static hierro::StatusOr<std::unique_ptr<Swapchain>> init(GpuContext& gpu);
 
   vk::raii::SwapchainKHR swapchain = nullptr;
-  Renderer* renderer_ = nullptr;
+  GpuContext* gpu_ = nullptr;
 
   std::vector<std::unique_ptr<Image>> images;
   vk::Extent2D extent;

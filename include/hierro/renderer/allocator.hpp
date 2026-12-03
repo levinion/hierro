@@ -6,13 +6,14 @@
 #include <memory>
 
 namespace hierro {
-class Renderer;
+class Device;
+class Instance;
 
 class Allocator {
 public:
   Allocator() = default;
 
-  static hierro::StatusOr<std::shared_ptr<Allocator>> init(Renderer& renderer_);
+  static hierro::StatusOr<std::shared_ptr<Allocator>> init(Instance& instance, Device& device);
 
   ~Allocator() {
     vmaDestroyAllocator(this->allocator);

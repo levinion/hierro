@@ -6,12 +6,14 @@
 #include "hierro/renderer/descriptor_backend.hpp"
 #include "hierro/renderer/device.hpp"
 #include "hierro/renderer/geometry.hpp"
+#include "hierro/renderer/gpu_context.hpp"
 #include "hierro/renderer/instance.hpp"
 #include "hierro/renderer/pipeline.hpp"
 #include "hierro/renderer/render_graph.hpp"
 #include "hierro/renderer/snapshot.hpp"
 #include "hierro/renderer/swapchain.hpp"
 #include "hierro/renderer/texture.hpp"
+#include "hierro/renderer/transfer_manager.hpp"
 #include "hierro/renderer/vertex.hpp"
 #include "hierro/types.hpp"
 #include <vulkan/vulkan_raii.hpp>
@@ -27,13 +29,6 @@ namespace hierro {
 constexpr int MAX_FRAMES_IN_FLIGHT = 3;
 
 class ResourceManager;
-class Texture;
-class AccelerationStructure;
-
-struct TextureUpload {
-  Texture* texture = nullptr;
-  const void* data = nullptr;
-};
 
 class Renderer {
 public:
@@ -42,6 +37,12 @@ public:
   RenderGraph& graph();
   // Owns long-lived textures/meshes; the graph borrows from it.
   ResourceManager& resources();
+
+  // Low-level layers. Prefer the facade methods below for normal use.
+  GpuContext& gpu();
+  const GpuContext& gpu() const;
+  DescriptorBackend& descriptors();
+  TransferManager& transfer();
 
   bool is_headless() const {
     return !this->has_surface();
@@ -90,22 +91,25 @@ public:
 
   // Borrowed target (see init): must outlive the renderer.
   Canvas* canvas = nullptr;
-  // Raw handles read directly by Buffer/Image/Swapchain/Allocator.
-  std::unique_ptr<Instance> instance = nullptr;
-  vk::raii::SurfaceKHR surface = nullptr;
-  std::unique_ptr<Device> device = nullptr;
-  std::shared_ptr<Allocator> allocator;
+  // Compatibility aliases into GpuContext; all non-owning.
+  Instance* instance = nullptr;
+  Device* device = nullptr;
+  Allocator* allocator = nullptr;
 
 private:
-  friend class Texture;
-  friend class AccelerationStructure;
-  friend class Pipeline;
   friend class Pass;
   friend class RenderGraph;
-  friend class RenderContext;
 
   hierro::StatusOr<uint32_t> get_desc(ImageId id, bool storage);
   hierro::Status refresh_desc(ImageId id, const Image& image);
+
+  // Declared first so every GPU resource is torn down before the context.
+  std::unique_ptr<GpuContext> gpu_;
+  std::unique_ptr<DescriptorBackend> descriptor_backend_;
+  std::unique_ptr<TransferManager> transfer_manager_;
+  std::unique_ptr<Swapchain> swapchain;
+  std::unique_ptr<RenderGraph> render_graph;
+  std::unique_ptr<ResourceManager> resource_manager;
 
   // Descriptor indices stay stable across target reallocations.
   struct DescriptorCache {
@@ -116,8 +120,6 @@ private:
   DescriptorCache descriptors_;
 
   vk::raii::CommandPool command_pool = nullptr;
-  // Kept separate from frame buffers; reset after each wait.
-  vk::raii::CommandPool single_time_pool = nullptr;
   std::vector<vk::raii::CommandBuffer> command_buffers;
 
   // Acquire semaphores follow frame slots; present-wait semaphores follow swapchain images.
@@ -130,11 +132,6 @@ private:
   bool unusable_ = false;
   std::string unusable_reason_;
 
-  std::unique_ptr<Swapchain> swapchain;
-  std::unique_ptr<RenderGraph> render_graph;
-  std::unique_ptr<ResourceManager> resource_manager;
-  std::unique_ptr<DescriptorBackend> descriptor_backend;
-
   // Keyed by shader + formats; compute and graphics never share an entry.
   std::unordered_map<std::string, std::unique_ptr<Pipeline>> pipelines;
 
@@ -142,22 +139,6 @@ private:
   std::vector<size_t> transient_offsets;
 
   hierro::StatusOr<Pipeline*> create_pipeline(Pass& pass, const std::filesystem::path& shader);
-
-  hierro::StatusOr<vk::Extent2D> image_extent(ImageId id);
-
-  enum class StagingPurpose { eUpload, eReadback };
-  struct StagingBuffer {
-    // Large uploads are owned by the caller until its synchronous submit finishes.
-    std::unique_ptr<Buffer> temporary;
-    Buffer* buffer = nullptr;
-  };
-  // Uploads cache at most 16 MiB; larger requests use an exact-size temporary.
-  // Readback keeps its separate host-cached buffer.
-  hierro::StatusOr<StagingBuffer> staging_buffer(vk::DeviceSize size, StagingPurpose purpose);
-  std::unique_ptr<Buffer> upload_staging_;
-  std::unique_ptr<Buffer> readback_staging_;
-  template<typename T>
-  hierro::StatusOr<std::vector<std::vector<T>>> readback_impl(std::span<const ImageId> ids);
 
   hierro::Status init();
   void mark_unusable(std::string_view reason);
@@ -167,18 +148,5 @@ private:
   hierro::Status create_command_pool();
   hierro::Status create_command_buffers();
   hierro::Status create_sync_objects();
-
-  hierro::StatusOr<vk::raii::ShaderModule> create_shader_module(const std::vector<char>& code);
-  hierro::StatusOr<vk::raii::CommandBuffer> begin_single_time_commands();
-  // Submits, waits, then resets the single-time pool.
-  hierro::Status end_single_time_commands(vk::raii::CommandBuffer&& command_buffer);
-  hierro::Status upload_buffer_to_image(
-    vk::Buffer buffer,
-    vk::Image image,
-    uint32_t width,
-    uint32_t height,
-    uint32_t mip_levels,
-    vk::Format image_format
-  );
 };
 } // namespace hierro

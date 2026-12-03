@@ -1,0 +1,180 @@
+#include "hierro/renderer/gpu_context.hpp"
+#include "hierro/status.hpp"
+#include "renderer/vk_result.hpp"
+#include <spdlog/spdlog.h>
+#include <string>
+
+namespace hierro {
+namespace {
+#ifndef NDEBUG
+  void log_device_fault(vk::raii::Device& device) {
+    auto proc =
+      (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(*device, "vkGetDeviceFaultInfoEXT");
+    if (!proc) {
+      spdlog::error("[FAULT] vkGetDeviceFaultInfoEXT proc NOT available");
+      return;
+    }
+    VkDeviceFaultCountsEXT counts {};
+    counts.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT;
+    VkResult fr = proc(*device, &counts, nullptr);
+    spdlog::error(
+      "[FAULT] device lost, query={}, addr={}, vendor={}, bin={}",
+      (int)fr,
+      counts.addressInfoCount,
+      counts.vendorInfoCount,
+      (size_t)counts.vendorBinarySize
+    );
+    if (fr != VK_SUCCESS) {
+      return;
+    }
+    std::vector<VkDeviceFaultAddressInfoEXT> addr_infos(counts.addressInfoCount);
+    std::vector<VkDeviceFaultVendorInfoEXT> vendor_infos(counts.vendorInfoCount);
+    std::vector<uint8_t> vendor_bin(counts.vendorBinarySize);
+    VkDeviceFaultInfoEXT info {};
+    info.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT;
+    info.pAddressInfos = addr_infos.data();
+    info.pVendorInfos = vendor_infos.data();
+    info.pVendorBinaryData = vendor_bin.data();
+    VkResult fr2 = proc(*device, &counts, &info);
+    spdlog::error(
+      "[FAULT] detail={}, desc={}",
+      (int)fr2,
+      info.description[0] ? info.description : "<null>"
+    );
+    for (auto& a : addr_infos) {
+      spdlog::error(
+        "[FAULT] addr type={}, addr=0x{:x}, prec={}",
+        (int)a.addressType,
+        (uint64_t)a.reportedAddress,
+        (size_t)a.addressPrecision
+      );
+    }
+    for (auto& v : vendor_infos) {
+      spdlog::error(
+        "[FAULT] vendor desc={}, code={}, data=0x{:x}",
+        v.description[0] ? v.description : "<null>",
+        v.vendorFaultCode,
+        (uint64_t)v.vendorFaultData
+      );
+    }
+  }
+#else
+  void log_device_fault(vk::raii::Device&) {}
+#endif
+} // namespace
+
+hierro::StatusOr<std::unique_ptr<GpuContext>> GpuContext::init(Canvas& canvas) {
+  auto gpu = std::make_unique<GpuContext>();
+  gpu->canvas = &canvas;
+  ASSIGN_OR_RETURN(gpu->instance, Instance::init(canvas));
+  ASSIGN_OR_RETURN(gpu->surface, canvas.create_surface(gpu->instance->instance));
+  ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, *gpu->surface));
+  ASSIGN_OR_RETURN(gpu->allocator, Allocator::init(*gpu->instance, *gpu->device));
+  RETURN_IF_ERROR(gpu->create_single_time_pool());
+  return gpu;
+}
+
+GpuContext::~GpuContext() {
+  if (this->device && *this->device->device) {
+    this->device->device.waitIdle();
+  }
+}
+
+bool GpuContext::has_surface() const {
+  return static_cast<VkSurfaceKHR>(*this->surface) != VK_NULL_HANDLE;
+}
+
+hierro::Status GpuContext::wait_for_fence(VkFence fence, std::string_view what) const {
+  VkResult result = vkWaitForFences(*this->device->device, 1, &fence, VK_TRUE, UINT64_MAX);
+  if (result != VK_SUCCESS) {
+    if (result == VK_ERROR_DEVICE_LOST && this->device->device_fault_enabled) {
+      log_device_fault(this->device->device);
+    }
+    return hierro::DeviceError(
+      std::string(what) + ": failed to wait for fence: " + std::to_string((int)result)
+    );
+  }
+  return hierro::Ok();
+}
+
+hierro::StatusOr<vk::raii::ShaderModule>
+GpuContext::create_shader_module(const std::vector<char>& code) const {
+  if (code.empty()) {
+    return hierro::InvalidArgument("empty shader code");
+  }
+  if (code.size() % 4 != 0) {
+    return hierro::InvalidArgument(
+      "shader code size not multiple of 4: " + std::to_string(code.size())
+    );
+  }
+  auto create_info = vk::ShaderModuleCreateInfo()
+                       .setCodeSize(code.size())
+                       .setPCode(reinterpret_cast<const uint32_t*>(code.data()));
+  VK_ASSIGN_OR_RETURN(auto shader_module, this->device->device.createShaderModule(create_info));
+  return shader_module;
+}
+
+hierro::Status GpuContext::create_single_time_pool() {
+  auto pool_info = vk::CommandPoolCreateInfo()
+                     .setFlags(vk::CommandPoolCreateFlagBits::eTransient)
+                     .setQueueFamilyIndex(this->device->queue_index);
+  VK_ASSIGN_OR_RETURN(this->single_time_pool_, this->device->device.createCommandPool(pool_info));
+  return hierro::Ok();
+}
+
+hierro::Status GpuContext::submit_immediate(
+  const std::function<hierro::Status(vk::raii::CommandBuffer&)>& record
+) {
+  auto reset_pool = [&]() -> hierro::Status { return vk_check(this->single_time_pool_.reset({})); };
+  auto alloc_info = vk::CommandBufferAllocateInfo()
+                      .setCommandPool(this->single_time_pool_)
+                      .setLevel(vk::CommandBufferLevel::ePrimary)
+                      .setCommandBufferCount(1);
+  VK_ASSIGN_OR_RETURN(
+    auto command_buffers,
+    this->device->device.allocateCommandBuffers(alloc_info)
+  );
+  auto command_buffer = std::move(command_buffers.front());
+
+  auto begin_info =
+    vk::CommandBufferBeginInfo().setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
+  auto begin_result = vk_check(command_buffer.begin(begin_info));
+  if (!begin_result) {
+    RETURN_IF_ERROR(reset_pool());
+    return begin_result;
+  }
+
+  auto record_result = record(command_buffer);
+  if (!record_result) {
+    // A failed record may leave the command buffer in the recording state;
+    // end it before resetting the pool.
+    (void)command_buffer.end();
+    RETURN_IF_ERROR(reset_pool());
+    return record_result;
+  }
+
+  auto end_result = vk_check(command_buffer.end());
+  if (!end_result) {
+    RETURN_IF_ERROR(reset_pool());
+    return end_result;
+  }
+
+  VK_ASSIGN_OR_RETURN(auto fence, this->device->device.createFence({}));
+  auto submit_info = vk::SubmitInfo().setCommandBufferCount(1).setPCommandBuffers(&*command_buffer);
+  auto submit_result = this->device->queue.submit(submit_info, *fence);
+  if (submit_result != vk::Result::eSuccess) {
+    RETURN_IF_ERROR(reset_pool());
+    return hierro::DeviceError(
+      "single-time command: failed to submit: " + vk::to_string(submit_result)
+    );
+  }
+
+  auto wait_status = this->wait_for_fence(*fence, "single-time command");
+  if (!wait_status) {
+    RETURN_IF_ERROR(reset_pool());
+    return wait_status;
+  }
+  return reset_pool();
+}
+
+} // namespace hierro

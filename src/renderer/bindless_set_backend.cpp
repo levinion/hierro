@@ -1,7 +1,7 @@
 #include "descriptor_backend_internal.hpp"
 #include "hierro/renderer/device.hpp"
 #include "hierro/renderer/image.hpp"
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/gpu_context.hpp"
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
 #include <array>
@@ -15,7 +15,7 @@ namespace {
 
   class BindlessSetBackend final: public DescriptorBackend {
   public:
-    explicit BindlessSetBackend(Renderer& renderer) : renderer_(&renderer) {}
+    explicit BindlessSetBackend(GpuContext& gpu) : gpu_(&gpu) {}
 
     hierro::Status init();
 
@@ -52,7 +52,7 @@ namespace {
     hierro::Status write_resource(uint32_t index, vk::DescriptorType type, const Image& image);
     hierro::Status write_sampler(uint32_t index, vk::SamplerCreateInfo info);
 
-    Renderer* renderer_ = nullptr;
+    GpuContext* gpu_ = nullptr;
     std::vector<vk::raii::Sampler> owned_samplers_;
     vk::raii::DescriptorSetLayout bindless_set_layout_ = nullptr;
     vk::raii::DescriptorPool bindless_pool_ = nullptr;
@@ -65,7 +65,7 @@ namespace {
   };
 
   hierro::Status BindlessSetBackend::init() {
-    auto& device = this->renderer_->device->device;
+    auto& device = this->gpu_->device->device;
 
     std::array<vk::DescriptorSetLayoutBinding, 3> bindings = {
       vk::DescriptorSetLayoutBinding()
@@ -231,7 +231,7 @@ namespace {
       vk::ComputePipelineCreateInfo().setStage(stage).setLayout(*this->bindless_pipeline_layout_);
     VK_ASSIGN_OR_RETURN(
       auto pipeline,
-      this->renderer_->device->device.createComputePipeline(nullptr, compute_info)
+      this->gpu_->device->device.createComputePipeline(nullptr, compute_info)
     );
     return pipeline;
   }
@@ -244,7 +244,7 @@ namespace {
     vk::StructureChain chain = { pipeline_info, rendering_info };
     VK_ASSIGN_OR_RETURN(
       auto pipeline,
-      this->renderer_->device->device
+      this->gpu_->device->device
         .createGraphicsPipeline(nullptr, chain.get<vk::GraphicsPipelineCreateInfo>())
     );
     return pipeline;
@@ -297,7 +297,7 @@ namespace {
         .setDescriptorType(type)
         .setPImageInfo(&image_info),
     };
-    this->renderer_->device->device.updateDescriptorSets(writes, {});
+    this->gpu_->device->device.updateDescriptorSets(writes, {});
     return hierro::Ok();
   }
 
@@ -343,7 +343,7 @@ namespace {
     if (index >= this->sampler_descriptor_limit_) {
       return hierro::ResourceExhausted("BindlessSetBackend sampler index out of range");
     }
-    VK_ASSIGN_OR_RETURN(auto sampler, this->renderer_->device->device.createSampler(info));
+    VK_ASSIGN_OR_RETURN(auto sampler, this->gpu_->device->device.createSampler(info));
     this->owned_samplers_.emplace_back(std::move(sampler));
     auto sampler_info = vk::DescriptorImageInfo().setSampler(*this->owned_samplers_.back());
     const std::array writes {
@@ -355,7 +355,7 @@ namespace {
         .setDescriptorType(vk::DescriptorType::eSampler)
         .setPImageInfo(&sampler_info),
     };
-    this->renderer_->device->device.updateDescriptorSets(writes, {});
+    this->gpu_->device->device.updateDescriptorSets(writes, {});
     return hierro::Ok();
   }
 
@@ -366,9 +366,8 @@ namespace {
   }
 } // namespace
 
-hierro::StatusOr<std::unique_ptr<DescriptorBackend>>
-create_bindless_set_backend(Renderer& renderer) {
-  auto backend = std::make_unique<BindlessSetBackend>(renderer);
+hierro::StatusOr<std::unique_ptr<DescriptorBackend>> create_bindless_set_backend(GpuContext& gpu) {
+  auto backend = std::make_unique<BindlessSetBackend>(gpu);
   RETURN_IF_ERROR(backend->init());
   return backend;
 }

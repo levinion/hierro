@@ -1,7 +1,7 @@
 #include "hierro/renderer/descriptor_backend.hpp"
 #include "descriptor_backend_internal.hpp"
 #include "hierro/renderer/device.hpp"
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/gpu_context.hpp"
 #include <bit>
 
 namespace hierro {
@@ -20,15 +20,15 @@ namespace {
   }
 } // namespace
 
-hierro::StatusOr<std::unique_ptr<DescriptorBackend>> DescriptorBackend::create(Renderer& renderer) {
-  if (!renderer.device) {
-    return hierro::NotInitialized("DescriptorBackend::create: renderer device is null");
+hierro::StatusOr<std::unique_ptr<DescriptorBackend>> DescriptorBackend::create(GpuContext& gpu) {
+  if (!gpu.device) {
+    return hierro::NotInitialized("DescriptorBackend::create: GPU device is null");
   }
-  switch (renderer.device->binding_model) {
+  switch (gpu.device->binding_model) {
     case BindingModel::eDescriptorHeap:
-      return create_descriptor_heap_backend(renderer);
+      return create_descriptor_heap_backend(gpu);
     case BindingModel::eBindlessSet:
-      return create_bindless_set_backend(renderer);
+      return create_bindless_set_backend(gpu);
   }
   return hierro::Internal("DescriptorBackend::create: unknown binding model");
 }

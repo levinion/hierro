@@ -1,5 +1,5 @@
 #include "hierro/renderer/acceleration_structure.hpp"
-#include "hierro/renderer/renderer.hpp"
+#include "hierro/renderer/gpu_context.hpp"
 #include "hierro/renderer/vertex.hpp"
 #include "hierro/status.hpp"
 #include "renderer/vk_result.hpp"
@@ -11,17 +11,15 @@
 namespace hierro {
 
 hierro::StatusOr<std::unique_ptr<AccelerationStructure>>
-AccelerationStructure::build_bottom_level(Renderer& renderer, const Geometry& geometry) {
-  if (!renderer.device->ray_query_enabled) {
+AccelerationStructure::build_bottom_level(GpuContext& gpu, const Geometry& geometry) {
+  if (!gpu.device->ray_query_enabled) {
     return hierro::Unsupported("hardware ray query is not enabled on this device");
   }
   if (!geometry.vertex_buffer || !geometry.index_buffer || geometry.index_count < 3) {
     return hierro::InvalidArgument("BLAS requires non-empty vertex and index buffers");
   }
-  if (
-    geometry.vertex_buffer->renderer_ != &renderer || geometry.index_buffer->renderer_ != &renderer
-  ) {
-    return hierro::InvalidArgument("BLAS geometry belongs to a different Renderer");
+  if (geometry.vertex_buffer->gpu_ != &gpu || geometry.index_buffer->gpu_ != &gpu) {
+    return hierro::InvalidArgument("BLAS geometry belongs to a different GpuContext");
   }
   if (geometry.index_count % 3 != 0) {
     return hierro::InvalidArgument("BLAS index count must be a multiple of three");
@@ -54,7 +52,7 @@ AccelerationStructure::build_bottom_level(Renderer& renderer, const Geometry& ge
                        .setGeometry(vk::AccelerationStructureGeometryDataKHR(triangles))
                        .setFlags(vk::GeometryFlagBitsKHR::eOpaque);
   return build(
-    renderer,
+    gpu,
     vk::AccelerationStructureTypeKHR::eBottomLevel,
     as_geometry,
     geometry.index_count / 3
@@ -62,10 +60,10 @@ AccelerationStructure::build_bottom_level(Renderer& renderer, const Geometry& ge
 }
 
 hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::build_top_level(
-  Renderer& renderer,
+  GpuContext& gpu,
   std::span<const RayTracingInstance> instances
 ) {
-  if (!renderer.device->ray_query_enabled) {
+  if (!gpu.device->ray_query_enabled) {
     return hierro::Unsupported("hardware ray query is not enabled on this device");
   }
   if (instances.empty()) {
@@ -81,8 +79,8 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
     if (!instance.bottom_level || instance.bottom_level->is_top_level()) {
       return hierro::InvalidArgument("TLAS instances must reference a built BLAS");
     }
-    if (instance.bottom_level->renderer_ != &renderer) {
-      return hierro::InvalidArgument("TLAS BLAS belongs to a different Renderer");
+    if (instance.bottom_level->gpu_ != &gpu) {
+      return hierro::InvalidArgument("TLAS BLAS belongs to a different GpuContext");
     }
     if (instance.custom_index > 0x00ffffff) {
       return hierro::InvalidArgument("TLAS custom index exceeds its 24-bit field");
@@ -102,7 +100,7 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
   ASSIGN_OR_RETURN(
     auto instance_buffer,
     Buffer::init(
-      renderer,
+      gpu,
       vk::BufferCreateInfo()
         .setSize(instance_bytes)
         .setUsage(
@@ -121,7 +119,7 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
                        .setGeometryType(vk::GeometryTypeKHR::eInstances)
                        .setGeometry(vk::AccelerationStructureGeometryDataKHR(instances_data));
   return build(
-    renderer,
+    gpu,
     vk::AccelerationStructureTypeKHR::eTopLevel,
     as_geometry,
     static_cast<uint32_t>(gpu_instances.size())
@@ -129,7 +127,7 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
 }
 
 hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::build(
-  Renderer& renderer,
+  GpuContext& gpu,
   vk::AccelerationStructureTypeKHR type,
   const vk::AccelerationStructureGeometryKHR& geometry,
   uint32_t primitive_count
@@ -139,7 +137,7 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
   }
 
   auto result = std::make_unique<AccelerationStructure>();
-  result->renderer_ = &renderer;
+  result->gpu_ = &gpu;
   result->type_ = type;
 
   auto build_info = vk::AccelerationStructureBuildGeometryInfoKHR()
@@ -149,7 +147,7 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
                       .setGeometryCount(1)
                       .setPGeometries(&geometry);
   const std::array primitive_counts { primitive_count };
-  auto sizes = renderer.device->device.getAccelerationStructureBuildSizesKHR(
+  auto sizes = gpu.device->device.getAccelerationStructureBuildSizesKHR(
     vk::AccelerationStructureBuildTypeKHR::eDevice,
     build_info,
     primitive_counts
@@ -161,7 +159,7 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
   ASSIGN_OR_RETURN(
     result->storage_,
     Buffer::init_device_local(
-      renderer,
+      gpu,
       vk::BufferCreateInfo()
         .setSize(sizes.accelerationStructureSize)
         .setUsage(
@@ -177,10 +175,10 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
                           .setType(type);
   VK_ASSIGN_OR_RETURN(
     result->structure_,
-    renderer.device->device.createAccelerationStructureKHR(as_create_info)
+    gpu.device->device.createAccelerationStructureKHR(as_create_info)
   );
 
-  auto properties = renderer.device->physical_device.getProperties2<
+  auto properties = gpu.device->physical_device.getProperties2<
     vk::PhysicalDeviceProperties2,
     vk::PhysicalDeviceAccelerationStructurePropertiesKHR>();
   const auto alignment = std::max<vk::DeviceSize>(
@@ -194,7 +192,7 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
   ASSIGN_OR_RETURN(
     auto scratch,
     Buffer::init_device_local(
-      renderer,
+      gpu,
       vk::BufferCreateInfo()
         .setSize(sizes.buildScratchSize + alignment - 1)
         .setUsage(
@@ -217,25 +215,28 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
                              .setTransformOffset(0);
   const std::array build_infos { build_info };
   const std::array build_ranges { &build_range };
-  ASSIGN_OR_RETURN(auto command_buffer, renderer.begin_single_time_commands());
-  command_buffer.buildAccelerationStructuresKHR(build_infos, build_ranges);
-  const auto acceleration_structure_barrier =
-    vk::MemoryBarrier2()
-      .setSrcStageMask(vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR)
-      .setSrcAccessMask(vk::AccessFlagBits2::eAccelerationStructureWriteKHR)
-      .setDstStageMask(
-        vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR
-        | vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader
-      )
-      .setDstAccessMask(vk::AccessFlagBits2::eAccelerationStructureReadKHR);
-  command_buffer.pipelineBarrier2(
-    vk::DependencyInfo().setMemoryBarriers(acceleration_structure_barrier)
+  RETURN_IF_ERROR(
+    gpu.submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      command_buffer.buildAccelerationStructuresKHR(build_infos, build_ranges);
+      const auto acceleration_structure_barrier =
+        vk::MemoryBarrier2()
+          .setSrcStageMask(vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR)
+          .setSrcAccessMask(vk::AccessFlagBits2::eAccelerationStructureWriteKHR)
+          .setDstStageMask(
+            vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR
+            | vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader
+          )
+          .setDstAccessMask(vk::AccessFlagBits2::eAccelerationStructureReadKHR);
+      command_buffer.pipelineBarrier2(
+        vk::DependencyInfo().setMemoryBarriers(acceleration_structure_barrier)
+      );
+      return hierro::Ok();
+    })
   );
-  RETURN_IF_ERROR(renderer.end_single_time_commands(std::move(command_buffer)));
 
   auto address_info =
     vk::AccelerationStructureDeviceAddressInfoKHR().setAccelerationStructure(*result->structure_);
-  result->address_ = renderer.device->device.getAccelerationStructureAddressKHR(address_info);
+  result->address_ = gpu.device->device.getAccelerationStructureAddressKHR(address_info);
   if (result->address_ == 0) {
     return hierro::DeviceError("driver returned a null acceleration-structure address");
   }
