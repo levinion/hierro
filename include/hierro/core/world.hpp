@@ -3,6 +3,7 @@
 #include <entt/entt.hpp>
 #include <cstdio>
 #include <cstdlib>
+#include <type_traits>
 #include <utility>
 
 namespace hierro {
@@ -24,6 +25,15 @@ public:
 
   entt::entity spawn() {
     return this->registry_.create();
+  }
+
+  template<typename... Components>
+  entt::entity spawn(Components&&... components) {
+    const entt::entity entity = this->registry_.create();
+    (this->registry_
+       .emplace<std::decay_t<Components>>(entity, std::forward<Components>(components)),
+     ...);
+    return entity;
   }
 
   void despawn(entt::entity entity) {

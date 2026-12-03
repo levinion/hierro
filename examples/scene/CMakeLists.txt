@@ -10,10 +10,3 @@ endif()
 
 add_executable(scene main.cpp)
 target_link_libraries(scene PRIVATE hierro::scene)
-target_include_directories(scene PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-
-include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/HierroSlang.cmake)
-hierro_compile_slang(scene
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene.slang
-  ENTRIES vertMain fragMain
-  TARGET scene)

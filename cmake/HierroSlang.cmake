@@ -11,7 +11,12 @@ include_guard(GLOBAL)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_FILE}")
 
 get_filename_component(HIERRO_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
-set(HIERRO_SHADER_INCLUDE_DIR "${HIERRO_ROOT_DIR}/include/hierro/shaders")
+set(HIERRO_ROOT_DIR "${HIERRO_ROOT_DIR}" CACHE INTERNAL "Hierro repository root")
+set(
+  HIERRO_SHADER_INCLUDE_DIR
+  "${HIERRO_ROOT_DIR}/include/hierro/shaders"
+  CACHE INTERNAL "Hierro shader include directory"
+)
 
 # hierro_find_slangc(<out-var>)
 # Finds slangc in the usual Linux/Homebrew/LunarG SDK locations.

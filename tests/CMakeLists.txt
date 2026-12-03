@@ -73,4 +73,10 @@ if(HIERRO_BUILD_SCENE)
   set_tests_properties(hierro_test_scene PROPERTIES
     FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
   add_dependencies(hierro_test_scene hierro_shader_scene_mesh)
+  add_custom_command(TARGET hierro_test_scene POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
+      ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
 endif()

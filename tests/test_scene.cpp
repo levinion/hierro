@@ -104,6 +104,70 @@ hierro::Status setup_plugin_scene(hierro::World& world) {
   return hierro::Ok();
 }
 
+struct MeshPluginState {
+  entt::entity entity = entt::null;
+};
+
+hierro::Status setup_mesh_plugin_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("mesh plugin test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("triangle", make_triangle()));
+
+  world.spawn(hierro::Transform { .position = { 0.f, 0.f, 2.f } }, hierro::Camera {});
+
+  entt::entity first = entt::null;
+  for (float x : { -0.35f, 0.35f }) {
+    const auto entity = world.spawn(
+      hierro::Transform { .position = { x, 0.f, 0.f } },
+      hierro::MeshRenderer {
+        mesh,
+        {},
+        x < 0.f ? glm::vec4(1.f, 0.f, 0.f, 1.f) : glm::vec4(0.f, 1.f, 0.f, 1.f),
+        true,
+      }
+    );
+    if (first == entt::null) {
+      first = entity;
+    }
+  }
+  world.spawn(hierro::DirectionalLight { { 0.f, 0.f, -1.f }, glm::vec3(1.f), 1.f });
+  world.insert_resource<MeshPluginState>(MeshPluginState { first });
+  return hierro::Ok();
+}
+
+hierro::Status run_mesh_render_plugin() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::CanvasSpec::offscreen(W, H));
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "MeshRenderPlugin test has RenderDevice");
+  auto color = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  hierro::MeshRenderConfig config;
+  config.target = color;
+  app.add_plugin<hierro::MeshRenderPlugin>(config);
+  app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  RETURN_IF_ERROR(app.update());
+
+  auto& state = app.world().resource<MeshPluginState>();
+  test::check(
+    app.world().registry().all_of<hierro::WorldTransform>(state.entity),
+    "world.spawn(Transform, MeshRenderer) auto-completes WorldTransform"
+  );
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
+    return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
+  };
+  const bool left_red = pixel(18, 32, 0) > 200 && pixel(18, 32, 1) < 50;
+  const bool right_green = pixel(46, 32, 1) > 200 && pixel(46, 32, 0) < 50;
+  test::check(left_red, "MeshRenderPlugin renders the left scene draw");
+  test::check(right_green, "MeshRenderPlugin renders the right scene draw");
+  return hierro::Ok();
+}
+
 hierro::Status run_plugin_integration() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
@@ -296,6 +360,7 @@ hierro::Status run_end_to_end() {
 int main() {
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_plugin_integration());
+  EXIT_IF_ERROR(run_mesh_render_plugin());
   EXIT_IF_ERROR(run_transform_plugin());
   EXIT_IF_ERROR(run_extract_filtering());
   EXIT_IF_ERROR(run_end_to_end());

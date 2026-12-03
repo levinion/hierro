@@ -29,6 +29,10 @@ const entt::registry& Scene::registry() const {
 }
 
 void update_world_transforms(entt::registry& registry) {
+  for (auto entity : registry.view<Transform>(entt::exclude<WorldTransform>)) {
+    registry.emplace<WorldTransform>(entity);
+  }
+
   std::unordered_set<entt::entity> visiting;
   std::unordered_set<entt::entity> visited;
 

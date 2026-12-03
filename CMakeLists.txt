@@ -147,6 +147,11 @@ if(HIERRO_BUILD_SCENE)
     ${HIERRO_WARNINGS}
     $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
   )
+  include(${CMAKE_CURRENT_LIST_DIR}/cmake/HierroSlang.cmake)
+  hierro_compile_slang(hierro_scene_mesh
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/include/hierro/scene/shaders/hierro_scene_mesh.slang
+    ENTRIES vertMain fragMain
+    TARGET hierro_scene)
 endif()
 
 # Application (main loop + owned canvas) compiles straight into libhierro;
