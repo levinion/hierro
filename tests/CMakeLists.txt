@@ -4,9 +4,6 @@ function(hierro_add_test name)
   add_executable(hierro_test_${name} ${ARGN})
   target_link_libraries(hierro_test_${name} PRIVATE hierro)
   target_compile_options(hierro_test_${name} PRIVATE ${HIERRO_WARNINGS})
-  target_compile_definitions(hierro_test_${name} PRIVATE
-    VULKAN_HPP_NO_EXCEPTIONS GLM_FORCE_DEPTH_ZERO_TO_ONE
-    GLM_ENABLE_EXPERIMENTAL GLFW_INCLUDE_VULKAN SPDLOG_NO_EXCEPTIONS)
   add_test(NAME hierro_test_${name} COMMAND hierro_test_${name})
   # A successful exit code does not imply valid Vulkan usage: the debug
   # callback logs errors and allows execution to continue.
@@ -43,6 +40,7 @@ hierro_add_test(snapshot test_snapshot.cpp)
 hierro_add_test(compute test_compute.cpp)
 add_dependencies(hierro_test_compute hierro_shader_fill hierro_shader_fill_image)
 hierro_add_test(ray_query test_ray_query.cpp)
+target_link_libraries(hierro_test_ray_query PRIVATE hierro::vulkan_native)
 add_dependencies(hierro_test_ray_query hierro_shader_ray_query)
 hierro_add_test(life test_life.cpp)
 add_dependencies(hierro_test_life hierro_shader_life_test hierro_shader_mip_read)

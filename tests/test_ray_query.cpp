@@ -1,10 +1,6 @@
-#include "hierro/renderer/acceleration_structure.hpp"
-#include "hierro/renderer/buffer.hpp"
-#include "hierro/renderer/renderer.hpp"
-#include "hierro/renderer/vertex.hpp"
-#include "hierro/fs.hpp"
-#include "hierro/status.hpp"
-#include "../src/renderer/vk_result.hpp"
+#include "hierro/hierro.hpp"
+#include "hierro/native/vulkan.hpp"
+#include "../src/backend/vulkan/vk_result.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -18,7 +14,7 @@ namespace {
 hierro::Status run() {
   ASSIGN_OR_RETURN(auto canvas, hierro::Canvas::create(hierro::CanvasSpec::headless(8, 8)));
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init(*canvas));
-  if (!renderer->device->ray_query_enabled) {
+  if (!hierro::native::vulkan::ray_query_enabled(*renderer)) {
     printf("[SKIP] physical device does not expose VK_KHR_ray_query\n");
     return hierro::Ok();
   }
@@ -43,24 +39,19 @@ hierro::Status run() {
     hierro::RayQueryRay { { 0.f, 0.f, 0.f }, 0.001f, { 0.f, 0.f, -1.f }, 100.f },
     hierro::RayQueryRay { { 2.f, 0.f, 0.f }, 0.001f, { 0.f, 0.f, -1.f }, 100.f },
   };
-  ASSIGN_OR_RETURN(
-    auto ray_input,
-    hierro::Buffer::init(
-      *renderer,
-      vk::BufferCreateInfo().setSize(sizeof(rays)).setUsage(vk::BufferUsageFlagBits::eStorageBuffer)
-    )
-  );
+  hierro::BufferDesc ray_input_desc;
+  ray_input_desc.size = sizeof(rays);
+  ray_input_desc.usage = hierro::BufferUsage::eStorage;
+  ASSIGN_OR_RETURN(auto ray_input, hierro::Buffer::create(*renderer, ray_input_desc));
   RETURN_IF_ERROR(ray_input->write(rays.data(), sizeof(rays)));
-  ASSIGN_OR_RETURN(
-    auto output,
-    hierro::Buffer::init(
-      *renderer,
-      vk::BufferCreateInfo()
-        .setSize(2 * sizeof(hierro::RayQueryHit))
-        .setUsage(vk::BufferUsageFlagBits::eStorageBuffer),
-      hierro::Buffer::HostAccess::eRandom
-    )
-  );
+  hierro::BufferDesc output_desc;
+  output_desc.size = 2 * sizeof(hierro::RayQueryHit);
+  output_desc.usage = hierro::BufferUsage::eStorage;
+  output_desc.host_visible = true;
+  output_desc.host_random_access = true;
+  ASSIGN_OR_RETURN(auto output, hierro::Buffer::create(*renderer, output_desc));
+
+  auto vk_device = hierro::native::vulkan::device(*renderer);
 
   const std::array bindings {
     vk::DescriptorSetLayoutBinding()
@@ -81,9 +72,7 @@ hierro::Status run() {
   };
   VK_ASSIGN_OR_RETURN(
     auto set_layout,
-    renderer->device->device.createDescriptorSetLayout(
-      vk::DescriptorSetLayoutCreateInfo().setBindings(bindings)
-    )
+    vk_device.createDescriptorSetLayout(vk::DescriptorSetLayoutCreateInfo().setBindings(bindings))
   );
   const std::array pool_sizes {
     vk::DescriptorPoolSize()
@@ -93,18 +82,18 @@ hierro::Status run() {
   };
   VK_ASSIGN_OR_RETURN(
     auto descriptor_pool,
-    renderer->device->device.createDescriptorPool(
+    vk_device.createDescriptorPool(
       vk::DescriptorPoolCreateInfo()
         .setFlags(vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet)
         .setMaxSets(1)
         .setPoolSizes(pool_sizes)
     )
   );
-  const std::array set_layouts { *set_layout };
+  const std::array set_layouts { set_layout };
   VK_ASSIGN_OR_RETURN(
     auto descriptor_sets,
-    renderer->device->device.allocateDescriptorSets(
-      vk::DescriptorSetAllocateInfo().setDescriptorPool(*descriptor_pool).setSetLayouts(set_layouts)
+    vk_device.allocateDescriptorSets(
+      vk::DescriptorSetAllocateInfo().setDescriptorPool(descriptor_pool).setSetLayouts(set_layouts)
     )
   );
   auto& descriptor_set = descriptor_sets.front();
@@ -113,43 +102,41 @@ hierro::Status run() {
     acceleration_structures
   );
   auto ray_input_info = vk::DescriptorBufferInfo()
-                          .setBuffer(ray_input->buffer)
+                          .setBuffer(hierro::native::vulkan::buffer(*ray_input))
                           .setOffset(0)
-                          .setRange(ray_input->size());
-  auto output_info =
-    vk::DescriptorBufferInfo().setBuffer(output->buffer).setOffset(0).setRange(output->size());
+                          .setRange(vk::DeviceSize(ray_input->size()));
+  auto output_info = vk::DescriptorBufferInfo()
+                       .setBuffer(hierro::native::vulkan::buffer(*output))
+                       .setOffset(0)
+                       .setRange(vk::DeviceSize(output->size()));
   const std::array writes {
     vk::WriteDescriptorSet()
       .setPNext(&as_write_info)
-      .setDstSet(*descriptor_set)
+      .setDstSet(descriptor_set)
       .setDstBinding(0)
       .setDescriptorType(vk::DescriptorType::eAccelerationStructureKHR)
       .setDescriptorCount(1),
     vk::WriteDescriptorSet()
-      .setDstSet(*descriptor_set)
+      .setDstSet(descriptor_set)
       .setDstBinding(1)
       .setDescriptorType(vk::DescriptorType::eStorageBuffer)
       .setDescriptorCount(1)
       .setPBufferInfo(&ray_input_info),
     vk::WriteDescriptorSet()
-      .setDstSet(*descriptor_set)
+      .setDstSet(descriptor_set)
       .setDstBinding(2)
       .setDescriptorType(vk::DescriptorType::eStorageBuffer)
       .setDescriptorCount(1)
       .setPBufferInfo(&output_info),
   };
-  renderer->device->device.updateDescriptorSets(writes, {});
+  vk_device.updateDescriptorSets(writes, {});
 
   ASSIGN_OR_RETURN(auto shader_bytes, hierro::read_to_bytes("shaders/ray_query.spv"));
-  VK_ASSIGN_OR_RETURN(
+  ASSIGN_OR_RETURN(
     auto shader_module,
-    renderer->device->device.createShaderModule(
-      vk::ShaderModuleCreateInfo()
-        .setCodeSize(shader_bytes.size())
-        .setPCode(reinterpret_cast<const uint32_t*>(shader_bytes.data()))
-    )
+    hierro::native::vulkan::create_shader_module(*renderer, shader_bytes)
   );
-  const std::array pipeline_set_layouts { *set_layout };
+  const std::array pipeline_set_layouts { set_layout };
   const std::array push_constant_ranges {
     vk::PushConstantRange()
       .setStageFlags(vk::ShaderStageFlagBits::eCompute)
@@ -158,7 +145,7 @@ hierro::Status run() {
   };
   VK_ASSIGN_OR_RETURN(
     auto pipeline_layout,
-    renderer->device->device.createPipelineLayout(
+    vk_device.createPipelineLayout(
       vk::PipelineLayoutCreateInfo()
         .setSetLayouts(pipeline_set_layouts)
         .setPushConstantRanges(push_constant_ranges)
@@ -170,31 +157,27 @@ hierro::Status run() {
                         .setPName("compMain");
   VK_ASSIGN_OR_RETURN(
     auto pipeline,
-    renderer->device->device.createComputePipeline(
+    vk_device.createComputePipeline(
       nullptr,
-      vk::ComputePipelineCreateInfo().setStage(shader_stage).setLayout(*pipeline_layout)
+      vk::ComputePipelineCreateInfo().setStage(shader_stage).setLayout(pipeline_layout)
     )
   );
 
-  const auto raw_pipeline = *pipeline;
-  const auto raw_layout = *pipeline_layout;
-  const auto raw_descriptor_set = *descriptor_set;
-  const auto raw_output_buffer = output->buffer;
-  const auto output_buffer_size = output->size();
+  const auto raw_pipeline = pipeline;
+  const auto raw_layout = pipeline_layout;
+  const auto raw_descriptor_set = descriptor_set;
+  auto* output_buffer = output.get();
   constexpr uint32_t ray_count = rays.size();
   auto& pass = renderer->graph().add_pass("inline_ray_query").compute();
   pass.on_execute(
-    [raw_pipeline,
-     raw_layout,
-     raw_descriptor_set,
-     raw_output_buffer,
-     output_buffer_size,
-     ray_count](hierro::RenderContext& context) -> hierro::Status {
-      context.cmd.bindPipeline(vk::PipelineBindPoint::eCompute, raw_pipeline);
+    [raw_pipeline, raw_layout, raw_descriptor_set, output_buffer, ray_count](
+      hierro::RenderContext& context
+    ) -> hierro::Status {
+      auto cmd = hierro::native::vulkan::command_buffer(context);
+      cmd.bindPipeline(vk::PipelineBindPoint::eCompute, raw_pipeline);
       const std::array descriptor_sets { raw_descriptor_set };
-      context.cmd
-        .bindDescriptorSets(vk::PipelineBindPoint::eCompute, raw_layout, 0, descriptor_sets, {});
-      context.cmd.pushConstants(
+      cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, raw_layout, 0, descriptor_sets, {});
+      cmd.pushConstants(
         raw_layout,
         vk::ShaderStageFlagBits::eCompute,
         0,
@@ -202,16 +185,7 @@ hierro::Status run() {
         &ray_count
       );
       context.dispatch((ray_count + 63) / 64, 1, 1);
-      const auto host_read = vk::BufferMemoryBarrier2()
-                               .setSrcStageMask(vk::PipelineStageFlagBits2::eComputeShader)
-                               .setSrcAccessMask(vk::AccessFlagBits2::eShaderWrite)
-                               .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
-                               .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
-                               .setBuffer(raw_output_buffer)
-                               .setOffset(0)
-                               .setSize(output_buffer_size);
-      context.cmd.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(host_read));
-      return hierro::Ok();
+      return context.host_read(*output_buffer);
     }
   );
   RETURN_IF_ERROR(renderer->render_frame());
@@ -222,6 +196,11 @@ hierro::Status run() {
   const bool outside_miss = result[1].hit == 0;
   test::check(center_hit, "inline ray query returns the triangle hit and world distance");
   test::check(outside_miss, "inline ray query rejects a ray outside the triangle");
+
+  vk_device.destroyPipeline(pipeline);
+  vk_device.destroyPipelineLayout(pipeline_layout);
+  vk_device.destroyDescriptorPool(descriptor_pool);
+  vk_device.destroyDescriptorSetLayout(set_layout);
   return hierro::Ok();
 }
 

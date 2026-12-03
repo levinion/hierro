@@ -1,6 +1,5 @@
 #include <hierro/hierro.hpp>
-#include <hierro/renderer/acceleration_structure.hpp>
-#include <hierro/renderer/image.hpp>
+#include <hierro/native/vulkan.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <array>
@@ -181,7 +180,8 @@ struct Example {
     );
     ASSIGN_OR_RETURN(this->app, hierro::Application::init(std::move(canvas)));
     hierro::Renderer& renderer = this->app->renderer();
-    if (!renderer.device->ray_query_enabled) {
+    auto vk_device = hierro::native::vulkan::device(renderer);
+    if (!hierro::native::vulkan::ray_query_enabled(renderer)) {
       return hierro::Unsupported(
         "ray_query example requires VK_KHR_acceleration_structure and VK_KHR_ray_query"
       );
@@ -222,9 +222,7 @@ struct Example {
     };
     HIERRO_ASSIGN_VK_OR_RETURN(
       auto descriptor_set_layout,
-      renderer.device->device.createDescriptorSetLayout(
-        vk::DescriptorSetLayoutCreateInfo().setBindings(bindings)
-      )
+      vk_device.createDescriptorSetLayout(vk::DescriptorSetLayoutCreateInfo().setBindings(bindings))
     );
     const std::array pool_sizes {
       vk::DescriptorPoolSize()
@@ -234,19 +232,19 @@ struct Example {
     };
     HIERRO_ASSIGN_VK_OR_RETURN(
       auto descriptor_pool,
-      renderer.device->device.createDescriptorPool(
+      vk_device.createDescriptorPool(
         vk::DescriptorPoolCreateInfo()
           .setFlags(vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet)
           .setMaxSets(1)
           .setPoolSizes(pool_sizes)
       )
     );
-    const std::array set_layouts { *descriptor_set_layout };
+    const std::array set_layouts { descriptor_set_layout };
     HIERRO_ASSIGN_VK_OR_RETURN(
       auto descriptor_sets,
-      renderer.device->device.allocateDescriptorSets(
+      vk_device.allocateDescriptorSets(
         vk::DescriptorSetAllocateInfo()
-          .setDescriptorPool(*descriptor_pool)
+          .setDescriptorPool(descriptor_pool)
           .setSetLayouts(set_layouts)
       )
     );
@@ -259,23 +257,19 @@ struct Example {
     const std::array acceleration_write {
       vk::WriteDescriptorSet()
         .setPNext(&acceleration_info)
-        .setDstSet(*descriptor_set)
+        .setDstSet(descriptor_set)
         .setDstBinding(0)
         .setDescriptorType(vk::DescriptorType::eAccelerationStructureKHR)
         .setDescriptorCount(1),
     };
-    renderer.device->device.updateDescriptorSets(acceleration_write, {});
+    vk_device.updateDescriptorSets(acceleration_write, {});
 
     ASSIGN_OR_RETURN(auto shader_bytes, hierro::read_to_bytes("shaders/ray_query.spv"));
-    HIERRO_ASSIGN_VK_OR_RETURN(
+    ASSIGN_OR_RETURN(
       auto shader_module,
-      renderer.device->device.createShaderModule(
-        vk::ShaderModuleCreateInfo()
-          .setCodeSize(shader_bytes.size())
-          .setPCode(reinterpret_cast<const uint32_t*>(shader_bytes.data()))
-      )
+      hierro::native::vulkan::create_shader_module(renderer, shader_bytes)
     );
-    const std::array pipeline_set_layouts { *descriptor_set_layout };
+    const std::array pipeline_set_layouts { descriptor_set_layout };
     const std::array push_ranges {
       vk::PushConstantRange()
         .setStageFlags(vk::ShaderStageFlagBits::eCompute)
@@ -284,7 +278,7 @@ struct Example {
     };
     HIERRO_ASSIGN_VK_OR_RETURN(
       auto pipeline_layout,
-      renderer.device->device.createPipelineLayout(
+      vk_device.createPipelineLayout(
         vk::PipelineLayoutCreateInfo()
           .setSetLayouts(pipeline_set_layouts)
           .setPushConstantRanges(push_ranges)
@@ -296,26 +290,26 @@ struct Example {
                           .setPName("compMain");
     HIERRO_ASSIGN_VK_OR_RETURN(
       auto pipeline,
-      renderer.device->device.createComputePipeline(
+      vk_device.createComputePipeline(
         nullptr,
-        vk::ComputePipelineCreateInfo().setStage(shader_stage).setLayout(*pipeline_layout)
+        vk::ComputePipelineCreateInfo().setStage(shader_stage).setLayout(pipeline_layout)
       )
     );
 
     hierro::ImageId output =
       renderer.graph().add_storage_target(hierro::Format::eR32G32B32A32F, { kWidth, kHeight });
-    const auto raw_pipeline = *pipeline;
-    const auto raw_layout = *pipeline_layout;
-    const auto raw_descriptor_set = *descriptor_set;
+    const auto raw_pipeline = pipeline;
+    const auto raw_layout = pipeline_layout;
+    const auto raw_descriptor_set = descriptor_set;
     const auto geometry_address = geometry.address();
     auto& trace = renderer.graph().add_pass("hardware_ray_query").write(output).compute();
     trace.on_execute(
-      [&renderer, raw_pipeline, raw_layout, raw_descriptor_set, geometry_address, output](
+      [vk_device, raw_pipeline, raw_layout, raw_descriptor_set, geometry_address, output](
         hierro::RenderContext& context
       ) -> hierro::Status {
-        ASSIGN_OR_RETURN(hierro::Image * target, context.get_image(output));
+        ASSIGN_OR_RETURN(auto target_view, hierro::native::vulkan::image_view(context, output));
         auto image_info = vk::DescriptorImageInfo()
-                            .setImageView(*target->image_view)
+                            .setImageView(target_view)
                             .setImageLayout(vk::ImageLayout::eGeneral);
         const std::array image_writes {
           vk::WriteDescriptorSet()
@@ -325,7 +319,7 @@ struct Example {
             .setDescriptorCount(1)
             .setPImageInfo(&image_info),
         };
-        renderer.device->device.updateDescriptorSets(image_writes, {});
+        vk_device.updateDescriptorSets(image_writes, {});
 
         const glm::vec3 eye(0.f, -3.5f, 2.35f);
         const glm::vec3 target_point(0.f, 0.f, 1.85f);
@@ -334,11 +328,11 @@ struct Example {
         const glm::vec3 right = glm::normalize(glm::cross(forward, world_up));
         const glm::vec3 up = glm::normalize(glm::cross(right, forward));
         constexpr float fov = glm::radians(45.f);
-        const float aspect = float(context.extent.width) / float(context.extent.height);
+        const float aspect = float(context.extent().width) / float(context.extent().height);
         const RayParams params {
           .vertices = geometry_address.verts,
           .indices = geometry_address.indices,
-          .extent = { context.extent.width, context.extent.height, 0, 0 },
+          .extent = { context.extent().width, context.extent().height, 0, 0 },
           .origin = { eye.x, eye.y, eye.z, 0.f },
           .right = { right.x, right.y, right.z, 0.f },
           .up = { up.x, up.y, up.z, 0.f },
@@ -347,13 +341,13 @@ struct Example {
           .light = { 0.f, 1.0f, 2.9f, 210.f },
         };
 
-        context.cmd.bindPipeline(vk::PipelineBindPoint::eCompute, raw_pipeline);
+        auto cmd = hierro::native::vulkan::command_buffer(context);
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, raw_pipeline);
         const std::array descriptor_sets { raw_descriptor_set };
-        context.cmd
-          .bindDescriptorSets(vk::PipelineBindPoint::eCompute, raw_layout, 0, descriptor_sets, {});
-        context.cmd
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, raw_layout, 0, descriptor_sets, {});
+        cmd
           .pushConstants(raw_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(params), &params);
-        context.dispatch((context.extent.width + 7) / 8, (context.extent.height + 7) / 8, 1);
+        context.dispatch((context.extent().width + 7) / 8, (context.extent().height + 7) / 8, 1);
         return hierro::Ok();
       }
     );
@@ -361,6 +355,11 @@ struct Example {
     RETURN_IF_ERROR(this->app->render_frame());
     ASSIGN_OR_RETURN(auto pixels, renderer.readback<float>(output));
     RETURN_IF_ERROR(write_ppm(pixels));
+
+    vk_device.destroyPipeline(pipeline);
+    vk_device.destroyPipelineLayout(pipeline_layout);
+    vk_device.destroyDescriptorPool(descriptor_pool);
+    vk_device.destroyDescriptorSetLayout(descriptor_set_layout);
     return hierro::Ok();
   }
 
