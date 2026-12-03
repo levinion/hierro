@@ -1,6 +1,8 @@
 #include "hierro/render/vulkan/canvas/window_canvas.hpp"
 #include "hierro/core/status.hpp"
 #include <GLFW/glfw3.h>
+#include <iterator>
+#include <utility>
 #include <mutex>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -33,6 +35,68 @@ namespace {
     if (g_glfw_refcount == 0) {
       glfwTerminate();
     }
+  }
+
+  Key map_key(int key) {
+    if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z) {
+      return static_cast<Key>(static_cast<uint16_t>(Key::A) + uint16_t(key - GLFW_KEY_A));
+    }
+    if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9) {
+      return static_cast<Key>(static_cast<uint16_t>(Key::Num0) + uint16_t(key - GLFW_KEY_0));
+    }
+    if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F12) {
+      return static_cast<Key>(static_cast<uint16_t>(Key::F1) + uint16_t(key - GLFW_KEY_F1));
+    }
+    switch (key) {
+      case GLFW_KEY_SPACE:
+        return Key::Space;
+      case GLFW_KEY_ESCAPE:
+        return Key::Escape;
+      case GLFW_KEY_ENTER:
+      case GLFW_KEY_KP_ENTER:
+        return Key::Enter;
+      case GLFW_KEY_TAB:
+        return Key::Tab;
+      case GLFW_KEY_LEFT_SHIFT:
+        return Key::LeftShift;
+      case GLFW_KEY_RIGHT_SHIFT:
+        return Key::RightShift;
+      case GLFW_KEY_LEFT_CONTROL:
+        return Key::LeftControl;
+      case GLFW_KEY_RIGHT_CONTROL:
+        return Key::RightControl;
+      case GLFW_KEY_LEFT_ALT:
+        return Key::LeftAlt;
+      case GLFW_KEY_RIGHT_ALT:
+        return Key::RightAlt;
+      case GLFW_KEY_UP:
+        return Key::Up;
+      case GLFW_KEY_DOWN:
+        return Key::Down;
+      case GLFW_KEY_LEFT:
+        return Key::Left;
+      case GLFW_KEY_RIGHT:
+        return Key::Right;
+      default:
+        return Key::Unknown;
+    }
+  }
+
+  MouseButton map_mouse_button(int button) {
+    switch (button) {
+      case GLFW_MOUSE_BUTTON_LEFT:
+        return MouseButton::Left;
+      case GLFW_MOUSE_BUTTON_RIGHT:
+        return MouseButton::Right;
+      case GLFW_MOUSE_BUTTON_MIDDLE:
+        return MouseButton::Middle;
+      default:
+        return MouseButton::Other;
+    }
+  }
+
+  ButtonState map_button_state(int action) {
+    return action == GLFW_RELEASE ? ButtonState::Released : ButtonState::Pressed;
   }
 } // namespace
 
@@ -76,6 +140,11 @@ WindowCanvasImpl::create(uint32_t width, uint32_t height, const std::string& tit
       + " code " + std::to_string(code)
     );
   }
+  glfwSetWindowUserPointer(canvas->window_, canvas.get());
+  glfwSetKeyCallback(canvas->window_, &WindowCanvasImpl::key_callback);
+  glfwSetMouseButtonCallback(canvas->window_, &WindowCanvasImpl::mouse_button_callback);
+  glfwSetCursorPosCallback(canvas->window_, &WindowCanvasImpl::cursor_position_callback);
+  glfwSetScrollCallback(canvas->window_, &WindowCanvasImpl::scroll_callback);
   canvas->last_extent_ = canvas->query_extent();
   return canvas;
 }
@@ -158,6 +227,89 @@ bool WindowCanvasImpl::is_minimized() const {
   int height = 0;
   glfwGetFramebufferSize(this->window_, &width, &height);
   return width <= 0 || height <= 0;
+}
+
+void WindowCanvasImpl::drain_input(InputBatch& out) {
+  out.keys.insert(
+    out.keys.end(),
+    std::make_move_iterator(this->pending_input_.keys.begin()),
+    std::make_move_iterator(this->pending_input_.keys.end())
+  );
+  out.mouse_buttons.insert(
+    out.mouse_buttons.end(),
+    std::make_move_iterator(this->pending_input_.mouse_buttons.begin()),
+    std::make_move_iterator(this->pending_input_.mouse_buttons.end())
+  );
+  out.mouse_motions.insert(
+    out.mouse_motions.end(),
+    std::make_move_iterator(this->pending_input_.mouse_motions.begin()),
+    std::make_move_iterator(this->pending_input_.mouse_motions.end())
+  );
+  out.mouse_scrolls.insert(
+    out.mouse_scrolls.end(),
+    std::make_move_iterator(this->pending_input_.mouse_scrolls.begin()),
+    std::make_move_iterator(this->pending_input_.mouse_scrolls.end())
+  );
+  this->pending_input_ = {};
+}
+
+void WindowCanvasImpl::set_cursor_locked(bool locked) {
+  this->has_cursor_pos_ = false;
+  if (!this->window_) {
+    return;
+  }
+  glfwSetInputMode(this->window_, GLFW_CURSOR, locked ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+}
+
+void WindowCanvasImpl::key_callback(::GLFWwindow* window, int key, int, int action, int) {
+  auto* self = static_cast<WindowCanvasImpl*>(glfwGetWindowUserPointer(window));
+  if (!self || action == GLFW_RELEASE) {
+    if (self) {
+      self->pending_input_.keys.push_back(KeyEvent { map_key(key), ButtonState::Released, false });
+    }
+    return;
+  }
+  if (action == GLFW_PRESS || action == GLFW_REPEAT) {
+    self->pending_input_.keys.push_back(
+      KeyEvent { map_key(key), ButtonState::Pressed, action == GLFW_REPEAT }
+    );
+  }
+}
+
+void WindowCanvasImpl::mouse_button_callback(::GLFWwindow* window, int button, int action, int) {
+  auto* self = static_cast<WindowCanvasImpl*>(glfwGetWindowUserPointer(window));
+  if (!self || (action != GLFW_PRESS && action != GLFW_RELEASE)) {
+    return;
+  }
+  self->pending_input_.mouse_buttons.push_back(
+    MouseButtonEvent { map_mouse_button(button), map_button_state(action) }
+  );
+}
+
+void WindowCanvasImpl::cursor_position_callback(::GLFWwindow* window, double x, double y) {
+  auto* self = static_cast<WindowCanvasImpl*>(glfwGetWindowUserPointer(window));
+  if (!self) {
+    return;
+  }
+  float dx = 0.f;
+  float dy = 0.f;
+  if (!self->has_cursor_pos_) {
+    self->has_cursor_pos_ = true;
+  } else {
+    dx = float(x - self->last_cursor_x_);
+    dy = float(y - self->last_cursor_y_);
+  }
+  self->last_cursor_x_ = x;
+  self->last_cursor_y_ = y;
+  self->pending_input_.mouse_motions.push_back(MouseMotionEvent { dx, dy, float(x), float(y) });
+}
+
+void WindowCanvasImpl::scroll_callback(::GLFWwindow* window, double dx, double dy) {
+  auto* self = static_cast<WindowCanvasImpl*>(glfwGetWindowUserPointer(window));
+  if (!self) {
+    return;
+  }
+  self->pending_input_.mouse_scrolls.push_back(MouseScrollEvent { float(dx), float(dy) });
 }
 
 } // namespace hierro

@@ -39,6 +39,14 @@ hierro::Status Canvas::resize(hierro::Extent2D extent) {
   return this->impl_->impl->resize(extent);
 }
 
+void Canvas::drain_input(InputBatch& out) {
+  this->impl_->impl->drain_input(out);
+}
+
+void Canvas::set_cursor_locked(bool locked) {
+  this->impl_->impl->set_cursor_locked(locked);
+}
+
 hierro::StatusOr<std::unique_ptr<Canvas>> Canvas::create(const CanvasSpec& spec) {
   return std::visit(
     [](const auto& s) -> hierro::StatusOr<std::unique_ptr<Canvas>> {

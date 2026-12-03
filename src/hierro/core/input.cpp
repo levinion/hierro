@@ -1,0 +1,125 @@
+#include "hierro/core/input.hpp"
+#include "hierro/core/app.hpp"
+#include "hierro/core/events.hpp"
+#include "hierro/core/world.hpp"
+
+namespace hierro {
+
+bool Input::pressed(Key key) const {
+  return this->pressed_keys_.contains(key);
+}
+
+bool Input::just_pressed(Key key) const {
+  return this->just_pressed_keys_.contains(key);
+}
+
+bool Input::just_released(Key key) const {
+  return this->just_released_keys_.contains(key);
+}
+
+bool Input::pressed(MouseButton button) const {
+  return this->pressed_buttons_.contains(button);
+}
+
+bool Input::just_pressed(MouseButton button) const {
+  return this->just_pressed_buttons_.contains(button);
+}
+
+bool Input::just_released(MouseButton button) const {
+  return this->just_released_buttons_.contains(button);
+}
+
+glm::vec2 Input::mouse_position() const {
+  return this->mouse_position_;
+}
+
+glm::vec2 Input::mouse_delta() const {
+  return this->mouse_delta_;
+}
+
+glm::vec2 Input::scroll_delta() const {
+  return this->scroll_delta_;
+}
+
+void Input::begin_frame() {
+  this->just_pressed_keys_.clear();
+  this->just_released_keys_.clear();
+  this->just_pressed_buttons_.clear();
+  this->just_released_buttons_.clear();
+  this->mouse_delta_ = glm::vec2(0.f);
+  this->scroll_delta_ = glm::vec2(0.f);
+}
+
+void Input::apply(const KeyEvent& event) {
+  if (event.state == ButtonState::Pressed) {
+    const bool was_pressed = this->pressed_keys_.contains(event.key);
+    this->pressed_keys_.insert(event.key);
+    if (!was_pressed || !event.repeat) {
+      this->just_pressed_keys_.insert(event.key);
+    }
+  } else {
+    this->pressed_keys_.erase(event.key);
+    this->just_released_keys_.insert(event.key);
+  }
+}
+
+void Input::apply(const MouseButtonEvent& event) {
+  if (event.state == ButtonState::Pressed) {
+    this->pressed_buttons_.insert(event.button);
+    this->just_pressed_buttons_.insert(event.button);
+  } else {
+    this->pressed_buttons_.erase(event.button);
+    this->just_released_buttons_.insert(event.button);
+  }
+}
+
+void Input::apply(const MouseMotionEvent& event) {
+  this->mouse_position_ = glm::vec2(event.x, event.y);
+  this->mouse_delta_ += glm::vec2(event.dx, event.dy);
+}
+
+void Input::apply(const MouseScrollEvent& event) {
+  this->scroll_delta_ += glm::vec2(event.dx, event.dy);
+}
+
+std::string_view InputPlugin::name() const {
+  return "input";
+}
+
+hierro::Status InputPlugin::build(App& app) {
+  auto& world = app.world();
+  world.ensure_resource<Input>();
+  world.ensure_resource<Events<KeyEvent>>();
+  world.ensure_resource<Events<MouseButtonEvent>>();
+  world.ensure_resource<Events<MouseMotionEvent>>();
+  world.ensure_resource<Events<MouseScrollEvent>>();
+
+  app.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
+    auto& input = world.resource<Input>();
+    input.begin_frame();
+    auto& keys = world.resource<Events<KeyEvent>>();
+    for (const auto& event : keys.current()) {
+      input.apply(event);
+    }
+    keys.update();
+    auto& buttons = world.resource<Events<MouseButtonEvent>>();
+    for (const auto& event : buttons.current()) {
+      input.apply(event);
+    }
+    buttons.update();
+    auto& motions = world.resource<Events<MouseMotionEvent>>();
+    for (const auto& event : motions.current()) {
+      input.apply(event);
+    }
+    motions.update();
+    auto& scrolls = world.resource<Events<MouseScrollEvent>>();
+    for (const auto& event : scrolls.current()) {
+      input.apply(event);
+    }
+    scrolls.update();
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro

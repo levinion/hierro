@@ -19,6 +19,10 @@ public:
   virtual bool is_minimized() const = 0;
   virtual hierro::Status resize(hierro::Extent2D extent);
 
+  virtual void drain_input(InputBatch&) {}
+
+  virtual void set_cursor_locked(bool) {}
+
   virtual hierro::StatusOr<std::vector<const char*>> instance_extensions() const = 0;
   virtual hierro::StatusOr<vk::raii::SurfaceKHR>
   create_surface(vk::raii::Instance& instance) const = 0;

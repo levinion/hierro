@@ -161,6 +161,46 @@ hierro::Status run_require_and_each() {
   return hierro::Ok();
 }
 
+hierro::Status run_input_plugin() {
+  hierro::App app;
+  app.add_plugin<hierro::InputPlugin>();
+
+  auto& keys = app.world().resource<hierro::Events<hierro::KeyEvent>>();
+  keys.send(hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, true });
+  RETURN_IF_ERROR(app.update());
+  const auto& input = app.world().resource<hierro::Input>();
+  test::check(input.pressed(hierro::Key::W), "first pressed event reaches Input");
+  test::check(
+    input.just_pressed(hierro::Key::W),
+    "first repeat=true press still reports just_pressed"
+  );
+
+  RETURN_IF_ERROR(app.update());
+  test::check(input.pressed(hierro::Key::W), "held key remains pressed without new events");
+  test::check(!input.just_pressed(hierro::Key::W), "just_pressed clears after one frame");
+
+  auto& motions = app.world().resource<hierro::Events<hierro::MouseMotionEvent>>();
+  motions.send(hierro::MouseMotionEvent { 1.f, 2.f, 10.f, 20.f });
+  motions.send(hierro::MouseMotionEvent { 3.f, 4.f, 13.f, 24.f });
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    input.mouse_delta() == glm::vec2(4.f, 6.f),
+    "mouse motion deltas accumulate within a frame"
+  );
+  test::check(
+    input.mouse_position() == glm::vec2(13.f, 24.f),
+    "mouse position follows motion events"
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(input.mouse_delta() == glm::vec2(0.f), "mouse delta resets on the next frame");
+
+  keys.send(hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Released, false });
+  RETURN_IF_ERROR(app.update());
+  test::check(input.just_released(hierro::Key::W), "released event is visible once");
+  test::check(!input.pressed(hierro::Key::W), "released key is no longer pressed");
+  return hierro::Ok();
+}
+
 hierro::Status run_plugins_and_errors() {
   int builds = 0;
   hierro::App app;
@@ -226,6 +266,7 @@ int main() {
   EXIT_IF_ERROR(run_stage_order());
   EXIT_IF_ERROR(run_resources_and_events());
   EXIT_IF_ERROR(run_require_and_each());
+  EXIT_IF_ERROR(run_input_plugin());
   EXIT_IF_ERROR(run_plugins_and_errors());
   EXIT_IF_ERROR(run_time_and_exit());
   return test::report();

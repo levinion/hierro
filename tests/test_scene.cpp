@@ -238,6 +238,42 @@ hierro::Status run_hierarchy_and_cycle() {
   return hierro::Ok();
 }
 
+hierro::Status run_fly_camera() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::FlyCameraPlugin>();
+  const auto camera = app.world().spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {},
+    hierro::FlyCamera {}
+  );
+
+  RETURN_IF_ERROR(app.update());
+  auto& transform = app.world().registry().get<hierro::Transform>(camera);
+  const auto initial_forward = glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
+  test::check(
+    glm::length(initial_forward - glm::vec3(0.f, 0.f, -1.f)) < 0.0001f,
+    "FlyCamera preserves the looking_at initial direction"
+  );
+  const auto start = transform.position;
+
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, false }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    std::abs(transform.position.z - (start.z - 2.f)) < 0.0001f,
+    "FlyCamera moves forward by move_speed * delta_seconds"
+  );
+
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::Escape, hierro::ButtonState::Pressed, false }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(app.should_exit(), "FlyCamera Escape sends AppExit");
+  return hierro::Ok();
+}
+
 hierro::Status run_transform_plugin() {
   hierro::App app;
   app.add_plugin<hierro::TransformPlugin>();
@@ -369,6 +405,7 @@ int main() {
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_plugin_integration());
   EXIT_IF_ERROR(run_mesh_render_plugin());
+  EXIT_IF_ERROR(run_fly_camera());
   EXIT_IF_ERROR(run_transform_plugin());
   EXIT_IF_ERROR(run_extract_filtering());
   EXIT_IF_ERROR(run_end_to_end());

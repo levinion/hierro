@@ -22,10 +22,9 @@ hierro::Status setup_scene(hierro::World& world) {
     hierro::MeshRenderer { mesh, {}, glm::vec4(0.35f, 0.85f, 0.95f, 1.f), true },
     Spin { 1.8f }
   );
-  world.spawn(
-    hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
-    hierro::Camera {}
-  );
+  const auto camera_transform =
+    hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f });
+  world.spawn(camera_transform, hierro::Camera {}, hierro::FlyCamera {});
   world.spawn(hierro::DirectionalLight { { 0.f, 0.f, -1.f }, glm::vec3(1.f), 1.f });
   return hierro::Ok();
 }
@@ -43,6 +42,7 @@ hierro::Status animate_scene(hierro::World& world) {
 int main() {
   hierro::App app;
   app.add_plugin<hierro::DefaultPlugins>(hierro::CanvasSpec::windowed())
+    .add_plugin<hierro::FlyCameraPlugin>()
     .add_system(hierro::Stage::Startup, setup_scene)
     .add_system(hierro::Stage::Update, animate_scene);
   EXIT_IF_ERROR(app.run());

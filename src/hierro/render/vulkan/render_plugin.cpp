@@ -1,5 +1,6 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/input.hpp"
 #include <utility>
 
 namespace hierro {
@@ -35,6 +36,29 @@ hierro::Status RenderPlugin::build(App& app) {
       render->last_extent = extent;
       if (auto* events = world.try_resource<Events<WindowResized>>()) {
         events->send(WindowResized { extent.width, extent.height });
+      }
+    }
+
+    InputBatch batch;
+    render->canvas->drain_input(batch);
+    if (auto* events = world.try_resource<Events<KeyEvent>>()) {
+      for (auto& event : batch.keys) {
+        events->send(std::move(event));
+      }
+    }
+    if (auto* events = world.try_resource<Events<MouseButtonEvent>>()) {
+      for (auto& event : batch.mouse_buttons) {
+        events->send(std::move(event));
+      }
+    }
+    if (auto* events = world.try_resource<Events<MouseMotionEvent>>()) {
+      for (auto& event : batch.mouse_motions) {
+        events->send(std::move(event));
+      }
+    }
+    if (auto* events = world.try_resource<Events<MouseScrollEvent>>()) {
+      for (auto& event : batch.mouse_scrolls) {
+        events->send(std::move(event));
       }
     }
     return hierro::Ok();

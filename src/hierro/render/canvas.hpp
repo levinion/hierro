@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hierro/core/input.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <cstdint>
@@ -29,6 +30,9 @@ public:
   bool is_minimized() const;
   // Headless canvases only; useful for deterministic resize tests.
   hierro::Status resize(hierro::Extent2D extent);
+  // Moves pending platform input events into the batch.
+  void drain_input(InputBatch& out);
+  void set_cursor_locked(bool locked);
 
 private:
   friend struct CanvasInternal;

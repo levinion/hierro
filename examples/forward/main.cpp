@@ -13,8 +13,6 @@ hierro::Status setup_scene(hierro::World& world) {
   auto& resources = render->resources();
   ASSIGN_OR_RETURN(auto mesh, resources.load_mesh("viking", "models/viking_room.obj"));
   ASSIGN_OR_RETURN(auto texture, resources.load_texture("viking", "textures/viking_room.png"));
-  ASSIGN_OR_RETURN(auto image, render->graph().add_texture("viking", texture));
-  (void)image;
   world.spawn(
     hierro::Transform {},
     hierro::MeshRenderer { mesh, texture, glm::vec4(1.f), true },
@@ -22,9 +20,9 @@ hierro::Status setup_scene(hierro::World& world) {
   );
   world.spawn(
     hierro::Transform::looking_at({ 2.f, 2.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 0.f, 1.f }),
-    hierro::Camera {}
+    hierro::Camera {},
+    hierro::FlyCamera { .world_up = { 0.f, 0.f, 1.f } }
   );
-  world.spawn(hierro::DirectionalLight { { 0.f, 0.f, -1.f }, glm::vec3(1.f), 1.f });
   return hierro::Ok();
 }
 
@@ -43,6 +41,7 @@ hierro::Status animate_scene(hierro::World& world) {
 int main() {
   hierro::App app;
   app.add_plugin<hierro::DefaultPlugins>(hierro::CanvasSpec::windowed())
+    .add_plugin<hierro::FlyCameraPlugin>()
     .add_system(hierro::Stage::Startup, setup_scene)
     .add_system(hierro::Stage::Update, animate_scene);
   EXIT_IF_ERROR(app.run());

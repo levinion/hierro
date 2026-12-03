@@ -2,6 +2,7 @@
 
 #include "hierro/core/app.hpp"
 #include "hierro/core/events.hpp"
+#include "hierro/core/input.hpp"
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/schedule.hpp"
 #include "hierro/core/time.hpp"

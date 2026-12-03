@@ -1,5 +1,6 @@
 #include "hierro/scene/default_plugins.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/input.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/mesh_render_plugin.hpp"
@@ -11,17 +12,22 @@ namespace hierro {
 DefaultPlugins::DefaultPlugins(
   CanvasSpec spec,
   std::optional<float> fixed_delta,
-  bool enable_mesh_render
+  bool enable_mesh_render,
+  bool enable_input
 ) :
   spec_(std::move(spec)),
   fixed_delta_(fixed_delta),
-  enable_mesh_render_(enable_mesh_render) {}
+  enable_mesh_render_(enable_mesh_render),
+  enable_input_(enable_input) {}
 
 std::string_view DefaultPlugins::name() const {
   return "default_plugins";
 }
 
 hierro::Status DefaultPlugins::build(App& app) {
+  if (this->enable_input_ && !app.has_plugin<InputPlugin>()) {
+    app.add_plugin<InputPlugin>();
+  }
   if (!app.has_plugin<TimePlugin>()) {
     app.add_plugin<TimePlugin>(this->fixed_delta_);
   }
