@@ -1,4 +1,4 @@
-#include "hierro/scene/post_process_plugin.hpp"
+#include "hierro/scene/post/post_process_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -63,7 +63,7 @@ std::vector<PluginId> PostProcessPlugin::requires_plugins() const {
 }
 
 std::vector<std::string_view> PostProcessPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "ssrt", "anti_aliasing" };
+  return { "main_renderer", "skybox", "ssr", "ssgi", "anti_aliasing" };
 }
 
 hierro::Status PostProcessPlugin::build(App& app) {

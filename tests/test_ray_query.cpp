@@ -9,6 +9,22 @@
 #include "check.hpp"
 
 namespace {
+struct RayQueryRay {
+  std::array<float, 3> origin {};
+  float t_min = 0.001f;
+  std::array<float, 3> direction { 0.f, 0.f, -1.f };
+  float t_max = 1.0e30f;
+};
+
+struct RayQueryHit {
+  float distance = 0.f;
+  uint32_t instance_id = UINT32_MAX;
+  uint32_t primitive_index = UINT32_MAX;
+  uint32_t hit = 0;
+};
+
+static_assert(sizeof(RayQueryRay) == 32);
+static_assert(sizeof(RayQueryHit) == 16);
 
 template<typename T>
 hierro::StatusOr<T> vk_try(vk::ResultValue<T>&& result) {
@@ -44,8 +60,8 @@ hierro::Status run() {
   test::check(blas->address() != 0 && tlas->address() != 0, "hardware BLAS and TLAS build");
 
   const std::array rays {
-    hierro::RayQueryRay { { 0.f, 0.f, 0.f }, 0.001f, { 0.f, 0.f, -1.f }, 100.f },
-    hierro::RayQueryRay { { 2.f, 0.f, 0.f }, 0.001f, { 0.f, 0.f, -1.f }, 100.f },
+    RayQueryRay { { 0.f, 0.f, 0.f }, 0.001f, { 0.f, 0.f, -1.f }, 100.f },
+    RayQueryRay { { 2.f, 0.f, 0.f }, 0.001f, { 0.f, 0.f, -1.f }, 100.f },
   };
   hierro::BufferDesc ray_input_desc;
   ray_input_desc.size = sizeof(rays);
@@ -53,7 +69,7 @@ hierro::Status run() {
   ASSIGN_OR_RETURN(auto ray_input, hierro::Buffer::create(*renderer, ray_input_desc));
   RETURN_IF_ERROR(ray_input->write(rays.data(), sizeof(rays)));
   hierro::BufferDesc output_desc;
-  output_desc.size = 2 * sizeof(hierro::RayQueryHit);
+  output_desc.size = 2 * sizeof(RayQueryHit);
   output_desc.usage = hierro::BufferUsage::eStorage;
   output_desc.host_visible = true;
   output_desc.host_random_access = true;
@@ -201,7 +217,7 @@ hierro::Status run() {
   RETURN_IF_ERROR(renderer->render_frame());
   RETURN_IF_ERROR(output->invalidate());
 
-  const auto* result = reinterpret_cast<const hierro::RayQueryHit*>(output->mapped().data());
+  const auto* result = reinterpret_cast<const RayQueryHit*>(output->mapped().data());
   const bool center_hit = result[0].hit != 0 && std::abs(result[0].distance - 3.f) < 1e-3f;
   const bool outside_miss = result[1].hit == 0;
   test::check(center_hit, "inline ray query returns the triangle hit and world distance");

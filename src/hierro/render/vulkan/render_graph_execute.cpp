@@ -1,0 +1,276 @@
+#include "hierro/render/render_graph.hpp"
+#include "hierro/render/vulkan/render_graph_internal.hpp"
+#include "hierro/render/vulkan/renderer_internal.hpp"
+#include "hierro/render/vulkan/vulkan_internal.hpp"
+#include "hierro/render/vulkan/format.hpp"
+#include "hierro/render/vulkan/image.hpp"
+#include "hierro/render/vulkan/device.hpp"
+#include "hierro/render/vulkan/vk_result.hpp"
+#include "hierro/render/renderer.hpp"
+#include "hierro/render/texture.hpp"
+#include "hierro/core/status.hpp"
+#include "hierro/core/types.hpp"
+#include <algorithm>
+#include <format>
+#include <spdlog/spdlog.h>
+
+namespace hierro {
+
+hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* swapchain_image) {
+  hierro::Extent2D ext = this->renderer_->get_extent();
+  for (auto& [id, entry] : this->registered_) {
+    if (entry.borrowed) {
+      continue;
+    }
+    auto& info = entry.info;
+    const uint32_t divisor = std::max(1u, entry.extent_divisor);
+    const vk::Extent3D cur_ext {
+      std::max(1u, ext.width / divisor),
+      std::max(1u, ext.height / divisor),
+      1,
+    };
+    if (entry.owned && !entry.fixed_extent) {
+      bool need_realloc = false;
+      std::string reason;
+      if (info.extent.width != cur_ext.width || info.extent.height != cur_ext.height) {
+        reason += std::format(
+          "extent {}x{} vs {}x{} ",
+          info.extent.width,
+          info.extent.height,
+          cur_ext.width,
+          cur_ext.height
+        );
+        info.setExtent(cur_ext);
+        need_realloc = true;
+      }
+      if (entry.owned->image_view_info.format != info.format) {
+        reason += std::format(
+          "format {} vs {} ",
+          (int)entry.owned->image_view_info.format,
+          (int)info.format
+        );
+        need_realloc = true;
+      }
+      if (need_realloc) {
+        spdlog::debug("realloc {} reason: {}", this->describe(id), reason);
+        auto retired = std::move(entry.owned);
+        RendererInternal::scheduler(*this->renderer_)
+          .defer_release([image = std::move(retired)]() mutable { image.reset(); });
+        this->current_image_states_[id] = {};
+        this->initialized_images_.erase(id);
+      }
+    }
+    if (!entry.owned) {
+      if (!entry.fixed_extent) {
+        // The headless extent may have changed after target registration but before its
+        // first frame, while there was no allocated image to trigger reallocation.
+        info.setExtent(cur_ext);
+      }
+      spdlog::debug("allocating {} format {}", this->describe(id), (int)info.format);
+      ASSIGN_OR_RETURN(entry.owned, Image::init(RendererInternal::gpu(*this->renderer_), info));
+      RendererInternal::gpu(*this->renderer_)
+        .device->set_name(entry.owned->image, "rt:" + entry.name);
+      RendererInternal::gpu(*this->renderer_)
+        .device->set_name(*entry.owned->image_view, "rt:" + entry.name + ".view");
+      RETURN_IF_ERROR(RendererInternal::refresh_desc(*this->renderer_, id, *entry.owned));
+    }
+  }
+
+  std::unordered_map<ImageId, Image*> table;
+  if (swapchain_image) {
+    table[SWAPCHAIN_ID] = swapchain_image;
+  }
+  for (auto& [id, entry] : this->registered_) {
+    if (auto* img = entry.borrowed ? entry.borrowed : entry.owned.get()) {
+      table[id] = img;
+    }
+  }
+
+  ASSIGN_OR_RETURN(auto plan, this->build_frame_plan(swapchain_image));
+
+  VK_RETURN_IF_ERROR(cb.reset());
+  VK_RETURN_IF_ERROR(cb.begin({}));
+  // Query-pool resets must happen outside dynamic rendering.
+  RendererInternal::scheduler(*this->renderer_).reset_occlusion_queries(cb);
+  RendererInternal::scheduler(*this->renderer_).reset_gpu_timings(cb);
+  RendererInternal::descriptors(*this->renderer_).on_begin_command_buffer(cb);
+
+  // Execution-local initialization view: pass load ops must observe earlier
+  // passes in this frame, but persistent initialized_images_ is only committed
+  // once cb.end() succeeds.
+  std::unordered_set<ImageId> active_initialized = this->initialized_images_;
+  for (auto& pass_plan : plan.passes) {
+    auto* pass = pass_plan.pass;
+    if (!pass_plan.image_barriers.empty() || !pass_plan.buffer_barriers.empty()) {
+      cb.pipelineBarrier2(
+        vk::DependencyInfo()
+          .setImageMemoryBarriers(pass_plan.image_barriers)
+          .setBufferMemoryBarriers(pass_plan.buffer_barriers)
+      );
+    }
+    auto& pass_impl = PassInternal::get(*pass);
+    const uint32_t timing_index =
+      RendererInternal::scheduler(*this->renderer_).begin_gpu_pass(cb, pass->name);
+    const hierro::Extent2D pass_extent = pass_impl.is_compute ? ext : pass_plan.extent;
+    auto rctx_ptr = RenderContextInternal::create(cb, *this->renderer_, pass_extent, table);
+    auto& rctx = *rctx_ptr;
+    if (pass_impl.is_compute) {
+      if (pass->pipeline) {
+        RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
+      }
+      if (pass_impl.ctx_callback) {
+        RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
+      }
+    } else {
+      auto info_res = pass_impl.build_rendering_info(rctx, pass_extent, active_initialized);
+      if (!info_res.has_value()) {
+        return std::unexpected(info_res.error());
+      }
+      auto info = std::move(*info_res);
+      cb.beginRendering(info);
+      cb.setViewport(
+        0,
+        vk::Viewport(0, 0, float(pass_extent.width), float(pass_extent.height), 0, 1)
+      );
+      cb.setScissor(
+        0,
+        vk::Rect2D({ 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height })
+      );
+      if (pass->pipeline) {
+        RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
+      }
+      if (pass_impl.ctx_callback) {
+        RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
+      }
+      cb.endRendering();
+    }
+    RendererInternal::scheduler(*this->renderer_).end_gpu_pass(cb, timing_index);
+    for (auto id : PassInternal::get(*pass).image_writes) {
+      // Swapchain content is initialized for later passes in this frame, but
+      // must not leak into the cross-frame initialized_images_ set.
+      active_initialized.insert(id);
+    }
+  }
+
+  RendererInternal::scheduler(*this->renderer_).finish_gpu_timings();
+  if (plan.present_barrier) {
+    cb.pipelineBarrier2(vk::DependencyInfo {}.setImageMemoryBarriers(*plan.present_barrier));
+  }
+  VK_RETURN_IF_ERROR(cb.end());
+
+  this->current_image_states_ = std::move(plan.next_image_states);
+  this->current_buffer_states_ = std::move(plan.next_buffer_states);
+  this->swapchain_states_ = std::move(plan.next_swapchain_states);
+  this->initialized_images_ = std::move(plan.next_initialized_images);
+  return hierro::Ok();
+}
+
+RenderGraph::RenderGraph(Renderer& renderer) : impl_(std::make_unique<Impl>(renderer)) {}
+
+RenderGraph::~RenderGraph() = default;
+
+RenderGraph::Impl& RenderGraphInternal::get(RenderGraph& graph) {
+  return *graph.impl_;
+}
+
+const RenderGraph::Impl& RenderGraphInternal::get(const RenderGraph& graph) {
+  return *graph.impl_;
+}
+
+Pass& RenderGraph::add_pass(std::string name) {
+  return this->impl_->add_pass(std::move(name));
+}
+
+ImageId RenderGraph::add_color_target(Format format) {
+  return this->impl_->add_color_target(format);
+}
+
+ImageId RenderGraph::add_color_target(Format format, hierro::Extent2D extent) {
+  return this->impl_->add_color_target(format, extent);
+}
+
+ImageId RenderGraph::add_color_target(Format format, SampleCount samples) {
+  return this->impl_->add_color_target(format, samples);
+}
+
+ImageId RenderGraph::add_depth_target(Format format, SampleCount samples) {
+  return this->impl_->add_depth_target(format, samples);
+}
+
+ImageId RenderGraph::add_color_target_scaled(Format format, uint32_t divisor) {
+  return this->impl_->add_color_target_scaled(format, divisor);
+}
+
+ImageId RenderGraph::add_storage_target(Format format) {
+  return this->impl_->add_storage_target(format);
+}
+
+ImageId RenderGraph::add_storage_target(Format format, hierro::Extent2D extent) {
+  return this->impl_->add_storage_target(format, extent);
+}
+
+ImageId RenderGraph::add_depth_target(Format format) {
+  return this->impl_->add_depth_target(format);
+}
+
+ImageId RenderGraph::add_depth_target(Format format, hierro::Extent2D extent) {
+  return this->impl_->add_depth_target(format, extent);
+}
+
+ImageId RenderGraph::add_texture(std::string_view name, Texture& texture) {
+  return this->impl_->add_texture(name, texture);
+}
+
+hierro::StatusOr<ImageId> RenderGraph::add_texture(std::string_view name, TextureHandle handle) {
+  auto* texture = this->impl_->renderer_->resources().get(handle);
+  if (!texture) {
+    return hierro::NotFound("texture handle is invalid");
+  }
+  return this->impl_->add_texture(name, *texture);
+}
+
+BufferId RenderGraph::add_buffer(std::string_view name, Buffer& buffer) {
+  return this->impl_->add_buffer(name, buffer);
+}
+
+void RenderGraph::bind_image(std::string_view name, ImageId id) {
+  this->impl_->bind_image(name, id);
+}
+
+std::optional<ImageId> RenderGraph::find_image(std::string_view name) const {
+  return this->impl_->find_image(name);
+}
+
+void RenderGraph::bind_buffer(std::string_view name, BufferId id) {
+  this->impl_->bind_buffer(name, id);
+}
+
+std::optional<BufferId> RenderGraph::find_buffer(std::string_view name) const {
+  return this->impl_->find_buffer(name);
+}
+
+std::optional<hierro::Extent2D> RenderGraph::image_extent(ImageId id) const {
+  return this->impl_->image_extent(id);
+}
+
+SampleCount RenderGraph::image_samples(ImageId id) const {
+  return this->impl_->image_samples(id);
+}
+
+void RenderGraph::export_image(ImageId id) {
+  this->impl_->export_image(id);
+}
+
+void RenderGraph::export_buffer(BufferId id) {
+  this->impl_->export_buffer(id);
+}
+
+bool RenderGraph::is_initialized(ImageId id) const {
+  return this->impl_->is_initialized(id);
+}
+
+std::string RenderGraph::describe(ImageId id) const {
+  return this->impl_->describe(id);
+}
+
+} // namespace hierro

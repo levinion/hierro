@@ -2,7 +2,7 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/render/render_plugin.hpp"
-#include "hierro/scene/ray_tracing_scene_plugin.hpp"
+#include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/window/window.hpp"
 #include <optional>
 
@@ -29,7 +29,8 @@ struct DefaultPluginsConfig {
   bool enable_skybox = true;
   bool enable_post_process = true;
   bool enable_bloom = true;
-  bool enable_ssrt = false;
+  bool enable_ssr = false;
+  bool enable_ssgi = false;
   RayTraceBackend rt_backend = RayTraceBackend::Auto;
 };
 

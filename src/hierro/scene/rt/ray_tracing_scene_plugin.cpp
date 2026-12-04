@@ -1,4 +1,4 @@
-#include "hierro/scene/ray_tracing_scene_plugin.hpp"
+#include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/acceleration_structure.hpp"
 #include "hierro/render/buffer.hpp"

@@ -1,0 +1,101 @@
+#include "hierro/scene/post/hiz_plugin.hpp"
+#include "hierro/core/app.hpp"
+#include "hierro/render/context.hpp"
+#include "hierro/render/pass.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/scene_plugin.hpp"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <utility>
+
+namespace hierro {
+namespace {
+  struct HizPush {
+    uint32_t src_tex = UINT32_MAX;
+    uint32_t src_samp = UINT32_MAX;
+    int32_t src_width = 1;
+    int32_t src_height = 1;
+  };
+
+  static_assert(sizeof(HizPush) == 16);
+} // namespace
+
+HiZPlugin::HiZPlugin(HizConfig config) : config_(std::move(config)) {}
+
+std::string_view HiZPlugin::name() const {
+  return "hiz";
+}
+
+std::optional<std::string_view> HiZPlugin::slot() const {
+  return "hiz";
+}
+
+std::vector<PluginId> HiZPlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
+}
+
+std::vector<std::string_view> HiZPlugin::after_slots() const {
+  return { "main_renderer" };
+}
+
+hierro::Status HiZPlugin::build(App& app) {
+  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return hierro::Ok();
+    }
+    auto& graph = render->graph();
+    const auto depth = graph.find_image(this->config_.depth_input_name);
+    if (!depth || graph.find_image("scene.msaa_color").has_value()) {
+      return hierro::Ok();
+    }
+    auto* world_ptr = &world;
+    std::array<ImageId, 4> hiz {};
+    const std::array<uint32_t, 4> divisors { 2, 4, 8, 16 };
+    for (uint32_t i = 0; i < hiz.size(); ++i) {
+      hiz[i] = graph.add_color_target_scaled(Format::eR32Sfloat, divisors[i]);
+      graph.bind_image("scene.hiz." + std::to_string(i), hiz[i]);
+    }
+
+    const auto add_hiz_pass =
+      [&](std::string name, ImageId source, ImageId destination, uint32_t source_divisor) {
+        auto& pass = graph.add_pass(std::move(name));
+        pass.read(source);
+        pass.write_color(ColorAttachment { destination, LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } });
+        auto status = pass.attach_pipeline(
+          this->config_.shader_path,
+          GraphicsPipelineState { .cull_mode = CullMode::eNone }
+        );
+        if (!status) {
+          return status;
+        }
+        pass.on_execute([world_ptr, source, source_divisor](RenderContext& ctx) -> hierro::Status {
+          ASSIGN_OR_RETURN(auto sampled_source, ctx.sampled(source));
+          const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+          const uint32_t source_width = std::max(1u, extent.width / source_divisor);
+          const uint32_t source_height = std::max(1u, extent.height / source_divisor);
+          ctx.push_data(
+            HizPush {
+              sampled_source.image,
+              sampled_source.sampler,
+              static_cast<int32_t>(source_width),
+              static_cast<int32_t>(source_height),
+            }
+          );
+          ctx.draw(3);
+          return hierro::Ok();
+        });
+        return hierro::Ok();
+      };
+
+    RETURN_IF_ERROR(add_hiz_pass("hiz_0", *depth, hiz[0], 1));
+    RETURN_IF_ERROR(add_hiz_pass("hiz_1", hiz[0], hiz[1], 2));
+    RETURN_IF_ERROR(add_hiz_pass("hiz_2", hiz[1], hiz[2], 4));
+    RETURN_IF_ERROR(add_hiz_pass("hiz_3", hiz[2], hiz[3], 8));
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro

@@ -1,12 +1,13 @@
-#include "hierro/scene/occlusion_culling_plugin.hpp"
+#include "hierro/scene/culling/occlusion_culling_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/vertex.hpp"
-#include "hierro/scene/culling_stats.hpp"
+#include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/frustum_culling_plugin.hpp"
+#include "hierro/scene/culling/frustum_culling_plugin.hpp"
+#include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <glm/glm.hpp>
@@ -28,10 +29,6 @@ namespace {
 
   static_assert(sizeof(OcclusionPush) == 80);
 
-  glm::vec4 matrix_row(const glm::mat4& matrix, int row) {
-    return glm::vec4(matrix[0][row], matrix[1][row], matrix[2][row], matrix[3][row]);
-  }
-
   bool intersects_near_plane_or_camera(
     const DrawItem& draw,
     const glm::mat4& view_proj,
@@ -40,12 +37,7 @@ namespace {
     if (!draw.local_bounds.valid) {
       return true;
     }
-    glm::vec4 near_plane = matrix_row(view_proj, 2);
-    const float near_length = glm::length(glm::vec3(near_plane));
-    if (near_length <= 1e-8f) {
-      return true;
-    }
-    near_plane /= near_length;
+    const glm::vec4 near_plane = scene_internal::extract_frustum_planes(view_proj)[0];
 
     glm::vec3 world_min(std::numeric_limits<float>::max());
     glm::vec3 world_max(-std::numeric_limits<float>::max());

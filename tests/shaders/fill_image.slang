@@ -1,6 +1,6 @@
 // Compute storage-image smoke test: writes an exact-value pattern
 // (0.0/1.0 only, so UNORM rounding can't blur the verification) into a
-// UAV bound through the descriptor heap — the SSRT write path.
+// UAV bound through the descriptor heap — the screen-space write path.
 #include "bindless.slang"
 
 struct Push {

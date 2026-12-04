@@ -3,18 +3,20 @@
 #include "hierro/core/input.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/render_plugin.hpp"
-#include "hierro/scene/cascaded_shadow_plugin.hpp"
-#include "hierro/scene/deferred_pbr_plugin.hpp"
-#include "hierro/scene/forward_pbr_plugin.hpp"
-#include "hierro/scene/frustum_culling_plugin.hpp"
-#include "hierro/scene/occlusion_culling_plugin.hpp"
-#include "hierro/scene/post_process_plugin.hpp"
-#include "hierro/scene/taa_plugin.hpp"
+#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
+#include "hierro/scene/pbr/forward_pbr_plugin.hpp"
+#include "hierro/scene/culling/frustum_culling_plugin.hpp"
+#include "hierro/scene/culling/occlusion_culling_plugin.hpp"
+#include "hierro/scene/post/post_process_plugin.hpp"
+#include "hierro/scene/post/taa_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/skybox_plugin.hpp"
-#include "hierro/scene/ssrt_plugin.hpp"
-#include "hierro/scene/ray_tracing_scene_plugin.hpp"
-#include "hierro/scene/ray_trace_pbr_plugin.hpp"
+#include "hierro/scene/pbr/skybox_plugin.hpp"
+#include "hierro/scene/post/hiz_plugin.hpp"
+#include "hierro/scene/post/ssr_plugin.hpp"
+#include "hierro/scene/post/ssgi_plugin.hpp"
+#include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
+#include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"
 #include "hierro/scene/transform_plugin.hpp"
 #include "hierro/window/window_plugin.hpp"
 #include <algorithm>
@@ -104,11 +106,19 @@ hierro::Status DefaultPlugins::build(App& app) {
     app.add_plugin<SkyboxPlugin>();
   }
   if (
-    this->config_.enable_ssrt && this->config_.enable_post_process
+    (this->config_.enable_ssr || this->config_.enable_ssgi) && this->config_.enable_post_process
     && this->config_.aa != AntiAliasingMode::Msaa4x
-    && this->config_.renderer != MainRendererMode::RayTrace && !app.has_plugin<SsrtPlugin>()
+    && this->config_.renderer != MainRendererMode::RayTrace
   ) {
-    app.add_plugin<SsrtPlugin>();
+    if (!app.has_plugin<HiZPlugin>()) {
+      app.add_plugin<HiZPlugin>();
+    }
+    if (this->config_.enable_ssr && !app.has_plugin<SsrPlugin>()) {
+      app.add_plugin<SsrPlugin>();
+    }
+    if (this->config_.enable_ssgi && !app.has_plugin<SsgiPlugin>()) {
+      app.add_plugin<SsgiPlugin>();
+    }
   }
   if (
     this->config_.aa == AntiAliasingMode::Taa

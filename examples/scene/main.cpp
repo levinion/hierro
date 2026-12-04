@@ -9,7 +9,7 @@
 #include <vector>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
-#include <hierro/scene/culling_stats.hpp>
+#include <hierro/scene/culling/culling_stats.hpp>
 #include <hierro/ui/ui_render_plugin.hpp>
 #ifdef HIERRO_DEBUG_UI
   #include <hierro/debug/debug_overlay_plugin.hpp>
@@ -91,11 +91,11 @@ hierro::Status setup_sponza(hierro::World& world, const std::filesystem::path& s
   if (auto* render = world.try_resource<hierro::RenderDevice>()) {
     ASSIGN_OR_RETURN(
       auto platform_mesh,
-      render->resources().add_mesh("ssrt_marble_platform", hierro::MeshData::cube())
+      render->resources().add_mesh("screen_marble_platform", hierro::MeshData::cube())
     );
     ASSIGN_OR_RETURN(
       auto sphere_mesh,
-      render->resources().add_mesh("ssrt_metal_sphere", hierro::MeshData::sphere())
+      render->resources().add_mesh("screen_metal_sphere", hierro::MeshData::sphere())
     );
     auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
 
@@ -153,7 +153,7 @@ void print_usage() {
     "  --aa none|msaa|taa\n"
     "  --shadow-cascades 1..4  --debug-cascades\n"
     "  --culling none|frustum|occlusion|both  --log-culling\n"
-    "  --no-debug-ui  --ssrt  --no-ssrt\n"
+    "  --no-debug-ui  --no-ssr  --no-ssgi\n"
     "  --no-shadows  --no-skybox  --no-post-process  --no-bloom\n"
   );
 }
@@ -163,7 +163,8 @@ int main(int argc, char** argv) {
   hierro::DefaultPluginsConfig config;
   config.renderer = hierro::MainRendererMode::Deferred;
   config.aa = hierro::AntiAliasingMode::Taa;
-  config.enable_ssrt = true;
+  config.enable_ssr = true;
+  config.enable_ssgi = true;
   bool log_culling = false;
   bool no_debug_ui = false;
   bool explicit_scene = false;
@@ -223,10 +224,10 @@ int main(int argc, char** argv) {
       config.shadow_cascades = static_cast<uint32_t>(std::clamp(value, 1, 4));
     } else if (argument == "--debug-cascades") {
       config.debug_shadow_cascades = true;
-    } else if (argument == "--ssrt") {
-      config.enable_ssrt = true;
-    } else if (argument == "--no-ssrt") {
-      config.enable_ssrt = false;
+    } else if (argument == "--no-ssr") {
+      config.enable_ssr = false;
+    } else if (argument == "--no-ssgi") {
+      config.enable_ssgi = false;
     } else if (argument == "--culling" && i + 1 < argc) {
       const std::string_view value(argv[++i]);
       if (value == "none") {
@@ -264,13 +265,15 @@ int main(int argc, char** argv) {
   }
 
   if (!config.enable_post_process) {
-    config.enable_ssrt = false;
+    config.enable_ssr = false;
+    config.enable_ssgi = false;
     if (!aa_explicit) {
       config.aa = hierro::AntiAliasingMode::None;
     }
   }
   if (config.aa == hierro::AntiAliasingMode::Msaa4x) {
-    config.enable_ssrt = false;
+    config.enable_ssr = false;
+    config.enable_ssgi = false;
     if (!renderer_explicit) {
       config.renderer = hierro::MainRendererMode::Forward;
     }

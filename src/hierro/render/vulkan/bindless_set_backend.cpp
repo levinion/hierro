@@ -71,13 +71,9 @@ namespace {
     vk::raii::PipelineLayout bindless_pipeline_layout_ = nullptr;
     uint32_t resource_descriptor_limit_ = 2048;
     uint32_t sampler_descriptor_limit_ = 16;
-    uint32_t resource_index_ = 0;
     uint32_t sampler_index_ = 0;
-    uint32_t tlas_index_ = 0;
-    std::vector<uint32_t> free_resource_slots_;
-    std::vector<bool> allocated_slots_;
-    std::vector<bool> tlas_allocated_;
-    std::vector<uint32_t> free_tlas_slots_;
+    SlotPool resource_slots_;
+    SlotPool tlas_slots_;
   };
 
   hierro::Status BindlessSetBackend::init() {
@@ -296,42 +292,25 @@ namespace {
   }
 
   uint32_t BindlessSetBackend::alloc_resource(vk::DescriptorType type, const Image& image) {
-    uint32_t index = 0;
-    if (!this->free_resource_slots_.empty()) {
-      index = this->free_resource_slots_.back();
-      this->free_resource_slots_.pop_back();
-    } else {
-      if (this->resource_index_ >= this->resource_descriptor_limit_) {
-        spdlog::error(
-          "BindlessSetBackend resource overflow (limit {})",
-          this->resource_descriptor_limit_
-        );
-        return UINT32_MAX;
-      }
-      index = this->resource_index_++;
-    }
-    if (this->allocated_slots_.size() <= index) {
-      this->allocated_slots_.resize(index + 1, false);
+    const uint32_t index = this->resource_slots_.allocate(this->resource_descriptor_limit_);
+    if (index == UINT32_MAX) {
+      spdlog::error(
+        "BindlessSetBackend resource overflow (limit {})",
+        this->resource_descriptor_limit_
+      );
+      return UINT32_MAX;
     }
     auto status = this->write_resource(index, type, image);
     if (!status) {
-      this->free_resource_slots_.push_back(index);
+      this->resource_slots_.release(index);
       spdlog::error("BindlessSetBackend resource write failed: {}", status.error().message);
       return UINT32_MAX;
     }
-    this->allocated_slots_[index] = true;
     return index;
   }
 
   void BindlessSetBackend::free_resource(uint32_t index) {
-    if (
-      index == UINT32_MAX || index >= this->allocated_slots_.size()
-      || !this->allocated_slots_[index]
-    ) {
-      return;
-    }
-    this->allocated_slots_[index] = false;
-    this->free_resource_slots_.push_back(index);
+    this->resource_slots_.release(index);
   }
 
   void BindlessSetBackend::free_image(uint32_t index) {
@@ -348,26 +327,15 @@ namespace {
     if (!this->gpu_->device->ray_query_enabled) {
       return UINT32_MAX;
     }
-    uint32_t index = 0;
-    if (!this->free_tlas_slots_.empty()) {
-      index = this->free_tlas_slots_.back();
-      this->free_tlas_slots_.pop_back();
-    } else {
-      if (this->tlas_index_ >= kTlasDescriptorLimit) {
-        spdlog::error("BindlessSetBackend TLAS overflow (limit {})", kTlasDescriptorLimit);
-        return UINT32_MAX;
-      }
-      index = this->tlas_index_++;
-    }
-    if (this->tlas_allocated_.size() <= index) {
-      this->tlas_allocated_.resize(index + 1, false);
+    const uint32_t index = this->tlas_slots_.allocate(kTlasDescriptorLimit);
+    if (index == UINT32_MAX) {
+      return UINT32_MAX;
     }
     auto status = this->update_acceleration_structure(index, acceleration_structure);
     if (!status) {
-      spdlog::error("BindlessSetBackend TLAS write failed: {}", status.error().message);
+      this->tlas_slots_.release(index);
       return UINT32_MAX;
     }
-    this->tlas_allocated_[index] = true;
     return index;
   }
 
@@ -399,11 +367,7 @@ namespace {
   }
 
   void BindlessSetBackend::free_acceleration_structure(uint32_t index) {
-    if (index >= this->tlas_allocated_.size() || !this->tlas_allocated_[index]) {
-      return;
-    }
-    this->tlas_allocated_[index] = false;
-    this->free_tlas_slots_.push_back(index);
+    this->tlas_slots_.release(index);
   }
 
   hierro::Status
@@ -432,14 +396,14 @@ namespace {
   }
 
   hierro::Status BindlessSetBackend::update_image(uint32_t index, const Image& image) {
-    if (index >= this->allocated_slots_.size() || !this->allocated_slots_[index]) {
+    if (!this->resource_slots_.contains(index)) {
       return hierro::InvalidArgument("BindlessSetBackend::update_image: slot was not allocated");
     }
     return this->write_resource(index, vk::DescriptorType::eSampledImage, image);
   }
 
   hierro::Status BindlessSetBackend::update_storage_image(uint32_t index, const Image& image) {
-    if (index >= this->allocated_slots_.size() || !this->allocated_slots_[index]) {
+    if (!this->resource_slots_.contains(index)) {
       return hierro::InvalidArgument(
         "BindlessSetBackend::update_storage_image: slot was not allocated"
       );

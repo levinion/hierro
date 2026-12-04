@@ -109,12 +109,6 @@ struct Rng {
   }
 };
 
-float3 aces_filmic_curve(float3 color) {
-  color = max(color, float3(0.0));
-  color *= 0.6;
-  return (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
-}
-
 RtInstanceGpuData load_instance(uint index) {
   return push.instances[index];
 }

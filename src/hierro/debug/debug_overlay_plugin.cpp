@@ -4,15 +4,16 @@
 #include "hierro/core/time.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/debug/imgui_plugin.hpp"
-#include "hierro/scene/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
 #include "hierro/scene/components.hpp"
-#include "hierro/scene/culling_stats.hpp"
+#include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/post_process_plugin.hpp"
-#include "hierro/scene/ssrt_plugin.hpp"
-#include "hierro/scene/ray_tracing_scene_plugin.hpp"
-#include "hierro/scene/ray_trace_pbr_plugin.hpp"
-#include "hierro/scene/taa_plugin.hpp"
+#include "hierro/scene/post/post_process_plugin.hpp"
+#include "hierro/scene/post/ssr_plugin.hpp"
+#include "hierro/scene/post/ssgi_plugin.hpp"
+#include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
+#include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"
+#include "hierro/scene/post/taa_plugin.hpp"
 #include <algorithm>
 #include <imgui.h>
 
@@ -184,27 +185,33 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         }
       }
 
-      if (
-        auto* ssrt = world.try_resource<SsrtSettings>();
-        ssrt && ImGui::CollapsingHeader("SSRT (SSR + SSGI)")
-      ) {
-        ImGui::Checkbox("Enable SSR", &ssrt->enable_ssr);
-        ImGui::Checkbox("Enable SSGI", &ssrt->enable_ssgi);
-        ImGui::SliderFloat("SSR intensity", &ssrt->ssr_intensity, 0.f, 2.f);
-        ImGui::SliderFloat("SSR max roughness", &ssrt->ssr_max_roughness, 0.f, 1.f);
-        ImGui::SliderFloat("SSGI intensity", &ssrt->ssgi_intensity, 0.f, 2.f);
-        ImGui::SliderFloat("Max distance", &ssrt->max_distance, 1.f, 100.f);
-        ImGui::SliderFloat("Thickness", &ssrt->thickness, 0.01f, 1.f);
-        int steps = static_cast<int>(ssrt->max_steps);
+      if (auto* ssr = world.try_resource<SsrSettings>(); ssr && ImGui::CollapsingHeader("SSR")) {
+        ImGui::Checkbox("Enabled", &ssr->enabled);
+        ImGui::SliderFloat("Intensity", &ssr->intensity, 0.f, 2.f);
+        ImGui::SliderFloat("Max roughness", &ssr->max_roughness, 0.f, 1.f);
+        ImGui::SliderFloat("Max distance", &ssr->max_distance, 1.f, 100.f);
+        ImGui::SliderFloat("Thickness", &ssr->thickness, 0.01f, 1.f);
+        int steps = static_cast<int>(ssr->max_steps);
         if (ImGui::SliderInt("Max steps", &steps, 8, 48)) {
-          ssrt->max_steps = static_cast<uint32_t>(steps);
+          ssr->max_steps = static_cast<uint32_t>(steps);
         }
-        ImGui::SliderFloat("Temporal blend", &ssrt->temporal_blend, 0.f, 1.f);
-        int debug_view = static_cast<int>(ssrt->debug_view);
-        const char* views[] = { "Composite", "SSR Only", "SSGI Only" };
-        if (ImGui::Combo("Debug view", &debug_view, views, 3)) {
-          ssrt->debug_view = static_cast<SsrtDebugView>(debug_view);
+        ImGui::SliderFloat("Temporal blend", &ssr->temporal_blend, 0.f, 1.f);
+        ImGui::Checkbox("Debug only", &ssr->debug_only);
+      }
+
+      if (
+        auto* ssgi = world.try_resource<SsgiSettings>(); ssgi && ImGui::CollapsingHeader("SSGI")
+      ) {
+        ImGui::Checkbox("Enabled", &ssgi->enabled);
+        ImGui::SliderFloat("Intensity", &ssgi->intensity, 0.f, 2.f);
+        ImGui::SliderFloat("Max distance", &ssgi->max_distance, 1.f, 100.f);
+        ImGui::SliderFloat("Thickness", &ssgi->thickness, 0.01f, 1.f);
+        int steps = static_cast<int>(ssgi->max_steps);
+        if (ImGui::SliderInt("Max steps", &steps, 8, 48)) {
+          ssgi->max_steps = static_cast<uint32_t>(steps);
         }
+        ImGui::SliderFloat("Temporal blend", &ssgi->temporal_blend, 0.f, 1.f);
+        ImGui::Checkbox("Debug only", &ssgi->debug_only);
       }
       ImGui::End();
     });

@@ -18,24 +18,6 @@
 
 namespace hierro {
 
-// std430-compatible ray batch records shared with Slang ray-query kernels.
-struct RayQueryRay {
-  std::array<float, 3> origin {};
-  float t_min = 0.001f;
-  std::array<float, 3> direction { 0.f, 0.f, -1.f };
-  float t_max = 1.0e30f;
-};
-
-struct RayQueryHit {
-  float distance = 0.f;
-  uint32_t instance_id = UINT32_MAX;
-  uint32_t primitive_index = UINT32_MAX;
-  uint32_t hit = 0;
-};
-
-static_assert(sizeof(RayQueryRay) == 32);
-static_assert(sizeof(RayQueryHit) == 16);
-
 namespace native::vulkan {
 
   vk::Device device(Renderer& renderer);

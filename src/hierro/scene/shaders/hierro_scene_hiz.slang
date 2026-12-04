@@ -1,4 +1,5 @@
 #include "bindless.slang"
+#include "hierro_scene_screen.slang"
 
 struct Push {
   uint src_tex;
@@ -9,22 +10,15 @@ struct Push {
 [[vk::push_constant]]
 Push push;
 
-struct VSOut {
-  float4 pos : SV_Position;
-  float2 uv : TEXCOORD0;
-};
+
 
 [shader("vertex")]
-VSOut vertMain(uint vid : SV_VertexID) {
-  const float2 uv = float2((vid << 1) & 2, vid & 2);
-  VSOut o;
-  o.pos = float4(uv * 2.0 - 1.0, 0.0, 1.0);
-  o.uv = uv;
-  return o;
+FullscreenVSOut vertMain(uint vid : SV_VertexID) {
+  return fullscreen_triangle(vid);
 }
 
 [shader("fragment")]
-float4 fragMain(VSOut input) : SV_Target {
+float4 fragMain(FullscreenVSOut input) : SV_Target {
   Texture2D<float4> source = hierro_texture(push.src_tex);
   const int2 base = int2(input.pos.xy) * 2;
   float minimum = 1.0;

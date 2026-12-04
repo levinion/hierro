@@ -150,8 +150,4 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   return hierro::Ok();
 }
 
-hierro::Status extract_scene(Scene& scene, ResourceManager& resources, float aspect_ratio) {
-  return extract_scene(scene.registry(), resources, aspect_ratio);
-}
-
 } // namespace hierro

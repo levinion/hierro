@@ -1,10 +1,11 @@
-#include "hierro/scene/skybox_plugin.hpp"
+#include "hierro/scene/pbr/skybox_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <glm/glm.hpp>
 #include <utility>
@@ -29,12 +30,6 @@ namespace {
 
   static_assert(sizeof(SceneSkyPush) == 8);
 
-  glm::vec4 normalized_light_direction(const glm::vec3& direction) {
-    const float length_sq = glm::dot(direction, direction);
-    const glm::vec3 value =
-      length_sq > 0.000001f ? glm::normalize(direction) : glm::vec3(0.f, 0.f, -1.f);
-    return glm::vec4(value, 0.f);
-  }
 } // namespace
 
 SkyboxPlugin::SkyboxPlugin(SkyboxConfig config) : config_(std::move(config)) {}
@@ -101,7 +96,8 @@ hierro::Status SkyboxPlugin::build(App& app) {
       ubo.sky_zenith = glm::vec4(environment.sky_zenith, 0.f);
       ubo.sky_horizon = glm::vec4(environment.sky_horizon, 0.f);
       ubo.ground_color = glm::vec4(environment.ground_color, 0.f);
-      const glm::vec4 sun_direction = normalized_light_direction(lights.directional_dir);
+      const glm::vec4 sun_direction =
+        scene_internal::normalized_light_direction(lights.directional_dir);
       ubo.sun_dir = glm::vec4(-sun_direction.x, -sun_direction.y, -sun_direction.z, 0.f);
       ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
       ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));

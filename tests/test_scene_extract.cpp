@@ -1,0 +1,635 @@
+#include "scene_test_support.hpp"
+#include "hierro/scene.hpp"
+
+namespace {
+
+hierro::Status run_assets() {
+  hierro::Assets<hierro::StandardMaterial> assets;
+  hierro::StandardMaterial red;
+  red.base_color = { 1.f, 0.f, 0.f, 1.f };
+  auto handle = assets.add(red);
+  test::check(assets.size() == 1, "Assets::add increases size");
+  test::check(assets.get(handle) != nullptr, "Assets::get resolves a live handle");
+  test::check(assets.remove(handle), "Assets::remove destroys a live handle");
+  test::check(!assets.remove(handle), "Assets::remove rejects a stale handle");
+  test::check(assets.get(handle) == nullptr, "Assets::get rejects a stale handle");
+
+  auto replacement = assets.add(hierro::StandardMaterial {});
+  test::check(replacement.index == handle.index, "Assets reuses a freed slot");
+  test::check(replacement.generation > handle.generation, "Assets increments the generation");
+  test::check(assets.size() == 1, "Assets reports live asset count");
+  return hierro::Ok();
+}
+
+hierro::Status run_hierarchy_and_cycle() {
+  hierro::World scene;
+  const auto parent = create_entity(scene, "parent");
+  const auto child = create_entity(scene, "child");
+  auto& parent_transform = scene.registry().get<hierro::Transform>(parent);
+  parent_transform.position = { 1.f, 2.f, 3.f };
+  parent_transform.rotation = glm::angleAxis(glm::radians(30.f), glm::vec3(0.f, 1.f, 0.f));
+  parent_transform.scale = { 2.f, 1.f, 1.f };
+  auto& child_transform = scene.registry().get<hierro::Transform>(child);
+  child_transform.position = { 0.f, 1.f, 0.f };
+  child_transform.rotation = glm::angleAxis(glm::radians(-20.f), glm::vec3(1.f, 0.f, 0.f));
+  child_transform.scale = { 0.5f, 0.5f, 0.5f };
+  scene.registry().emplace<hierro::Parent>(child, hierro::Parent { parent });
+
+  hierro::update_world_transforms(scene.registry());
+  const auto expected = parent_transform.matrix() * child_transform.matrix();
+  const auto actual = scene.registry().get<hierro::WorldTransform>(child).matrix;
+  test::check(matrix_near(expected, actual), "parent-child WorldTransform composition");
+
+  const auto look =
+    hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f });
+  const auto forward = look.rotation * glm::vec3(0.f, 0.f, -1.f);
+  test::check(
+    glm::length(forward - glm::vec3(0.f, 0.f, -1.f)) < 0.0001f,
+    "Transform::looking_at points its forward axis at the target"
+  );
+
+  const auto a = create_entity(scene, "cycle_a");
+  const auto b = create_entity(scene, "cycle_b");
+  scene.registry().emplace<hierro::Parent>(a, hierro::Parent { b });
+  scene.registry().emplace<hierro::Parent>(b, hierro::Parent { a });
+  hierro::update_world_transforms(scene.registry());
+  const auto cycle_matrix = scene.registry().get<hierro::WorldTransform>(a).matrix;
+  bool finite = true;
+  for (int column = 0; column < 4 && finite; ++column) {
+    for (int row = 0; row < 4; ++row) {
+      if (!std::isfinite(cycle_matrix[column][row])) {
+        finite = false;
+        break;
+      }
+    }
+  }
+  test::check(finite, "cyclic parent links terminate with finite transforms");
+  return hierro::Ok();
+}
+
+hierro::Status run_fly_camera() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::FlyCameraPlugin>();
+  const auto camera = app.world().spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {},
+    hierro::FlyCamera {}
+  );
+
+  RETURN_IF_ERROR(app.update());
+  auto& transform = app.world().registry().get<hierro::Transform>(camera);
+  const auto initial_forward = glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
+  test::check(
+    glm::length(initial_forward - glm::vec3(0.f, 0.f, -1.f)) < 0.0001f,
+    "FlyCamera preserves the looking_at initial direction"
+  );
+  const auto start = transform.position;
+
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, false }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    std::abs(transform.position.z - (start.z - 2.f)) < 0.0001f,
+    "FlyCamera moves forward by move_speed * delta_seconds"
+  );
+
+  app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
+    hierro::MouseButtonEvent { hierro::MouseButton::Right, hierro::ButtonState::Pressed }
+  );
+  app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
+    hierro::MouseMotionEvent { 100.f, 0.f, 100.f, 0.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  const auto turned_forward = glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
+  test::check(turned_forward.x > 0.f, "FlyCamera turns right for positive mouse dx");
+
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::Escape, hierro::ButtonState::Pressed, false }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(app.should_exit(), "FlyCamera Escape sends AppExit");
+  return hierro::Ok();
+}
+
+hierro::Status run_transform_plugin() {
+  hierro::App app;
+  app.add_plugin<hierro::TransformPlugin>();
+
+  auto& registry = app.world().registry();
+  const auto parent = app.world().spawn();
+  registry.emplace<hierro::Transform>(parent);
+  registry.emplace<hierro::WorldTransform>(parent);
+  registry.get<hierro::Transform>(parent).position = { 1.f, 0.f, 0.f };
+
+  const auto child = app.world().spawn();
+  registry.emplace<hierro::Transform>(child);
+  registry.emplace<hierro::WorldTransform>(child);
+  registry.get<hierro::Transform>(child).position = { 0.f, 2.f, 0.f };
+  registry.emplace<hierro::Parent>(child, hierro::Parent { parent });
+
+  RETURN_IF_ERROR(app.update());
+  const auto expected = registry.get<hierro::Transform>(parent).matrix()
+    * registry.get<hierro::Transform>(child).matrix();
+  const auto actual = registry.get<hierro::WorldTransform>(child).matrix;
+  test::check(
+    matrix_near(expected, actual),
+    "TransformPlugin updates WorldTransform in PostUpdate"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_extract_filtering() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  hierro::World scene;
+  auto& resources = renderer->resources();
+
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto stale_mesh, resources.add_mesh("stale", make_triangle()));
+  RETURN_IF_ERROR(resources.destroy(stale_mesh));
+
+  const auto camera_entity = create_entity(scene, "camera");
+  scene.registry().emplace<hierro::Camera>(camera_entity);
+
+  const auto visible = create_entity(scene, "visible");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    visible,
+    hierro::MeshRenderer { mesh, {}, { 1.f, 0.f, 0.f, 1.f }, true }
+  );
+
+  const auto hidden = create_entity(scene, "hidden");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    hidden,
+    hierro::MeshRenderer { mesh, {}, { 0.f, 1.f, 0.f, 1.f }, false }
+  );
+
+  const auto stale = create_entity(scene, "stale");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    stale,
+    hierro::MeshRenderer { stale_mesh, {}, { 0.f, 0.f, 1.f, 1.f }, true }
+  );
+
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
+  test::check(draws.items.size() == 1, "extract skips hidden and stale mesh entities");
+  test::check(
+    !draws.items.empty() && draws.items.front().mesh.index_count == 3,
+    "extract resolves a MeshAddress for visible entities"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_end_to_end() {
+  constexpr uint32_t W = 64, H = 64;
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  hierro::World scene;
+  auto& resources = renderer->resources();
+
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("triangle", make_triangle()));
+  const auto camera = create_entity(scene, "camera");
+  scene.registry().emplace<hierro::Camera>(camera);
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
+  for (float x : { -0.35f, 0.35f }) {
+    const auto entity = create_entity(scene);
+    scene.registry().get<hierro::Transform>(entity).position = { x, 0.f, 0.f };
+    scene.registry().emplace<hierro::MeshRenderer>(
+      entity,
+      hierro::MeshRenderer {
+        mesh,
+        {},
+        x < 0.f ? glm::vec4(1.f, 0.f, 0.f, 1.f) : glm::vec4(0.f, 1.f, 0.f, 1.f),
+        true,
+      }
+    );
+  }
+  const auto light_entity = create_entity(scene, "light");
+  scene.registry().emplace<hierro::DirectionalLight>(light_entity);
+
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, float(W) / float(H)));
+  const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
+  const auto& camera_frame = scene.registry().ctx().get<hierro::FrameCamera>();
+  test::check(draws.items.size() == 2, "extract flattens all visible scene draws");
+
+  auto& graph = renderer->graph();
+  auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  auto& pass = graph.add_pass("scene").write(color).clear_color(0.f, 0.f, 0.f, 1.f);
+  RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene_mesh.spv"));
+  pass.on_execute([&draws, &camera_frame](hierro::RenderContext& ctx) -> hierro::Status {
+    for (const auto& draw : draws.items) {
+      SceneUbo ubo { draw.model, camera_frame.view, camera_frame.proj };
+      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+      ctx.push_data(ScenePush { draw.mesh.verts, draw.mesh.indices, ubo_address, draw.base_color });
+      ctx.draw(draw.mesh.index_count);
+    }
+    return hierro::Ok();
+  });
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto snapshot, renderer->snapshot(color));
+  test::check(snapshot.width == W && snapshot.height == H, "scene readback extent");
+
+  const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
+    return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
+  };
+  const bool left_red = pixel(18, 32, 0) > 200 && pixel(18, 32, 1) < 50;
+  const bool right_green = pixel(46, 32, 1) > 200 && pixel(46, 32, 0) < 50;
+  test::check(left_red, "scene draw reaches the left pixel region");
+  test::check(right_green, "scene draw reaches the right pixel region");
+  return hierro::Ok();
+}
+
+hierro::Status run_gltf_import() {
+  constexpr uint32_t W = 64, H = 64;
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto directory =
+    std::filesystem::temp_directory_path() / ("hierro_gltf_" + std::to_string(unique));
+  std::error_code fs_error;
+  if (!std::filesystem::create_directories(directory, fs_error) || fs_error) {
+    return hierro::IoError("failed to create the glTF test directory");
+  }
+  const auto bin_path = directory / "triangle.bin";
+  const auto gltf_path = directory / "triangle.gltf";
+
+  const float positions[] = {
+    -0.5f, -0.5f, 0.f, 0.5f, -0.5f, 0.f, 0.f, 0.5f, 0.f,
+  };
+  const float normals[] = {
+    0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+  };
+  const uint16_t indices[] = { 0, 1, 2 };
+  {
+    std::ofstream bin(bin_path, std::ios::binary);
+    bin.write(reinterpret_cast<const char*>(positions), sizeof(positions));
+    bin.write(reinterpret_cast<const char*>(normals), sizeof(normals));
+    bin.write(reinterpret_cast<const char*>(indices), sizeof(indices));
+    if (!bin) {
+      return hierro::IoError("failed to write the glTF test binary");
+    }
+  }
+  {
+    std::ofstream gltf(gltf_path);
+    gltf << R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [
+    { "name": "parent", "translation": [ 1.0, 0.0, 0.0 ], "children": [ 1 ] },
+    { "name": "child", "translation": [ 0.0, 2.0, 0.0 ], "mesh": 0 }
+  ],
+  "materials": [
+    {
+      "name": "green",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [ 0.2, 0.9, 0.4, 1.0 ],
+        "metallicFactor": 0.8,
+        "roughnessFactor": 0.2
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        { "attributes": { "POSITION": 0, "NORMAL": 1 }, "indices": 2, "material": 0 }
+      ]
+    }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" }
+  ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 72, "byteLength": 6 }
+  ],
+  "buffers": [ { "uri": "triangle.bin", "byteLength": 78 } ]
+})";
+    if (!gltf) {
+      return hierro::IoError("failed to write the glTF test JSON");
+    }
+  }
+
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
+  RETURN_IF_ERROR(app.finish());
+  app.world().resource<hierro::Environment>().ibl_intensity = 0.f;
+
+  ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), gltf_path));
+  const auto second_gltf_path = directory / "triangle_two.gltf";
+  std::filesystem::copy_file(gltf_path, second_gltf_path, fs_error);
+  if (fs_error) {
+    return hierro::IoError("failed to copy the second glTF test file");
+  }
+  ASSIGN_OR_RETURN(auto second_loaded, hierro::load_gltf(app.world(), second_gltf_path));
+  test::check(
+    second_loaded.meshes.size() == loaded.meshes.size(),
+    "loading two glTF files with empty prefixes avoids name collisions"
+  );
+
+  hierro::DirectionalLight light;
+  light.direction = { 0.f, 0.f, -1.f };
+  light.intensity = 3.f;
+  light.cast_shadows = false;
+  app.world().spawn(light);
+  app.world().spawn(
+    hierro::Transform::looking_at({ 1.f, 2.f, 4.f }, { 1.f, 2.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto& registry = app.world().registry();
+  entt::entity parent_entity = entt::null;
+  entt::entity child_entity = entt::null;
+  registry.view<hierro::Name>().each([&](entt::entity entity, const hierro::Name& name) {
+    if (name.value.ends_with("parent")) {
+      parent_entity = entity;
+    } else if (name.value.ends_with("child")) {
+      child_entity = entity;
+    }
+  });
+  test::check(parent_entity != entt::null, "glTF imports the parent node");
+  test::check(child_entity != entt::null, "glTF imports the child node");
+  test::check(loaded.materials.size() == 1, "glTF imports one PBR material");
+  auto& materials = app.world().resource<hierro::Assets<hierro::StandardMaterial>>();
+  const hierro::StandardMaterial* material =
+    loaded.materials.empty() ? nullptr : materials.get(loaded.materials.front());
+  test::check(material != nullptr, "glTF material is registered in Assets");
+  if (material) {
+    test::check(
+      std::abs(material->base_color.r - 0.2f) < 0.001f
+        && std::abs(material->base_color.g - 0.9f) < 0.001f
+        && std::abs(material->base_color.b - 0.4f) < 0.001f,
+      "glTF base color factor is imported"
+    );
+    test::check(
+      std::abs(material->metallic - 0.8f) < 0.001f && std::abs(material->roughness - 0.2f) < 0.001f,
+      "glTF metallic and roughness factors are imported"
+    );
+  }
+  test::check(
+    child_entity != entt::null && registry.all_of<hierro::WorldTransform>(child_entity),
+    "glTF nodes receive WorldTransform"
+  );
+  if (child_entity != entt::null) {
+    const auto& world_transform = registry.get<hierro::WorldTransform>(child_entity);
+    const glm::vec3 position = world_transform.matrix[3];
+    test::check(
+      std::abs(position.x - 1.f) < 0.001f && std::abs(position.y - 2.f) < 0.001f
+        && std::abs(position.z) < 0.001f,
+      "glTF parent-child transforms compose into the child world position"
+    );
+  }
+
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  size_t lit_pixels = 0;
+  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+    if (int(snapshot.pixels[i]) + int(snapshot.pixels[i + 1]) + int(snapshot.pixels[i + 2]) > 20) {
+      ++lit_pixels;
+    }
+  }
+  test::check(lit_pixels > 10, "glTF mesh renders through ForwardPbrPlugin");
+
+  std::filesystem::remove_all(directory, fs_error);
+  return hierro::Ok();
+}
+
+void append_u32(std::vector<uint8_t>& bytes, uint32_t value) {
+  bytes.push_back(static_cast<uint8_t>(value & 0xffu));
+  bytes.push_back(static_cast<uint8_t>((value >> 8) & 0xffu));
+  bytes.push_back(static_cast<uint8_t>((value >> 16) & 0xffu));
+  bytes.push_back(static_cast<uint8_t>((value >> 24) & 0xffu));
+}
+
+hierro::Status run_glb_embedded_textures() {
+  // A valid 1x1 RGBA PNG stored inside the GLB's BIN chunk.
+  const uint8_t png[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+    0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+    0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78,
+    0xda, 0x63, 0x50, 0x78, 0x96, 0xf6, 0x1f, 0x00, 0x05, 0x02, 0x02, 0x6c, 0x71, 0x7b,
+    0x42, 0x54, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+  };
+  const std::string json = R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [ { "name": "glb_node", "mesh": 0 } ],
+  "materials": [
+    {
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [ 1.0, 1.0, 1.0, 1.0 ],
+        "metallicFactor": 0.8,
+        "roughnessFactor": 0.2,
+        "baseColorTexture": { "index": 0 },
+        "metallicRoughnessTexture": { "index": 0 }
+      },
+      "normalTexture": { "index": 0, "scale": 0.5 }
+    }
+  ],
+  "textures": [ { "source": 0 } ],
+  "images": [ { "bufferView": 3, "mimeType": "image/png" } ],
+  "meshes": [
+    { "primitives": [
+      { "attributes": { "POSITION": 0, "NORMAL": 1 }, "indices": 2, "material": 0 }
+    ] }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" }
+  ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 72, "byteLength": 6 },
+    { "buffer": 0, "byteOffset": 80, "byteLength": 70 }
+  ],
+  "buffers": [ { "byteLength": 152 } ]
+})";
+
+  const float positions[] = {
+    -0.5f, -0.5f, 0.f, 0.5f, -0.5f, 0.f, 0.f, 0.5f, 0.f,
+  };
+  const float normals[] = {
+    0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+  };
+  const uint16_t indices[] = { 0, 1, 2 };
+  std::vector<uint8_t> bin;
+  bin.reserve(152);
+  for (float value : positions) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    append_u32(bin, bits);
+  }
+  for (float value : normals) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    append_u32(bin, bits);
+  }
+  for (uint16_t index : indices) {
+    bin.push_back(static_cast<uint8_t>(index & 0xffu));
+    bin.push_back(static_cast<uint8_t>(index >> 8));
+  }
+  bin.resize(80, 0);
+  bin.insert(bin.end(), std::begin(png), std::end(png));
+  bin.resize(152, 0);
+
+  std::vector<uint8_t> json_chunk(json.begin(), json.end());
+  while (json_chunk.size() % 4 != 0) {
+    json_chunk.push_back(static_cast<uint8_t>(' '));
+  }
+  while (bin.size() % 4 != 0) {
+    bin.push_back(0);
+  }
+  std::vector<uint8_t> glb;
+  append_u32(glb, 0x46546c67);
+  append_u32(glb, 2);
+  append_u32(glb, static_cast<uint32_t>(12 + 8 + json_chunk.size() + 8 + bin.size()));
+  append_u32(glb, static_cast<uint32_t>(json_chunk.size()));
+  append_u32(glb, 0x4e4f534a);
+  glb.insert(glb.end(), json_chunk.begin(), json_chunk.end());
+  append_u32(glb, static_cast<uint32_t>(bin.size()));
+  append_u32(glb, 0x004e4942);
+  glb.insert(glb.end(), bin.begin(), bin.end());
+
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto directory =
+    std::filesystem::temp_directory_path() / ("hierro_glb_" + std::to_string(unique));
+  std::error_code fs_error;
+  if (!std::filesystem::create_directories(directory, fs_error) || fs_error) {
+    return hierro::IoError("failed to create the GLB test directory");
+  }
+  const auto glb_path = directory / "embedded.glb";
+  {
+    std::ofstream file(glb_path, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+    if (!file) {
+      return hierro::IoError("failed to write the GLB test file");
+    }
+  }
+
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  RETURN_IF_ERROR(app.finish());
+  ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), glb_path));
+  test::check(loaded.materials.size() == 1, "GLB imports its material");
+  test::check(loaded.textures.size() == 2, "GLB decodes embedded images per color space");
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto& materials = app.world().resource<hierro::Assets<hierro::StandardMaterial>>();
+  const hierro::StandardMaterial* material =
+    loaded.materials.empty() ? nullptr : materials.get(loaded.materials.front());
+  test::check(material != nullptr, "GLB material is registered");
+  if (material && render) {
+    auto* albedo = render->resources().get(material->albedo_texture);
+    auto* metallic_roughness = render->resources().get(material->metallic_roughness_texture);
+    test::check(albedo != nullptr, "GLB base color texture is uploaded");
+    test::check(metallic_roughness != nullptr, "GLB metallic-roughness texture is uploaded");
+    test::check(
+      albedo != nullptr && albedo->info().format == hierro::Format::eR8G8B8A8Srgb,
+      "GLB base color texture uses sRGB"
+    );
+    test::check(
+      metallic_roughness != nullptr
+        && metallic_roughness->info().format == hierro::Format::eR8G8B8A8Unorm,
+      "GLB metallic-roughness texture uses linear UNORM"
+    );
+    test::check(
+      material->normal_texture.valid() && std::abs(material->normal_scale - 0.5f) < 0.001f,
+      "GLB normal texture and scale are imported"
+    );
+    auto* normal = render->resources().get(material->normal_texture);
+    test::check(
+      normal != nullptr && normal->info().format == hierro::Format::eR8G8B8A8Unorm,
+      "GLB normal texture uses linear UNORM"
+    );
+  }
+  test::check(!loaded.meshes.empty(), "GLB imports its mesh");
+
+  std::filesystem::remove_all(directory, fs_error);
+  return hierro::Ok();
+}
+
+hierro::Status run_decoupled_extract() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 16, 16 });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }),
+      hierro::Camera {}
+    );
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.update());
+  auto& world = app.world();
+  test::check(world.has_resource<hierro::FrameCamera>(), "core extract publishes FrameCamera");
+  test::check(world.has_resource<hierro::FrameLights>(), "core extract publishes FrameLights");
+  test::check(world.has_resource<hierro::FrameDraws>(), "core extract publishes FrameDraws");
+  test::check(world.has_resource<hierro::VisibleDraws>(), "core extract publishes VisibleDraws");
+  test::check(
+    !world.has_resource<hierro::FrameShadowCascades>(),
+    "core extract does not publish shadow cascades"
+  );
+  test::check(
+    !world.has_resource<hierro::FrameTemporalCamera>(),
+    "core extract does not publish TAA temporal state"
+  );
+  const auto& camera = world.resource<hierro::FrameCamera>();
+  test::check(camera.valid, "core extract marks the camera valid");
+  test::check(
+    matrix_near(camera.proj, camera.proj_unjittered),
+    "core extract leaves the projection unjittered"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_alpha_cutoff_extract() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  hierro::World scene;
+  auto& resources = renderer->resources();
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("alpha_cutoff_mesh", make_triangle()));
+  auto& materials = scene.registry().ctx().emplace<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial material;
+  material.alpha_cutoff = 0.35f;
+  const auto material_handle = materials.add(material);
+  const auto camera = create_entity(scene, "camera");
+  scene.registry().emplace<hierro::Camera>(camera);
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
+  const auto entity = create_entity(scene, "masked");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    entity,
+    hierro::MeshRenderer { mesh, {}, {}, true, material_handle }
+  );
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
+  test::check(
+    draws.items.size() == 1 && draws.items.front().alpha_cutoff == 0.35f,
+    "extract copies StandardMaterial alpha cutoff into the draw"
+  );
+  return hierro::Ok();
+}
+
+} // namespace
+
+int main() {
+  EXIT_IF_ERROR(run_assets());
+  EXIT_IF_ERROR(run_hierarchy_and_cycle());
+  EXIT_IF_ERROR(run_fly_camera());
+  EXIT_IF_ERROR(run_transform_plugin());
+  EXIT_IF_ERROR(run_extract_filtering());
+  EXIT_IF_ERROR(run_end_to_end());
+  EXIT_IF_ERROR(run_gltf_import());
+  EXIT_IF_ERROR(run_glb_embedded_textures());
+  EXIT_IF_ERROR(run_decoupled_extract());
+  EXIT_IF_ERROR(run_alpha_cutoff_extract());
+  return test::report();
+}

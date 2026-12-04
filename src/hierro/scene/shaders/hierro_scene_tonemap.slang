@@ -1,5 +1,6 @@
 #include "bindless.slang"
 #include "hierro_scene_sky.slang"
+#include "hierro_scene_screen.slang"
 
 struct TonemapPush {
   uint scene_tex;
@@ -15,22 +16,15 @@ struct TonemapPush {
 [[vk::push_constant]]
 TonemapPush push;
 
-struct VSOut {
-  float4 pos : SV_Position;
-  float2 uv : TEXCOORD0;
-};
+
 
 [shader("vertex")]
-VSOut vertMain(uint vid : SV_VertexID) {
-  const float2 uv = float2((vid << 1) & 2, vid & 2);
-  VSOut o;
-  o.pos = float4(uv * 2.0 - 1.0, 0.0, 1.0);
-  o.uv = uv;
-  return o;
+FullscreenVSOut vertMain(uint vid : SV_VertexID) {
+  return fullscreen_triangle(vid);
 }
 
 [shader("fragment")]
-float4 fragMain(VSOut input) : SV_Target {
+float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float3 scene = hierro_texture(push.scene_tex)
                          .Sample(hierro_sampler(push.scene_samp), input.uv)
                          .rgb;

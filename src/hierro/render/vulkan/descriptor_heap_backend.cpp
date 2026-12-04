@@ -104,13 +104,8 @@ namespace {
     vk::DeviceSize sampler_heap_range_size_ = 0;
     std::unique_ptr<BufferInternal> resource_heap_buffer_;
     std::unique_ptr<BufferInternal> sampler_heap_buffer_;
-    uint32_t resource_index_ = 0;
     uint32_t sampler_index_ = 0;
-    uint32_t tlas_index_ = 0;
-    std::vector<uint32_t> free_resource_slots_;
-    std::vector<bool> allocated_slots_;
-    std::vector<bool> tlas_allocated_;
-    std::vector<uint32_t> free_tlas_slots_;
+    SlotPool resource_slots_;
   };
 
   hierro::Status DescriptorHeapBackend::init() {
@@ -295,42 +290,25 @@ namespace {
   }
 
   uint32_t DescriptorHeapBackend::alloc_resource(vk::DescriptorType type, const Image& image) {
-    uint32_t index = 0;
-    if (!this->free_resource_slots_.empty()) {
-      index = this->free_resource_slots_.back();
-      this->free_resource_slots_.pop_back();
-    } else {
-      if (this->resource_index_ >= this->resource_descriptor_limit_) {
-        spdlog::error(
-          "DescriptorHeapBackend resource overflow (limit {})",
-          this->resource_descriptor_limit_
-        );
-        return UINT32_MAX;
-      }
-      index = this->resource_index_++;
-    }
-    if (this->allocated_slots_.size() <= index) {
-      this->allocated_slots_.resize(index + 1, false);
+    const uint32_t index = this->resource_slots_.allocate(this->resource_descriptor_limit_);
+    if (index == UINT32_MAX) {
+      spdlog::error(
+        "DescriptorHeapBackend resource overflow (limit {})",
+        this->resource_descriptor_limit_
+      );
+      return UINT32_MAX;
     }
     auto status = this->write_resource(index, type, image);
     if (!status) {
-      this->free_resource_slots_.push_back(index);
+      this->resource_slots_.release(index);
       spdlog::error("DescriptorHeapBackend resource write failed: {}", status.error().message);
       return UINT32_MAX;
     }
-    this->allocated_slots_[index] = true;
     return index;
   }
 
   void DescriptorHeapBackend::free_resource(uint32_t index) {
-    if (
-      index == UINT32_MAX || index >= this->allocated_slots_.size()
-      || !this->allocated_slots_[index]
-    ) {
-      return;
-    }
-    this->allocated_slots_[index] = false;
-    this->free_resource_slots_.push_back(index);
+    this->resource_slots_.release(index);
   }
 
   void DescriptorHeapBackend::free_image(uint32_t index) {
@@ -347,24 +325,15 @@ namespace {
     if (!this->gpu_->device->ray_query_enabled) {
       return UINT32_MAX;
     }
-    uint32_t index = 0;
-    if (!this->free_tlas_slots_.empty()) {
-      index = this->free_tlas_slots_.back();
-      this->free_tlas_slots_.pop_back();
-    } else {
-      if (this->tlas_index_ >= this->resource_descriptor_limit_) {
-        return UINT32_MAX;
-      }
-      index = this->tlas_index_++;
-    }
-    if (this->tlas_allocated_.size() <= index) {
-      this->tlas_allocated_.resize(index + 1, false);
+    const uint32_t index = this->resource_slots_.allocate(this->resource_descriptor_limit_);
+    if (index == UINT32_MAX) {
+      return UINT32_MAX;
     }
     auto status = this->update_acceleration_structure(index, acceleration_structure);
     if (!status) {
+      this->resource_slots_.release(index);
       return UINT32_MAX;
     }
-    this->tlas_allocated_[index] = true;
     return index;
   }
 
@@ -403,11 +372,7 @@ namespace {
   }
 
   void DescriptorHeapBackend::free_acceleration_structure(uint32_t index) {
-    if (index >= this->tlas_allocated_.size() || !this->tlas_allocated_[index]) {
-      return;
-    }
-    this->tlas_allocated_[index] = false;
-    this->free_tlas_slots_.push_back(index);
+    this->resource_slots_.release(index);
   }
 
   hierro::Status DescriptorHeapBackend::write_resource(
@@ -446,14 +411,14 @@ namespace {
   }
 
   hierro::Status DescriptorHeapBackend::update_image(uint32_t index, const Image& image) {
-    if (index >= this->allocated_slots_.size() || !this->allocated_slots_[index]) {
+    if (!this->resource_slots_.contains(index)) {
       return hierro::InvalidArgument("DescriptorHeapBackend::update_image: slot was not allocated");
     }
     return this->write_resource(index, vk::DescriptorType::eSampledImage, image);
   }
 
   hierro::Status DescriptorHeapBackend::update_storage_image(uint32_t index, const Image& image) {
-    if (index >= this->allocated_slots_.size() || !this->allocated_slots_[index]) {
+    if (!this->resource_slots_.contains(index)) {
       return hierro::InvalidArgument(
         "DescriptorHeapBackend::update_storage_image: slot was not allocated"
       );

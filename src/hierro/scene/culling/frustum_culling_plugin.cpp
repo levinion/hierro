@@ -1,7 +1,8 @@
-#include "hierro/scene/frustum_culling_plugin.hpp"
+#include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/core/app.hpp"
-#include "hierro/scene/culling_stats.hpp"
+#include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <array>
 #include <cmath>
@@ -10,28 +11,6 @@
 #include <vector>
 
 namespace hierro {
-namespace {
-  std::array<glm::vec4, 6> extract_planes(const glm::mat4& matrix) {
-    const auto row = [&matrix](int index) {
-      return glm::vec4(matrix[0][index], matrix[1][index], matrix[2][index], matrix[3][index]);
-    };
-    std::array<glm::vec4, 6> planes {
-      row(2), // near, Vulkan [0, 1] depth
-      row(3) - row(2), // far
-      row(3) + row(0), // left
-      row(3) - row(0), // right
-      row(3) + row(1), // bottom
-      row(3) - row(1), // top
-    };
-    for (auto& plane : planes) {
-      const float length = glm::length(glm::vec3(plane));
-      if (length > 1e-8f) {
-        plane /= length;
-      }
-    }
-    return planes;
-  }
-} // namespace
 
 std::string_view FrustumCullingPlugin::name() const {
   return "frustum_culling";
@@ -52,7 +31,7 @@ hierro::Status FrustumCullingPlugin::build(App& app) {
     const auto& draws = world.resource<FrameDraws>();
     auto& visible_draws = world.resource<VisibleDraws>();
     auto& stats = world.resource<CullingStats>();
-    const auto planes = extract_planes(camera.view_proj_unjittered);
+    const auto planes = scene_internal::extract_frustum_planes(camera.view_proj_unjittered);
 
     std::vector<uint32_t> visible;
     std::vector<uint32_t> candidates;
@@ -64,18 +43,12 @@ hierro::Status FrustumCullingPlugin::build(App& app) {
         continue;
       }
       const auto& draw = draws.items[draw_index];
-      bool culled = false;
-      if (draw.local_bounds.valid) {
-        for (const auto& plane : planes) {
-          if (
-            glm::dot(glm::vec3(plane), draw.world_sphere_center) + plane.w
-            < -draw.world_sphere_radius
-          ) {
-            culled = true;
-            break;
-          }
-        }
-      }
+      const bool culled = draw.local_bounds.valid
+        && !scene_internal::sphere_in_frustum(
+                            planes,
+                            draw.world_sphere_center,
+                            draw.world_sphere_radius
+        );
       if (culled) {
         ++frustum_culled;
       } else {

@@ -1,4 +1,5 @@
 #include "bindless.slang"
+#include "hierro_scene_screen.slang"
 
 struct BloomPush {
   uint src_tex;
@@ -18,18 +19,11 @@ struct BloomPush {
 [[vk::push_constant]]
 BloomPush push;
 
-struct VSOut {
-  float4 pos : SV_Position;
-  float2 uv : TEXCOORD0;
-};
+
 
 [shader("vertex")]
-VSOut vertMain(uint vid : SV_VertexID) {
-  const float2 uv = float2((vid << 1) & 2, vid & 2);
-  VSOut o;
-  o.pos = float4(uv * 2.0 - 1.0, 0.0, 1.0);
-  o.uv = uv;
-  return o;
+FullscreenVSOut vertMain(uint vid : SV_VertexID) {
+  return fullscreen_triangle(vid);
 }
 
 float3 sample_source(float2 uv, uint tex, uint sampler_index) {
@@ -41,7 +35,7 @@ float luminance(float3 color) {
 }
 
 [shader("fragment")]
-float4 fragMain(VSOut input) : SV_Target {
+float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float2 texel = float2(push.inv_width, push.inv_height);
   if (push.mode == 0u) {
     // Karis-weighted prefilter with a soft threshold knee.

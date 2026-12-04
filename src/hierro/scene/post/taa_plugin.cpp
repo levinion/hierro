@@ -1,4 +1,4 @@
-#include "hierro/scene/taa_plugin.hpp"
+#include "hierro/scene/post/taa_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -64,7 +64,7 @@ std::vector<PluginId> TaaPlugin::requires_plugins() const {
 }
 
 std::vector<std::string_view> TaaPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "ssrt" };
+  return { "main_renderer", "skybox", "ssr", "ssgi" };
 }
 
 hierro::Status TaaPlugin::build(App& app) {

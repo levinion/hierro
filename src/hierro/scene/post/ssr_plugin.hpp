@@ -9,42 +9,34 @@
 
 namespace hierro {
 
-enum class SsrtDebugView : uint8_t {
-  Composite = 0,
-  SsrOnly = 1,
-  SsgiOnly = 2,
-};
-
-struct SsrtSettings {
-  bool enable_ssr = true;
-  bool enable_ssgi = true;
-  float ssr_intensity = 1.0f;
-  float ssr_max_roughness = 0.65f;
-  float ssgi_intensity = 1.2f;
+struct SsrSettings {
+  bool enabled = true;
+  float intensity = 1.0f;
+  float max_roughness = 0.65f;
   float max_distance = 25.f;
   float thickness = 0.5f;
   uint32_t max_steps = 16;
   float temporal_blend = 0.12f;
-  SsrtDebugView debug_view = SsrtDebugView::Composite;
+  bool debug_only = false;
 };
 
-struct SsrtConfig {
+struct SsrConfig {
   std::string input_color_name = "scene.main_color";
   std::string depth_input_name = "scene.main_depth";
   std::string normal_input_name = "scene.g_normal";
   std::string albedo_input_name = "scene.g_albedo";
+  std::string hiz_input_name = "scene.hiz.0";
   std::string output_color_name = "scene.main_color";
   Format color_format = Format::eR16G16B16A16F;
-  std::filesystem::path hiz_shader_path = "shaders/hierro_scene_hiz.spv";
-  std::filesystem::path trace_shader_path = "shaders/hierro_scene_ssrt_trace.spv";
-  std::filesystem::path denoise_shader_path = "shaders/hierro_scene_ssrt_denoise.spv";
-  std::filesystem::path composite_shader_path = "shaders/hierro_scene_ssrt_composite.spv";
+  std::filesystem::path trace_shader_path = "shaders/hierro_scene_ssr_trace.spv";
+  std::filesystem::path denoise_shader_path = "shaders/hierro_scene_ssr_denoise.spv";
+  std::filesystem::path composite_shader_path = "shaders/hierro_scene_ssr_composite.spv";
 };
 
-class SsrtPlugin final: public Plugin {
+class SsrPlugin final: public Plugin {
 public:
-  explicit SsrtPlugin(SsrtConfig config = {});
-  ~SsrtPlugin() override;
+  explicit SsrPlugin(SsrConfig config = {});
+  ~SsrPlugin() override;
 
   std::string_view name() const override;
   std::optional<std::string_view> slot() const override;
@@ -53,7 +45,7 @@ public:
   hierro::Status build(App& app) override;
 
 private:
-  SsrtConfig config_;
+  SsrConfig config_;
   struct State;
   std::unique_ptr<State> state_;
 };

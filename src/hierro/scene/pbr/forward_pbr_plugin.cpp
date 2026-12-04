@@ -1,11 +1,13 @@
-#include "hierro/scene/forward_pbr_plugin.hpp"
+#include "hierro/scene/pbr/forward_pbr_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
-#include "hierro/scene/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/math_utils.hpp"
+#include "hierro/scene/internal/lighting_ubo.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <array>
@@ -14,26 +16,6 @@
 
 namespace hierro {
 namespace {
-  struct alignas(16) CascadeData {
-    std::array<glm::mat4, FrameShadowCascades::kMaxCascades> view_proj {};
-    std::array<float, FrameShadowCascades::kMaxCascades> splits {};
-    std::array<float, FrameShadowCascades::kMaxCascades> texel_scale {};
-    std::array<float, FrameShadowCascades::kMaxCascades> inv_resolution {};
-    std::array<uint32_t, FrameShadowCascades::kMaxCascades> shadow_tex { UINT32_MAX,
-                                                                         UINT32_MAX,
-                                                                         UINT32_MAX,
-                                                                         UINT32_MAX };
-    std::array<uint32_t, FrameShadowCascades::kMaxCascades> shadow_samp { UINT32_MAX,
-                                                                          UINT32_MAX,
-                                                                          UINT32_MAX,
-                                                                          UINT32_MAX };
-    uint32_t count = 0;
-    float blend = 0.1f;
-    uint32_t debug = 0;
-  };
-
-  static_assert(sizeof(CascadeData) == 352);
-
   struct alignas(16) SceneFrameUbo {
     glm::mat4 view { 1.f };
     glm::mat4 proj { 1.f };
@@ -50,7 +32,7 @@ namespace {
     uint32_t point_light_count = 0;
     uint32_t apply_tonemap = 0;
     alignas(16) std::array<PointLightData, FrameLights::kMaxPointLights> point_lights {};
-    alignas(16) CascadeData cascades {};
+    alignas(16) scene_internal::CascadeUboData cascades {};
   };
 
   static_assert(sizeof(SceneFrameUbo) == 880);
@@ -85,12 +67,6 @@ namespace {
 
   static_assert(sizeof(SceneMeshPush) == 32);
 
-  glm::vec4 normalized_light_direction(const glm::vec3& direction) {
-    const float length_sq = glm::dot(direction, direction);
-    const glm::vec3 value =
-      length_sq > 0.000001f ? glm::normalize(direction) : glm::vec3(0.f, 0.f, -1.f);
-    return glm::vec4(value, 0.f);
-  }
 } // namespace
 
 ForwardPbrPlugin::ForwardPbrPlugin(ForwardPbrConfig config) : config_(std::move(config)) {}
@@ -230,12 +206,13 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         frame.view = camera.view;
         frame.proj = camera.proj;
         frame.camera_pos = glm::vec4(camera.camera_pos, 1.f);
-        frame.light_dir = normalized_light_direction(lights.directional_dir);
+        frame.light_dir = scene_internal::normalized_light_direction(lights.directional_dir);
         frame.light_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
         frame.sky_zenith = glm::vec4(environment.sky_zenith, 0.f);
         frame.sky_horizon = glm::vec4(environment.sky_horizon, 0.f);
         frame.ground_color = glm::vec4(environment.ground_color, 0.f);
-        const glm::vec4 sun_direction = normalized_light_direction(lights.directional_dir);
+        const glm::vec4 sun_direction =
+          scene_internal::normalized_light_direction(lights.directional_dir);
         frame.sun_dir = glm::vec4(-sun_direction.x, -sun_direction.y, -sun_direction.z, 0.f);
         frame.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
         frame.ibl_intensity = environment.ibl_intensity;
@@ -245,20 +222,13 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
           frame.point_lights[i] = lights.point_lights[i];
         }
         frame.apply_tonemap = apply_tonemap ? 1u : 0u;
-        frame.cascades.count = active_cascades;
-        if (cascades) {
-          frame.cascades.blend = cascades->blend;
-          frame.cascades.debug = cascades->debug ? 1u : 0u;
-          const float base_texel = std::max(cascades->world_texel[0], 1e-6f);
-          for (uint32_t i = 0; i < active_cascades && i < 4; ++i) {
-            frame.cascades.view_proj[i] = cascades->view_proj[i];
-            frame.cascades.splits[i] = cascades->split_depths[i];
-            frame.cascades.texel_scale[i] = cascades->world_texel[i] / base_texel;
-            frame.cascades.inv_resolution[i] = 1.f / float(std::max(shadow_resolutions[i], 1u));
-            frame.cascades.shadow_tex[i] = shadows[i].image;
-            frame.cascades.shadow_samp[i] = shadows[i].sampler;
-          }
-        }
+        scene_internal::fill_cascade_ubo(
+          frame.cascades,
+          cascades,
+          active_cascades,
+          shadow_resolutions,
+          shadows
+        );
         ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
 
         const auto draw_batch = [&](bool masked) -> hierro::Status {

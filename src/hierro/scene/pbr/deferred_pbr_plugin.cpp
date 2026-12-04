@@ -1,12 +1,14 @@
-#include "hierro/scene/deferred_pbr_plugin.hpp"
+#include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/math_utils.hpp"
+#include "hierro/scene/internal/lighting_ubo.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -15,26 +17,6 @@
 
 namespace hierro {
 namespace {
-  struct alignas(16) CascadeData {
-    std::array<glm::mat4, FrameShadowCascades::kMaxCascades> view_proj {};
-    std::array<float, FrameShadowCascades::kMaxCascades> splits {};
-    std::array<float, FrameShadowCascades::kMaxCascades> texel_scale {};
-    std::array<float, FrameShadowCascades::kMaxCascades> inv_resolution {};
-    std::array<uint32_t, FrameShadowCascades::kMaxCascades> shadow_tex { UINT32_MAX,
-                                                                         UINT32_MAX,
-                                                                         UINT32_MAX,
-                                                                         UINT32_MAX };
-    std::array<uint32_t, FrameShadowCascades::kMaxCascades> shadow_samp { UINT32_MAX,
-                                                                          UINT32_MAX,
-                                                                          UINT32_MAX,
-                                                                          UINT32_MAX };
-    uint32_t count = 0;
-    float blend = 0.1f;
-    uint32_t debug = 0;
-  };
-
-  static_assert(sizeof(CascadeData) == 352);
-
   struct alignas(16) DeferredGbufferUbo {
     glm::mat4 model { 1.f };
     glm::mat4 view { 1.f };
@@ -76,7 +58,7 @@ namespace {
     uint32_t pad0 = 0;
     uint32_t pad1 = 0;
     alignas(16) std::array<PointLightData, FrameLights::kMaxPointLights> point_lights {};
-    alignas(16) CascadeData cascades {};
+    alignas(16) scene_internal::CascadeUboData cascades {};
   };
 
   static_assert(sizeof(DeferredLightingUbo) == 912);
@@ -105,12 +87,6 @@ namespace {
 
   static_assert(sizeof(SceneMeshPush) == 24);
 
-  glm::vec4 normalized_light_direction(const glm::vec3& direction) {
-    const float length_sq = glm::dot(direction, direction);
-    const glm::vec3 value =
-      length_sq > 0.000001f ? glm::normalize(direction) : glm::vec3(0.f, 0.f, -1.f);
-    return glm::vec4(value, 0.f);
-  }
 } // namespace
 
 DeferredPbrPlugin::DeferredPbrPlugin(DeferredPbrConfig config) : config_(std::move(config)) {}
@@ -290,7 +266,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
         ubo.view = camera.view;
         ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
-        ubo.light_dir = normalized_light_direction(lights.directional_dir);
+        ubo.light_dir = scene_internal::normalized_light_direction(lights.directional_dir);
         ubo.light_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
         ubo.clear_color = glm::vec4(
           this->config_.clear_color[0],
@@ -301,7 +277,8 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         ubo.sky_zenith = glm::vec4(environment.sky_zenith, 0.f);
         ubo.sky_horizon = glm::vec4(environment.sky_horizon, 0.f);
         ubo.ground_color = glm::vec4(environment.ground_color, 0.f);
-        const glm::vec4 sun_direction = normalized_light_direction(lights.directional_dir);
+        const glm::vec4 sun_direction =
+          scene_internal::normalized_light_direction(lights.directional_dir);
         ubo.sun_dir = glm::vec4(-sun_direction.x, -sun_direction.y, -sun_direction.z, 0.f);
         ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 0.f);
         ubo.ibl_intensity = environment.ibl_intensity;
@@ -315,20 +292,13 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         ubo.apply_tonemap = apply_tonemap ? 1u : 0u;
         const uint32_t active_cascades =
           cascades && lights.cast_shadows ? std::min(shadow_cascade_count, cascades->count) : 0u;
-        ubo.cascades.count = active_cascades;
-        if (cascades) {
-          ubo.cascades.blend = cascades->blend;
-          ubo.cascades.debug = cascades->debug ? 1u : 0u;
-          const float base_texel = std::max(cascades->world_texel[0], 1e-6f);
-          for (uint32_t i = 0; i < active_cascades && i < 4; ++i) {
-            ubo.cascades.view_proj[i] = cascades->view_proj[i];
-            ubo.cascades.splits[i] = cascades->split_depths[i];
-            ubo.cascades.texel_scale[i] = cascades->world_texel[i] / base_texel;
-            ubo.cascades.inv_resolution[i] = 1.f / float(std::max(shadow_resolutions[i], 1u));
-            ubo.cascades.shadow_tex[i] = shadows[i].image;
-            ubo.cascades.shadow_samp[i] = shadows[i].sampler;
-          }
-        }
+        scene_internal::fill_cascade_ubo(
+          ubo.cascades,
+          cascades,
+          active_cascades,
+          shadow_resolutions,
+          shadows
+        );
         ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           DeferredLightingPush {

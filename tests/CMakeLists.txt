@@ -82,54 +82,82 @@ if(HIERRO_BUILD_SCENE)
   hierro_compile_slang(scene_mesh
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_mesh.slang
     ENTRIES vertMain fragMain)
-  add_executable(hierro_test_scene test_scene.cpp)
-  target_link_libraries(hierro_test_scene PRIVATE hierro::scene)
-  target_compile_options(hierro_test_scene PRIVATE ${HIERRO_WARNINGS})
-  add_test(NAME hierro_test_scene COMMAND hierro_test_scene)
-  set_tests_properties(hierro_test_scene PROPERTIES
-    FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
-  add_dependencies(hierro_test_scene hierro_shader_scene_mesh)
-  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_occlusion)
-  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_hiz)
-  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_ssrt_trace)
-  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_ssrt_denoise)
-  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_ssrt_composite)
-  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_raytrace_sw)
-  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_raytrace_copy)
-  add_custom_command(TARGET hierro_test_scene POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssrt_trace.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssrt_trace.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssrt_denoise.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssrt_denoise.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssrt_composite.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssrt_composite.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_sw.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_sw.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_copy.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_copy.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.bindless.spv
-      ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
+
+  set(HIERRO_SCENE_TEST_SHADERS
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_trace.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_trace.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_denoise.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_denoise.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_composite.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_composite.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_trace.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_trace.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_denoise.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_denoise.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_composite.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_composite.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_sw.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_sw.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_copy.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_copy.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.bindless.spv
+  )
+
+  function(hierro_add_scene_test name source)
+    add_executable(hierro_test_${name} ${source})
+    target_link_libraries(hierro_test_${name} PRIVATE hierro::scene)
+    target_compile_options(hierro_test_${name} PRIVATE ${HIERRO_WARNINGS})
+    add_test(NAME hierro_test_${name} COMMAND hierro_test_${name})
+    set_tests_properties(hierro_test_${name} PROPERTIES
+      FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
+    add_dependencies(hierro_test_${name}
+      hierro_shader_scene_mesh
+      hierro_shader_hierro_scene_occlusion
+      hierro_shader_hierro_scene_hiz
+      hierro_shader_hierro_scene_ssr_trace
+      hierro_shader_hierro_scene_ssr_denoise
+      hierro_shader_hierro_scene_ssr_composite
+      hierro_shader_hierro_scene_ssgi_trace
+      hierro_shader_hierro_scene_ssgi_denoise
+      hierro_shader_hierro_scene_ssgi_composite
+      hierro_shader_hierro_scene_raytrace_sw
+      hierro_shader_hierro_scene_raytrace_copy
+      hierro_shader_hierro_scene_skybox
+      hierro_shader_hierro_scene_bloom
+      hierro_shader_hierro_scene_tonemap
+      hierro_shader_hierro_scene_gbuffer
+      hierro_shader_hierro_scene_deferred_lighting
+      hierro_shader_hierro_scene_taa)
+    add_custom_command(TARGET hierro_test_${name} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${HIERRO_SCENE_TEST_SHADERS}
+        ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
+  endfunction()
+
+  hierro_add_scene_test(scene_extract test_scene_extract.cpp)
+  hierro_add_scene_test(culling test_culling.cpp)
+  hierro_add_scene_test(render_plugins test_render_plugins.cpp)
+  hierro_add_scene_test(raytrace test_raytrace.cpp)
 endif()
 
 add_custom_target(hierro_tests)
@@ -151,5 +179,9 @@ foreach(test_target
   add_dependencies(hierro_tests ${test_target})
 endforeach()
 if(HIERRO_BUILD_SCENE)
-  add_dependencies(hierro_tests hierro_test_scene)
+  add_dependencies(hierro_tests
+    hierro_test_scene_extract
+    hierro_test_culling
+    hierro_test_render_plugins
+    hierro_test_raytrace)
 endif()

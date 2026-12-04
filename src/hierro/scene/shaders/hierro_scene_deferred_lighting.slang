@@ -1,5 +1,6 @@
 #include "bindless.slang"
 #include "hierro_scene_pbr.slang"
+#include "hierro_scene_screen.slang"
 
 struct PointLightData {
   float4 position_range;
@@ -47,22 +48,15 @@ struct Push {
 [[vk::push_constant]]
 Push push;
 
-struct VSOut {
-  float4 pos : SV_Position;
-  float2 uv : TEXCOORD0;
-};
+
 
 [shader("vertex")]
-VSOut vertMain(uint vid : SV_VertexID) {
-  const float2 uv = float2((vid << 1) & 2, vid & 2);
-  VSOut o;
-  o.pos = float4(uv * 2.0 - 1.0, 1.0, 1.0);
-  o.uv = uv;
-  return o;
+FullscreenVSOut vertMain(uint vid : SV_VertexID) {
+  return fullscreen_triangle(vid);
 }
 
 [shader("fragment")]
-float4 fragMain(VSOut input) : SV_Target {
+float4 fragMain(FullscreenVSOut input) : SV_Target {
   DeferredLightingUbo ubo = *push.ubo;
   const float4 albedo_metallic =
     hierro_texture(push.albedo_tex).Sample(hierro_sampler(push.albedo_samp), input.uv);
@@ -78,10 +72,7 @@ float4 fragMain(VSOut input) : SV_Target {
 
   const float depth =
     hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), input.uv).r;
-  const float2 ndc = float2(input.uv.x * 2.0 - 1.0, input.uv.y * 2.0 - 1.0);
-  const float4 world =
-    mul(ubo.inv_view_proj, float4(ndc, depth, 1.0));
-  const float3 world_pos = world.xyz / world.w;
+  const float3 world_pos = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
 
   const float3 albedo = albedo_metallic.rgb;
   const float metallic = albedo_metallic.a;

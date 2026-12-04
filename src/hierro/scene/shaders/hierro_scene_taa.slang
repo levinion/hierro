@@ -1,4 +1,5 @@
 #include "bindless.slang"
+#include "hierro_scene_screen.slang"
 
 struct TaaUbo {
   float4x4 inv_view_proj;
@@ -20,18 +21,11 @@ struct Push {
 [[vk::push_constant]]
 Push push;
 
-struct VSOut {
-  float4 pos : SV_Position;
-  float2 uv : TEXCOORD0;
-};
+
 
 [shader("vertex")]
-VSOut vertMain(uint vid : SV_VertexID) {
-  const float2 uv = float2((vid << 1) & 2, vid & 2);
-  VSOut o;
-  o.pos = float4(uv * 2.0 - 1.0, 0.0, 1.0);
-  o.uv = uv;
-  return o;
+FullscreenVSOut vertMain(uint vid : SV_VertexID) {
+  return fullscreen_triangle(vid);
 }
 
 float3 sample_current(float2 uv) {
@@ -57,7 +51,7 @@ float3 ycocg_to_rgb(float3 color) {
 }
 
 [shader("fragment")]
-float4 fragMain(VSOut input) : SV_Target {
+float4 fragMain(FullscreenVSOut input) : SV_Target {
   TaaUbo ubo = *push.ubo;
   const float3 current = sample_current(input.uv);
   if (ubo.params1.y > 0.5 || ubo.params0.w < 0.5 || ubo.params1.x < 0.5) {
@@ -69,9 +63,7 @@ float4 fragMain(VSOut input) : SV_Target {
   if (depth >= 0.99999) {
     return float4(current, 1.0);
   }
-  const float2 ndc = float2(input.uv.x * 2.0 - 1.0, input.uv.y * 2.0 - 1.0);
-  const float4 world = mul(ubo.inv_view_proj, float4(ndc, depth, 1.0));
-  const float3 world_pos = world.xyz / world.w;
+  const float3 world_pos = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
   const float4 prev = mul(ubo.prev_view_proj, float4(world_pos, 1.0));
   if (prev.w <= 1e-5) {
     return float4(current, 1.0);

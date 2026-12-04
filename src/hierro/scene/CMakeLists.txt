@@ -18,7 +18,7 @@ hierro_compile_slang(hierro_scene_skybox
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_skybox.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 hierro_compile_slang(hierro_scene_shadow
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_shadow.slang
   ENTRIES vertMain fragMaskMain
@@ -35,36 +35,44 @@ hierro_compile_slang(hierro_scene_deferred_lighting
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_deferred_lighting.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_pbr.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_pbr.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 hierro_compile_slang(hierro_scene_taa
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_taa.slang
   ENTRIES vertMain fragMain
-  TARGET hierro_scene)
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 hierro_compile_slang(hierro_scene_bloom
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_bloom.slang
   ENTRIES vertMain fragMain
-  TARGET hierro_scene)
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 hierro_compile_slang(hierro_scene_tonemap
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_tonemap.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 hierro_compile_slang(hierro_scene_hiz
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_hiz.slang
   ENTRIES vertMain fragMain
-  TARGET hierro_scene)
-hierro_compile_slang(hierro_scene_ssrt_trace
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ssrt_trace.slang
-  ENTRIES vertMain fragMain
-  TARGET hierro_scene)
-hierro_compile_slang(hierro_scene_ssrt_denoise
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ssrt_denoise.slang
-  ENTRIES vertMain fragMain
-  TARGET hierro_scene)
-hierro_compile_slang(hierro_scene_ssrt_composite
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ssrt_composite.slang
-  ENTRIES vertMain fragMain
-  TARGET hierro_scene)
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
+foreach(ss_pass ssr ssgi)
+  hierro_compile_slang(hierro_scene_${ss_pass}_trace
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_${ss_pass}_trace.slang
+    ENTRIES vertMain fragMain
+    TARGET hierro_scene
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ss_trace_common.slang)
+  hierro_compile_slang(hierro_scene_${ss_pass}_denoise
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_${ss_pass}_denoise.slang
+    ENTRIES vertMain fragMain
+    TARGET hierro_scene
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
+  hierro_compile_slang(hierro_scene_${ss_pass}_composite
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_${ss_pass}_composite.slang
+    ENTRIES vertMain fragMain
+    TARGET hierro_scene
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
+endforeach()
 hierro_compile_slang(hierro_scene_raytrace_sw
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_sw.slang
   ENTRIES compMain

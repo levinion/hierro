@@ -1,8 +1,9 @@
-#include "hierro/scene/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <cmath>
@@ -30,41 +31,6 @@ namespace {
   };
 
   static_assert(sizeof(ShadowPush) == 24);
-
-  glm::vec4 matrix_row(const glm::mat4& matrix, int row) {
-    return glm::vec4(matrix[0][row], matrix[1][row], matrix[2][row], matrix[3][row]);
-  }
-
-  std::array<glm::vec4, 6> cascade_planes(const glm::mat4& view_proj) {
-    std::array<glm::vec4, 6> planes {
-      matrix_row(view_proj, 2),
-      matrix_row(view_proj, 3) - matrix_row(view_proj, 2),
-      matrix_row(view_proj, 3) + matrix_row(view_proj, 0),
-      matrix_row(view_proj, 3) - matrix_row(view_proj, 0),
-      matrix_row(view_proj, 3) + matrix_row(view_proj, 1),
-      matrix_row(view_proj, 3) - matrix_row(view_proj, 1),
-    };
-    for (auto& plane : planes) {
-      const float length = glm::length(glm::vec3(plane));
-      if (length > 1e-8f) {
-        plane /= length;
-      }
-    }
-    return planes;
-  }
-
-  bool sphere_inside_planes(
-    const std::array<glm::vec4, 6>& planes,
-    const glm::vec3& center,
-    float radius
-  ) {
-    for (const auto& plane : planes) {
-      if (glm::dot(glm::vec3(plane), center) + plane.w < -radius) {
-        return false;
-      }
-    }
-    return true;
-  }
 } // namespace
 
 CascadedShadowPlugin::CascadedShadowPlugin(CascadedShadowConfig config) :
@@ -100,9 +66,8 @@ FrameShadowCascades compute_shadow_cascades(
   const float near_z = std::max(camera.near_plane, 0.05f);
   const float shadow_distance = std::min(settings.max_distance, lights.shadow_max_distance);
   const float far_z = std::clamp(shadow_distance, near_z + 0.1f, camera.far_plane);
-  const float length_sq = glm::dot(lights.directional_dir, lights.directional_dir);
   const glm::vec3 direction =
-    length_sq > 0.000001f ? glm::normalize(lights.directional_dir) : glm::vec3(0.f, -1.f, 0.f);
+    glm::vec3(scene_internal::normalized_light_direction(lights.directional_dir));
   const glm::vec3 up = std::abs(glm::dot(direction, glm::vec3(0.f, 1.f, 0.f))) > 0.99f
     ? glm::vec3(0.f, 0.f, 1.f)
     : glm::vec3(0.f, 1.f, 0.f);
@@ -246,7 +211,7 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
         if (!lights || !cascades || !draws || !lights->cast_shadows || i >= cascades->count) {
           return hierro::Ok();
         }
-        const auto planes = cascade_planes(cascades->view_proj[i]);
+        const auto planes = scene_internal::extract_frustum_planes(cascades->view_proj[i]);
         const auto draw_batch = [&](bool masked) -> hierro::Status {
           for (const auto& draw : draws->items) {
             if ((draw.alpha_cutoff > 0.f) != masked) {
@@ -254,7 +219,11 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
             }
             if (
               draw.local_bounds.valid
-              && !sphere_inside_planes(planes, draw.world_sphere_center, draw.world_sphere_radius)
+              && !scene_internal::sphere_in_frustum(
+                planes,
+                draw.world_sphere_center,
+                draw.world_sphere_radius
+              )
             ) {
               continue;
             }

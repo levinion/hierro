@@ -12,8 +12,6 @@
 
 namespace hierro {
 
-class Scene;
-
 struct DrawItem {
   glm::mat4 model { 1.f };
   glm::mat4 normal_matrix { 1.f };
@@ -82,6 +80,5 @@ struct VisibleDraws {
 
 hierro::Status
 extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio);
-hierro::Status extract_scene(Scene& scene, ResourceManager& resources, float aspect_ratio);
 
 } // namespace hierro

@@ -1,0 +1,850 @@
+#include "scene_test_support.hpp"
+#include "hierro/scene.hpp"
+
+namespace {
+
+hierro::Status setup_pbr_scene(hierro::World& world) {
+  world.resource<hierro::Environment>().ibl_intensity = 0.f;
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("PBR test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("cube", hierro::MeshData::cube()));
+  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
+
+  hierro::StandardMaterial rough_red;
+  rough_red.base_color = { 0.8f, 0.05f, 0.05f, 1.f };
+  rough_red.roughness = 0.9f;
+  hierro::StandardMaterial metal_blue;
+  metal_blue.base_color = { 0.05f, 0.15f, 0.8f, 1.f };
+  metal_blue.metallic = 1.f;
+  metal_blue.roughness = 0.1f;
+  const auto red_handle = materials.add(rough_red);
+  const auto blue_handle = materials.add(metal_blue);
+
+  auto& registry = world.registry();
+  for (auto [x, material] :
+       { std::pair { -0.75f, red_handle }, std::pair { 0.75f, blue_handle } }) {
+    world.spawn(
+      hierro::Transform { .position = { x, 0.f, 0.f } },
+      hierro::MeshRenderer { mesh, {}, {}, true, material }
+    );
+  }
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  hierro::DirectionalLight light;
+  light.direction = { 0.f, 0.f, -1.f };
+  light.intensity = 3.f;
+  light.cast_shadows = false;
+  world.spawn(light);
+  (void)registry;
+  return hierro::Ok();
+}
+
+hierro::Status setup_shadow_scene(hierro::World& world) {
+  world.resource<hierro::Environment>().ibl_intensity = 0.f;
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("shadow test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(auto plane, render->resources().add_mesh("plane", hierro::MeshData::quad()));
+  ASSIGN_OR_RETURN(auto cube, render->resources().add_mesh("cube", hierro::MeshData::cube()));
+  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial gray;
+  gray.base_color = { 0.65f, 0.65f, 0.65f, 1.f };
+  gray.roughness = 0.9f;
+  const auto material = materials.add(gray);
+
+  auto floor = hierro::Transform {};
+  floor.position = { 0.f, -1.f, 0.f };
+  floor.rotation = glm::angleAxis(glm::radians(-90.f), glm::vec3(1.f, 0.f, 0.f));
+  floor.scale = { 8.f, 8.f, 8.f };
+  world.spawn(floor, hierro::MeshRenderer { plane, {}, {}, true, material });
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 1.f, 0.f }, .scale = { 0.8f, 0.8f, 0.8f } },
+    hierro::MeshRenderer { cube, {}, {}, true, material }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 3.f, 5.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  hierro::DirectionalLight light;
+  light.direction = { -0.4f, -1.f, -0.2f };
+  light.intensity = 3.f;
+  light.shadow_max_distance = 20.f;
+  world.spawn(light);
+  return hierro::Ok();
+}
+
+hierro::Status setup_ibl_metal(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("IBL test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(
+    auto sphere,
+    render->resources().add_mesh("ibl_sphere", hierro::MeshData::sphere())
+  );
+  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial metal;
+  metal.base_color = { 1.f, 1.f, 1.f, 1.f };
+  metal.metallic = 1.f;
+  metal.roughness = 0.1f;
+  world.spawn(
+    hierro::Transform {},
+    hierro::MeshRenderer { sphere, {}, {}, true, materials.add(metal) }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  auto& environment = world.resource<hierro::Environment>();
+  environment.ibl_intensity = 1.f;
+  environment.draw_skybox = false;
+  hierro::DirectionalLight light;
+  light.intensity = 0.f;
+  light.cast_shadows = false;
+  world.spawn(light);
+  return hierro::Ok();
+}
+
+hierro::Status setup_point_light_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("point light test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(
+    auto sphere,
+    render->resources().add_mesh("point_sphere", hierro::MeshData::sphere())
+  );
+  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial material;
+  material.base_color = { 0.8f, 0.8f, 0.8f, 1.f };
+  material.roughness = 0.55f;
+  world.spawn(
+    hierro::Transform {},
+    hierro::MeshRenderer { sphere, {}, {}, true, materials.add(material) }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  auto& environment = world.resource<hierro::Environment>();
+  environment.ibl_intensity = 0.f;
+  environment.draw_skybox = false;
+  hierro::DirectionalLight light;
+  light.intensity = 0.f;
+  light.cast_shadows = false;
+  world.spawn(light);
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 1.2f } },
+    hierro::PointLight { .color = { 1.f, 0.04f, 0.01f }, .intensity = 15.f, .range = 8.f }
+  );
+  return hierro::Ok();
+}
+
+hierro::Status setup_skybox_scene(hierro::World& world) {
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  auto& environment = world.resource<hierro::Environment>();
+  environment.draw_skybox = true;
+  return hierro::Ok();
+}
+
+hierro::Status run_pbr_materials() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
+  app.add_system(hierro::Stage::Startup, setup_pbr_scene);
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  uint32_t red_pixels = 0;
+  uint32_t blue_pixels = 0;
+  for (size_t i = 0; i < snapshot.pixels.size(); i += 4) {
+    const auto r = snapshot.pixels[i + 0];
+    const auto b = snapshot.pixels[i + 2];
+    if (r > 50 && r > b + 20) {
+      ++red_pixels;
+    }
+    if (b > 50 && b > r + 20) {
+      ++blue_pixels;
+    }
+  }
+  test::check(red_pixels > 10, "rough red material renders red pixels");
+  test::check(blue_pixels > 10, "metallic blue material renders blue pixels");
+  return hierro::Ok();
+}
+
+hierro::Status run_shadow_map_layers(uint32_t cascade_count);
+
+hierro::Status run_shadow_map() {
+  RETURN_IF_ERROR(run_shadow_map_layers(1));
+  RETURN_IF_ERROR(run_shadow_map_layers(4));
+  return hierro::Ok();
+}
+
+hierro::Status run_shadow_map_layers(uint32_t cascade_count) {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color, true, false, 512, cascade_count);
+  app.add_system(hierro::Stage::Startup, setup_shadow_scene);
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto shadowed, render->get_renderer().snapshot(color));
+
+  app.world().registry().view<hierro::DirectionalLight>().each([](hierro::DirectionalLight& light) {
+    light.cast_shadows = false;
+  });
+  RETURN_IF_ERROR(app.update());
+  ASSIGN_OR_RETURN(auto lit, render->get_renderer().snapshot(color));
+
+  int max_drop = 0;
+  size_t lit_pixels = 0;
+  for (size_t i = 0; i < shadowed.pixels.size() && i + 2 < lit.pixels.size(); i += 4) {
+    const int shadow_luma = shadowed.pixels[i] + shadowed.pixels[i + 1] + shadowed.pixels[i + 2];
+    const int lit_luma = lit.pixels[i] + lit.pixels[i + 1] + lit.pixels[i + 2];
+    max_drop = std::max(max_drop, lit_luma - shadow_luma);
+    if (lit_luma > 120) {
+      ++lit_pixels;
+    }
+  }
+  test::check(
+    lit_pixels > 10,
+    cascade_count == 1 ? "shadow test has a lit ground region"
+                       : "cascaded shadow test has a lit ground region"
+  );
+  test::check(
+    max_drop > 20,
+    cascade_count == 1 ? "shadow map darkens the occluded ground region"
+                       : "cascaded shadow maps darken the occluded ground region"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_forward_pbr_plugin() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
+  app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "Forward PBR test has RenderDevice");
+
+  auto& state = app.world().resource<MeshPluginState>();
+  test::check(
+    app.world().registry().all_of<hierro::WorldTransform>(state.entity),
+    "world.spawn(Transform, MeshRenderer) auto-completes WorldTransform"
+  );
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
+    return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
+  };
+  const bool left_red = pixel(18, 32, 0) > 140 && pixel(18, 32, 1) < 80;
+  const bool right_green = pixel(46, 32, 1) > 140 && pixel(46, 32, 0) < 80;
+  test::check(left_red, "Forward PBR renders the left scene draw");
+  test::check(right_green, "Forward PBR renders the right scene draw");
+  return hierro::Ok();
+}
+
+hierro::Status run_ibl_metal() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
+  app.add_system(hierro::Stage::Startup, setup_ibl_metal);
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  const size_t center = (size_t(32) * snapshot.width + 32) * 4;
+  const int luma = int(snapshot.pixels[center]) + int(snapshot.pixels[center + 1])
+    + int(snapshot.pixels[center + 2]);
+  test::check(luma > 30, "metallic sphere reflects the procedural sky IBL");
+  return hierro::Ok();
+}
+
+hierro::Status run_point_light() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
+  app.add_system(hierro::Stage::Startup, setup_point_light_scene);
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+
+  ASSIGN_OR_RETURN(auto lit, render->get_renderer().snapshot(color));
+  app.world().registry().view<hierro::PointLight>().each([](hierro::PointLight& light) {
+    light.intensity = 0.f;
+  });
+  RETURN_IF_ERROR(app.update());
+  ASSIGN_OR_RETURN(auto dark, render->get_renderer().snapshot(color));
+
+  const size_t center = (size_t(32) * lit.width + 32) * 4;
+  const int lit_r = int(lit.pixels[center]);
+  const int lit_g = int(lit.pixels[center + 1]);
+  const int lit_b = int(lit.pixels[center + 2]);
+  const int lit_luma = lit_r + lit_g + lit_b;
+  const int dark_luma =
+    int(dark.pixels[center]) + int(dark.pixels[center + 1]) + int(dark.pixels[center + 2]);
+  test::check(lit_r > lit_g + 20 && lit_r > lit_b + 20, "point light tints the mesh red");
+  test::check(lit_luma > dark_luma + 20, "point light brightens the mesh");
+  return hierro::Ok();
+}
+
+hierro::Status run_skybox() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color, false, true);
+  app.add_system(hierro::Stage::Startup, setup_skybox_scene);
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  const auto sample = [&snapshot](uint32_t x, uint32_t y) {
+    const size_t index = (size_t(y) * snapshot.width + x) * 4;
+    return int(snapshot.pixels[index]) + int(snapshot.pixels[index + 1])
+      + int(snapshot.pixels[index + 2]);
+  };
+  const int top = sample(32, 4);
+  const int bottom = sample(32, H - 5);
+  test::check(top > 15, "skybox renders a non-black sky");
+  test::check(std::abs(top - bottom) > 10, "skybox renders a vertical sky gradient");
+  return hierro::Ok();
+}
+
+hierro::Status run_default_plugins_headless() {
+  hierro::App app;
+  hierro::DefaultPluginsConfig config;
+  config.windowed = false;
+  config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
+  app.add_plugin<hierro::DefaultPlugins>(config);
+  RETURN_IF_ERROR(app.finish());
+  test::check(
+    !app.world().has_resource<hierro::Window>(),
+    "headless DefaultPlugins omits WindowPlugin"
+  );
+  test::check(app.has_plugin<hierro::TimePlugin>(), "DefaultPlugins group expands TimePlugin");
+  test::check(app.has_plugin<hierro::ScenePlugin>(), "DefaultPlugins group expands ScenePlugin");
+  test::check(
+    app.has_plugin<hierro::CascadedShadowPlugin>(),
+    "DefaultPlugins group expands CascadedShadowPlugin"
+  );
+  test::check(
+    app.has_plugin<hierro::FrustumCullingPlugin>(),
+    "DefaultPlugins group expands FrustumCullingPlugin"
+  );
+  test::check(
+    app.has_plugin<hierro::OcclusionCullingPlugin>(),
+    "DefaultPlugins group expands OcclusionCullingPlugin"
+  );
+  test::check(
+    app.has_plugin<hierro::ForwardPbrPlugin>(),
+    "DefaultPlugins group expands ForwardPbrPlugin"
+  );
+  test::check(app.has_plugin<hierro::SkyboxPlugin>(), "DefaultPlugins group expands SkyboxPlugin");
+  test::check(
+    app.has_plugin<hierro::PostProcessPlugin>(),
+    "DefaultPlugins group expands PostProcessPlugin"
+  );
+  test::check(
+    !app.has_plugin<hierro::SsrPlugin>() && !app.has_plugin<hierro::SsgiPlugin>(),
+    "DefaultPlugins leaves SSR/SSGI disabled by default"
+  );
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(
+    render != nullptr && render->get_renderer().is_headless(),
+    "headless DefaultPlugins installs a headless renderer"
+  );
+
+  hierro::App screen_app;
+  hierro::DefaultPluginsConfig screen_config;
+  screen_config.windowed = false;
+  screen_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
+  screen_config.renderer = hierro::MainRendererMode::Deferred;
+  screen_config.enable_ssr = true;
+  screen_config.enable_ssgi = true;
+  screen_app.add_plugin<hierro::DefaultPlugins>(screen_config);
+  RETURN_IF_ERROR(screen_app.finish());
+  test::check(
+    screen_app.has_plugin<hierro::HiZPlugin>() && screen_app.has_plugin<hierro::SsrPlugin>()
+      && screen_app.has_plugin<hierro::SsgiPlugin>(),
+    "DefaultPlugins registers HiZ/SSR/SSGI with deferred rendering and post-processing"
+  );
+
+  hierro::App msaa_app;
+  hierro::DefaultPluginsConfig msaa_config;
+  msaa_config.windowed = false;
+  msaa_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
+  msaa_config.aa = hierro::AntiAliasingMode::Msaa4x;
+  msaa_config.enable_ssr = true;
+  msaa_config.enable_ssgi = true;
+  msaa_app.add_plugin<hierro::DefaultPlugins>(msaa_config);
+  RETURN_IF_ERROR(msaa_app.finish());
+  test::check(
+    !msaa_app.has_plugin<hierro::SsrPlugin>() && !msaa_app.has_plugin<hierro::SsgiPlugin>(),
+    "DefaultPlugins disables SSR/SSGI with MSAA"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_shadow_texel_snapping() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  hierro::World scene;
+  const auto camera = create_entity(scene, "camera");
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 0.f };
+  scene.registry().emplace<hierro::Camera>(camera);
+  const auto light = create_entity(scene, "light");
+  hierro::DirectionalLight directional;
+  directional.direction = { -0.4f, -1.f, -0.2f };
+  directional.shadow_max_distance = 6.f;
+  scene.registry().emplace<hierro::DirectionalLight>(light, directional);
+
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  const auto& first_camera = scene.registry().ctx().get<hierro::FrameCamera>();
+  const auto& frame_lights = scene.registry().ctx().get<hierro::FrameLights>();
+  const hierro::CascadedShadowSettings settings;
+  const std::array<float, 4> resolutions { 2048.f, 2048.f, 2048.f, 2048.f };
+  const auto first =
+    hierro::compute_shadow_cascades(first_camera, frame_lights, settings, resolutions);
+  scene.registry().get<hierro::Transform>(camera).position.x += 0.0001f;
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  const auto& second_camera = scene.registry().ctx().get<hierro::FrameCamera>();
+  const auto second = hierro::compute_shadow_cascades(
+    second_camera,
+    scene.registry().ctx().get<hierro::FrameLights>(),
+    settings,
+    resolutions
+  );
+  test::check(
+    matrix_near(first.view_proj[0], second.view_proj[0]),
+    "sub-texel camera motion leaves the shadow light matrix snapped"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_scene_render_plugin_topology() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  // Deliberately register the render stack in reverse dependency order.
+  app.add_plugin<hierro::PostProcessPlugin>();
+  app.add_plugin<hierro::SkyboxPlugin>();
+  app.add_plugin<hierro::ForwardPbrPlugin>();
+  app.add_plugin<hierro::CascadedShadowPlugin>();
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  test::check(app.has_plugin<hierro::CascadedShadowPlugin>(), "cascaded shadow plugin is built");
+  test::check(app.has_plugin<hierro::ForwardPbrPlugin>(), "forward plugin is built");
+  test::check(app.has_plugin<hierro::SkyboxPlugin>(), "skybox plugin is built");
+  test::check(app.has_plugin<hierro::PostProcessPlugin>(), "post process plugin is built");
+  return hierro::Ok();
+}
+
+hierro::Status run_post_process_hdr() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("post-process test requires RenderPlugin");
+    }
+    auto& graph = render->graph();
+    (void)graph.add_color_target(hierro::Format::eR16G16B16A16F);
+    (void)graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    return hierro::Ok();
+  });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = hierro::ImageId { 1 };
+  forward.hdr_target = false;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  hierro::PostProcessConfig post;
+  post.output_target = hierro::ImageId { 2 };
+  post.enable_bloom = true;
+  app.add_plugin<hierro::PostProcessPlugin>(post);
+  app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  RETURN_IF_ERROR(app.update());
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "post-process test has RenderDevice");
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 2 }));
+  test::check(snapshot.width == W && snapshot.height == H, "post-process output extent");
+  bool non_black = false;
+  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+      non_black = true;
+      break;
+    }
+  }
+  test::check(non_black, "post-process HDR output is not black");
+  return hierro::Ok();
+}
+
+hierro::Status run_invalid_default_plugins_modes() {
+  hierro::DefaultPluginsConfig deferred_msaa;
+  deferred_msaa.renderer = hierro::MainRendererMode::Deferred;
+  deferred_msaa.aa = hierro::AntiAliasingMode::Msaa4x;
+  hierro::App deferred_app;
+  deferred_app.add_plugin<hierro::DefaultPlugins>(deferred_msaa);
+  auto deferred = deferred_app.finish();
+  test::check(
+    !deferred && deferred.error().code == hierro::Code::InvalidArgument,
+    "deferred renderer rejects MSAA"
+  );
+
+  hierro::DefaultPluginsConfig taa_without_post;
+  taa_without_post.aa = hierro::AntiAliasingMode::Taa;
+  taa_without_post.enable_post_process = false;
+  hierro::App taa_app;
+  taa_app.add_plugin<hierro::DefaultPlugins>(taa_without_post);
+  auto taa = taa_app.finish();
+  test::check(
+    !taa && taa.error().code == hierro::Code::InvalidArgument,
+    "TAA requires the post-processing HDR pipeline"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_deferred_taa_topology() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  app.add_plugin<hierro::PostProcessPlugin>();
+  app.add_plugin<hierro::TaaPlugin>();
+  app.add_plugin<hierro::SkyboxPlugin>();
+  app.add_plugin<hierro::DeferredPbrPlugin>();
+  app.add_plugin<hierro::CascadedShadowPlugin>();
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  test::check(
+    app.has_plugin<hierro::CascadedShadowPlugin>(),
+    "deferred cascaded shadow plugin is built"
+  );
+  test::check(app.has_plugin<hierro::DeferredPbrPlugin>(), "deferred plugin is built");
+  test::check(app.has_plugin<hierro::TaaPlugin>(), "TAA plugin is built");
+  test::check(app.has_plugin<hierro::PostProcessPlugin>(), "post process plugin is built");
+  return hierro::Ok();
+}
+
+hierro::Status run_taa_jitter() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = color;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  app.add_plugin<hierro::TaaPlugin>();
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }),
+      hierro::Camera {}
+    );
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.update());
+
+  const auto& first_camera = app.world().resource<hierro::FrameCamera>();
+  const auto& first_temporal = app.world().resource<hierro::FrameTemporalCamera>();
+  const glm::vec2 first_jitter = first_temporal.jitter_ndc;
+  const glm::mat4 first_view_proj = first_camera.view_proj_unjittered;
+  test::check(glm::length(first_jitter) > 0.f, "TAA jitter is non-zero");
+  test::check(
+    !matrix_near(first_camera.proj, first_camera.proj_unjittered),
+    "TAA jitter modifies only the jittered projection"
+  );
+
+  RETURN_IF_ERROR(app.update());
+  const auto& second_temporal = app.world().resource<hierro::FrameTemporalCamera>();
+  test::check(first_jitter != second_temporal.jitter_ndc, "TAA jitter changes between frames");
+  test::check(
+    matrix_near(first_view_proj, second_temporal.prev_view_proj_unjittered),
+    "TAA retains the previous unjittered matrix"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_main_renderer_slot_conflict() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::ForwardPbrPlugin>();
+  app.add_plugin<hierro::DeferredPbrPlugin>();
+  auto status = app.finish();
+  test::check(
+    !status && status.error().code == hierro::Code::InvalidArgument,
+    "forward and deferred main renderers share a mutually exclusive slot"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_deferred_pbr() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("deferred test requires RenderPlugin");
+    }
+    (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    return hierro::Ok();
+  });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::DeferredPbrConfig config;
+  config.target = hierro::ImageId { 1 };
+  config.hdr_target = false;
+  app.add_plugin<hierro::DeferredPbrPlugin>(config);
+  app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "deferred test has RenderDevice");
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  bool non_black = false;
+  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+      non_black = true;
+      break;
+    }
+  }
+  test::check(non_black, "deferred PBR renders a non-black image");
+  return hierro::Ok();
+}
+
+hierro::Status run_cascaded_shadow_splits() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  hierro::World scene;
+  const auto camera = create_entity(scene, "camera");
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 5.f };
+  scene.registry().emplace<hierro::Camera>(camera);
+  const auto light = create_entity(scene, "light");
+  hierro::DirectionalLight directional;
+  directional.direction = { -0.4f, -1.f, -0.2f };
+  directional.shadow_max_distance = 20.f;
+  scene.registry().emplace<hierro::DirectionalLight>(light, directional);
+  hierro::CascadedShadowSettings settings;
+  settings.cascade_count = 4;
+  settings.max_distance = 20.f;
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  const std::array<float, 4> resolutions { 2048.f, 2048.f, 2048.f, 2048.f };
+  const auto data = hierro::compute_shadow_cascades(
+    scene.registry().ctx().get<hierro::FrameCamera>(),
+    scene.registry().ctx().get<hierro::FrameLights>(),
+    settings,
+    resolutions
+  );
+  test::check(data.count == 4, "cascaded shadows expose four layers");
+  bool increasing = true;
+  for (uint32_t i = 1; i < data.count; ++i) {
+    increasing = increasing && data.split_depths[i] > data.split_depths[i - 1];
+  }
+  test::check(increasing, "cascade split depths increase monotonically");
+  return hierro::Ok();
+}
+
+struct FrustumSceneState {
+  entt::entity front = entt::null;
+};
+
+hierro::Status run_shadow_resolution_split() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  hierro::World scene;
+  const auto camera = create_entity(scene, "camera");
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 5.f };
+  scene.registry().emplace<hierro::Camera>(camera);
+  const auto light = create_entity(scene, "light");
+  hierro::DirectionalLight directional;
+  directional.direction = { -0.4f, -1.f, -0.2f };
+  directional.shadow_max_distance = 20.f;
+  scene.registry().emplace<hierro::DirectionalLight>(light, directional);
+  hierro::CascadedShadowSettings settings;
+  settings.cascade_count = 4;
+  settings.max_distance = 20.f;
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  const auto& frame_camera = scene.registry().ctx().get<hierro::FrameCamera>();
+  const auto& frame_lights = scene.registry().ctx().get<hierro::FrameLights>();
+  const std::array<float, 4> full { 2048.f, 2048.f, 2048.f, 2048.f };
+  const std::array<float, 4> varied { 2048.f, 1024.f, 1024.f, 1024.f };
+  const auto baseline = hierro::compute_shadow_cascades(frame_camera, frame_lights, settings, full);
+  const auto downscaled =
+    hierro::compute_shadow_cascades(frame_camera, frame_lights, settings, varied);
+  bool texel_ratio = downscaled.count == 4;
+  for (uint32_t i = 0; i < downscaled.count; ++i) {
+    const float expected = baseline.world_texel[i] * (full[i] / varied[i]);
+    texel_ratio = texel_ratio && std::abs(downscaled.world_texel[i] - expected) < 1e-4f;
+  }
+  test::check(texel_ratio, "per-cascade shadow resolutions scale world texels");
+
+  const auto first = downscaled.view_proj[1];
+  scene.registry().get<hierro::Transform>(camera).position.x += 0.0001f;
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  const auto second = hierro::compute_shadow_cascades(
+    scene.registry().ctx().get<hierro::FrameCamera>(),
+    scene.registry().ctx().get<hierro::FrameLights>(),
+    settings,
+    varied
+  );
+  test::check(
+    matrix_near(first, second.view_proj[1]),
+    "per-cascade texel snapping survives sub-texel camera motion"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_plugin_integration() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_system(hierro::Stage::Startup, setup_plugin_scene);
+  RETURN_IF_ERROR(app.update());
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "RenderPlugin installs RenderDevice");
+  const auto& state = app.world().resource<IntegrationState>();
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(state.color));
+  const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
+    return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
+  };
+  const bool left_red = pixel(18, 32, 0) > 200 && pixel(18, 32, 1) < 50;
+  const bool right_green = pixel(46, 32, 1) > 200 && pixel(46, 32, 0) < 50;
+  test::check(left_red, "plugin scene extracts and renders the left draw");
+  test::check(right_green, "plugin scene extracts and renders the right draw");
+  return hierro::Ok();
+}
+
+hierro::Status run_screen_space_topology() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::HiZPlugin>();
+  app.add_plugin<hierro::SsrPlugin>();
+  app.add_plugin<hierro::SsgiPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  test::check(app.has_plugin<hierro::HiZPlugin>(), "HiZ topology builds");
+  test::check(app.has_plugin<hierro::SsrPlugin>(), "SSR topology builds");
+  test::check(app.has_plugin<hierro::SsgiPlugin>(), "SSGI topology builds");
+  return hierro::Ok();
+}
+
+hierro::Status run_screen_space_headless(bool ssr, bool ssgi) {
+  constexpr uint32_t W = 32, H = 32;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("screen-space test requires RenderPlugin");
+    }
+    const auto target = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    render->graph().export_image(target);
+    return hierro::Ok();
+  });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::DeferredPbrConfig deferred;
+  deferred.target = hierro::ImageId { 1 };
+  deferred.hdr_target = false;
+  app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
+  app.add_plugin<hierro::HiZPlugin>();
+  if (ssr) {
+    app.add_plugin<hierro::SsrPlugin>();
+  }
+  if (ssgi) {
+    app.add_plugin<hierro::SsgiPlugin>();
+  }
+  hierro::PostProcessConfig post;
+  post.input_color_name = "scene.main_color";
+  post.output_target = hierro::ImageId { 1 };
+  post.enable_bloom = false;
+  app.add_plugin<hierro::PostProcessPlugin>(post);
+  app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  for (uint32_t frame = 0; frame < 3; ++frame) {
+    RETURN_IF_ERROR(app.update());
+  }
+  test::check(
+    app.has_plugin<hierro::SsrPlugin>() == ssr && app.has_plugin<hierro::SsgiPlugin>() == ssgi,
+    ssr ? "SSR-only pipeline contains no SSGI plugin" : "SSGI-only pipeline contains no SSR plugin"
+  );
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("screen-space test lost RenderDevice");
+  }
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  int total = 0;
+  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+    total += snapshot.pixels[i] + snapshot.pixels[i + 1] + snapshot.pixels[i + 2];
+  }
+  test::check(
+    total > 0,
+    ssr ? "SSR-only pipeline renders a non-black image"
+        : "SSGI-only pipeline renders a non-black image"
+  );
+  return hierro::Ok();
+}
+
+} // namespace
+
+int main() {
+  EXIT_IF_ERROR(run_pbr_materials());
+  EXIT_IF_ERROR(run_shadow_map());
+  EXIT_IF_ERROR(run_forward_pbr_plugin());
+  EXIT_IF_ERROR(run_ibl_metal());
+  EXIT_IF_ERROR(run_point_light());
+  EXIT_IF_ERROR(run_skybox());
+  EXIT_IF_ERROR(run_default_plugins_headless());
+  EXIT_IF_ERROR(run_screen_space_topology());
+  EXIT_IF_ERROR(run_screen_space_headless(true, false));
+  EXIT_IF_ERROR(run_screen_space_headless(false, true));
+  EXIT_IF_ERROR(run_shadow_texel_snapping());
+  EXIT_IF_ERROR(run_scene_render_plugin_topology());
+  EXIT_IF_ERROR(run_post_process_hdr());
+  EXIT_IF_ERROR(run_invalid_default_plugins_modes());
+  EXIT_IF_ERROR(run_deferred_taa_topology());
+  EXIT_IF_ERROR(run_taa_jitter());
+  EXIT_IF_ERROR(run_main_renderer_slot_conflict());
+  EXIT_IF_ERROR(run_deferred_pbr());
+  EXIT_IF_ERROR(run_cascaded_shadow_splits());
+  EXIT_IF_ERROR(run_shadow_resolution_split());
+  EXIT_IF_ERROR(run_plugin_integration());
+  return test::report();
+}

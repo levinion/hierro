@@ -1,4 +1,4 @@
-#include "hierro/scene/ray_trace_pbr_plugin.hpp"
+#include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/context.hpp"
