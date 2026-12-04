@@ -100,16 +100,16 @@ struct GBufferOut {
   float4 emissive_mask : SV_Target2;
 };
 
-[shader("fragment")]
-GBufferOut fragMain(VSOut input) {
-  GbufferUbo ubo = *push.ubo;
+float4 sample_albedo(GbufferUbo ubo, VSOut input) {
   float4 albedo = ubo.base_color;
   if (ubo.material_params.y > 0.5) {
     albedo *= hierro_texture(ubo.albedo_tex).Sample(hierro_sampler(ubo.albedo_samp), input.uv);
   }
-  if (ubo.alpha_cutoff > 0.0 && albedo.a < ubo.alpha_cutoff) {
-    discard;
-  }
+  return albedo;
+}
+
+GBufferOut shade_fragment(VSOut input, float4 albedo) {
+  GbufferUbo ubo = *push.ubo;
   float metallic = 0.0;
   float roughness = 0.5;
   if (ubo.material_params.z > 0.5) {
@@ -126,4 +126,19 @@ GBufferOut fragMain(VSOut input) {
   output.normal_roughness = float4(normal, roughness);
   output.emissive_mask = float4(ubo.emissive.rgb, 1.0);
   return output;
+}
+
+[shader("fragment")]
+GBufferOut fragMain(VSOut input) {
+  const float4 albedo = sample_albedo(*push.ubo, input);
+  return shade_fragment(input, albedo);
+}
+
+[shader("fragment")]
+GBufferOut fragMaskMain(VSOut input) {
+  const float4 albedo = sample_albedo(*push.ubo, input);
+  if (albedo.a < push.ubo->alpha_cutoff) {
+    discard;
+  }
+  return shade_fragment(input, albedo);
 }

@@ -15,53 +15,49 @@ struct PointLightData {
   float4 color_intensity;
 };
 
-struct SceneUbo {
-  float4x4 model;
+struct SceneFrameUbo {
   float4x4 view;
   float4x4 proj;
-  float4x4 normal_matrix;
-  float4 base_color;
+  float4 camera_pos;
   float4 light_dir;
   float4 light_color;
-  float4 emissive;
-  float4 camera_pos;
-  float metallic;
-  float roughness;
-  float shadow_bias;
-  float shadow_texel;
-  uint has_albedo;
-  uint has_metallic_roughness;
-  uint use_shadow;
-  uint albedo_tex;
-  uint albedo_samp;
-  uint mr_tex;
-  uint mr_samp;
-  uint shadow_tex;
-  uint shadow_samp;
-  float shadow_pad0;
-  float shadow_pad1;
-  float shadow_pad2;
   float4 sky_zenith;
   float4 sky_horizon;
   float4 ground_color;
   float4 sun_dir;
   float4 sun_color;
   float ibl_intensity;
-  float normal_scale;
-  uint has_normal;
-  uint normal_tex;
-  uint normal_samp;
+  float shadow_bias;
   uint point_light_count;
   uint apply_tonemap;
-  float alpha_cutoff;
   PointLightData point_lights[8];
   CascadeData cascades;
+};
+
+struct SceneDrawUbo {
+  float4x4 model;
+  float4x4 normal_matrix;
+  float4 base_color;
+  float4 emissive;
+  float metallic;
+  float roughness;
+  float normal_scale;
+  float alpha_cutoff;
+  uint albedo_tex;
+  uint albedo_samp;
+  uint mr_tex;
+  uint mr_samp;
+  uint normal_tex;
+  uint normal_samp;
+  uint pad0;
+  uint pad1;
 };
 
 struct Push {
   Vertex* verts;
   uint* indices;
-  SceneUbo* ubo;
+  SceneFrameUbo* frame_ubo;
+  SceneDrawUbo* draw_ubo;
 };
 
 [[vk::push_constant]]
@@ -77,16 +73,19 @@ struct VSOutput {
 
 [shader("vertex")]
 VSOutput vertMain(uint vid : SV_VertexID) {
-  Vertex v = push.verts[push.indices[vid]];
-  SceneUbo ubo = *push.ubo;
-  float4 world = mul(ubo.model, float4(v.pos[0], v.pos[1], v.pos[2], 1.0));
+  const Vertex v = push.verts[push.indices[vid]];
+  const SceneFrameUbo frame = *push.frame_ubo;
+  const SceneDrawUbo draw = *push.draw_ubo;
+  const float4 world = mul(draw.model, float4(v.pos[0], v.pos[1], v.pos[2], 1.0));
   VSOutput o;
-  o.pos = mul(ubo.proj, mul(ubo.view, world));
+  o.pos = mul(frame.proj, mul(frame.view, world));
   o.uv = float2(v.uv[0], v.uv[1]);
   o.world_pos = world.xyz;
-  o.normal = normalize(mul((float3x3)ubo.normal_matrix, float3(v.normal[0], v.normal[1], v.normal[2])));
+  o.normal = normalize(
+    mul((float3x3)draw.normal_matrix, float3(v.normal[0], v.normal[1], v.normal[2]))
+  );
   float3 world_tangent =
-    mul((float3x3)ubo.normal_matrix, float3(v.tangent[0], v.tangent[1], v.tangent[2]));
+    mul((float3x3)draw.normal_matrix, float3(v.tangent[0], v.tangent[1], v.tangent[2]));
   const float tangent_length = length(world_tangent);
   world_tangent = tangent_length > 1e-5 ? world_tangent / tangent_length : float3(1.0, 0.0, 0.0);
   o.world_tangent = float4(world_tangent, v.tangent[3]);
@@ -99,17 +98,17 @@ float3 tangent_fallback(float3 normal) {
   return normalize(cross(normal, axis));
 }
 
-float3 apply_normal_map(SceneUbo ubo, VSOutput input, float3 normal) {
-  if (ubo.has_normal == 0u) {
+float3 apply_normal_map(SceneDrawUbo draw, VSOutput input, float3 normal) {
+  if (draw.normal_tex == 0xffffffffu) {
     return normal;
   }
-  Texture2D<float4> normal_texture = hierro_texture(ubo.normal_tex);
-  SamplerState normal_sampler = hierro_sampler(ubo.normal_samp);
+  Texture2D<float4> normal_texture = hierro_texture(draw.normal_tex);
+  SamplerState normal_sampler = hierro_sampler(draw.normal_samp);
   float3 tangent_normal = normal_texture.Sample(normal_sampler, input.uv).xyz * 2.0 - 1.0;
   if (dot(tangent_normal, tangent_normal) < 1e-6) {
     return normal;
   }
-  tangent_normal.xy *= ubo.normal_scale;
+  tangent_normal.xy *= draw.normal_scale;
 
   float3 tangent = input.world_tangent.xyz - normal * dot(input.world_tangent.xyz, normal);
   if (length(tangent) < 1e-4) {
@@ -124,43 +123,46 @@ float3 apply_normal_map(SceneUbo ubo, VSOutput input, float3 normal) {
   );
 }
 
-[shader("fragment")]
-float4 fragMain(VSOutput input) : SV_Target {
-  SceneUbo ubo = *push.ubo;
-  float4 albedo = ubo.base_color;
-  if (ubo.has_albedo != 0u) {
-    Texture2D<float4> texture = hierro_texture(ubo.albedo_tex);
-    SamplerState sampler = hierro_sampler(ubo.albedo_samp);
+float4 sample_albedo(SceneDrawUbo draw, VSOutput input) {
+  float4 albedo = draw.base_color;
+  if (draw.albedo_tex != 0xffffffffu) {
+    Texture2D<float4> texture = hierro_texture(draw.albedo_tex);
+    SamplerState sampler = hierro_sampler(draw.albedo_samp);
     albedo *= texture.Sample(sampler, input.uv);
   }
-  if (ubo.alpha_cutoff > 0.0 && albedo.a < ubo.alpha_cutoff) {
-    discard;
-  }
+  return albedo;
+}
 
-  float metallic = ubo.metallic;
-  float roughness = ubo.roughness;
-  if (ubo.has_metallic_roughness != 0u) {
-    Texture2D<float4> texture = hierro_texture(ubo.mr_tex);
-    SamplerState sampler = hierro_sampler(ubo.mr_samp);
-    float4 mr = texture.Sample(sampler, input.uv);
+float4 shade_fragment(
+  SceneFrameUbo frame,
+  SceneDrawUbo draw,
+  VSOutput input,
+  float4 albedo
+) {
+  float metallic = draw.metallic;
+  float roughness = draw.roughness;
+  if (draw.mr_tex != 0xffffffffu) {
+    Texture2D<float4> texture = hierro_texture(draw.mr_tex);
+    SamplerState sampler = hierro_sampler(draw.mr_samp);
+    const float4 mr = texture.Sample(sampler, input.uv);
     roughness = mr.g;
     metallic = mr.b;
   }
   roughness = clamp(roughness, 0.04, 1.0);
 
-  const float3 view_dir = normalize(ubo.camera_pos.xyz - input.world_pos);
+  const float3 view_dir = normalize(frame.camera_pos.xyz - input.world_pos);
   const float3 base_normal = normalize(input.normal);
-  const float3 normal = apply_normal_map(ubo, input, base_normal);
+  const float3 normal = apply_normal_map(draw, input, base_normal);
   const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo.rgb, metallic);
 
-  const float3 directional_light_dir = normalize(-ubo.light_dir.xyz);
+  const float3 directional_light_dir = normalize(-frame.light_dir.xyz);
   const float visibility = cascaded_shadow_factor(
-    ubo.cascades,
-    ubo.view,
+    frame.cascades,
+    frame.view,
     input.world_pos,
     normal,
     directional_light_dir,
-    ubo.shadow_bias
+    frame.shadow_bias
   );
   float3 direct = eval_pbr_light(
     albedo.rgb,
@@ -170,20 +172,20 @@ float4 fragMain(VSOutput input) : SV_Target {
     normal,
     view_dir,
     directional_light_dir,
-    ubo.light_color.rgb * visibility
+    frame.light_color.rgb * visibility
   );
 
-  for (uint i = 0u; i < ubo.point_light_count && i < 8u; ++i) {
-    const float3 to_light = ubo.point_lights[i].position_range.xyz - input.world_pos;
+  for (uint i = 0u; i < frame.point_light_count && i < 8u; ++i) {
+    const float3 to_light = frame.point_lights[i].position_range.xyz - input.world_pos;
     const float distance_to_light = length(to_light);
-    const float range = ubo.point_lights[i].position_range.w;
+    const float range = frame.point_lights[i].position_range.w;
     if (distance_to_light <= 0.0001 || range <= 0.0001) {
       continue;
     }
     const float3 light_dir = to_light / distance_to_light;
     const float attenuation = point_light_attenuation(distance_to_light, range);
     const float3 radiance =
-      ubo.point_lights[i].color_intensity.rgb * ubo.point_lights[i].color_intensity.w
+      frame.point_lights[i].color_intensity.rgb * frame.point_lights[i].color_intensity.w
       * attenuation;
     direct += eval_pbr_light(
       albedo.rgb,
@@ -204,21 +206,36 @@ float4 fragMain(VSOutput input) : SV_Target {
     f0,
     normal,
     view_dir,
-    ubo.sky_zenith.rgb,
-    ubo.sky_horizon.rgb,
-    ubo.ground_color.rgb,
-    ubo.sun_dir.xyz,
-    ubo.sun_color.rgb,
-    ubo.ibl_intensity
+    frame.sky_zenith.rgb,
+    frame.sky_horizon.rgb,
+    frame.ground_color.rgb,
+    frame.sun_dir.xyz,
+    frame.sun_color.rgb,
+    frame.ibl_intensity
   );
-  float3 hdr = ibl + direct + ubo.emissive.rgb;
-  if (ubo.cascades.debug != 0u && ubo.cascades.count > 0u) {
+  float3 hdr = ibl + direct + draw.emissive.rgb;
+  if (frame.cascades.debug != 0u && frame.cascades.count > 0u) {
     hdr = lerp(
       hdr,
-      cascade_debug_color(ubo.cascades, ubo.view, input.world_pos) * 0.6,
+      cascade_debug_color(frame.cascades, frame.view, input.world_pos) * 0.6,
       0.15
     );
   }
-  const float3 color = ubo.apply_tonemap != 0u ? aces_filmic(hdr) : hdr;
+  const float3 color = frame.apply_tonemap != 0u ? aces_filmic(hdr) : hdr;
   return float4(color, albedo.a);
+}
+
+[shader("fragment")]
+float4 fragMain(VSOutput input) : SV_Target {
+  const float4 albedo = sample_albedo(*push.draw_ubo, input);
+  return shade_fragment(*push.frame_ubo, *push.draw_ubo, input, albedo);
+}
+
+[shader("fragment")]
+float4 fragMaskMain(VSOutput input) : SV_Target {
+  const float4 albedo = sample_albedo(*push.draw_ubo, input);
+  if (albedo.a < push.draw_ubo->alpha_cutoff) {
+    discard;
+  }
+  return shade_fragment(*push.frame_ubo, *push.draw_ubo, input, albedo);
 }

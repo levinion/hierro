@@ -178,6 +178,18 @@ uint64_t Renderer::current_occlusion_generation() const {
   return this->impl_->scheduler->current_occlusion_generation();
 }
 
+bool Renderer::gpu_timings_supported() const {
+  return this->impl_->scheduler->gpu_timings_supported();
+}
+
+const std::vector<PassTiming>& Renderer::pass_timings() const {
+  return this->impl_->scheduler->pass_timings();
+}
+
+float Renderer::total_gpu_ms() const {
+  return this->impl_->scheduler->total_gpu_ms();
+}
+
 hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads) {
   return this->impl_->transfer->upload_textures(uploads, *this->impl_->graph);
 }

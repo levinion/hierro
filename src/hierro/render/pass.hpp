@@ -97,6 +97,10 @@ public:
   // Cached; must be called after write()/read(). Auto-bound before on_execute.
   hierro::Status
   attach_pipeline(const std::filesystem::path& shader, GraphicsPipelineState state = {});
+  // Creates a cached pipeline for this pass's attachment formats without
+  // replacing pass.pipeline; use with RenderContext::bind_pipeline for variants.
+  hierro::StatusOr<Pipeline*>
+  create_pipeline(const std::filesystem::path& shader, GraphicsPipelineState state = {});
   // Default entry is compMain; declare accessed images with read()/write().
   hierro::Status
   attach_compute_pipeline(const std::filesystem::path& shader, std::string entry = "compMain");

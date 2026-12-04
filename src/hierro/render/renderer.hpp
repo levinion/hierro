@@ -29,6 +29,11 @@ struct OcclusionQuerySnapshot {
   std::vector<uint8_t> available;
 };
 
+struct PassTiming {
+  std::string name;
+  float gpu_ms = 0.f;
+};
+
 class ResourceManager;
 struct MeshData;
 
@@ -64,6 +69,9 @@ public:
   uint32_t occlusion_query_capacity() const;
   const OcclusionQuerySnapshot& occlusion_results() const;
   uint64_t current_occlusion_generation() const;
+  bool gpu_timings_supported() const;
+  const std::vector<PassTiming>& pass_timings() const;
+  float total_gpu_ms() const;
 
   // Batch replacement of existing textures (same shape and format) in one submit.
   hierro::Status upload_textures(std::span<const TextureUpload> uploads);

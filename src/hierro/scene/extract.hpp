@@ -16,6 +16,7 @@ class Scene;
 
 struct DrawItem {
   glm::mat4 model { 1.f };
+  glm::mat4 normal_matrix { 1.f };
   glm::vec4 base_color { 1.f };
   float metallic = 0.f;
   float roughness = 0.5f;

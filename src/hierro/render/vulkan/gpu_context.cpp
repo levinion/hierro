@@ -79,6 +79,7 @@ GpuContext::init(std::shared_ptr<SurfaceProvider> provider) {
       vk::raii::SurfaceKHR(gpu->instance->instance, reinterpret_cast<VkSurfaceKHR>(raw_surface));
   }
   ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, *gpu->surface));
+  gpu->init_timestamp_support();
   ASSIGN_OR_RETURN(gpu->allocator, Allocator::init(*gpu->instance, *gpu->device));
   RETURN_IF_ERROR(gpu->create_single_time_pool());
   return gpu;
@@ -94,6 +95,7 @@ GpuContext::init_headless(Extent2D extent, Format format) {
   gpu->headless_format = format;
   ASSIGN_OR_RETURN(gpu->instance, Instance::init(nullptr));
   ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, nullptr));
+  gpu->init_timestamp_support();
   ASSIGN_OR_RETURN(gpu->allocator, Allocator::init(*gpu->instance, *gpu->device));
   RETURN_IF_ERROR(gpu->create_single_time_pool());
   return gpu;
@@ -122,6 +124,32 @@ SampleCount GpuContext::clamp_sample_count(SampleCount requested) const {
     return SampleCount::e2;
   }
   return SampleCount::e1;
+}
+
+bool GpuContext::gpu_timings_supported() const {
+  return this->timestamps_supported_;
+}
+
+float GpuContext::timestamp_period_ns() const {
+  return this->timestamp_period_ns_;
+}
+
+void GpuContext::init_timestamp_support() {
+  this->timestamps_supported_ = false;
+  this->timestamp_period_ns_ = 0.f;
+  if (!this->device) {
+    return;
+  }
+  const auto properties = this->device->physical_device.getProperties();
+  const auto families = this->device->physical_device.getQueueFamilyProperties();
+  if (
+    this->device->queue_index >= families.size() || properties.limits.timestampPeriod <= 0.f
+    || families[this->device->queue_index].timestampValidBits == 0
+  ) {
+    return;
+  }
+  this->timestamps_supported_ = true;
+  this->timestamp_period_ns_ = properties.limits.timestampPeriod;
 }
 
 bool GpuContext::has_surface() const {

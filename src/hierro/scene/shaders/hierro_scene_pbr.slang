@@ -10,12 +10,12 @@ struct CascadeData {
   float4x4 view_proj[4];
   float splits[4];
   float texel_scale[4];
+  float inv_resolution[4];
   uint shadow_tex[4];
   uint shadow_samp[4];
   uint count;
   float blend;
   uint debug;
-  float inv_resolution;
 };
 
 float sample_cascade_pcf(
@@ -49,7 +49,7 @@ float sample_cascade_pcf(
   for (int y = -1; y <= 1; ++y) {
     for (int x = -1; x <= 1; ++x) {
       const float2 offset =
-        float2(x, y) * cascades.inv_resolution * 1.5;
+        float2(x, y) * cascades.inv_resolution[cascade] * 1.5;
       const float depth = shadow_map.Sample(shadow_sampler, uv + offset).r;
       visibility += (projected.z - slope_bias > depth) ? 0.0 : 1.0;
     }

@@ -43,7 +43,7 @@ VSOutput vertMain(uint vid : SV_VertexID) {
 }
 
 [shader("fragment")]
-void fragMain(VSOutput input) {
+void fragMaskMain(VSOutput input) {
   ShadowUbo ubo = *push.ubo;
   if (ubo.alpha_cutoff > 0.0 && ubo.albedo_tex != 0xffffffffu) {
     float4 albedo = hierro_texture(ubo.albedo_tex).Sample(hierro_sampler(ubo.albedo_samp), input.uv);

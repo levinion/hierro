@@ -1122,6 +1122,7 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
   VK_RETURN_IF_ERROR(cb.begin({}));
   // Query-pool resets must happen outside dynamic rendering.
   RendererInternal::scheduler(*this->renderer_).reset_occlusion_queries(cb);
+  RendererInternal::scheduler(*this->renderer_).reset_gpu_timings(cb);
   RendererInternal::descriptors(*this->renderer_).on_begin_command_buffer(cb);
 
   // Execution-local initialization view: pass load ops must observe earlier
@@ -1138,6 +1139,8 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
       );
     }
     auto& pass_impl = PassInternal::get(*pass);
+    const uint32_t timing_index =
+      RendererInternal::scheduler(*this->renderer_).begin_gpu_pass(cb, pass->name);
     const hierro::Extent2D pass_extent = pass_impl.is_compute ? ext : pass_plan.extent;
     auto rctx_ptr = RenderContextInternal::create(cb, *this->renderer_, pass_extent, table);
     auto& rctx = *rctx_ptr;
@@ -1171,6 +1174,7 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
       }
       cb.endRendering();
     }
+    RendererInternal::scheduler(*this->renderer_).end_gpu_pass(cb, timing_index);
     for (auto id : PassInternal::get(*pass).image_writes) {
       // Swapchain content is initialized for later passes in this frame, but
       // must not leak into the cross-frame initialized_images_ set.
@@ -1178,6 +1182,7 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
     }
   }
 
+  RendererInternal::scheduler(*this->renderer_).finish_gpu_timings();
   if (plan.present_barrier) {
     cb.pipelineBarrier2(vk::DependencyInfo {}.setImageMemoryBarriers(*plan.present_barrier));
   }

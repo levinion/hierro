@@ -1149,7 +1149,9 @@ hierro::Status run_shadow_texel_snapping() {
   const auto& first_camera = scene.registry().ctx().get<hierro::FrameCamera>();
   const auto& frame_lights = scene.registry().ctx().get<hierro::FrameLights>();
   const hierro::CascadedShadowSettings settings;
-  const auto first = hierro::compute_shadow_cascades(first_camera, frame_lights, settings, 2048.f);
+  const std::array<float, 4> resolutions { 2048.f, 2048.f, 2048.f, 2048.f };
+  const auto first =
+    hierro::compute_shadow_cascades(first_camera, frame_lights, settings, resolutions);
   scene.registry().get<hierro::Transform>(camera).position.x += 0.0001f;
   RETURN_IF_ERROR(hierro::extract_scene(scene, renderer->resources(), 1.f));
   const auto& second_camera = scene.registry().ctx().get<hierro::FrameCamera>();
@@ -1157,7 +1159,7 @@ hierro::Status run_shadow_texel_snapping() {
     second_camera,
     scene.registry().ctx().get<hierro::FrameLights>(),
     settings,
-    2048.f
+    resolutions
   );
   test::check(
     matrix_near(first.view_proj[0], second.view_proj[0]),
@@ -1381,11 +1383,12 @@ hierro::Status run_cascaded_shadow_splits() {
   settings.cascade_count = 4;
   settings.max_distance = 20.f;
   RETURN_IF_ERROR(hierro::extract_scene(scene, renderer->resources(), 1.f));
+  const std::array<float, 4> resolutions { 2048.f, 2048.f, 2048.f, 2048.f };
   const auto data = hierro::compute_shadow_cascades(
     scene.registry().ctx().get<hierro::FrameCamera>(),
     scene.registry().ctx().get<hierro::FrameLights>(),
     settings,
-    2048.f
+    resolutions
   );
   test::check(data.count == 4, "cascaded shadows expose four layers");
   bool increasing = true;
@@ -1792,6 +1795,51 @@ hierro::Status run_alpha_cutoff_extract() {
   return hierro::Ok();
 }
 
+hierro::Status run_shadow_resolution_split() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  hierro::Scene scene;
+  const auto camera = scene.create_entity("camera");
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 5.f };
+  scene.registry().emplace<hierro::Camera>(camera);
+  const auto light = scene.create_entity("light");
+  hierro::DirectionalLight directional;
+  directional.direction = { -0.4f, -1.f, -0.2f };
+  directional.shadow_max_distance = 20.f;
+  scene.registry().emplace<hierro::DirectionalLight>(light, directional);
+  hierro::CascadedShadowSettings settings;
+  settings.cascade_count = 4;
+  settings.max_distance = 20.f;
+  RETURN_IF_ERROR(hierro::extract_scene(scene, renderer->resources(), 1.f));
+  const auto& frame_camera = scene.registry().ctx().get<hierro::FrameCamera>();
+  const auto& frame_lights = scene.registry().ctx().get<hierro::FrameLights>();
+  const std::array<float, 4> full { 2048.f, 2048.f, 2048.f, 2048.f };
+  const std::array<float, 4> varied { 2048.f, 1024.f, 1024.f, 1024.f };
+  const auto baseline = hierro::compute_shadow_cascades(frame_camera, frame_lights, settings, full);
+  const auto downscaled =
+    hierro::compute_shadow_cascades(frame_camera, frame_lights, settings, varied);
+  bool texel_ratio = downscaled.count == 4;
+  for (uint32_t i = 0; i < downscaled.count; ++i) {
+    const float expected = baseline.world_texel[i] * (full[i] / varied[i]);
+    texel_ratio = texel_ratio && std::abs(downscaled.world_texel[i] - expected) < 1e-4f;
+  }
+  test::check(texel_ratio, "per-cascade shadow resolutions scale world texels");
+
+  const auto first = downscaled.view_proj[1];
+  scene.registry().get<hierro::Transform>(camera).position.x += 0.0001f;
+  RETURN_IF_ERROR(hierro::extract_scene(scene, renderer->resources(), 1.f));
+  const auto second = hierro::compute_shadow_cascades(
+    scene.registry().ctx().get<hierro::FrameCamera>(),
+    scene.registry().ctx().get<hierro::FrameLights>(),
+    settings,
+    varied
+  );
+  test::check(
+    matrix_near(first, second.view_proj[1]),
+    "per-cascade texel snapping survives sub-texel camera motion"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1805,6 +1853,7 @@ int main() {
   EXIT_IF_ERROR(run_deferred_taa_topology());
   EXIT_IF_ERROR(run_deferred_pbr());
   EXIT_IF_ERROR(run_cascaded_shadow_splits());
+  EXIT_IF_ERROR(run_shadow_resolution_split());
   EXIT_IF_ERROR(run_frustum_culling());
   EXIT_IF_ERROR(run_occlusion_culling());
   EXIT_IF_ERROR(run_wall_self_occlusion());

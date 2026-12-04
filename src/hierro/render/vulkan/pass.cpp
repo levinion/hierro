@@ -112,6 +112,19 @@ Pass::attach_pipeline(const std::filesystem::path& shader, GraphicsPipelineState
   return hierro::Ok();
 }
 
+hierro::StatusOr<Pipeline*>
+Pass::create_pipeline(const std::filesystem::path& shader, GraphicsPipelineState state) {
+  if (!this->impl_->renderer) {
+    return hierro::NotInitialized("create_pipeline: pass '" + this->name + "' has no renderer");
+  }
+  return RendererInternal::create_pipeline_for_pass(
+    *this->impl_->renderer,
+    *this,
+    shader,
+    std::move(state)
+  );
+}
+
 hierro::Status
 Pass::attach_compute_pipeline(const std::filesystem::path& shader, std::string entry) {
   if (!this->impl_->renderer) {

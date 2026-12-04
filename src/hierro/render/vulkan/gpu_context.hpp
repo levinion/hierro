@@ -27,6 +27,8 @@ public:
 
   bool has_surface() const;
   SampleCount clamp_sample_count(SampleCount requested) const;
+  bool gpu_timings_supported() const;
+  float timestamp_period_ns() const;
 
   bool is_headless() const {
     return !this->has_surface();
@@ -49,9 +51,12 @@ public:
   vk::raii::SurfaceKHR surface = nullptr;
   std::unique_ptr<Device> device;
   std::shared_ptr<Allocator> allocator;
+  bool timestamps_supported_ = false;
+  float timestamp_period_ns_ = 0.f;
 
 private:
   hierro::Status create_single_time_pool();
+  void init_timestamp_support();
 
   vk::raii::CommandPool single_time_pool_ = nullptr;
 };

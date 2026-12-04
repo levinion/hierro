@@ -66,6 +66,7 @@ add_dependencies(hierro_test_preserve hierro_shader_depth_preserve)
 hierro_add_test(graphics test_graphics.cpp)
 add_dependencies(hierro_test_graphics hierro_shader_geometry)
 hierro_add_test(graph test_graph.cpp)
+add_dependencies(hierro_test_graph hierro_shader_geometry)
 hierro_add_test(app_loop test_app_loop.cpp)
 target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
 

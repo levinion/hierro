@@ -34,6 +34,13 @@ public:
   hierro::Status begin_occlusion_query(uint32_t query_index);
   hierro::Status end_occlusion_query(uint32_t query_index);
   void reset_occlusion_queries(vk::raii::CommandBuffer& cb);
+  bool gpu_timings_supported() const;
+  const std::vector<PassTiming>& pass_timings() const;
+  float total_gpu_ms() const;
+  void reset_gpu_timings(vk::raii::CommandBuffer& cb);
+  uint32_t begin_gpu_pass(vk::raii::CommandBuffer& cb, std::string_view name);
+  void end_gpu_pass(vk::raii::CommandBuffer& cb, uint32_t index);
+  void finish_gpu_timings();
   hierro::Status render_frame(RenderGraph& graph);
   hierro::Status recreate_swapchain(RenderGraph& graph);
   hierro::StatusOr<GpuAddress> alloc_transient(const void* data, size_t size, size_t align);
@@ -103,6 +110,7 @@ private:
   hierro::Status create_sync_objects();
   void mark_unusable(std::string_view reason);
   void collect_occlusion_results(uint32_t slot);
+  void collect_gpu_timings(uint32_t slot);
 
   GpuContext* gpu_;
   std::unique_ptr<Swapchain> swapchain_;
@@ -131,6 +139,15 @@ private:
   std::vector<uint8_t> query_active_;
   uint64_t current_generation_ = 0;
   OcclusionQuerySnapshot occlusion_results_;
+
+  static constexpr uint32_t kTimestampCapacity = 128;
+  std::vector<vk::raii::QueryPool> timestamp_pools_;
+  std::array<uint32_t, MAX_FRAMES_IN_FLIGHT> submitted_timestamp_count_ {};
+  std::array<std::vector<std::string>, MAX_FRAMES_IN_FLIGHT> submitted_pass_names_;
+  std::vector<std::string> current_pass_names_;
+  uint32_t current_pass_count_ = 0;
+  std::vector<PassTiming> pass_timings_;
+  float total_gpu_ms_ = 0.f;
 };
 
 } // namespace hierro

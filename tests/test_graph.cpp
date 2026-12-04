@@ -362,9 +362,29 @@ hierro::Status run_msaa_target_and_resolve() {
   return hierro::Ok();
 }
 
+hierro::Status run_auxiliary_pipeline() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  auto& pass = graph.add_pass("pipeline_variants").write(color);
+  RETURN_IF_ERROR(pass.attach_pipeline("shaders/geometry.spv"));
+  auto* original = pass.pipeline;
+  ASSIGN_OR_RETURN(
+    auto* alternate,
+    pass.create_pipeline(
+      "shaders/geometry.spv",
+      hierro::GraphicsPipelineState { .cull_mode = hierro::CullMode::eBack }
+    )
+  );
+  test::check(alternate != nullptr, "Pass::create_pipeline creates an auxiliary pipeline");
+  test::check(pass.pipeline == original, "Pass::create_pipeline preserves the attached pipeline");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
+  EXIT_IF_ERROR(run_auxiliary_pipeline());
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_named_blackboard());
   EXIT_IF_ERROR(run_scaled_targets());

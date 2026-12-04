@@ -2,6 +2,7 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/time.hpp"
+#include "hierro/render/render_plugin.hpp"
 #include "hierro/debug/imgui_plugin.hpp"
 #include "hierro/scene/cascaded_shadow_plugin.hpp"
 #include "hierro/scene/components.hpp"
@@ -9,6 +10,7 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/post_process_plugin.hpp"
 #include "hierro/scene/taa_plugin.hpp"
+#include <algorithm>
 #include <imgui.h>
 
 namespace hierro {
@@ -40,7 +42,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         return;
       }
       const float scale = ImGui::GetFontSize() / 13.f;
-      ImGui::SetNextWindowSize(ImVec2(340.f * scale, 520.f * scale), ImGuiCond_FirstUseEver);
+      ImGui::SetNextWindowSize(ImVec2(340.f * scale, 420.f * scale), ImGuiCond_FirstUseEver);
       if (!ImGui::Begin("Hierro Debug", &this->visible_)) {
         ImGui::End();
         return;
@@ -68,6 +70,30 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
             stats->occlusion_culled,
             stats->visible_draws
           );
+        }
+      }
+
+      if (auto* render = world.try_resource<RenderDevice>(); render) {
+        auto& renderer = render->get_renderer();
+        if (ImGui::CollapsingHeader("GPU Timings", ImGuiTreeNodeFlags_DefaultOpen)) {
+          if (!renderer.gpu_timings_supported()) {
+            ImGui::TextUnformatted("GPU timestamps unavailable");
+          } else {
+            ImGui::Text("Total: %.3f ms", renderer.total_gpu_ms());
+            for (const auto& timing : renderer.pass_timings()) {
+              auto found = this->timing_ema_.find(timing.name);
+              if (found == this->timing_ema_.end()) {
+                found = this->timing_ema_.emplace(timing.name, timing.gpu_ms).first;
+              } else {
+                found->second = glm::mix(found->second, timing.gpu_ms, 0.1f);
+              }
+              const float ema = found->second;
+              const float total = std::max(renderer.total_gpu_ms(), 0.0001f);
+              ImGui::Text("%-24s %7.3f ms", timing.name.c_str(), ema);
+              ImGui::SameLine();
+              ImGui::ProgressBar(ema / total, ImVec2(120.f, 0.f), "");
+            }
+          }
         }
       }
 

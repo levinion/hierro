@@ -79,6 +79,19 @@ hierro::Status FrameScheduler::init() {
   RETURN_IF_ERROR(this->create_command_pool());
   RETURN_IF_ERROR(this->create_command_buffers());
   RETURN_IF_ERROR(this->create_sync_objects());
+  if (this->gpu_->gpu_timings_supported()) {
+    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+      VK_ASSIGN_OR_RETURN(
+        auto pool,
+        this->gpu_->device->device.createQueryPool(
+          vk::QueryPoolCreateInfo()
+            .setQueryType(vk::QueryType::eTimestamp)
+            .setQueryCount(kTimestampCapacity)
+        )
+      );
+      this->timestamp_pools_.emplace_back(std::move(pool));
+    }
+  }
   return hierro::Ok();
 }
 
@@ -223,6 +236,109 @@ void FrameScheduler::collect_occlusion_results(uint32_t slot) {
   this->occlusion_results_ = std::move(snapshot);
 }
 
+bool FrameScheduler::gpu_timings_supported() const {
+  return this->gpu_ != nullptr && this->gpu_->gpu_timings_supported()
+    && this->timestamp_pools_.size() == MAX_FRAMES_IN_FLIGHT;
+}
+
+const std::vector<PassTiming>& FrameScheduler::pass_timings() const {
+  return this->pass_timings_;
+}
+
+float FrameScheduler::total_gpu_ms() const {
+  return this->total_gpu_ms_;
+}
+
+void FrameScheduler::reset_gpu_timings(vk::raii::CommandBuffer& cb) {
+  if (!this->gpu_timings_supported()) {
+    return;
+  }
+  cb.resetQueryPool(*this->timestamp_pools_[this->frame_index_], 0, kTimestampCapacity);
+  this->current_pass_names_.clear();
+  this->current_pass_count_ = 0;
+}
+
+uint32_t FrameScheduler::begin_gpu_pass(vk::raii::CommandBuffer& cb, std::string_view name) {
+  if (!this->gpu_timings_supported() || this->current_pass_count_ * 2u + 1u >= kTimestampCapacity) {
+    return UINT32_MAX;
+  }
+  const uint32_t index = this->current_pass_count_++;
+  cb.writeTimestamp(
+    vk::PipelineStageFlagBits::eTopOfPipe,
+    *this->timestamp_pools_[this->frame_index_],
+    2u * index
+  );
+  this->current_pass_names_.emplace_back(name);
+  return index;
+}
+
+void FrameScheduler::end_gpu_pass(vk::raii::CommandBuffer& cb, uint32_t index) {
+  if (!this->gpu_timings_supported() || index == UINT32_MAX) {
+    return;
+  }
+  cb.writeTimestamp(
+    vk::PipelineStageFlagBits::eBottomOfPipe,
+    *this->timestamp_pools_[this->frame_index_],
+    2u * index + 1u
+  );
+}
+
+void FrameScheduler::finish_gpu_timings() {
+  if (!this->gpu_timings_supported()) {
+    return;
+  }
+  this->submitted_pass_names_[this->frame_index_] = this->current_pass_names_;
+  this->submitted_timestamp_count_[this->frame_index_] = this->current_pass_count_;
+}
+
+void FrameScheduler::collect_gpu_timings(uint32_t slot) {
+  if (!this->gpu_timings_supported() || slot >= this->submitted_timestamp_count_.size()) {
+    return;
+  }
+  const uint32_t pass_count = this->submitted_timestamp_count_[slot];
+  if (pass_count == 0) {
+    return;
+  }
+  const uint32_t query_count = pass_count * 2u;
+  constexpr size_t kEntryValues = 2;
+  constexpr size_t kStride = kEntryValues * sizeof(uint64_t);
+  std::vector<uint64_t> values(static_cast<size_t>(query_count) * kEntryValues, 0);
+  const vk::Device device = *this->gpu_->device->device;
+  const auto result = device.getQueryPoolResults(
+    *this->timestamp_pools_[slot],
+    0,
+    query_count,
+    values.size() * sizeof(uint64_t),
+    values.data(),
+    kStride,
+    vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWithAvailability
+  );
+  if (result != vk::Result::eSuccess && result != vk::Result::eNotReady) {
+    return;
+  }
+  const auto& names = this->submitted_pass_names_[slot];
+  std::vector<PassTiming> timings(names.size());
+  float total = 0.f;
+  for (size_t i = 0; i < names.size(); ++i) {
+    timings[i].name = names[i];
+    const size_t start_entry = i * 2u * kEntryValues;
+    const size_t end_entry = start_entry + kEntryValues;
+    const bool available =
+      (values[start_entry + 1] & 0xffffffffu) != 0 && (values[end_entry + 1] & 0xffffffffu) != 0;
+    if (!available) {
+      continue;
+    }
+    const uint64_t start = values[start_entry];
+    const uint64_t end = values[end_entry];
+    if (end >= start) {
+      timings[i].gpu_ms = float(end - start) * this->gpu_->timestamp_period_ns() * 1e-6f;
+      total += timings[i].gpu_ms;
+    }
+  }
+  this->pass_timings_ = std::move(timings);
+  this->total_gpu_ms_ = total;
+}
+
 hierro::Status FrameScheduler::begin_frame(std::string_view what) {
   if (this->unusable_) {
     return hierro::FailedPrecondition(
@@ -233,6 +349,11 @@ hierro::Status FrameScheduler::begin_frame(std::string_view what) {
   if (!status) {
     this->mark_unusable(status.error().message);
     return std::unexpected(status.error());
+  }
+  if (this->gpu_timings_supported()) {
+    this->collect_gpu_timings(this->frame_index_);
+    this->current_pass_names_.clear();
+    this->current_pass_count_ = 0;
   }
   if (this->occlusion_capacity_ != 0) {
     this->collect_occlusion_results(this->frame_index_);
@@ -486,6 +607,9 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
   // query availability one frame earlier so RenderExtract can consume it.
   if (this->occlusion_capacity_ != 0) {
     this->collect_occlusion_results(this->frame_index_);
+  }
+  if (this->gpu_timings_supported()) {
+    this->collect_gpu_timings(this->frame_index_);
   }
   this->frame_index_ = (this->frame_index_ + 1) % MAX_FRAMES_IN_FLIGHT;
   return hierro::Ok();

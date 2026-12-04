@@ -19,6 +19,7 @@ namespace {
     std::array<glm::mat4, FrameShadowCascades::kMaxCascades> view_proj {};
     std::array<float, FrameShadowCascades::kMaxCascades> splits {};
     std::array<float, FrameShadowCascades::kMaxCascades> texel_scale {};
+    std::array<float, FrameShadowCascades::kMaxCascades> inv_resolution {};
     std::array<uint32_t, FrameShadowCascades::kMaxCascades> shadow_tex { UINT32_MAX,
                                                                          UINT32_MAX,
                                                                          UINT32_MAX,
@@ -30,10 +31,9 @@ namespace {
     uint32_t count = 0;
     float blend = 0.1f;
     uint32_t debug = 0;
-    float inv_resolution = 1.f / 2048.f;
   };
 
-  static_assert(sizeof(CascadeData) == 336);
+  static_assert(sizeof(CascadeData) == 352);
 
   struct alignas(16) DeferredGbufferUbo {
     glm::mat4 model { 1.f };
@@ -79,7 +79,7 @@ namespace {
     alignas(16) CascadeData cascades {};
   };
 
-  static_assert(sizeof(DeferredLightingUbo) == 896);
+  static_assert(sizeof(DeferredLightingUbo) == 912);
 
   struct DeferredLightingPush {
     uint32_t albedo_tex = UINT32_MAX;
@@ -140,8 +140,8 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     auto& graph = render->graph();
     auto* world_ptr = &world;
     std::array<ImageId, 4> shadow_maps {};
+    std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
     uint32_t shadow_cascade_count = 0;
-    uint32_t shadow_resolution = 2048;
     for (uint32_t i = 0; i < shadow_maps.size(); ++i) {
       const auto shadow =
         graph.find_image(this->config_.shadow_input_prefix + "." + std::to_string(i));
@@ -149,10 +149,8 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         continue;
       }
       shadow_maps[shadow_cascade_count++] = *shadow;
-      if (shadow_cascade_count == 1) {
-        if (const auto extent = graph.image_extent(*shadow); extent && extent->width > 0) {
-          shadow_resolution = extent->width;
-        }
+      if (const auto extent = graph.image_extent(*shadow); extent && extent->width > 0) {
+        shadow_resolutions[i] = extent->width;
       }
     }
 
@@ -179,43 +177,74 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
       .clear_depth(1.f);
     RETURN_IF_ERROR(gbuffer.attach_pipeline(
       this->config_.gbuffer_shader_path,
-      GraphicsPipelineState { .cull_mode = CullMode::eBack }
+      GraphicsPipelineState {
+        .cull_mode = CullMode::eBack,
+        .fragment_entry = "fragMain",
+      }
     ));
-    gbuffer.on_execute([world_ptr](RenderContext& ctx) -> hierro::Status {
+    ASSIGN_OR_RETURN(
+      auto* gbuffer_mask_pipeline,
+      gbuffer.create_pipeline(
+        this->config_.gbuffer_shader_path,
+        GraphicsPipelineState {
+          .cull_mode = CullMode::eBack,
+          .fragment_entry = "fragMaskMain",
+        }
+      )
+    );
+    gbuffer.on_execute([world_ptr, gbuffer_mask_pipeline](RenderContext& ctx) -> hierro::Status {
       const auto& camera = world_ptr->resource<FrameCamera>();
       const auto& draws = world_ptr->resource<FrameDraws>();
       const auto& visible_draws = world_ptr->resource<VisibleDraws>();
-      for (const uint32_t draw_index : visible_draws.visible) {
-        if (draw_index >= draws.items.size()) {
-          continue;
+      const auto draw_batch = [&](bool masked) -> hierro::Status {
+        for (const uint32_t draw_index : visible_draws.visible) {
+          if (draw_index >= draws.items.size()) {
+            continue;
+          }
+          const auto& draw = draws.items[draw_index];
+          if ((draw.alpha_cutoff > 0.f) != masked) {
+            continue;
+          }
+          DeferredGbufferUbo ubo;
+          ubo.model = draw.model;
+          ubo.view = camera.view;
+          ubo.proj = camera.proj;
+          ubo.normal_matrix = draw.normal_matrix;
+          ubo.base_color = draw.base_color;
+          ubo.emissive = glm::vec4(draw.emissive, 0.f);
+          ubo.material_params = glm::vec4(
+            draw.normal_scale,
+            draw.albedo.image != UINT32_MAX && draw.albedo.sampler != UINT32_MAX ? 1.f : 0.f,
+            draw.metallic_roughness.image != UINT32_MAX
+                && draw.metallic_roughness.sampler != UINT32_MAX
+              ? 1.f
+              : 0.f,
+            draw.normal_map.image != UINT32_MAX && draw.normal_map.sampler != UINT32_MAX ? 1.f : 0.f
+          );
+          ubo.albedo_tex = draw.albedo.image;
+          ubo.albedo_samp = draw.albedo.sampler;
+          ubo.mr_tex = draw.metallic_roughness.image;
+          ubo.mr_samp = draw.metallic_roughness.sampler;
+          ubo.normal_tex = draw.normal_map.image;
+          ubo.normal_samp = draw.normal_map.sampler;
+          ubo.alpha_cutoff = draw.alpha_cutoff;
+          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+          ctx.push_data(SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
+          ctx.draw(draw.mesh.index_count);
         }
-        const auto& draw = draws.items[draw_index];
-        DeferredGbufferUbo ubo;
-        ubo.model = draw.model;
-        ubo.view = camera.view;
-        ubo.proj = camera.proj;
-        ubo.normal_matrix = glm::transpose(glm::inverse(draw.model));
-        ubo.base_color = draw.base_color;
-        ubo.emissive = glm::vec4(draw.emissive, 0.f);
-        ubo.material_params = glm::vec4(
-          draw.normal_scale,
-          draw.albedo.image != UINT32_MAX && draw.albedo.sampler != UINT32_MAX ? 1.f : 0.f,
-          draw.metallic_roughness.image != UINT32_MAX
-              && draw.metallic_roughness.sampler != UINT32_MAX
-            ? 1.f
-            : 0.f,
-          draw.normal_map.image != UINT32_MAX && draw.normal_map.sampler != UINT32_MAX ? 1.f : 0.f
-        );
-        ubo.albedo_tex = draw.albedo.image;
-        ubo.albedo_samp = draw.albedo.sampler;
-        ubo.mr_tex = draw.metallic_roughness.image;
-        ubo.mr_samp = draw.metallic_roughness.sampler;
-        ubo.normal_tex = draw.normal_map.image;
-        ubo.normal_samp = draw.normal_map.sampler;
-        ubo.alpha_cutoff = draw.alpha_cutoff;
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-        ctx.push_data(SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
-        ctx.draw(draw.mesh.index_count);
+        return hierro::Ok();
+      };
+      RETURN_IF_ERROR(draw_batch(false));
+      bool has_masked = false;
+      for (const uint32_t draw_index : visible_draws.visible) {
+        if (draw_index < draws.items.size() && draws.items[draw_index].alpha_cutoff > 0.f) {
+          has_masked = true;
+          break;
+        }
+      }
+      if (has_masked) {
+        RETURN_IF_ERROR(ctx.bind_pipeline(gbuffer_mask_pipeline));
+        RETURN_IF_ERROR(draw_batch(true));
       }
       return hierro::Ok();
     });
@@ -240,7 +269,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
        depth,
        shadow_maps,
        shadow_cascade_count,
-       shadow_resolution,
+       shadow_resolutions,
        apply_tonemap,
        this](RenderContext& ctx) -> hierro::Status {
         const auto& camera = world_ptr->resource<FrameCamera>();
@@ -275,7 +304,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 0.f);
         ubo.ibl_intensity = environment.ibl_intensity;
         ubo.shadow_bias = lights.shadow_bias;
-        ubo.shadow_texel = 1.f / float(shadow_resolution);
+        ubo.shadow_texel = 1.f / float(std::max(shadow_resolutions[0], 1u));
         ubo.use_shadow = 0;
         ubo.point_light_count = std::min(lights.point_light_count, FrameLights::kMaxPointLights);
         for (uint32_t i = 0; i < ubo.point_light_count; ++i) {
@@ -293,11 +322,11 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
             ubo.cascades.view_proj[i] = cascades->view_proj[i];
             ubo.cascades.splits[i] = cascades->split_depths[i];
             ubo.cascades.texel_scale[i] = cascades->world_texel[i] / base_texel;
+            ubo.cascades.inv_resolution[i] = 1.f / float(std::max(shadow_resolutions[i], 1u));
             ubo.cascades.shadow_tex[i] = shadows[i].image;
             ubo.cascades.shadow_samp[i] = shadows[i].sampler;
           }
         }
-        ubo.cascades.inv_resolution = 1.f / float(shadow_resolution);
         ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           DeferredLightingPush {
