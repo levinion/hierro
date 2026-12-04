@@ -20,7 +20,7 @@ struct SsgiSettings {
   float intensity = 1.2f;
   float max_distance = 25.f;
   float thickness = 0.5f;
-  uint32_t max_steps = 16;
+  uint32_t max_steps = 12;
   float temporal_blend = 0.12f;
   bool debug_only = false;
 };
@@ -30,7 +30,7 @@ struct SsgiConfig {
   std::string depth_input_name = "scene.main_depth";
   std::string normal_input_name = "scene.g_normal";
   std::string albedo_input_name = "scene.g_albedo";
-  std::string hiz_input_name = "scene.hiz.0";
+  std::string hiz_input_name = "scene.hiz.1";
   std::string output_color_name = "scene.main_color";
   Format color_format = Format::eR16G16B16A16F;
   std::filesystem::path trace_shader_path = "shaders/hierro_scene_ssgi_trace.spv";

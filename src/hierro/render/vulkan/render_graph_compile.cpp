@@ -479,104 +479,166 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
       merged.access |= state.access;
     };
 
-    for (auto id : PassInternal::get(*pass).image_reads) {
-      auto* entry = this->find(id);
-      if (!entry) {
+    if (pass_impl.is_copy) {
+      if (
+        pass_impl.copy_src == INVALID_IMAGE_ID || pass_impl.copy_dst == INVALID_IMAGE_ID
+        || pass_impl.copy_src == pass_impl.copy_dst || pass_impl.copy_src == SWAPCHAIN_ID
+        || pass_impl.copy_dst == SWAPCHAIN_ID
+      ) {
         return hierro::InvalidArgument(
-          "pass '" + pass->name + "' reads " + this->describe(id) + " which was not registered"
+          "copy pass '" + pass->name + "' has invalid source/destination"
         );
       }
-      if (!(entry->info.usage & vk::ImageUsageFlagBits::eSampled)) {
+      auto* src_entry = this->find(pass_impl.copy_src);
+      auto* dst_entry = this->find(pass_impl.copy_dst);
+      if (!src_entry || !dst_entry) {
         return hierro::InvalidArgument(
-          "pass '" + pass->name + "' samples " + this->describe(id) + " but it lacks eSampled usage"
+          "copy pass '" + pass->name + "' references an unregistered image"
+        );
+      }
+      if (dst_entry->borrowed) {
+        return hierro::InvalidArgument("copy pass '" + pass->name + "' writes an imported image");
+      }
+      if (
+        !(src_entry->info.usage & vk::ImageUsageFlagBits::eTransferSrc)
+        || !(dst_entry->info.usage & vk::ImageUsageFlagBits::eTransferDst)
+      ) {
+        return hierro::InvalidArgument(
+          "copy pass '" + pass->name + "' requires transfer-src/dst usage"
+        );
+      }
+      if (
+        src_entry->info.format != dst_entry->info.format
+        || src_entry->info.extent.width != dst_entry->info.extent.width
+        || src_entry->info.extent.height != dst_entry->info.extent.height
+      ) {
+        return hierro::InvalidArgument(
+          "copy pass '" + pass->name + "' requires matching format and extent"
+        );
+      }
+      if (
+        src_entry->samples != SampleCount::e1 || dst_entry->samples != SampleCount::e1
+        || is_depth_vk_format(src_entry->info.format)
+        || src_entry->info.imageType != vk::ImageType::e2D
+      ) {
+        return hierro::InvalidArgument(
+          "copy pass '" + pass->name + "' supports single-sample 2D color images"
         );
       }
       merge_expected(
-        id,
-        ImageTracingState { read_stage,
-                            vk::AccessFlagBits2::eShaderRead,
-                            vk::ImageLayout::eShaderReadOnlyOptimal }
+        pass_impl.copy_src,
+        ImageTracingState { vk::PipelineStageFlagBits2::eTransfer,
+                            vk::AccessFlagBits2::eTransferRead,
+                            vk::ImageLayout::eTransferSrcOptimal }
       );
-    }
-
-    uint32_t depth_targets = 0;
-    for (auto id : PassInternal::get(*pass).image_writes) {
-      if (id == SWAPCHAIN_ID) {
-        vk::AccessFlags2 swapchain_access = vk::AccessFlagBits2::eColorAttachmentWrite;
-        auto color_it = pass_impl.color_attachments.find(SWAPCHAIN_ID);
-        if (
-          color_it != pass_impl.color_attachments.end() && color_it->second.load_op == LoadOp::eLoad
-        ) {
-          swapchain_access |= vk::AccessFlagBits2::eColorAttachmentRead;
+      merge_expected(
+        pass_impl.copy_dst,
+        ImageTracingState { vk::PipelineStageFlagBits2::eTransfer,
+                            vk::AccessFlagBits2::eTransferWrite,
+                            vk::ImageLayout::eTransferDstOptimal }
+      );
+    } else {
+      for (auto id : PassInternal::get(*pass).image_reads) {
+        auto* entry = this->find(id);
+        if (!entry) {
+          return hierro::InvalidArgument(
+            "pass '" + pass->name + "' reads " + this->describe(id) + " which was not registered"
+          );
+        }
+        if (!(entry->info.usage & vk::ImageUsageFlagBits::eSampled)) {
+          return hierro::InvalidArgument(
+            "pass '" + pass->name + "' samples " + this->describe(id)
+            + " but it lacks eSampled usage"
+          );
         }
         merge_expected(
           id,
-          ImageTracingState { vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                              swapchain_access,
-                              vk::ImageLayout::eColorAttachmentOptimal }
-        );
-        continue;
-      }
-      auto* entry = this->find(id);
-      if (!entry) {
-        return hierro::InvalidArgument(
-          "pass '" + pass->name + "' writes " + this->describe(id) + " which was not registered"
+          ImageTracingState { read_stage,
+                              vk::AccessFlagBits2::eShaderRead,
+                              vk::ImageLayout::eShaderReadOnlyOptimal }
         );
       }
-      if (entry->borrowed) {
-        return hierro::InvalidArgument(
-          "pass '" + pass->name + "' writes '" + entry->name + "' (imported, read-only)"
-        );
-      }
-      bool is_depth = is_depth_vk_format(entry->info.format);
-      bool loads_attachment = attachment_loads(pass_impl, id);
-      if (!pass_impl.is_compute && is_depth) {
-        if (++depth_targets > 1) {
-          return hierro::InvalidArgument("pass writes multiple depth targets");
+
+      uint32_t depth_targets = 0;
+      for (auto id : PassInternal::get(*pass).image_writes) {
+        if (id == SWAPCHAIN_ID) {
+          vk::AccessFlags2 swapchain_access = vk::AccessFlagBits2::eColorAttachmentWrite;
+          auto color_it = pass_impl.color_attachments.find(SWAPCHAIN_ID);
+          if (
+            color_it != pass_impl.color_attachments.end()
+            && color_it->second.load_op == LoadOp::eLoad
+          ) {
+            swapchain_access |= vk::AccessFlagBits2::eColorAttachmentRead;
+          }
+          merge_expected(
+            id,
+            ImageTracingState { vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                                swapchain_access,
+                                vk::ImageLayout::eColorAttachmentOptimal }
+          );
+          continue;
         }
-      }
-      vk::PipelineStageFlags2 write_stage;
-      vk::AccessFlags2 write_access;
-      vk::ImageLayout write_layout;
-      if (PassInternal::get(*pass).is_compute) {
-        if (is_depth || !(entry->info.usage & vk::ImageUsageFlagBits::eStorage)) {
+        auto* entry = this->find(id);
+        if (!entry) {
           return hierro::InvalidArgument(
-            "compute pass '" + pass->name + "' writes " + this->describe(id)
-            + " without a compatible storage image"
+            "pass '" + pass->name + "' writes " + this->describe(id) + " which was not registered"
           );
         }
-        write_stage = vk::PipelineStageFlagBits2::eComputeShader;
-        write_access = vk::AccessFlagBits2::eShaderWrite;
-        write_layout = vk::ImageLayout::eGeneral;
-      } else if (is_depth) {
-        if (!(entry->info.usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)) {
+        if (entry->borrowed) {
           return hierro::InvalidArgument(
-            "graphics pass '" + pass->name + "' writes depth target " + this->describe(id)
-            + " without depth-attachment usage"
+            "pass '" + pass->name + "' writes '" + entry->name + "' (imported, read-only)"
           );
         }
-        write_stage = vk::PipelineStageFlagBits2::eEarlyFragmentTests
-          | vk::PipelineStageFlagBits2::eLateFragmentTests;
-        write_access = vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-        if (loads_attachment) {
-          write_access |= vk::AccessFlagBits2::eDepthStencilAttachmentRead;
+        bool is_depth = is_depth_vk_format(entry->info.format);
+        bool loads_attachment = attachment_loads(pass_impl, id);
+        if (!pass_impl.is_compute && is_depth) {
+          if (++depth_targets > 1) {
+            return hierro::InvalidArgument("pass writes multiple depth targets");
+          }
         }
-        write_layout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
-      } else {
-        if (!(entry->info.usage & vk::ImageUsageFlagBits::eColorAttachment)) {
-          return hierro::InvalidArgument(
-            "graphics pass '" + pass->name + "' writes " + this->describe(id)
-            + " without color-attachment usage"
-          );
+        vk::PipelineStageFlags2 write_stage;
+        vk::AccessFlags2 write_access;
+        vk::ImageLayout write_layout;
+        if (PassInternal::get(*pass).is_compute) {
+          if (is_depth || !(entry->info.usage & vk::ImageUsageFlagBits::eStorage)) {
+            return hierro::InvalidArgument(
+              "compute pass '" + pass->name + "' writes " + this->describe(id)
+              + " without a compatible storage image"
+            );
+          }
+          write_stage = vk::PipelineStageFlagBits2::eComputeShader;
+          write_access = vk::AccessFlagBits2::eShaderWrite;
+          write_layout = vk::ImageLayout::eGeneral;
+        } else if (is_depth) {
+          if (!(entry->info.usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)) {
+            return hierro::InvalidArgument(
+              "graphics pass '" + pass->name + "' writes depth target " + this->describe(id)
+              + " without depth-attachment usage"
+            );
+          }
+          write_stage = vk::PipelineStageFlagBits2::eEarlyFragmentTests
+            | vk::PipelineStageFlagBits2::eLateFragmentTests;
+          write_access = vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+          if (loads_attachment) {
+            write_access |= vk::AccessFlagBits2::eDepthStencilAttachmentRead;
+          }
+          write_layout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+        } else {
+          if (!(entry->info.usage & vk::ImageUsageFlagBits::eColorAttachment)) {
+            return hierro::InvalidArgument(
+              "graphics pass '" + pass->name + "' writes " + this->describe(id)
+              + " without color-attachment usage"
+            );
+          }
+          write_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+          write_access = vk::AccessFlagBits2::eColorAttachmentWrite;
+          if (loads_attachment) {
+            write_access |= vk::AccessFlagBits2::eColorAttachmentRead;
+          }
+          write_layout = vk::ImageLayout::eColorAttachmentOptimal;
         }
-        write_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput;
-        write_access = vk::AccessFlagBits2::eColorAttachmentWrite;
-        if (loads_attachment) {
-          write_access |= vk::AccessFlagBits2::eColorAttachmentRead;
-        }
-        write_layout = vk::ImageLayout::eColorAttachmentOptimal;
+        merge_expected(id, ImageTracingState { write_stage, write_access, write_layout });
       }
-      merge_expected(id, ImageTracingState { write_stage, write_access, write_layout });
     }
 
     for (auto& [id, exp] : expected) {

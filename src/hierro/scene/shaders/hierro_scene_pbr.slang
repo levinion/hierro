@@ -168,22 +168,25 @@ float3 eval_local_light(
   float3 view_dir,
   float3 world_pos
 ) {
-  const float3 to_light = light.position_range.xyz - world_pos;
-  const float distance_to_light = length(to_light);
   const float range = light.position_range.w;
-  if (distance_to_light <= 0.0001 || range <= 0.0001) {
+  const float3 to_light = light.position_range.xyz - world_pos;
+  const float dist_sq = dot(to_light, to_light);
+  if (dist_sq <= 1e-8 || range <= 1e-4 || dist_sq >= range * range) {
     return float3(0.0, 0.0, 0.0);
   }
+  const float distance_to_light = sqrt(dist_sq);
   const float3 light_dir = to_light / distance_to_light;
+  float cone_dot = 1.0;
+  if (light.type_outer_pad.x > 0.5) {
+    cone_dot = dot(-light_dir, normalize(light.direction_inner.xyz));
+    if (cone_dot <= light.type_outer_pad.y) {
+      return float3(0.0, 0.0, 0.0);
+    }
+  }
   float3 radiance = light.color_intensity.rgb * light.color_intensity.w
     * point_light_attenuation(distance_to_light, range);
   if (light.type_outer_pad.x > 0.5) {
-    const float cone = smoothstep(
-      light.type_outer_pad.y,
-      light.direction_inner.w,
-      dot(-light_dir, normalize(light.direction_inner.xyz))
-    );
-    radiance *= cone;
+    radiance *= smoothstep(light.type_outer_pad.y, light.direction_inner.w, cone_dot);
   }
   return eval_pbr_light(albedo, metallic, roughness, f0, normal, view_dir, light_dir, radiance);
 }

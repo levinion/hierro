@@ -258,14 +258,20 @@ void FrameScheduler::reset_gpu_timings(vk::raii::CommandBuffer& cb) {
   this->current_pass_count_ = 0;
 }
 
-uint32_t
-FrameScheduler::begin_gpu_pass(vk::raii::CommandBuffer& cb, std::string_view name, bool compute) {
+uint32_t FrameScheduler::begin_gpu_pass(
+  vk::raii::CommandBuffer& cb,
+  std::string_view name,
+  bool compute,
+  bool transfer
+) {
   if (!this->gpu_timings_supported() || this->current_pass_count_ * 2u + 1u >= kTimestampCapacity) {
     return UINT32_MAX;
   }
   const uint32_t index = this->current_pass_count_++;
   cb.writeTimestamp(
-    compute ? vk::PipelineStageFlagBits::eComputeShader : vk::PipelineStageFlagBits::eTopOfPipe,
+    transfer    ? vk::PipelineStageFlagBits::eTransfer
+      : compute ? vk::PipelineStageFlagBits::eComputeShader
+                : vk::PipelineStageFlagBits::eTopOfPipe,
     *this->timestamp_pools_[this->frame_index_],
     2u * index
   );
@@ -273,12 +279,19 @@ FrameScheduler::begin_gpu_pass(vk::raii::CommandBuffer& cb, std::string_view nam
   return index;
 }
 
-void FrameScheduler::end_gpu_pass(vk::raii::CommandBuffer& cb, uint32_t index, bool compute) {
+void FrameScheduler::end_gpu_pass(
+  vk::raii::CommandBuffer& cb,
+  uint32_t index,
+  bool compute,
+  bool transfer
+) {
   if (!this->gpu_timings_supported() || index == UINT32_MAX) {
     return;
   }
   cb.writeTimestamp(
-    compute ? vk::PipelineStageFlagBits::eComputeShader : vk::PipelineStageFlagBits::eBottomOfPipe,
+    transfer    ? vk::PipelineStageFlagBits::eTransfer
+      : compute ? vk::PipelineStageFlagBits::eComputeShader
+                : vk::PipelineStageFlagBits::eBottomOfPipe,
     *this->timestamp_pools_[this->frame_index_],
     2u * index + 1u
   );

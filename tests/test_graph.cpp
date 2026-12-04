@@ -133,6 +133,30 @@ hierro::Status run_storage_target_scaled() {
   return hierro::Ok();
 }
 
+hierro::Status run_copy_pass() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  const auto source = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  const auto destination = graph.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
+  graph.add_pass("copy_source")
+    .write_color(
+      hierro::ColorAttachment { source, hierro::LoadOp::eClear, { 1.f, 0.25f, 0.f, 1.f } }
+    );
+  graph.add_copy_pass("hardware_copy", source, destination);
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto source_pixels, renderer->readback<uint8_t>(source));
+  ASSIGN_OR_RETURN(auto destination_pixels, renderer->readback<uint8_t>(destination));
+  test::check(
+    source_pixels.size() >= 4 && source_pixels[0] > 200 && source_pixels[1] < 100,
+    "copy source color target is initialized"
+  );
+  test::check(
+    source_pixels == destination_pixels,
+    "add_copy_pass copies a color target with transfer layouts"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_multiple_depth_targets() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
@@ -435,6 +459,7 @@ int main() {
   EXIT_IF_ERROR(run_auxiliary_pipeline());
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_storage_target_scaled());
+  EXIT_IF_ERROR(run_copy_pass());
   EXIT_IF_ERROR(run_named_blackboard());
   EXIT_IF_ERROR(run_scaled_targets());
   EXIT_IF_ERROR(run_msaa_target_and_resolve());

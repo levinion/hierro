@@ -131,19 +131,21 @@ hierro::Status SsgiPlugin::build(App& app) {
         const auto input = graph.find_image(this->config_.input_color_name);
         const auto depth = graph.find_image(this->config_.depth_input_name);
         const auto hiz = graph.find_image(this->config_.hiz_input_name);
+        const auto hiz_fallback = graph.find_image("scene.hiz.0");
         if (
-          !input || !depth || !hiz || *input == SWAPCHAIN_ID
+          !input || !depth || (!hiz && !hiz_fallback) || *input == SWAPCHAIN_ID
           || graph.find_image("scene.msaa_color").has_value()
         ) {
           return hierro::Ok();
         }
+        const ImageId hiz_input = hiz ? *hiz : *hiz_fallback;
         const auto normal = graph.find_image(this->config_.normal_input_name);
         auto* world_ptr = &world;
 
-        const auto raw = graph.add_color_target_scaled(this->config_.color_format, 2);
+        const auto raw = graph.add_color_target_scaled(this->config_.color_format, 4);
         graph.bind_image("scene.ssgi.raw", raw);
         auto& trace = graph.add_pass("ssgi_trace");
-        trace.read(*input, *depth, *hiz);
+        trace.read(*input, *depth, hiz_input);
         if (normal) {
           trace.read(*normal);
         }
@@ -153,13 +155,13 @@ hierro::Status SsgiPlugin::build(App& app) {
           GraphicsPipelineState { .cull_mode = CullMode::eNone }
         ));
         trace.on_execute(
-          [this, world_ptr, input, depth, hiz, normal](RenderContext& ctx) -> hierro::Status {
+          [this, world_ptr, input, depth, hiz_input, normal](RenderContext& ctx) -> hierro::Status {
             const auto& camera = world_ptr->resource<FrameCamera>();
             const auto& settings = world_ptr->resource<SsgiSettings>();
             auto& state = *this->state_;
             ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
             ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
-            ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(*hiz));
+            ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(hiz_input));
             SampledImage normal_image {};
             if (normal) {
               ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
@@ -223,25 +225,27 @@ hierro::Status SsgiPlugin::build(App& app) {
         const auto input = graph.find_image(this->config_.input_color_name);
         const auto depth = graph.find_image(this->config_.depth_input_name);
         const auto hiz = graph.find_image(this->config_.hiz_input_name);
+        const auto hiz_fallback = graph.find_image("scene.hiz.0");
         const auto raw_found = graph.find_image("scene.ssgi.raw");
         if (
-          !input || !depth || !hiz || !raw_found || *input == SWAPCHAIN_ID
+          !input || !depth || (!hiz && !hiz_fallback) || !raw_found || *input == SWAPCHAIN_ID
           || graph.find_image("scene.msaa_color").has_value()
         ) {
           return hierro::Ok();
         }
+        const ImageId hiz_input = hiz ? *hiz : *hiz_fallback;
         const ImageId raw = *raw_found;
         const auto normal = graph.find_image(this->config_.normal_input_name);
         const auto albedo = graph.find_image(this->config_.albedo_input_name);
         auto* world_ptr = &world;
-        const auto history = graph.add_color_target_scaled(this->config_.color_format, 2);
-        const auto denoised = graph.add_color_target_scaled(this->config_.color_format, 2);
+        const auto history = graph.add_color_target_scaled(this->config_.color_format, 4);
+        const auto denoised = graph.add_color_target_scaled(this->config_.color_format, 4);
         graph.export_image(history);
         const auto output = graph.add_color_target(this->config_.color_format);
         graph.bind_image(this->config_.output_color_name, output);
 
         auto& denoise = graph.add_pass("ssgi_denoise");
-        denoise.read(raw, *hiz, history);
+        denoise.read(raw, hiz_input, history);
         if (normal) {
           denoise.read(*normal);
         }
@@ -251,7 +255,7 @@ hierro::Status SsgiPlugin::build(App& app) {
           GraphicsPipelineState { .cull_mode = CullMode::eNone }
         ));
         denoise.on_execute(
-          [this, world_ptr, raw, hiz, normal, history](RenderContext& ctx) -> hierro::Status {
+          [this, world_ptr, raw, hiz_input, normal, history](RenderContext& ctx) -> hierro::Status {
             const auto& camera = world_ptr->resource<FrameCamera>();
             const auto& settings = world_ptr->resource<SsgiSettings>();
             auto& state = *this->state_;
@@ -260,7 +264,7 @@ hierro::Status SsgiPlugin::build(App& app) {
             const bool history_valid = state.active && state.extent == full_extent;
             const auto half_extent = ctx.extent();
             ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
-            ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*hiz));
+            ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(hiz_input));
             ASSIGN_OR_RETURN(auto history_image, ctx.sampled(history));
             SampledImage normal_image {};
             if (normal) {
@@ -303,35 +307,7 @@ hierro::Status SsgiPlugin::build(App& app) {
           }
         );
 
-        auto& copy = graph.add_pass("ssgi_copy_history");
-        copy.read(denoised).write_color(
-          ColorAttachment { history, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } }
-        );
-        RETURN_IF_ERROR(copy.attach_pipeline(
-          this->config_.denoise_shader_path,
-          GraphicsPipelineState { .cull_mode = CullMode::eNone }
-        ));
-        copy.on_execute([denoised](RenderContext& ctx) -> hierro::Status {
-          ASSIGN_OR_RETURN(auto image, ctx.sampled(denoised));
-          SsgiDenoiseUbo ubo;
-          ubo.params0 = glm::vec4(0.f, 0.f, 0.f, 1.f);
-          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-          ctx.push_data(
-            SsgiDenoisePush {
-              image.image,
-              image.sampler,
-              UINT32_MAX,
-              UINT32_MAX,
-              UINT32_MAX,
-              UINT32_MAX,
-              UINT32_MAX,
-              UINT32_MAX,
-              ubo_address,
-            }
-          );
-          ctx.draw(3);
-          return hierro::Ok();
-        });
+        graph.add_copy_pass("ssgi_copy_history", denoised, history);
 
         auto& composite = graph.add_pass("ssgi_composite");
         composite.read(*input, denoised, *depth);

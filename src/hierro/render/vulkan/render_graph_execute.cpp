@@ -110,42 +110,71 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
     }
     auto& pass_impl = PassInternal::get(*pass);
     const bool is_compute = pass_impl.is_compute;
-    const uint32_t timing_index =
-      RendererInternal::scheduler(*this->renderer_).begin_gpu_pass(cb, pass->name, is_compute);
+    const bool is_copy = pass_impl.is_copy;
+    const uint32_t timing_index = RendererInternal::scheduler(*this->renderer_)
+                                    .begin_gpu_pass(cb, pass->name, is_compute, is_copy);
     const hierro::Extent2D pass_extent = is_compute ? ext : pass_plan.extent;
-    auto rctx_ptr = RenderContextInternal::create(cb, *this->renderer_, pass_extent, table);
-    auto& rctx = *rctx_ptr;
-    if (pass_impl.is_compute) {
-      if (pass->pipeline) {
-        RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
+    if (is_copy) {
+      const auto* src_entry = this->find(pass_impl.copy_src);
+      const auto* dst_entry = this->find(pass_impl.copy_dst);
+      const auto src_it = table.find(pass_impl.copy_src);
+      const auto dst_it = table.find(pass_impl.copy_dst);
+      if (!src_entry || !dst_entry || src_it == table.end() || dst_it == table.end()) {
+        return hierro::Internal("copy pass '" + pass->name + "' has missing images");
       }
-      if (pass_impl.ctx_callback) {
-        RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
-      }
+      vk::ImageCopy region {};
+      region.srcSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
+      region.srcSubresource.layerCount = 1;
+      region.dstSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
+      region.dstSubresource.layerCount = 1;
+      region.extent = vk::Extent3D {
+        src_entry->info.extent.width,
+        src_entry->info.extent.height,
+        1,
+      };
+      cb.copyImage(
+        src_it->second->image,
+        vk::ImageLayout::eTransferSrcOptimal,
+        dst_it->second->image,
+        vk::ImageLayout::eTransferDstOptimal,
+        region
+      );
     } else {
-      auto info_res = pass_impl.build_rendering_info(rctx, pass_extent, active_initialized);
-      if (!info_res.has_value()) {
-        return std::unexpected(info_res.error());
+      auto rctx_ptr = RenderContextInternal::create(cb, *this->renderer_, pass_extent, table);
+      auto& rctx = *rctx_ptr;
+      if (pass_impl.is_compute) {
+        if (pass->pipeline) {
+          RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
+        }
+        if (pass_impl.ctx_callback) {
+          RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
+        }
+      } else {
+        auto info_res = pass_impl.build_rendering_info(rctx, pass_extent, active_initialized);
+        if (!info_res.has_value()) {
+          return std::unexpected(info_res.error());
+        }
+        auto info = std::move(*info_res);
+        cb.beginRendering(info);
+        cb.setViewport(
+          0,
+          vk::Viewport(0, 0, float(pass_extent.width), float(pass_extent.height), 0, 1)
+        );
+        cb.setScissor(
+          0,
+          vk::Rect2D({ 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height })
+        );
+        if (pass->pipeline) {
+          RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
+        }
+        if (pass_impl.ctx_callback) {
+          RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
+        }
+        cb.endRendering();
       }
-      auto info = std::move(*info_res);
-      cb.beginRendering(info);
-      cb.setViewport(
-        0,
-        vk::Viewport(0, 0, float(pass_extent.width), float(pass_extent.height), 0, 1)
-      );
-      cb.setScissor(
-        0,
-        vk::Rect2D({ 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height })
-      );
-      if (pass->pipeline) {
-        RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
-      }
-      if (pass_impl.ctx_callback) {
-        RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
-      }
-      cb.endRendering();
     }
-    RendererInternal::scheduler(*this->renderer_).end_gpu_pass(cb, timing_index, is_compute);
+    RendererInternal::scheduler(*this->renderer_)
+      .end_gpu_pass(cb, timing_index, is_compute, is_copy);
     for (auto id : PassInternal::get(*pass).image_writes) {
       // Swapchain content is initialized for later passes in this frame, but
       // must not leak into the cross-frame initialized_images_ set.
@@ -180,6 +209,16 @@ const RenderGraph::Impl& RenderGraphInternal::get(const RenderGraph& graph) {
 
 Pass& RenderGraph::add_pass(std::string name) {
   return this->impl_->add_pass(std::move(name));
+}
+
+Pass& RenderGraph::add_copy_pass(std::string name, ImageId src, ImageId dst) {
+  auto& pass = this->impl_->add_pass(std::move(name));
+  auto& impl = PassInternal::get(pass);
+  impl.is_copy = true;
+  impl.copy_src = src;
+  impl.copy_dst = dst;
+  pass.read(src).write(dst);
+  return pass;
 }
 
 ImageId RenderGraph::add_color_target(Format format) {

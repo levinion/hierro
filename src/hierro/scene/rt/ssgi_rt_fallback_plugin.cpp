@@ -92,16 +92,18 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
         }
         auto& graph = render->graph();
         const auto raw = graph.find_image("scene.ssgi.raw");
-        const auto hiz = graph.find_image("scene.hiz.0");
-        if (!raw || !hiz) {
+        const auto hiz = graph.find_image("scene.hiz.1");
+        const auto hiz_fallback = graph.find_image("scene.hiz.0");
+        if (!raw || (!hiz && !hiz_fallback)) {
           return hierro::Ok();
         }
+        const ImageId hiz_input = hiz ? *hiz : *hiz_fallback;
         const auto normal = graph.find_image("scene.g_normal");
         const auto merged = graph.add_storage_target_scaled(Format::eR16G16B16A16F, 4);
         graph.bind_image("scene.ssgi.raw", merged);
 
         auto& pass = graph.add_pass("ssgi_rt_fallback");
-        pass.read(*raw, *hiz);
+        pass.read(*raw, hiz_input);
         if (normal) {
           pass.read(*normal);
         }
@@ -121,7 +123,7 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
 
         auto* world_ptr = &world;
         pass.on_execute(
-          [this, world_ptr, raw = *raw, hiz = *hiz, normal, merged, hardware_pipeline](
+          [this, world_ptr, raw = *raw, hiz = hiz_input, normal, merged, hardware_pipeline](
             RenderContext& ctx
           ) -> hierro::Status {
             auto* data = world_ptr->try_resource<SceneRayTracingData>();

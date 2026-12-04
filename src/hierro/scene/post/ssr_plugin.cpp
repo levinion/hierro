@@ -303,35 +303,7 @@ hierro::Status SsrPlugin::build(App& app) {
           }
         );
 
-        auto& copy = graph.add_pass("ssr_copy_history");
-        copy.read(denoised).write_color(
-          ColorAttachment { history, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } }
-        );
-        RETURN_IF_ERROR(copy.attach_pipeline(
-          this->config_.denoise_shader_path,
-          GraphicsPipelineState { .cull_mode = CullMode::eNone }
-        ));
-        copy.on_execute([denoised](RenderContext& ctx) -> hierro::Status {
-          ASSIGN_OR_RETURN(auto image, ctx.sampled(denoised));
-          SsrDenoiseUbo ubo;
-          ubo.params0 = glm::vec4(0.f, 0.f, 0.f, 1.f);
-          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-          ctx.push_data(
-            SsrDenoisePush {
-              image.image,
-              image.sampler,
-              UINT32_MAX,
-              UINT32_MAX,
-              UINT32_MAX,
-              UINT32_MAX,
-              UINT32_MAX,
-              UINT32_MAX,
-              ubo_address,
-            }
-          );
-          ctx.draw(3);
-          return hierro::Ok();
-        });
+        graph.add_copy_pass("ssr_copy_history", denoised, history);
 
         auto& composite = graph.add_pass("ssr_composite");
         composite.read(*input, denoised, *depth);

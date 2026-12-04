@@ -50,17 +50,6 @@ namespace {
 
   static_assert(sizeof(RayTracePush) == 56);
 
-  struct RayTraceCopyPush {
-    uint32_t src_tex = UINT32_MAX;
-    uint32_t src_samp = UINT32_MAX;
-    uint32_t dst_image = UINT32_MAX;
-    uint32_t width = 0;
-    uint32_t height = 0;
-    uint32_t pad0 = 0;
-  };
-
-  static_assert(sizeof(RayTraceCopyPush) == 24);
-
   uint64_t hash_bytes(uint64_t hash, const void* data, size_t size) {
     const auto* bytes = static_cast<const uint8_t*>(data);
     for (size_t i = 0; i < size; ++i) {
@@ -275,30 +264,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
       }
     );
 
-    auto& copy = graph.add_pass("raytrace_accum_copy");
-    copy.read(output);
-    copy.write(accum);
-    RETURN_IF_ERROR(
-      copy.attach_compute_pipeline("shaders/hierro_scene_raytrace_copy.spv", "compMain")
-    );
-    copy.on_execute([output, accum](RenderContext& ctx) -> hierro::Status {
-      const auto extent = ctx.extent();
-      const uint32_t width = std::max(extent.width, 1u);
-      const uint32_t height = std::max(extent.height, 1u);
-      ASSIGN_OR_RETURN(auto source, ctx.sampled(output));
-      ASSIGN_OR_RETURN(uint32_t destination, ctx.storage(accum));
-      ctx.push_data(
-        RayTraceCopyPush {
-          source.image,
-          source.sampler,
-          destination,
-          width,
-          height,
-          0,
-        }
-      );
-      return ctx.dispatch_2d(width, height, 8, 8);
-    });
+    graph.add_copy_pass("raytrace_accum_copy", output, accum);
     return hierro::Ok();
   });
   return hierro::Ok();

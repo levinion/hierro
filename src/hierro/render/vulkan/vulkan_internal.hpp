@@ -140,6 +140,9 @@ class Renderer;
 struct Pass::Impl {
   Renderer* renderer = nullptr;
   bool is_compute = false;
+  bool is_copy = false;
+  ImageId copy_src = INVALID_IMAGE_ID;
+  ImageId copy_dst = INVALID_IMAGE_ID;
   bool preserve = false;
   bool enabled = true;
   std::vector<ImageId> image_reads;

@@ -140,7 +140,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
       apply_tonemap = color_target == SWAPCHAIN_ID;
     }
 
-    auto g_albedo = graph.add_color_target(Format::eR16G16B16A16F);
+    auto g_albedo = graph.add_color_target(Format::eR8G8B8A8Unorm);
     auto g_normal = graph.add_color_target(Format::eR16G16B16A16F);
     auto g_emissive = graph.add_color_target(Format::eR16G16B16A16F);
     auto depth = graph.add_depth_target(Format::eD32Sfloat);

@@ -175,30 +175,8 @@ hierro::Status TaaPlugin::build(App& app) {
       }
     );
 
-    auto& copy = graph.add_pass("taa_copy_history");
-    copy.read(taa_output)
-      .write_color(ColorAttachment { taa_history, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
-    RETURN_IF_ERROR(copy.attach_pipeline(
-      this->config_.shader_path,
-      GraphicsPipelineState { .cull_mode = CullMode::eNone }
-    ));
-    copy.on_execute([taa_output](RenderContext& ctx) -> hierro::Status {
-      ASSIGN_OR_RETURN(auto current, ctx.sampled(taa_output));
-      TaaUbo ubo;
-      ubo.params1 = glm::vec4(1.f, 1.f, 0.f, 0.f);
-      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-      ctx.push_data(
-        TaaPush { current.image,
-                  current.sampler,
-                  UINT32_MAX,
-                  UINT32_MAX,
-                  UINT32_MAX,
-                  UINT32_MAX,
-                  ubo_address }
-      );
-      ctx.draw(3);
-      return hierro::Ok();
-    });
+    graph.add_copy_pass("taa_copy_history", taa_output, taa_history);
+
     world.resource<TaaState>().active = true;
     return hierro::Ok();
   });
