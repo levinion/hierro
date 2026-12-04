@@ -10,6 +10,11 @@
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
 #include <hierro/scene/culling_stats.hpp>
+#include <hierro/ui/ui_render_plugin.hpp>
+#ifdef HIERRO_DEBUG_UI
+  #include <hierro/debug/debug_overlay_plugin.hpp>
+  #include <hierro/debug/imgui_plugin.hpp>
+#endif
 
 namespace {
 
@@ -114,6 +119,7 @@ void print_usage() {
     "  --aa none|msaa|taa\n"
     "  --shadow-cascades 1..4  --debug-cascades\n"
     "  --culling none|frustum|occlusion|both  --log-culling\n"
+    "  --no-debug-ui\n"
     "  --no-shadows  --no-skybox  --no-post-process  --no-bloom\n"
   );
 }
@@ -122,6 +128,7 @@ void print_usage() {
 int main(int argc, char** argv) {
   hierro::DefaultPluginsConfig config;
   bool log_culling = false;
+  bool no_debug_ui = false;
   bool explicit_scene = false;
   std::filesystem::path requested_scene = "examples/assets/sponza/Sponza.gltf";
 
@@ -181,6 +188,8 @@ int main(int argc, char** argv) {
       }
     } else if (argument == "--log-culling") {
       log_culling = true;
+    } else if (argument == "--no-debug-ui") {
+      no_debug_ui = true;
     } else if (argument == "--no-shadows") {
       config.enable_shadows = false;
     } else if (argument == "--no-skybox") {
@@ -208,6 +217,15 @@ int main(int argc, char** argv) {
 
   hierro::App app;
   const auto scene_path = *resolved;
+  app.add_plugin<hierro::UiRenderPlugin>();
+#ifdef HIERRO_DEBUG_UI
+  if (!no_debug_ui) {
+    app.add_plugin<hierro::ImGuiPlugin>();
+    app.add_plugin<hierro::DebugOverlayPlugin>();
+  }
+#else
+  (void)no_debug_ui;
+#endif
   app.add_plugin<hierro::DefaultPlugins>(config)
     .add_plugin<hierro::FlyCameraPlugin>()
     .add_system(

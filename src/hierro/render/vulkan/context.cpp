@@ -3,6 +3,7 @@
 #include "hierro/render/vulkan/renderer_internal.hpp"
 #include "hierro/render/pipeline.hpp"
 #include "hierro/core/status.hpp"
+#include <algorithm>
 
 namespace hierro {
 
@@ -72,6 +73,20 @@ hierro::Status RenderContext::bind_pipeline(Pipeline* pipeline) {
   this->impl_->cmd->bindPipeline(bind_point, native.pipeline);
   RendererInternal::on_bind_pipeline(*this->impl_->renderer, *this->impl_->cmd, bind_point);
   return hierro::Ok();
+}
+
+void RenderContext::set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height) {
+  const auto extent = this->impl_->extent;
+  const int64_t left = std::clamp<int64_t>(x, 0, extent.width);
+  const int64_t top = std::clamp<int64_t>(y, 0, extent.height);
+  const int64_t right = std::clamp<int64_t>(int64_t(x) + int64_t(width), 0, extent.width);
+  const int64_t bottom = std::clamp<int64_t>(int64_t(y) + int64_t(height), 0, extent.height);
+  const vk::Rect2D rect(
+    { static_cast<int32_t>(left), static_cast<int32_t>(top) },
+    { static_cast<uint32_t>(std::max<int64_t>(right - left, 0)),
+      static_cast<uint32_t>(std::max<int64_t>(bottom - top, 0)) }
+  );
+  this->impl_->cmd->setScissor(0, rect);
 }
 
 void RenderContext::push_data_bytes(const void* data, size_t size) {

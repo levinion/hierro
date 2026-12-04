@@ -35,6 +35,20 @@ hierro_compile_slang(ray_query
   NO_DESCRIPTOR_HEAP
   EXTRA_FLAGS -capability spvRayQueryKHR)
 
+add_executable(hierro_test_ui test_ui.cpp)
+target_link_libraries(hierro_test_ui PRIVATE hierro::ui)
+target_compile_options(hierro_test_ui PRIVATE ${HIERRO_WARNINGS})
+add_test(NAME hierro_test_ui COMMAND hierro_test_ui)
+set_tests_properties(hierro_test_ui PROPERTIES
+  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
+add_dependencies(hierro_test_ui hierro_shader_hierro_ui)
+add_custom_command(TARGET hierro_test_ui POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${CMAKE_BINARY_DIR}/shaders/hierro_ui.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_ui.bindless.spv
+    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
+
 hierro_add_test(staging test_staging.cpp)
 hierro_add_test(resources test_resources.cpp)
 hierro_add_test(snapshot test_snapshot.cpp)
@@ -101,6 +115,7 @@ endif()
 
 add_custom_target(hierro_tests)
 foreach(test_target
+  hierro_test_ui
   hierro_test_staging
   hierro_test_resources
   hierro_test_snapshot

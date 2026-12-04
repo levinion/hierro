@@ -40,6 +40,9 @@ public:
     return this->upload_transient(&data, sizeof(T), alignof(T));
   }
 
+  // Sets a pass-local scissor rectangle, clamped to the pass extent.
+  void set_scissor(int32_t x, int32_t y, uint32_t width, uint32_t height);
+
   // Makes prior storage writes visible to host reads from this buffer.
   hierro::Status host_read(Buffer& buffer);
 

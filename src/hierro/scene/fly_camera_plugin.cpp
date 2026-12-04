@@ -36,7 +36,7 @@ std::vector<PluginId> FlyCameraPlugin::requires_plugins() const {
 }
 
 hierro::Status FlyCameraPlugin::build(App& app) {
-  app.add_system(Stage::Update, [this](World& world) -> hierro::Status {
+  app.add_system(Stage::PostUpdate, [this](World& world) -> hierro::Status {
     auto* input = world.try_resource<Input>();
     auto* time = world.try_resource<Time>();
     if (!input || !time) {
@@ -49,7 +49,10 @@ hierro::Status FlyCameraPlugin::build(App& app) {
       }
     }
 
-    const bool look = input->pressed(MouseButton::Right);
+    const auto* capture = world.try_resource<UiInputCapture>();
+    const bool want_mouse = capture && capture->want_mouse;
+    const bool want_keyboard = capture && capture->want_keyboard;
+    const bool look = input->pressed(MouseButton::Right) && !want_mouse;
     if (auto* window = world.try_resource<Window>(); window && look != this->cursor_locked_) {
       window->set_cursor_locked(look);
       this->cursor_locked_ = look;
@@ -89,23 +92,25 @@ hierro::Status FlyCameraPlugin::build(App& app) {
 
       const glm::vec3 right = glm::normalize(glm::cross(normalized_forward, up));
       glm::vec3 movement(0.f);
-      if (input->pressed(Key::W)) {
-        movement += normalized_forward;
-      }
-      if (input->pressed(Key::S)) {
-        movement -= normalized_forward;
-      }
-      if (input->pressed(Key::D)) {
-        movement += right;
-      }
-      if (input->pressed(Key::A)) {
-        movement -= right;
-      }
-      if (input->pressed(Key::E) || input->pressed(Key::Space)) {
-        movement += up;
-      }
-      if (input->pressed(Key::Q) || input->pressed(Key::LeftControl)) {
-        movement -= up;
+      if (!want_keyboard) {
+        if (input->pressed(Key::W)) {
+          movement += normalized_forward;
+        }
+        if (input->pressed(Key::S)) {
+          movement -= normalized_forward;
+        }
+        if (input->pressed(Key::D)) {
+          movement += right;
+        }
+        if (input->pressed(Key::A)) {
+          movement -= right;
+        }
+        if (input->pressed(Key::E) || input->pressed(Key::Space)) {
+          movement += up;
+        }
+        if (input->pressed(Key::Q) || input->pressed(Key::LeftControl)) {
+          movement -= up;
+        }
       }
       if (glm::dot(movement, movement) > 0.000001f) {
         const float speed =

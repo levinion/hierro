@@ -110,6 +110,12 @@ struct InputBatch {
   std::vector<MouseScrollEvent> mouse_scrolls;
 };
 
+// Written by any UI frontend, read by gameplay/input plugins.
+struct UiInputCapture {
+  bool want_mouse = false;
+  bool want_keyboard = false;
+};
+
 class Input {
 public:
   bool pressed(Key key) const;
