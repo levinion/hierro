@@ -18,12 +18,12 @@ enum class SsrtDebugView : uint8_t {
 struct SsrtSettings {
   bool enable_ssr = true;
   bool enable_ssgi = true;
-  float ssr_intensity = 0.85f;
+  float ssr_intensity = 1.0f;
   float ssr_max_roughness = 0.65f;
-  float ssgi_intensity = 0.65f;
+  float ssgi_intensity = 1.2f;
   float max_distance = 25.f;
-  float thickness = 0.35f;
-  uint32_t max_steps = 28;
+  float thickness = 0.5f;
+  uint32_t max_steps = 16;
   float temporal_blend = 0.12f;
   SsrtDebugView debug_view = SsrtDebugView::Composite;
 };

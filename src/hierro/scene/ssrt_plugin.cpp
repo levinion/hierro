@@ -28,7 +28,7 @@ namespace {
     glm::vec4 camera_pos { 0.f };
     glm::vec4 params0 { 25.f, 0.35f, 0.65f, 0.f };
     glm::vec4 params1 { 0.f, 1.f, 1.f, 28.f };
-    glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.f, 0.f };
+    glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.1f, 100.f };
   };
 
   static_assert(sizeof(TraceUbo) == 192);
@@ -83,7 +83,7 @@ namespace {
   struct alignas(16) CompositeUbo {
     glm::mat4 inv_view_proj { 1.f };
     glm::vec4 camera_pos { 0.f };
-    glm::vec4 params0 { 0.85f, 0.65f, 0.65f, 0.f };
+    glm::vec4 params0 { 1.f, 0.65f, 1.2f, 0.f };
     glm::vec4 params1 { 0.f, 0.f, 0.f, 0.f };
     glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.f, 0.f };
   };
@@ -256,8 +256,8 @@ hierro::Status SsrtPlugin::build(App& app) {
         ubo.screen = glm::vec4(
           1.f / float(std::max(extent.width, 1u)),
           1.f / float(std::max(extent.height, 1u)),
-          0.f,
-          0.f
+          camera.near_plane,
+          camera.far_plane
         );
         ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
@@ -286,7 +286,8 @@ hierro::Status SsrtPlugin::build(App& app) {
     );
 
     auto& denoise = graph.add_pass("ssrt_denoise");
-    denoise.read(raw_ssr, raw_ssgi, *depth, ssr_history, ssgi_history);
+    const auto denoise_depth = hiz[0];
+    denoise.read(raw_ssr, raw_ssgi, denoise_depth, ssr_history, ssgi_history);
     if (normal) {
       denoise.read(*normal);
     }
@@ -297,7 +298,7 @@ hierro::Status SsrtPlugin::build(App& app) {
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
     denoise.on_execute(
-      [this, world_ptr, raw_ssr, raw_ssgi, depth, normal, ssr_history, ssgi_history](
+      [this, world_ptr, raw_ssr, raw_ssgi, denoise_depth, normal, ssr_history, ssgi_history](
         RenderContext& ctx
       ) -> hierro::Status {
         const auto& camera = world_ptr->resource<FrameCamera>();
@@ -308,7 +309,7 @@ hierro::Status SsrtPlugin::build(App& app) {
         const auto raw_extent = ctx.extent();
         ASSIGN_OR_RETURN(auto raw_ssr_image, ctx.sampled(raw_ssr));
         ASSIGN_OR_RETURN(auto raw_ssgi_image, ctx.sampled(raw_ssgi));
-        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
+        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(denoise_depth));
         ASSIGN_OR_RETURN(auto history_ssr_image, ctx.sampled(ssr_history));
         ASSIGN_OR_RETURN(auto history_ssgi_image, ctx.sampled(ssgi_history));
         SampledImage normal_image {};

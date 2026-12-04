@@ -6,7 +6,7 @@ struct TraceUbo {
   float4 camera_pos;
   float4 params0; // max_distance, thickness, max_roughness, frame
   float4 params1; // normal_available, enable_ssr, enable_ssgi, max_steps
-  float4 screen;  // inv_full_width, inv_full_height, 0, 0
+  float4 screen;  // inv_full_width, inv_full_height, near_plane, far_plane
 };
 
 struct Push {
@@ -78,63 +78,117 @@ float3 depth_normal(float2 uv) {
   return normal;
 }
 
+float linearize_depth(float depth, float near_plane, float far_plane) {
+  return (near_plane * far_plane)
+    / max(far_plane - depth * (far_plane - near_plane), 1e-5);
+}
+
 struct Hit {
   float3 color;
+  float2 uv;
   bool hit;
 };
 
-Hit trace_ray(float3 origin, float3 direction) {
+Hit trace_ray(float3 origin, float3 direction, float jitter) {
   const TraceUbo ubo = *push.ubo;
   const float max_distance = max(ubo.params0.x, 0.01);
   const uint steps = (uint)clamp(ubo.params1.w, 1.0, 48.0);
-  const float thickness = max(ubo.params0.y, 0.001);
-  const float step_distance = max_distance / float(steps);
+  const float thickness = max(ubo.params0.y, 0.01);
+  const float near_plane = ubo.screen.z;
+  const float far_plane = ubo.screen.w;
   Texture2D<float4> color_texture = hierro_texture(push.color_tex);
   Texture2D<float4> hiz0 = hierro_texture(push.hiz0_tex);
-  Texture2D<float4> hiz1 = hierro_texture(push.hiz1_tex);
-  Texture2D<float4> hiz2 = hierro_texture(push.hiz2_tex);
-  Texture2D<float4> hiz3 = hierro_texture(push.hiz3_tex);
-  Hit result = { float3(0.0, 0.0, 0.0), false };
+  Hit result = { float3(0.0, 0.0, 0.0), float2(0.0, 0.0), false };
+
+  const float epsilon = 0.0001;
+  const float4 start_clip = mul(ubo.view_proj, float4(origin, 1.0));
+  if (start_clip.w <= epsilon) {
+    return result;
+  }
+  const float4 unclipped_end_clip = mul(
+    ubo.view_proj,
+    float4(origin + direction * max_distance, 1.0)
+  );
+  float end_t = max_distance;
+  float4 end_clip = unclipped_end_clip;
+  if (end_clip.w <= epsilon) {
+    const float denominator = start_clip.w - end_clip.w;
+    const float clip_fraction = clamp(
+      (start_clip.w - epsilon) / max(denominator, 1e-5),
+      0.0,
+      1.0
+    );
+    end_t *= clip_fraction;
+    end_clip = mul(ubo.view_proj, float4(origin + direction * end_t, 1.0));
+  }
+  if (end_clip.w <= epsilon) {
+    return result;
+  }
+
+  const float2 start_uv = start_clip.xy / start_clip.w * 0.5 + 0.5;
+  float2 end_uv = end_clip.xy / end_clip.w * 0.5 + 0.5;
+  if (
+    start_uv.x < 0.0 || start_uv.x > 1.0
+    || start_uv.y < 0.0 || start_uv.y > 1.0
+  ) {
+    return result;
+  }
+  const float start_z = start_clip.z / start_clip.w;
+  float end_z = end_clip.z / end_clip.w;
+
+  // Keep the screen-space segment inside the viewport so the available steps
+  // cover the visible reflection range instead of exiting on the first sample.
+  const float2 uv_delta = end_uv - start_uv;
+  float max_fraction = 1.0;
+  if (abs(uv_delta.x) > 1e-6) {
+    const float boundary = uv_delta.x > 0.0 ? 1.0 : 0.0;
+    max_fraction = min(max_fraction, (boundary - start_uv.x) / uv_delta.x);
+  }
+  if (abs(uv_delta.y) > 1e-6) {
+    const float boundary = uv_delta.y > 0.0 ? 1.0 : 0.0;
+    max_fraction = min(max_fraction, (boundary - start_uv.y) / uv_delta.y);
+  }
+  max_fraction = clamp(max_fraction, 0.0, 1.0);
+  end_uv = start_uv + uv_delta * max_fraction;
+  end_z = lerp(start_z, end_z, max_fraction);
+
   float previous_t = 0.0;
   float hit_t = 0.0;
   bool found = false;
+  float previous_ray_linear = linearize_depth(start_z, near_plane, far_plane);
+  float previous_scene_linear = previous_ray_linear;
   for (uint i = 0u; i < steps; ++i) {
-    const float t = step_distance * float(i + 1u);
-    const float3 position = origin + direction * t;
-    const float4 clip = mul(ubo.view_proj, float4(position, 1.0));
-    if (clip.w <= 0.0001) {
-      break;
-    }
-    const float2 uv = clip.xy / clip.w * 0.5 + 0.5;
+    const float t = clamp(
+      (float(i) + 0.5 + jitter) / float(steps),
+      0.0,
+      0.9999
+    );
+    const float2 uv = lerp(start_uv, end_uv, t);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
       break;
     }
-    const float ray_depth = clip.z / clip.w;
-    const float scene_depth = sample_depth(uv);
+    const float ray_depth = lerp(start_z, end_z, t);
+    const float scene_depth = hiz0.Sample(hierro_sampler(push.hiz0_samp), uv).r;
     if (scene_depth >= 0.99999) {
       previous_t = t;
       continue;
     }
-    float hiz_depth = 0.0;
-    if (t > max_distance * 0.8) {
-      hiz_depth = hiz3.Sample(hierro_sampler(push.hiz3_samp), uv).r;
-    } else if (t > max_distance * 0.55) {
-      hiz_depth = hiz2.Sample(hierro_sampler(push.hiz2_samp), uv).r;
-    } else if (t > max_distance * 0.28) {
-      hiz_depth = hiz1.Sample(hierro_sampler(push.hiz1_samp), uv).r;
-    } else {
-      hiz_depth = hiz0.Sample(hierro_sampler(push.hiz0_samp), uv).r;
-    }
-    if (ray_depth < hiz_depth - 0.0005) {
-      previous_t = t;
-      continue;
-    }
-    if (ray_depth > scene_depth && ray_depth - scene_depth < max(thickness * 0.25, 0.005)) {
+    const float linear_ray = linearize_depth(ray_depth, near_plane, far_plane);
+    const float linear_scene = linearize_depth(scene_depth, near_plane, far_plane);
+    // A depth-sign crossing catches thin surfaces between sparse screen steps.
+    const bool crossed = previous_ray_linear <= previous_scene_linear
+      && linear_ray > linear_scene;
+    if (
+      linear_ray > linear_scene
+      && ((linear_ray - linear_scene) < thickness || crossed)
+    ) {
       found = true;
       hit_t = t;
       break;
     }
     previous_t = t;
+    previous_ray_linear = linear_ray;
+    previous_scene_linear = linear_scene;
   }
   if (!found) {
     return result;
@@ -142,35 +196,33 @@ Hit trace_ray(float3 origin, float3 direction) {
 
   float low = previous_t;
   float high = hit_t;
-  for (int refine = 0; refine < 4; ++refine) {
+  for (int refine = 0; refine < 3; ++refine) {
     const float middle = (low + high) * 0.5;
-    const float3 position = origin + direction * middle;
-    const float4 clip = mul(ubo.view_proj, float4(position, 1.0));
-    if (clip.w <= 0.0001) {
-      break;
-    }
-    const float2 uv = clip.xy / clip.w * 0.5 + 0.5;
+    const float2 uv = lerp(start_uv, end_uv, middle);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
       break;
     }
-    const float ray_depth = clip.z / clip.w;
-    const float scene_depth = sample_depth(uv);
-    if (ray_depth > scene_depth) {
+    const float scene_depth = hiz0.Sample(hierro_sampler(push.hiz0_samp), uv).r;
+    if (scene_depth >= 0.99999) {
+      low = middle;
+      continue;
+    }
+    const float ray_depth = lerp(start_z, end_z, middle);
+    const float linear_ray = linearize_depth(ray_depth, near_plane, far_plane);
+    const float linear_scene = linearize_depth(scene_depth, near_plane, far_plane);
+    if (linear_ray > linear_scene) {
       high = middle;
     } else {
       low = middle;
     }
   }
-  const float3 position = origin + direction * high;
-  const float4 clip = mul(ubo.view_proj, float4(position, 1.0));
-  if (clip.w <= 0.0001) {
+
+  const float2 hit_uv = lerp(start_uv, end_uv, high);
+  if (hit_uv.x < 0.0 || hit_uv.x > 1.0 || hit_uv.y < 0.0 || hit_uv.y > 1.0) {
     return result;
   }
-  const float2 uv = clip.xy / clip.w * 0.5 + 0.5;
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-    return result;
-  }
-  result.color = color_texture.Sample(hierro_sampler(push.color_samp), uv).rgb;
+  result.color = color_texture.Sample(hierro_sampler(push.color_samp), hit_uv).rgb;
+  result.uv = hit_uv;
   result.hit = true;
   return result;
 }
@@ -187,13 +239,15 @@ TraceOut fragMain(VSOut input) : SV_Target {
   }
   const float3 world_pos = reconstruct_world(input.uv, depth);
   const float3 view_dir = normalize(ubo.camera_pos.xyz - world_pos);
-  float3 normal = depth_normal(input.uv);
+  float3 normal;
   float roughness = 0.6;
   if (push.normal_tex != 0xffffffffu && ubo.params1.x > 0.5) {
     const float4 normal_roughness =
       hierro_texture(push.normal_tex).Sample(hierro_sampler(push.normal_samp), input.uv);
     normal = normalize(normal_roughness.xyz);
     roughness = clamp(normal_roughness.a, 0.04, 1.0);
+  } else {
+    normal = depth_normal(input.uv);
   }
   const float2 pixel = input.pos.xy;
   const float random = ign(pixel, ubo.params0.w);
@@ -210,15 +264,15 @@ TraceOut fragMain(VSOut input) : SV_Target {
   if (ubo.params1.y > 0.5 && roughness <= ubo.params0.z) {
     const float3 reflection = reflect(-view_dir, normal);
     const float3 ray_dir = normalize(lerp(reflection, hemisphere, roughness * 0.5));
-    const Hit hit = trace_ray(world_pos + normal * 0.02, ray_dir);
+    const Hit hit = trace_ray(world_pos + normal * 0.02, ray_dir, random);
     if (hit.hit) {
-      const float2 edge = smoothstep(float2(0.0, 0.0), float2(0.08, 0.08), input.uv)
-        * smoothstep(float2(0.0, 0.0), float2(0.08, 0.08), 1.0 - input.uv);
+      const float2 edge = smoothstep(float2(0.0, 0.0), float2(0.08, 0.08), hit.uv)
+        * smoothstep(float2(0.0, 0.0), float2(0.08, 0.08), 1.0 - hit.uv);
       output.ssr = float4(hit.color, edge.x * edge.y);
     }
   }
   if (ubo.params1.z > 0.5) {
-    const Hit hit = trace_ray(world_pos + normal * 0.02, hemisphere);
+    const Hit hit = trace_ray(world_pos + normal * 0.02, hemisphere, random);
     if (hit.hit) {
       output.ssgi = float4(hit.color, 1.0);
     }

@@ -74,16 +74,49 @@ hierro::Status setup_sponza(hierro::World& world, const std::filesystem::path& s
   camera.near_plane = 0.1f;
   camera.far_plane = 120.f;
 
+  auto& environment = world.ensure_resource<hierro::Environment>();
+  environment.ibl_intensity = 0.35f;
+
   world.spawn(
     hierro::DirectionalLight {
       .direction = { -0.4f, -1.f, -0.25f },
       .color = { 1.f, 0.94f, 0.82f },
-      .intensity = 4.5f,
+      .intensity = 5.0f,
       .cast_shadows = true,
       .shadow_max_distance = 80.f,
       .shadow_bias = 0.0005f,
     }
   );
+
+  if (auto* render = world.try_resource<hierro::RenderDevice>()) {
+    ASSIGN_OR_RETURN(
+      auto platform_mesh,
+      render->resources().add_mesh("ssrt_marble_platform", hierro::MeshData::cube())
+    );
+    ASSIGN_OR_RETURN(
+      auto sphere_mesh,
+      render->resources().add_mesh("ssrt_metal_sphere", hierro::MeshData::sphere())
+    );
+    auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+
+    hierro::StandardMaterial marble;
+    marble.base_color = { 0.045f, 0.038f, 0.032f, 1.f };
+    marble.metallic = 0.15f;
+    marble.roughness = 0.06f;
+    world.spawn(
+      hierro::Transform { .position = { -4.f, 0.02f, 0.f }, .scale = { 6.f, 0.04f, 3.f } },
+      hierro::MeshRenderer { platform_mesh, {}, {}, true, materials.add(marble) }
+    );
+
+    hierro::StandardMaterial chrome;
+    chrome.base_color = { 0.92f, 0.89f, 0.84f, 1.f };
+    chrome.metallic = 0.95f;
+    chrome.roughness = 0.08f;
+    world.spawn(
+      hierro::Transform { .position = { -4.f, 0.69f, 0.f }, .scale = { 0.65f, 0.65f, 0.65f } },
+      hierro::MeshRenderer { sphere_mesh, {}, {}, true, materials.add(chrome) }
+    );
+  }
 
   struct FireLight {
     glm::vec3 position;

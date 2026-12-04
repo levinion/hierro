@@ -69,17 +69,23 @@ DenoiseOut fragMain(VSOut input) : SV_Target {
     return output;
   }
 
+  // Half-resolution Hi-Z depth keeps the 3x3 spatial kernel cache-friendly.
   Texture2D<float4> depth_texture = hierro_texture(push.depth_tex);
   SamplerState depth_sampler = hierro_sampler(push.depth_samp);
   const float depth = sample_depth(depth_texture, depth_sampler, input.uv);
+  if (depth >= 0.99999) {
+    output.ssr = float4(0.0, 0.0, 0.0, 0.0);
+    output.ssgi = float4(0.0, 0.0, 0.0, 0.0);
+    return output;
+  }
   float3 normal = float3(0.0, 1.0, 0.0);
   if (push.normal_tex != 0xffffffffu && ubo.params0.z > 0.5) {
     normal = normalize(
       hierro_texture(push.normal_tex).Sample(hierro_sampler(push.normal_samp), input.uv).xyz
     );
   }
-  const float2 full_texel = ubo.params1.xy;
   const float2 half_texel = ubo.params1.zw;
+  const float2 tap_step = half_texel * 1.5;
   float3 sum_ssr = float3(0.0, 0.0, 0.0);
   float3 sum_ssgi = float3(0.0, 0.0, 0.0);
   float sum_ssr_a = 0.0;
@@ -89,11 +95,13 @@ DenoiseOut fragMain(VSOut input) : SV_Target {
   float3 min_ssgi = float3(1e20, 1e20, 1e20);
   float3 max_ssgi = float3(-1e20, -1e20, -1e20);
   float weight_sum = 0.0;
-  for (int y = -2; y <= 2; ++y) {
-    for (int x = -2; x <= 2; ++x) {
-      const float2 uv = input.uv + float2(x, y) * half_texel;
+  for (int y = -1; y <= 1; ++y) {
+    for (int x = -1; x <= 1; ++x) {
+      const float2 uv = input.uv + float2(x, y) * tap_step;
       const float neighbor_depth = sample_depth(depth_texture, depth_sampler, uv);
-      if (abs(neighbor_depth - depth) > 0.015) {
+      if (
+        abs(neighbor_depth - depth) > max(0.002, (1.0 - depth) * 0.15)
+      ) {
         continue;
       }
       float weight = exp(-float(x * x + y * y) * 0.18);
