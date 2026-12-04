@@ -42,6 +42,12 @@ namespace {
     key += graphics.depth_test ? '1' : '0';
     key += graphics.depth_write ? '1' : '0';
     key += ',';
+    key += graphics.depth_bias ? '1' : '0';
+    key += ',';
+    key += std::to_string(graphics.depth_bias_constant);
+    key += ',';
+    key += std::to_string(graphics.depth_bias_slope);
+    key += ',';
     key += std::to_string(static_cast<uint32_t>(graphics.blend));
     key += ',';
     key += std::to_string(static_cast<uint32_t>(graphics.samples));

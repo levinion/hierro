@@ -1425,6 +1425,7 @@ hierro::Status run_frustum_culling() {
 struct OcclusionSceneState {
   entt::entity plate = entt::null;
   entt::entity hidden = entt::null;
+  entt::entity camera = entt::null;
 };
 
 hierro::Status setup_occlusion_scene(hierro::World& world) {
@@ -1450,7 +1451,7 @@ hierro::Status setup_occlusion_scene(hierro::World& world) {
     hierro::Transform { .position = { 0.f, 0.f, -2.f } },
     hierro::MeshRenderer { hidden_mesh, {}, {}, true, {} }
   );
-  world.spawn(
+  state.camera = world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
     hierro::Camera {}
   );
@@ -1474,7 +1475,7 @@ hierro::Status run_occlusion_culling() {
   auto& world = app.world();
   uint64_t last_generation = 0;
   bool monotonic = true;
-  for (uint32_t frame = 0; frame < 4; ++frame) {
+  for (uint32_t frame = 0; frame < 2; ++frame) {
     RETURN_IF_ERROR(app.update());
     auto* active_render = world.try_resource<hierro::RenderDevice>();
     const uint64_t generation = active_render->get_renderer().occlusion_results().generation;
@@ -1482,6 +1483,18 @@ hierro::Status run_occlusion_culling() {
     last_generation = generation;
   }
   test::check(monotonic, "occlusion results never regress to an older generation");
+  test::check(
+    world.resource<hierro::CullingStats>().occlusion_culled == 0,
+    "a single occluded query frame does not hide a draw"
+  );
+  for (uint32_t frame = 0; frame < 2; ++frame) {
+    RETURN_IF_ERROR(app.update());
+    auto* active_render = world.try_resource<hierro::RenderDevice>();
+    const uint64_t generation = active_render->get_renderer().occlusion_results().generation;
+    monotonic = monotonic && generation >= last_generation;
+    last_generation = generation;
+  }
+  test::check(monotonic, "occlusion result generations stay monotonic after hysteresis");
   auto* render = world.try_resource<hierro::RenderDevice>();
   test::check(
     render && render->get_renderer().occlusion_query_capacity() == 8,
@@ -1520,6 +1533,57 @@ hierro::Status run_occlusion_culling() {
             == static_cast<uint32_t>(entt::to_integral(hidden_entity)));
   }
   test::check(hidden_visible, "the formerly hidden draw returns to the visible list");
+  return hierro::Ok();
+}
+
+hierro::Status run_stale_occlusion_cleanup() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::FrustumCullingPlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = color;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  app.add_plugin<hierro::OcclusionCullingPlugin>();
+  app.add_system(hierro::Stage::Startup, setup_occlusion_scene);
+  auto& world = app.world();
+  for (uint32_t frame = 0; frame < 4; ++frame) {
+    RETURN_IF_ERROR(app.update());
+  }
+  auto& state = world.resource<OcclusionSceneState>();
+  test::check(
+    world.resource<hierro::CullingStats>().occlusion_culled >= 1,
+    "stale-state setup hides the occluded draw"
+  );
+
+  world.registry().get<hierro::Transform>(state.camera) =
+    hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 10.f });
+  for (uint32_t frame = 0; frame < 3; ++frame) {
+    RETURN_IF_ERROR(app.update());
+  }
+  bool hidden_candidate = false;
+  const auto& away = world.resource<hierro::FrameSceneData>();
+  for (const uint32_t index : away.occlusion_candidates) {
+    hidden_candidate = hidden_candidate
+      || (index < away.draws.size()
+          && away.draws[index].entity_id == static_cast<uint32_t>(entt::to_integral(state.hidden)));
+  }
+  test::check(!hidden_candidate, "looking away evicts the hidden entity from query candidates");
+
+  world.registry().get<hierro::Transform>(state.camera) =
+    hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f });
+  RETURN_IF_ERROR(app.update());
+  bool hidden_visible = false;
+  const auto& frame = world.resource<hierro::FrameSceneData>();
+  for (const uint32_t index : frame.visible_draws) {
+    hidden_visible = hidden_visible
+      || (index < frame.draws.size()
+          && frame.draws[index].entity_id
+            == static_cast<uint32_t>(entt::to_integral(state.hidden)));
+  }
+  test::check(hidden_visible, "returning to the frustum does not reuse stale occlusion streaks");
   return hierro::Ok();
 }
 
@@ -1566,6 +1630,69 @@ hierro::Status run_culling_topology() {
   return hierro::Ok();
 }
 
+struct WallSelfOcclusionState {
+  entt::entity camera = entt::null;
+  entt::entity wall = entt::null;
+};
+
+hierro::Status setup_wall_self_occlusion_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("wall occlusion test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(
+    auto wall_mesh,
+    render->resources().add_mesh("wall_self", hierro::MeshData::cube())
+  );
+  auto& state = world.insert_resource<WallSelfOcclusionState>();
+  state.wall = world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 0.f }, .scale = { 6.f, 6.f, 0.4f } },
+    hierro::MeshRenderer { wall_mesh, {}, {}, true, {} }
+  );
+  state.camera = world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
+    hierro::Camera {}
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_wall_self_occlusion() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = color;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  hierro::OcclusionCullingConfig occlusion;
+  occlusion.max_queries = 4;
+  app.add_plugin<hierro::OcclusionCullingPlugin>(occlusion);
+  app.add_system(hierro::Stage::Startup, setup_wall_self_occlusion_scene);
+  auto& world = app.world();
+  bool wall_always_visible = true;
+  for (uint32_t frame = 0; frame < 8; ++frame) {
+    RETURN_IF_ERROR(app.update());
+    auto& camera_transform =
+      world.registry().get<hierro::Transform>(world.resource<WallSelfOcclusionState>().camera);
+    camera_transform.position.x = (frame & 1u) != 0u ? 0.0002f : -0.0002f;
+    camera_transform.position.z = 5.f + ((frame & 2u) != 0u ? 0.0001f : -0.0001f);
+    const auto& stats = world.resource<hierro::CullingStats>();
+    const auto& frame_data = world.resource<hierro::FrameSceneData>();
+    const auto wall_entity = world.resource<WallSelfOcclusionState>().wall;
+    bool wall_visible = false;
+    for (const uint32_t index : frame_data.visible_draws) {
+      wall_visible = wall_visible
+        || (index < frame_data.draws.size()
+            && frame_data.draws[index].entity_id
+              == static_cast<uint32_t>(entt::to_integral(wall_entity)));
+    }
+    wall_always_visible = wall_always_visible && stats.occlusion_culled == 0 && wall_visible;
+  }
+  test::check(wall_always_visible, "coplanar wall proxy stays visible with hardware depth bias");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1580,6 +1707,8 @@ int main() {
   EXIT_IF_ERROR(run_cascaded_shadow_splits());
   EXIT_IF_ERROR(run_frustum_culling());
   EXIT_IF_ERROR(run_occlusion_culling());
+  EXIT_IF_ERROR(run_wall_self_occlusion());
+  EXIT_IF_ERROR(run_stale_occlusion_cleanup());
   EXIT_IF_ERROR(run_culling_topology());
   EXIT_IF_ERROR(run_taa_jitter());
   EXIT_IF_ERROR(run_hierarchy_and_cycle());

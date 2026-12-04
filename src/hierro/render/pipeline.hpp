@@ -48,6 +48,9 @@ struct GraphicsPipelineState {
   CompareOp depth_compare = CompareOp::eLess;
   bool depth_test = true; // Only applies when depth_format != eUndefined.
   bool depth_write = true; // Only applies when depth_format != eUndefined.
+  bool depth_bias = false;
+  float depth_bias_constant = 0.f;
+  float depth_bias_slope = 0.f;
   BlendMode blend = BlendMode::eNone;
   SampleCount samples = SampleCount::e1;
   std::string vertex_entry = "vertMain";

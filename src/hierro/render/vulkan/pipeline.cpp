@@ -192,7 +192,10 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
                       .setPolygonMode(to_vk_polygon_mode(desc.graphics.polygon_mode))
                       .setCullMode(to_vk_cull_mode(desc.graphics.cull_mode))
                       .setFrontFace(to_vk_front_face(desc.graphics.front_face))
-                      .setDepthBiasEnable(vk::False)
+                      .setDepthBiasEnable(desc.graphics.depth_bias ? vk::True : vk::False)
+                      .setDepthBiasConstantFactor(desc.graphics.depth_bias_constant)
+                      .setDepthBiasSlopeFactor(desc.graphics.depth_bias_slope)
+                      .setDepthBiasClamp(0.0f)
                       .setLineWidth(1.0f);
 
   auto multisampling = vk::PipelineMultisampleStateCreateInfo()

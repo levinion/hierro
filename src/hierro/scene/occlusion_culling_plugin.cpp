@@ -8,12 +8,12 @@
 #include "hierro/scene/frustum_culling_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
-#include <array>
 #include <glm/glm.hpp>
 #include <limits>
 #include <glm/gtc/matrix_transform.hpp>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -27,12 +27,29 @@ namespace {
 
   static_assert(sizeof(OcclusionPush) == 80);
 
-  bool point_inside_expanded_aabb(const DrawItem& draw, const glm::vec3& point, float margin) {
+  glm::vec4 matrix_row(const glm::mat4& matrix, int row) {
+    return glm::vec4(matrix[0][row], matrix[1][row], matrix[2][row], matrix[3][row]);
+  }
+
+  bool intersects_near_plane_or_camera(
+    const DrawItem& draw,
+    const glm::mat4& view_proj,
+    const glm::vec3& camera_pos
+  ) {
     if (!draw.local_bounds.valid) {
-      return false;
+      return true;
     }
+    glm::vec4 near_plane = matrix_row(view_proj, 2);
+    const float near_length = glm::length(glm::vec3(near_plane));
+    if (near_length <= 1e-8f) {
+      return true;
+    }
+    near_plane /= near_length;
+
     glm::vec3 world_min(std::numeric_limits<float>::max());
     glm::vec3 world_max(-std::numeric_limits<float>::max());
+    float min_distance = std::numeric_limits<float>::max();
+    float max_distance = -std::numeric_limits<float>::max();
     const glm::vec3& local_min = draw.local_bounds.aabb_min;
     const glm::vec3& local_max = draw.local_bounds.aabb_max;
     for (uint32_t index = 0; index < 8; ++index) {
@@ -44,10 +61,18 @@ namespace {
       const glm::vec3 world = glm::vec3(draw.model * glm::vec4(corner, 1.f));
       world_min = glm::min(world_min, world);
       world_max = glm::max(world_max, world);
+      const float distance = glm::dot(glm::vec3(near_plane), world) + near_plane.w;
+      min_distance = std::min(min_distance, distance);
+      max_distance = std::max(max_distance, distance);
     }
-    return point.x >= world_min.x - margin && point.x <= world_max.x + margin
-      && point.y >= world_min.y - margin && point.y <= world_max.y + margin
-      && point.z >= world_min.z - margin && point.z <= world_max.z + margin;
+
+    constexpr float kMargin = 0.05f;
+    const bool crosses_near_plane = min_distance <= kMargin && max_distance >= -kMargin;
+    const bool camera_inside = camera_pos.x >= world_min.x - kMargin
+      && camera_pos.x <= world_max.x + kMargin && camera_pos.y >= world_min.y - kMargin
+      && camera_pos.y <= world_max.y + kMargin && camera_pos.z >= world_min.z - kMargin
+      && camera_pos.z <= world_max.z + kMargin;
+    return crosses_near_plane || camera_inside;
   }
 
   glm::mat4 aabb_matrix(const MeshBounds& bounds) {
@@ -72,8 +97,9 @@ namespace {
 
 struct OcclusionCullingPlugin::State {
   MeshAddress proxy {};
-  std::unordered_map<uint32_t, bool> entity_visibility;
+  std::unordered_map<uint32_t, uint8_t> occluded_streak;
   std::unordered_map<uint64_t, std::vector<uint32_t>> generation_entities;
+  uint64_t last_applied_generation = 0;
 };
 
 OcclusionCullingPlugin::OcclusionCullingPlugin(OcclusionCullingConfig config) :
@@ -135,6 +161,9 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
         .depth_compare = CompareOp::eLessOrEqual,
         .depth_test = true,
         .depth_write = false,
+        .depth_bias = true,
+        .depth_bias_constant = -2.0f,
+        .depth_bias_slope = -1.0f,
         .samples = graph.image_samples(*depth),
         .fragment_entry = "",
       }
@@ -192,14 +221,21 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
     auto& frame = world.resource<FrameSceneData>();
     auto& stats = world.resource<CullingStats>();
     const auto& snapshot = render->get_renderer().occlusion_results();
-    if (snapshot.generation != 0) {
+    if (snapshot.generation != 0 && snapshot.generation != this->state_->last_applied_generation) {
+      this->state_->last_applied_generation = snapshot.generation;
       const auto found = this->state_->generation_entities.find(snapshot.generation);
       if (found != this->state_->generation_entities.end()) {
         const size_t count =
           std::min({ found->second.size(), snapshot.samples.size(), snapshot.available.size() });
         for (size_t i = 0; i < count; ++i) {
-          if (snapshot.available[i] != 0) {
-            this->state_->entity_visibility[found->second[i]] = snapshot.samples[i] > 0;
+          if (snapshot.available[i] == 0) {
+            continue;
+          }
+          auto& streak = this->state_->occluded_streak[found->second[i]];
+          if (snapshot.samples[i] > 0) {
+            streak = 0;
+          } else {
+            streak = static_cast<uint8_t>(std::min<uint32_t>(uint32_t(streak) + 1u, 255u));
           }
         }
       }
@@ -215,10 +251,15 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
       const auto& draw = frame.draws[draw_index];
       bool draw_visible = true;
       if (draw.local_bounds.valid) {
-        const auto visibility = this->state_->entity_visibility.find(draw.entity_id);
-        const bool camera_inside = point_inside_expanded_aabb(draw, frame.camera_pos, 0.25f);
-        if (visibility != this->state_->entity_visibility.end() && !camera_inside) {
-          draw_visible = visibility->second;
+        auto streak = this->state_->occluded_streak.find(draw.entity_id);
+        const bool near_plane_or_camera =
+          intersects_near_plane_or_camera(draw, frame.view_proj_unjittered, frame.camera_pos);
+        if (streak != this->state_->occluded_streak.end()) {
+          if (near_plane_or_camera) {
+            streak->second = 0;
+          } else if (streak->second >= 2) {
+            draw_visible = false;
+          }
         }
       }
       if (draw_visible) {
@@ -228,6 +269,23 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
       }
     }
     frame.visible_draws = std::move(visible);
+
+    std::unordered_set<uint32_t> active_entities;
+    active_entities.reserve(frame.occlusion_candidates.size());
+    for (const uint32_t draw_index : frame.occlusion_candidates) {
+      if (draw_index < frame.draws.size()) {
+        active_entities.insert(frame.draws[draw_index].entity_id);
+      }
+    }
+    for (auto it = this->state_->occluded_streak.begin();
+         it != this->state_->occluded_streak.end();) {
+      if (!active_entities.contains(it->first)) {
+        it = this->state_->occluded_streak.erase(it);
+      } else {
+        ++it;
+      }
+    }
+
     stats.total_draws = static_cast<uint32_t>(frame.draws.size());
     stats.occlusion_culled = occlusion_culled;
     stats.visible_draws = static_cast<uint32_t>(frame.visible_draws.size());
