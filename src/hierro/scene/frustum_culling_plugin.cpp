@@ -1,5 +1,6 @@
 #include "hierro/scene/frustum_culling_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/scene/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <array>
@@ -47,20 +48,22 @@ std::vector<PluginId> FrustumCullingPlugin::after_plugins() const {
 hierro::Status FrustumCullingPlugin::build(App& app) {
   app.world().ensure_resource<CullingStats>();
   app.add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
-    auto& frame = world.resource<FrameSceneData>();
+    const auto& camera = world.resource<FrameCamera>();
+    const auto& draws = world.resource<FrameDraws>();
+    auto& visible_draws = world.resource<VisibleDraws>();
     auto& stats = world.resource<CullingStats>();
-    const auto planes = extract_planes(frame.view_proj_unjittered);
+    const auto planes = extract_planes(camera.view_proj_unjittered);
 
     std::vector<uint32_t> visible;
     std::vector<uint32_t> candidates;
-    visible.reserve(frame.visible_draws.size());
-    candidates.reserve(frame.occlusion_candidates.size());
+    visible.reserve(visible_draws.visible.size());
+    candidates.reserve(visible_draws.occlusion_candidates.size());
     uint32_t frustum_culled = 0;
-    for (const uint32_t draw_index : frame.visible_draws) {
-      if (draw_index >= frame.draws.size()) {
+    for (const uint32_t draw_index : visible_draws.visible) {
+      if (draw_index >= draws.items.size()) {
         continue;
       }
-      const auto& draw = frame.draws[draw_index];
+      const auto& draw = draws.items[draw_index];
       bool culled = false;
       if (draw.local_bounds.valid) {
         for (const auto& plane : planes) {
@@ -80,12 +83,12 @@ hierro::Status FrustumCullingPlugin::build(App& app) {
         candidates.push_back(draw_index);
       }
     }
-    frame.visible_draws = std::move(visible);
-    frame.occlusion_candidates = std::move(candidates);
-    stats.total_draws = static_cast<uint32_t>(frame.draws.size());
+    visible_draws.visible = std::move(visible);
+    visible_draws.occlusion_candidates = std::move(candidates);
+    stats.total_draws = static_cast<uint32_t>(draws.items.size());
     stats.frustum_culled = frustum_culled;
     stats.occlusion_culled = 0;
-    stats.visible_draws = static_cast<uint32_t>(frame.visible_draws.size());
+    stats.visible_draws = static_cast<uint32_t>(visible_draws.visible.size());
     return hierro::Ok();
   });
   return hierro::Ok();

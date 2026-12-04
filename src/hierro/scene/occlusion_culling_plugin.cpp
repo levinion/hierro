@@ -4,6 +4,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/vertex.hpp"
+#include "hierro/scene/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/frustum_culling_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
@@ -169,28 +170,31 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
       }
     ));
     pass.on_execute([this, world_ptr](RenderContext& ctx) -> hierro::Status {
-      const auto& frame = world_ptr->resource<FrameSceneData>();
+      const auto& camera = world_ptr->resource<FrameCamera>();
+      const auto& draws = world_ptr->resource<FrameDraws>();
+      const auto& visible_draws = world_ptr->resource<VisibleDraws>();
       auto& renderer = world_ptr->resource<RenderDevice>().get_renderer();
       const uint64_t generation = renderer.current_occlusion_generation();
       const uint32_t query_limit = std::min(
         this->config_.max_queries,
-        static_cast<uint32_t>(frame.occlusion_candidates.size())
+        static_cast<uint32_t>(visible_draws.occlusion_candidates.size())
       );
       std::vector<uint32_t> queried_entities;
       queried_entities.reserve(query_limit);
       uint32_t query_index = 0;
-      for (const uint32_t draw_index : frame.occlusion_candidates) {
+      for (const uint32_t draw_index : visible_draws.occlusion_candidates) {
         if (query_index >= query_limit) {
           break;
         }
-        if (draw_index >= frame.draws.size()) {
+        if (draw_index >= draws.items.size()) {
           continue;
         }
-        const auto& draw = frame.draws[draw_index];
+        const auto& draw = draws.items[draw_index];
         if (!draw.local_bounds.valid) {
           continue;
         }
-        const glm::mat4 mvp = frame.proj * frame.view * draw.model * aabb_matrix(draw.local_bounds);
+        const glm::mat4 mvp =
+          camera.proj * camera.view * draw.model * aabb_matrix(draw.local_bounds);
         RETURN_IF_ERROR(ctx.begin_occlusion_query(query_index));
         ctx.push_data(
           OcclusionPush {
@@ -218,7 +222,9 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
     if (!render) {
       return hierro::Ok();
     }
-    auto& frame = world.resource<FrameSceneData>();
+    const auto& camera = world.resource<FrameCamera>();
+    const auto& draws = world.resource<FrameDraws>();
+    auto& visible_draws = world.resource<VisibleDraws>();
     auto& stats = world.resource<CullingStats>();
     const auto& snapshot = render->get_renderer().occlusion_results();
     if (snapshot.generation != 0 && snapshot.generation != this->state_->last_applied_generation) {
@@ -242,18 +248,18 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
     }
 
     std::vector<uint32_t> visible;
-    visible.reserve(frame.visible_draws.size());
+    visible.reserve(visible_draws.visible.size());
     uint32_t occlusion_culled = 0;
-    for (const uint32_t draw_index : frame.visible_draws) {
-      if (draw_index >= frame.draws.size()) {
+    for (const uint32_t draw_index : visible_draws.visible) {
+      if (draw_index >= draws.items.size()) {
         continue;
       }
-      const auto& draw = frame.draws[draw_index];
+      const auto& draw = draws.items[draw_index];
       bool draw_visible = true;
       if (draw.local_bounds.valid) {
         auto streak = this->state_->occluded_streak.find(draw.entity_id);
         const bool near_plane_or_camera =
-          intersects_near_plane_or_camera(draw, frame.view_proj_unjittered, frame.camera_pos);
+          intersects_near_plane_or_camera(draw, camera.view_proj_unjittered, camera.camera_pos);
         if (streak != this->state_->occluded_streak.end()) {
           if (near_plane_or_camera) {
             streak->second = 0;
@@ -268,13 +274,13 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
         ++occlusion_culled;
       }
     }
-    frame.visible_draws = std::move(visible);
+    visible_draws.visible = std::move(visible);
 
     std::unordered_set<uint32_t> active_entities;
-    active_entities.reserve(frame.occlusion_candidates.size());
-    for (const uint32_t draw_index : frame.occlusion_candidates) {
-      if (draw_index < frame.draws.size()) {
-        active_entities.insert(frame.draws[draw_index].entity_id);
+    active_entities.reserve(visible_draws.occlusion_candidates.size());
+    for (const uint32_t draw_index : visible_draws.occlusion_candidates) {
+      if (draw_index < draws.items.size()) {
+        active_entities.insert(draws.items[draw_index].entity_id);
       }
     }
     for (auto it = this->state_->occluded_streak.begin();
@@ -286,9 +292,9 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
       }
     }
 
-    stats.total_draws = static_cast<uint32_t>(frame.draws.size());
+    stats.total_draws = static_cast<uint32_t>(draws.items.size());
     stats.occlusion_culled = occlusion_culled;
-    stats.visible_draws = static_cast<uint32_t>(frame.visible_draws.size());
+    stats.visible_draws = static_cast<uint32_t>(visible_draws.visible.size());
     return hierro::Ok();
   });
   return hierro::Ok();

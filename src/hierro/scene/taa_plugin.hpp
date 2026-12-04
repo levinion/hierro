@@ -4,6 +4,7 @@
 #include "hierro/core/types.hpp"
 #include <cstdint>
 #include <filesystem>
+#include <glm/glm.hpp>
 #include <string>
 
 namespace hierro {
@@ -19,6 +20,13 @@ struct TaaConfig {
   std::string output_color_name = "scene.main_color";
   Format color_format = Format::eR16G16B16A16F;
   std::filesystem::path shader_path = "shaders/hierro_scene_taa.spv";
+};
+
+struct FrameTemporalCamera {
+  glm::mat4 prev_view_proj_unjittered { 1.f };
+  glm::vec2 jitter_ndc { 0.f };
+  uint64_t frame_index = 0;
+  bool history_valid = false;
 };
 
 class TaaPlugin final: public Plugin {

@@ -7,6 +7,7 @@
 #include <string_view>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
+#include <hierro/scene/culling_stats.hpp>
 
 namespace {
 struct Spin {

@@ -3,13 +3,39 @@
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/scene_render_resources.hpp"
 #include <glm/glm.hpp>
 #include <utility>
 
 namespace hierro {
+namespace {
+  struct alignas(16) SceneSkyUbo {
+    glm::mat4 inv_view_proj { 1.f };
+    glm::vec4 camera_pos { 0.f };
+    alignas(16) glm::vec4 sky_zenith { 0.f };
+    alignas(16) glm::vec4 sky_horizon { 0.f };
+    glm::vec4 ground_color { 0.f };
+    glm::vec4 sun_dir { 0.f, 1.f, 0.f, 0.f };
+    glm::vec4 sun_color { 1.f };
+  };
+
+  static_assert(sizeof(SceneSkyUbo) == 160);
+
+  struct SceneSkyPush {
+    GpuAddress ubo = 0;
+  };
+
+  static_assert(sizeof(SceneSkyPush) == 8);
+
+  glm::vec4 normalized_light_direction(const glm::vec3& direction) {
+    const float length_sq = glm::dot(direction, direction);
+    const glm::vec3 value =
+      length_sq > 0.000001f ? glm::normalize(direction) : glm::vec3(0.f, 0.f, -1.f);
+    return glm::vec4(value, 0.f);
+  }
+} // namespace
 
 SkyboxPlugin::SkyboxPlugin(SkyboxConfig config) : config_(std::move(config)) {}
 
@@ -63,21 +89,23 @@ hierro::Status SkyboxPlugin::build(App& app) {
     };
     RETURN_IF_ERROR(skybox.attach_pipeline(this->config_.shader_path, state));
     skybox.on_execute([world_ptr, apply_tonemap](RenderContext& ctx) -> hierro::Status {
-      const auto& frame = world_ptr->resource<FrameSceneData>();
-      if (!frame.environment.draw_skybox) {
+      const auto& camera = world_ptr->resource<FrameCamera>();
+      const auto& lights = world_ptr->resource<FrameLights>();
+      const auto& environment = world_ptr->resource<Environment>();
+      if (!environment.draw_skybox) {
         return hierro::Ok();
       }
-      detail::SceneSkyUbo ubo;
-      ubo.inv_view_proj = glm::inverse(frame.proj_unjittered * frame.view);
-      ubo.camera_pos = glm::vec4(frame.camera_pos, apply_tonemap ? 1.f : 0.f);
-      ubo.sky_zenith = glm::vec4(frame.environment.sky_zenith, 0.f);
-      ubo.sky_horizon = glm::vec4(frame.environment.sky_horizon, 0.f);
-      ubo.ground_color = glm::vec4(frame.environment.ground_color, 0.f);
-      const glm::vec4 sun_direction = detail::normalized_light_direction(frame.light_dir);
+      SceneSkyUbo ubo;
+      ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
+      ubo.camera_pos = glm::vec4(camera.camera_pos, apply_tonemap ? 1.f : 0.f);
+      ubo.sky_zenith = glm::vec4(environment.sky_zenith, 0.f);
+      ubo.sky_horizon = glm::vec4(environment.sky_horizon, 0.f);
+      ubo.ground_color = glm::vec4(environment.ground_color, 0.f);
+      const glm::vec4 sun_direction = normalized_light_direction(lights.directional_dir);
       ubo.sun_dir = glm::vec4(-sun_direction.x, -sun_direction.y, -sun_direction.z, 0.f);
-      ubo.sun_color = glm::vec4(frame.light_color * frame.light_intensity, 1.f);
+      ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
       ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-      ctx.push_data(detail::SceneSkyPush { ubo_address });
+      ctx.push_data(SceneSkyPush { ubo_address });
       ctx.draw(3);
       return hierro::Ok();
     });

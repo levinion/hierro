@@ -1,6 +1,7 @@
 #include "hierro/core.hpp"
 #include "hierro/hierro.hpp"
 #include "hierro/scene.hpp"
+#include "hierro/scene/culling_stats.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -135,9 +136,10 @@ hierro::Status setup_plugin_scene(hierro::World& world) {
   RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene_mesh.spv"));
   const auto* world_ptr = &world;
   pass.on_execute([world_ptr](hierro::RenderContext& ctx) -> hierro::Status {
-    const auto& frame_data = world_ptr->resource<hierro::FrameSceneData>();
-    for (const auto& draw : frame_data.draws) {
-      SceneUbo ubo { draw.model, frame_data.view, frame_data.proj };
+    const auto& camera = world_ptr->resource<hierro::FrameCamera>();
+    const auto& draws = world_ptr->resource<hierro::FrameDraws>();
+    for (const auto& draw : draws.items) {
+      SceneUbo ubo { draw.model, camera.view, camera.proj };
       ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
       ctx.push_data(ScenePush { draw.mesh.verts, draw.mesh.indices, ubo_address, draw.base_color });
       ctx.draw(draw.mesh.index_count);
@@ -553,10 +555,11 @@ hierro::Status run_extract_filtering() {
     hierro::MeshRenderer { stale_mesh, {}, { 0.f, 0.f, 1.f, 1.f }, true }
   );
 
-  ASSIGN_OR_RETURN(auto data, hierro::extract_scene(scene, resources, 1.f));
-  test::check(data.draws.size() == 1, "extract skips hidden and stale mesh entities");
+  RETURN_IF_ERROR(hierro::extract_scene(scene, resources, 1.f));
+  const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
+  test::check(draws.items.size() == 1, "extract skips hidden and stale mesh entities");
   test::check(
-    !data.draws.empty() && data.draws.front().mesh.index_count == 3,
+    !draws.items.empty() && draws.items.front().mesh.index_count == 3,
     "extract resolves a MeshAddress for visible entities"
   );
   return hierro::Ok();
@@ -588,16 +591,18 @@ hierro::Status run_end_to_end() {
   const auto light_entity = scene.create_entity("light");
   scene.registry().emplace<hierro::DirectionalLight>(light_entity);
 
-  ASSIGN_OR_RETURN(auto data, hierro::extract_scene(scene, resources, float(W) / float(H)));
-  test::check(data.draws.size() == 2, "extract flattens all visible scene draws");
+  RETURN_IF_ERROR(hierro::extract_scene(scene, resources, float(W) / float(H)));
+  const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
+  const auto& camera_frame = scene.registry().ctx().get<hierro::FrameCamera>();
+  test::check(draws.items.size() == 2, "extract flattens all visible scene draws");
 
   auto& graph = renderer->graph();
   auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto& pass = graph.add_pass("scene").write(color).clear_color(0.f, 0.f, 0.f, 1.f);
   RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene_mesh.spv"));
-  pass.on_execute([&data](hierro::RenderContext& ctx) -> hierro::Status {
-    for (const auto& draw : data.draws) {
-      SceneUbo ubo { draw.model, data.view, data.proj };
+  pass.on_execute([&draws, &camera_frame](hierro::RenderContext& ctx) -> hierro::Status {
+    for (const auto& draw : draws.items) {
+      SceneUbo ubo { draw.model, camera_frame.view, camera_frame.proj };
       ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
       ctx.push_data(ScenePush { draw.mesh.verts, draw.mesh.indices, ubo_address, draw.base_color });
       ctx.draw(draw.mesh.index_count);
@@ -1140,11 +1145,22 @@ hierro::Status run_shadow_texel_snapping() {
   directional.shadow_max_distance = 6.f;
   scene.registry().emplace<hierro::DirectionalLight>(light, directional);
 
-  ASSIGN_OR_RETURN(auto first, hierro::extract_scene(scene, renderer->resources(), 1.f));
+  RETURN_IF_ERROR(hierro::extract_scene(scene, renderer->resources(), 1.f));
+  const auto& first_camera = scene.registry().ctx().get<hierro::FrameCamera>();
+  const auto& frame_lights = scene.registry().ctx().get<hierro::FrameLights>();
+  const hierro::CascadedShadowSettings settings;
+  const auto first = hierro::compute_shadow_cascades(first_camera, frame_lights, settings, 2048.f);
   scene.registry().get<hierro::Transform>(camera).position.x += 0.0001f;
-  ASSIGN_OR_RETURN(auto second, hierro::extract_scene(scene, renderer->resources(), 1.f));
+  RETURN_IF_ERROR(hierro::extract_scene(scene, renderer->resources(), 1.f));
+  const auto& second_camera = scene.registry().ctx().get<hierro::FrameCamera>();
+  const auto second = hierro::compute_shadow_cascades(
+    second_camera,
+    scene.registry().ctx().get<hierro::FrameLights>(),
+    settings,
+    2048.f
+  );
   test::check(
-    matrix_near(first.cascade_view_proj[0], second.cascade_view_proj[0]),
+    matrix_near(first.view_proj[0], second.view_proj[0]),
     "sub-texel camera motion leaves the shadow light matrix snapped"
   );
   return hierro::Ok();
@@ -1260,29 +1276,40 @@ hierro::Status run_deferred_taa_topology() {
 }
 
 hierro::Status run_taa_jitter() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
-  hierro::Scene scene;
-  const auto camera = scene.create_entity("camera");
-  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 0.f };
-  scene.registry().emplace<hierro::Camera>(camera);
-  const auto light = scene.create_entity("light");
-  hierro::DirectionalLight directional;
-  directional.direction = { -0.4f, -1.f, -0.2f };
-  scene.registry().emplace<hierro::DirectionalLight>(light, directional);
-  auto& history = scene.registry().ctx().emplace<hierro::FrameSceneData>();
-  history.enable_jitter = true;
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = color;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  app.add_plugin<hierro::TaaPlugin>();
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }),
+      hierro::Camera {}
+    );
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.update());
 
-  ASSIGN_OR_RETURN(auto first, hierro::extract_scene(scene, renderer->resources(), 1.f));
-  scene.registry().ctx().erase<hierro::FrameSceneData>();
-  scene.registry().ctx().emplace<hierro::FrameSceneData>(first);
-  ASSIGN_OR_RETURN(auto second, hierro::extract_scene(scene, renderer->resources(), 1.f));
+  const auto& first_camera = app.world().resource<hierro::FrameCamera>();
+  const auto& first_temporal = app.world().resource<hierro::FrameTemporalCamera>();
+  const glm::vec2 first_jitter = first_temporal.jitter_ndc;
+  const glm::mat4 first_view_proj = first_camera.view_proj_unjittered;
+  test::check(glm::length(first_jitter) > 0.f, "TAA jitter is non-zero");
   test::check(
-    glm::length(first.jitter_ndc) > 0.f && glm::length(second.jitter_ndc) > 0.f,
-    "TAA jitter is non-zero"
+    !matrix_near(first_camera.proj, first_camera.proj_unjittered),
+    "TAA jitter modifies only the jittered projection"
   );
-  test::check(first.jitter_ndc != second.jitter_ndc, "TAA jitter changes between frames");
+
+  RETURN_IF_ERROR(app.update());
+  const auto& second_temporal = app.world().resource<hierro::FrameTemporalCamera>();
+  test::check(first_jitter != second_temporal.jitter_ndc, "TAA jitter changes between frames");
   test::check(
-    matrix_near(first.view_proj_unjittered, second.prev_view_proj_unjittered),
+    matrix_near(first_view_proj, second_temporal.prev_view_proj_unjittered),
     "TAA retains the previous unjittered matrix"
   );
   return hierro::Ok();
@@ -1353,12 +1380,17 @@ hierro::Status run_cascaded_shadow_splits() {
   hierro::CascadedShadowSettings settings;
   settings.cascade_count = 4;
   settings.max_distance = 20.f;
-  scene.registry().ctx().emplace<hierro::CascadedShadowSettings>(settings);
-  ASSIGN_OR_RETURN(auto data, hierro::extract_scene(scene, renderer->resources(), 1.f));
-  test::check(data.shadow_cascade_count == 4, "cascaded shadows expose four layers");
+  RETURN_IF_ERROR(hierro::extract_scene(scene, renderer->resources(), 1.f));
+  const auto data = hierro::compute_shadow_cascades(
+    scene.registry().ctx().get<hierro::FrameCamera>(),
+    scene.registry().ctx().get<hierro::FrameLights>(),
+    settings,
+    2048.f
+  );
+  test::check(data.count == 4, "cascaded shadows expose four layers");
   bool increasing = true;
-  for (uint32_t i = 1; i < data.shadow_cascade_count; ++i) {
-    increasing = increasing && data.cascade_split_depths[i] > data.cascade_split_depths[i - 1];
+  for (uint32_t i = 1; i < data.count; ++i) {
+    increasing = increasing && data.split_depths[i] > data.split_depths[i - 1];
   }
   test::check(increasing, "cascade split depths increase monotonically");
   return hierro::Ok();
@@ -1406,16 +1438,17 @@ hierro::Status run_frustum_culling() {
   app.add_system(hierro::Stage::Startup, setup_frustum_scene);
   RETURN_IF_ERROR(app.update());
 
-  const auto& frame = app.world().resource<hierro::FrameSceneData>();
+  const auto& draws = app.world().resource<hierro::FrameDraws>();
+  const auto& visible_draws = app.world().resource<hierro::VisibleDraws>();
   const auto& stats = app.world().resource<hierro::CullingStats>();
   const auto& state = app.world().resource<FrustumSceneState>();
-  test::check(frame.draws.size() == 3, "frustum culling keeps the full draw list");
-  test::check(frame.visible_draws.size() == 1, "frustum culling keeps one visible draw");
+  test::check(draws.items.size() == 3, "frustum culling keeps the full draw list");
+  test::check(visible_draws.visible.size() == 1, "frustum culling keeps one visible draw");
   test::check(stats.total_draws == 3, "frustum stats report every draw");
   test::check(stats.frustum_culled == 2, "frustum stats report two culled draws");
   test::check(stats.visible_draws == 1, "frustum stats report one visible draw");
   test::check(
-    frame.draws[frame.visible_draws[0]].entity_id
+    draws.items[visible_draws.visible[0]].entity_id
       == static_cast<uint32_t>(entt::to_integral(state.front)),
     "frustum culling keeps the draw in front of the camera"
   );
@@ -1505,9 +1538,9 @@ hierro::Status run_occlusion_culling() {
     snapshot.generation != 0 && !snapshot.samples.empty(),
     "occlusion query results publish a completed generation"
   );
-  const auto& initial_frame = world.resource<hierro::FrameSceneData>();
+  const auto& initial_visible = world.resource<hierro::VisibleDraws>();
   test::check(
-    initial_frame.visible_draws.size() == 1 && initial_frame.occlusion_candidates.size() == 2,
+    initial_visible.visible.size() == 1 && initial_visible.occlusion_candidates.size() == 2,
     "occluded draws stay in the query candidate list"
   );
   const auto& stats = world.resource<hierro::CullingStats>();
@@ -1524,12 +1557,13 @@ hierro::Status run_occlusion_culling() {
     recovered.occlusion_culled == 0,
     "occlusion culling recovers after the occluder moves"
   );
-  const auto& frame_data = world.resource<hierro::FrameSceneData>();
+  const auto& frame_draws = world.resource<hierro::FrameDraws>();
+  const auto& frame_visible = world.resource<hierro::VisibleDraws>();
   bool hidden_visible = false;
-  for (const uint32_t index : frame_data.visible_draws) {
+  for (const uint32_t index : frame_visible.visible) {
     hidden_visible = hidden_visible
-      || (index < frame_data.draws.size()
-          && frame_data.draws[index].entity_id
+      || (index < frame_draws.items.size()
+          && frame_draws.items[index].entity_id
             == static_cast<uint32_t>(entt::to_integral(hidden_entity)));
   }
   test::check(hidden_visible, "the formerly hidden draw returns to the visible list");
@@ -1564,11 +1598,13 @@ hierro::Status run_stale_occlusion_cleanup() {
     RETURN_IF_ERROR(app.update());
   }
   bool hidden_candidate = false;
-  const auto& away = world.resource<hierro::FrameSceneData>();
-  for (const uint32_t index : away.occlusion_candidates) {
+  const auto& away_draws = world.resource<hierro::FrameDraws>();
+  const auto& away_visible = world.resource<hierro::VisibleDraws>();
+  for (const uint32_t index : away_visible.occlusion_candidates) {
     hidden_candidate = hidden_candidate
-      || (index < away.draws.size()
-          && away.draws[index].entity_id == static_cast<uint32_t>(entt::to_integral(state.hidden)));
+      || (index < away_draws.items.size()
+          && away_draws.items[index].entity_id
+            == static_cast<uint32_t>(entt::to_integral(state.hidden)));
   }
   test::check(!hidden_candidate, "looking away evicts the hidden entity from query candidates");
 
@@ -1576,11 +1612,12 @@ hierro::Status run_stale_occlusion_cleanup() {
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f });
   RETURN_IF_ERROR(app.update());
   bool hidden_visible = false;
-  const auto& frame = world.resource<hierro::FrameSceneData>();
-  for (const uint32_t index : frame.visible_draws) {
+  const auto& frame_draws = world.resource<hierro::FrameDraws>();
+  const auto& frame_visible = world.resource<hierro::VisibleDraws>();
+  for (const uint32_t index : frame_visible.visible) {
     hidden_visible = hidden_visible
-      || (index < frame.draws.size()
-          && frame.draws[index].entity_id
+      || (index < frame_draws.items.size()
+          && frame_draws.items[index].entity_id
             == static_cast<uint32_t>(entt::to_integral(state.hidden)));
   }
   test::check(hidden_visible, "returning to the frustum does not reuse stale occlusion streaks");
@@ -1678,13 +1715,14 @@ hierro::Status run_wall_self_occlusion() {
     camera_transform.position.x = (frame & 1u) != 0u ? 0.0002f : -0.0002f;
     camera_transform.position.z = 5.f + ((frame & 2u) != 0u ? 0.0001f : -0.0001f);
     const auto& stats = world.resource<hierro::CullingStats>();
-    const auto& frame_data = world.resource<hierro::FrameSceneData>();
+    const auto& draws = world.resource<hierro::FrameDraws>();
+    const auto& visible_draws = world.resource<hierro::VisibleDraws>();
     const auto wall_entity = world.resource<WallSelfOcclusionState>().wall;
     bool wall_visible = false;
-    for (const uint32_t index : frame_data.visible_draws) {
+    for (const uint32_t index : visible_draws.visible) {
       wall_visible = wall_visible
-        || (index < frame_data.draws.size()
-            && frame_data.draws[index].entity_id
+        || (index < draws.items.size()
+            && draws.items[index].entity_id
               == static_cast<uint32_t>(entt::to_integral(wall_entity)));
     }
     wall_always_visible = wall_always_visible && stats.occlusion_culled == 0 && wall_visible;
@@ -1693,10 +1731,46 @@ hierro::Status run_wall_self_occlusion() {
   return hierro::Ok();
 }
 
+hierro::Status run_decoupled_extract() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 16, 16 });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }),
+      hierro::Camera {}
+    );
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.update());
+  auto& world = app.world();
+  test::check(world.has_resource<hierro::FrameCamera>(), "core extract publishes FrameCamera");
+  test::check(world.has_resource<hierro::FrameLights>(), "core extract publishes FrameLights");
+  test::check(world.has_resource<hierro::FrameDraws>(), "core extract publishes FrameDraws");
+  test::check(world.has_resource<hierro::VisibleDraws>(), "core extract publishes VisibleDraws");
+  test::check(
+    !world.has_resource<hierro::FrameShadowCascades>(),
+    "core extract does not publish shadow cascades"
+  );
+  test::check(
+    !world.has_resource<hierro::FrameTemporalCamera>(),
+    "core extract does not publish TAA temporal state"
+  );
+  const auto& camera = world.resource<hierro::FrameCamera>();
+  test::check(camera.valid, "core extract marks the camera valid");
+  test::check(
+    matrix_near(camera.proj, camera.proj_unjittered),
+    "core extract leaves the projection unjittered"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run_default_plugins_headless());
+  EXIT_IF_ERROR(run_decoupled_extract());
   EXIT_IF_ERROR(run_shadow_texel_snapping());
   EXIT_IF_ERROR(run_scene_render_plugin_topology());
   EXIT_IF_ERROR(run_post_process_hdr());

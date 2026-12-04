@@ -3,7 +3,7 @@
 #include "hierro/core/assets.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/texture.hpp"
-#include "hierro/scene/scene.hpp"
+#include <entt/entt.hpp>
 #include "hierro/core/status.hpp"
 #include <array>
 #include <cstdint>
@@ -11,6 +11,8 @@
 #include <vector>
 
 namespace hierro {
+
+class Scene;
 
 struct DrawItem {
   glm::mat4 model { 1.f };
@@ -34,51 +36,49 @@ struct PointLightData {
   glm::vec4 color_intensity { 0.f };
 };
 
-struct FrameSceneData {
-  static constexpr uint32_t kMaxPointLights = 8;
-
+// Algorithm-independent camera data for one extracted frame. Render features
+// that need jitter (TAA) may modify proj after extraction.
+struct FrameCamera {
   glm::mat4 view { 1.f };
   glm::mat4 proj { 1.f };
-  glm::vec3 camera_pos { 0.f };
-  glm::vec3 light_dir { 0.f, -1.f, -1.f };
-  glm::vec3 light_color { 1.f };
-  float light_intensity = 1.f;
-  bool cast_shadows = false;
-  float shadow_bias = 0.0005f;
-  static constexpr uint32_t kMaxShadowCascades = 4;
-  uint32_t shadow_cascade_count = 0;
-  std::array<glm::mat4, kMaxShadowCascades> cascade_view_proj {};
-  std::array<float, kMaxShadowCascades> cascade_split_depths {};
-  std::array<float, kMaxShadowCascades> cascade_world_texel {};
-  float shadow_cascade_blend = 0.1f;
-  bool debug_shadow_cascades = false;
-  bool enable_jitter = false;
   glm::mat4 proj_unjittered { 1.f };
   glm::mat4 view_proj_unjittered { 1.f };
-  glm::mat4 prev_view_proj_unjittered { 1.f };
-  glm::vec2 jitter_ndc { 0.f };
-  uint64_t frame_index = 0;
-  bool history_valid = false;
+  glm::mat4 camera_world { 1.f };
+  glm::vec3 camera_pos { 0.f };
+  float fov_y_deg = 45.f;
+  float near_plane = 0.1f;
+  float far_plane = 100.f;
+  float aspect_ratio = 1.f;
+  bool valid = false;
+};
+
+struct FrameLights {
+  static constexpr uint32_t kMaxPointLights = 8;
+
+  glm::vec3 directional_dir { 0.f, -1.f, -1.f };
+  glm::vec3 directional_color { 1.f };
+  float directional_intensity = 1.f;
+  bool cast_shadows = false;
+  float shadow_bias = 0.0005f;
+  float shadow_max_distance = 50.f;
+
   std::array<PointLightData, kMaxPointLights> point_lights {};
   uint32_t point_light_count = 0;
-  Environment environment;
-  std::vector<DrawItem> draws;
-  // Indices into draws. visible_draws is consumed by camera renderers; the
-  // shadow pass always consumes the full draws list.
-  std::vector<uint32_t> visible_draws;
+};
+
+struct FrameDraws {
+  std::vector<DrawItem> items;
+};
+
+struct VisibleDraws {
+  // Indices into FrameDraws::items. Camera renderers consume visible; the
+  // shadow pass always consumes the full FrameDraws::items list.
+  std::vector<uint32_t> visible;
   std::vector<uint32_t> occlusion_candidates;
 };
 
-struct CullingStats {
-  uint32_t total_draws = 0;
-  uint32_t frustum_culled = 0;
-  uint32_t occlusion_culled = 0;
-  uint32_t visible_draws = 0;
-};
-
-hierro::StatusOr<FrameSceneData>
+hierro::Status
 extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio);
-hierro::StatusOr<FrameSceneData>
-extract_scene(Scene& scene, ResourceManager& resources, float aspect_ratio);
+hierro::Status extract_scene(Scene& scene, ResourceManager& resources, float aspect_ratio);
 
 } // namespace hierro

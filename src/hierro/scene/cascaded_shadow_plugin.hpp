@@ -1,8 +1,11 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/scene/extract.hpp"
+#include <array>
 #include <cstdint>
 #include <filesystem>
+#include <glm/glm.hpp>
 #include <string>
 
 namespace hierro {
@@ -25,6 +28,23 @@ struct CascadedShadowConfig {
   std::filesystem::path shader_path = "shaders/hierro_scene_shadow.spv";
   std::string output_prefix = "scene.shadow_map";
 };
+
+struct FrameShadowCascades {
+  static constexpr uint32_t kMaxCascades = 4;
+  uint32_t count = 0;
+  std::array<glm::mat4, kMaxCascades> view_proj {};
+  std::array<float, kMaxCascades> split_depths {};
+  std::array<float, kMaxCascades> world_texel {};
+  float blend = 0.1f;
+  bool debug = false;
+};
+
+FrameShadowCascades compute_shadow_cascades(
+  const FrameCamera& camera,
+  const FrameLights& lights,
+  const CascadedShadowSettings& settings,
+  float shadow_resolution
+);
 
 class CascadedShadowPlugin final: public Plugin {
 public:

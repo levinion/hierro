@@ -24,7 +24,10 @@ std::vector<PluginId> ScenePlugin::after_plugins() const {
 hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<Assets<StandardMaterial>>();
   app.world().ensure_resource<Environment>();
-  app.world().ensure_resource<FrameSceneData>();
+  app.world().ensure_resource<FrameCamera>();
+  app.world().ensure_resource<FrameLights>();
+  app.world().ensure_resource<FrameDraws>();
+  app.world().ensure_resource<VisibleDraws>();
 
   app.add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
@@ -36,9 +39,7 @@ hierro::Status ScenePlugin::build(App& app) {
     }
     const auto extent = render->get_renderer().get_extent();
     const float aspect = extent.height > 0 ? float(extent.width) / float(extent.height) : 1.f;
-    ASSIGN_OR_RETURN(auto data, extract_scene(world.registry(), render->resources(), aspect));
-    world.resource<FrameSceneData>() = std::move(data);
-    return hierro::Ok();
+    return extract_scene(world.registry(), render->resources(), aspect);
   });
   return hierro::Ok();
 }

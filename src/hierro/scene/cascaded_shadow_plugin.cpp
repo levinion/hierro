@@ -3,13 +3,30 @@
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
-#include "hierro/scene/extract.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/scene_render_resources.hpp"
 #include <algorithm>
+#include <cmath>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <utility>
 
 namespace hierro {
+namespace {
+  struct alignas(16) SceneShadowUbo {
+    glm::mat4 model { 1.f };
+    glm::mat4 cascade_view_proj { 1.f };
+  };
+
+  static_assert(sizeof(SceneShadowUbo) == 128);
+
+  struct ShadowPush {
+    GpuAddress verts = 0;
+    GpuAddress indices = 0;
+    GpuAddress ubo = 0;
+  };
+
+  static_assert(sizeof(ShadowPush) == 24);
+} // namespace
 
 CascadedShadowPlugin::CascadedShadowPlugin(CascadedShadowConfig config) :
   config_(std::move(config)) {}
@@ -26,6 +43,86 @@ std::vector<PluginId> CascadedShadowPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
 
+FrameShadowCascades compute_shadow_cascades(
+  const FrameCamera& camera,
+  const FrameLights& lights,
+  const CascadedShadowSettings& settings,
+  float shadow_resolution
+) {
+  FrameShadowCascades result;
+  result.blend = std::clamp(settings.cascade_blend, 0.f, 0.3f);
+  result.debug = settings.debug_cascades;
+  if (!camera.valid || !lights.cast_shadows) {
+    return result;
+  }
+
+  const uint32_t cascade_count = std::clamp(settings.cascade_count, 1u, 4u);
+  const float split_lambda = std::clamp(settings.split_lambda, 0.f, 1.f);
+  const float near_z = std::max(camera.near_plane, 0.05f);
+  const float shadow_distance = std::min(settings.max_distance, lights.shadow_max_distance);
+  const float far_z = std::clamp(shadow_distance, near_z + 0.1f, camera.far_plane);
+  const float resolution = std::max(shadow_resolution, 1.f);
+  const float length_sq = glm::dot(lights.directional_dir, lights.directional_dir);
+  const glm::vec3 direction =
+    length_sq > 0.000001f ? glm::normalize(lights.directional_dir) : glm::vec3(0.f, -1.f, 0.f);
+  const glm::vec3 up = std::abs(glm::dot(direction, glm::vec3(0.f, 1.f, 0.f))) > 0.99f
+    ? glm::vec3(0.f, 0.f, 1.f)
+    : glm::vec3(0.f, 1.f, 0.f);
+  const float tan_half_fov = std::tan(glm::radians(camera.fov_y_deg) * 0.5f);
+  const float aspect = camera.aspect_ratio > 0.f ? camera.aspect_ratio : 1.f;
+  float split_near = near_z;
+  for (uint32_t i = 0; i < cascade_count; ++i) {
+    const float p = float(i + 1) / float(cascade_count);
+    const float log_split = near_z * std::pow(far_z / near_z, p);
+    const float uniform_split = near_z + (far_z - near_z) * p;
+    const float split_far = glm::mix(uniform_split, log_split, split_lambda);
+    const float current_near = split_near;
+    split_near = split_far;
+
+    std::array<glm::vec3, 8> corners {};
+    size_t corner_index = 0;
+    for (const float depth : { current_near, split_far }) {
+      const float h = depth * tan_half_fov;
+      const float w = h * aspect;
+      for (float y : { -h, h }) {
+        for (float x : { -w, w }) {
+          corners[corner_index++] = glm::vec3(camera.camera_world * glm::vec4(x, y, -depth, 1.f));
+        }
+      }
+    }
+    glm::vec3 center(0.f);
+    for (const auto& corner : corners) {
+      center += corner;
+    }
+    center /= float(corners.size());
+    float radius = 0.f;
+    for (const auto& corner : corners) {
+      radius = std::max(radius, glm::length(corner - center));
+    }
+    radius = std::ceil(radius * 16.f) / 16.f;
+
+    const float texel_world = (2.f * radius) / resolution;
+    const glm::mat4 origin_light_view =
+      glm::lookAt(-direction * (radius * 2.f), glm::vec3(0.f), up);
+    const glm::vec4 center_light = origin_light_view * glm::vec4(center, 1.f);
+    const glm::vec3 snapped_light(
+      std::floor(center_light.x / texel_world) * texel_world,
+      std::floor(center_light.y / texel_world) * texel_world,
+      center_light.z
+    );
+    const glm::vec3 snapped_center =
+      glm::vec3(glm::inverse(origin_light_view) * glm::vec4(snapped_light, 1.f));
+    const glm::vec3 light_pos = snapped_center - direction * (radius * 3.f);
+    auto light_projection = glm::ortho(-radius, radius, -radius, radius, 0.01f, radius * 5.f);
+    light_projection[1][1] *= -1.f;
+    result.view_proj[i] = light_projection * glm::lookAt(light_pos, snapped_center, up);
+    result.split_depths[i] = split_far;
+    result.world_texel[i] = texel_world;
+  }
+  result.count = cascade_count;
+  return result;
+}
+
 hierro::Status CascadedShadowPlugin::build(App& app) {
   CascadedShadowSettings settings;
   settings.cascade_count = std::clamp(this->config_.cascade_count, 1u, 4u);
@@ -34,6 +131,29 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
   settings.cascade_blend = std::clamp(this->config_.cascade_blend, 0.f, 0.3f);
   settings.debug_cascades = this->config_.debug_cascades;
   app.world().ensure_resource<CascadedShadowSettings>(settings);
+  app.world().ensure_resource<FrameShadowCascades>();
+
+  app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
+    auto* camera = world.try_resource<FrameCamera>();
+    auto* lights = world.try_resource<FrameLights>();
+    if (!camera || !lights) {
+      return hierro::Ok();
+    }
+    const auto& shadow_settings = world.resource<CascadedShadowSettings>();
+    float resolution = static_cast<float>(std::max(1u, this->config_.resolution));
+    if (auto* render = world.try_resource<RenderDevice>(); render) {
+      if (const auto shadow_map = render->graph().find_image("scene.shadow_map.0")) {
+        if (
+          const auto extent = render->graph().image_extent(*shadow_map); extent && extent->width > 0
+        ) {
+          resolution = static_cast<float>(extent->width);
+        }
+      }
+    }
+    world.resource<FrameShadowCascades>() =
+      compute_shadow_cascades(*camera, *lights, shadow_settings, resolution);
+    return hierro::Ok();
+  });
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
@@ -54,14 +174,16 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
         GraphicsPipelineState { .cull_mode = CullMode::eBack, .fragment_entry = "" }
       ));
       shadow_pass.on_execute([world_ptr, i](RenderContext& ctx) -> hierro::Status {
-        const auto& frame = world_ptr->resource<FrameSceneData>();
-        if (!frame.cast_shadows || i >= frame.shadow_cascade_count) {
+        const auto* lights = world_ptr->try_resource<FrameLights>();
+        const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
+        const auto* draws = world_ptr->try_resource<FrameDraws>();
+        if (!lights || !cascades || !draws || !lights->cast_shadows || i >= cascades->count) {
           return hierro::Ok();
         }
-        for (const auto& draw : frame.draws) {
-          detail::SceneShadowUbo ubo { draw.model, frame.cascade_view_proj[i] };
+        for (const auto& draw : draws->items) {
+          SceneShadowUbo ubo { draw.model, cascades->view_proj[i] };
           ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-          ctx.push_data(detail::SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
+          ctx.push_data(ShadowPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
           ctx.draw(draw.mesh.index_count);
         }
         return hierro::Ok();

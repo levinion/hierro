@@ -12,6 +12,17 @@
 
 namespace hierro {
 namespace {
+  float halton(uint64_t index, uint32_t base) {
+    float result = 0.f;
+    float fraction = 1.f / float(base);
+    while (index > 0) {
+      result += fraction * float(index % base);
+      index /= base;
+      fraction /= float(base);
+    }
+    return result;
+  }
+
   struct alignas(16) TaaUbo {
     glm::mat4 inv_view_proj { 1.f };
     glm::mat4 prev_view_proj { 1.f };
@@ -34,6 +45,7 @@ namespace {
   struct TaaState {
     hierro::Extent2D extent {};
     bool valid = false;
+    bool active = false;
   };
 } // namespace
 
@@ -58,6 +70,37 @@ std::vector<std::string_view> TaaPlugin::after_slots() const {
 hierro::Status TaaPlugin::build(App& app) {
   app.world().ensure_resource<TaaSettings>();
   app.world().ensure_resource<TaaState>();
+  app.world().ensure_resource<FrameTemporalCamera>();
+  app.add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
+    auto* camera = world.try_resource<FrameCamera>();
+    if (!camera) {
+      return hierro::Ok();
+    }
+    const auto& state = world.resource<TaaState>();
+    if (!state.active) {
+      return hierro::Ok();
+    }
+    auto& temporal = world.resource<FrameTemporalCamera>();
+    if (temporal.frame_index == 0) {
+      temporal.prev_view_proj_unjittered = camera->view_proj_unjittered;
+    }
+    const uint32_t sample_index = static_cast<uint32_t>(temporal.frame_index % 16) + 1;
+    const float jitter_x = halton(sample_index, 2) - 0.5f;
+    const float jitter_y = halton(sample_index, 3) - 0.5f;
+    glm::vec2 viewport(800.f, 600.f);
+    if (auto* render = world.try_resource<RenderDevice>(); render) {
+      const auto extent = render->get_renderer().get_extent();
+      if (extent.width > 0 && extent.height > 0) {
+        viewport = glm::vec2(float(extent.width), float(extent.height));
+      }
+    }
+    temporal.jitter_ndc = glm::vec2(jitter_x * 2.f / viewport.x, jitter_y * 2.f / viewport.y);
+    camera->proj[2][0] += temporal.jitter_ndc.x;
+    camera->proj[2][1] += temporal.jitter_ndc.y;
+    ++temporal.frame_index;
+    return hierro::Ok();
+  });
+
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -72,7 +115,6 @@ hierro::Status TaaPlugin::build(App& app) {
     ) {
       return hierro::Ok();
     }
-    world.resource<FrameSceneData>().enable_jitter = true;
     auto* world_ptr = &world;
     const auto taa_output = graph.add_color_target(this->config_.color_format);
     const auto taa_history = graph.add_color_target(this->config_.color_format);
@@ -89,21 +131,22 @@ hierro::Status TaaPlugin::build(App& app) {
     resolve.on_execute(
       [world_ptr, input_color, depth, taa_history](RenderContext& ctx) -> hierro::Status {
         auto& state = world_ptr->resource<TaaState>();
-        auto& frame = world_ptr->resource<FrameSceneData>();
+        auto& camera = world_ptr->resource<FrameCamera>();
+        auto& temporal = world_ptr->resource<FrameTemporalCamera>();
         const auto& settings = world_ptr->resource<TaaSettings>();
         const auto extent = ctx.extent();
-        const bool history_valid = state.valid && state.extent == extent && frame.history_valid;
+        const bool history_valid = state.valid && state.extent == extent && temporal.history_valid;
         state.extent = extent;
         state.valid = true;
         ASSIGN_OR_RETURN(auto current, ctx.sampled(*input_color));
         ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
         ASSIGN_OR_RETURN(auto history, ctx.sampled(taa_history));
         TaaUbo ubo;
-        ubo.inv_view_proj = glm::inverse(frame.proj_unjittered * frame.view);
-        ubo.prev_view_proj = frame.prev_view_proj_unjittered;
+        ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
+        ubo.prev_view_proj = temporal.prev_view_proj_unjittered;
         ubo.params0 = glm::vec4(
-          frame.jitter_ndc.x,
-          frame.jitter_ndc.y,
+          temporal.jitter_ndc.x,
+          temporal.jitter_ndc.y,
           settings.blend_factor,
           settings.enabled ? 1.f : 0.f
         );
@@ -126,7 +169,8 @@ hierro::Status TaaPlugin::build(App& app) {
           }
         );
         ctx.draw(3);
-        frame.history_valid = true;
+        temporal.history_valid = true;
+        temporal.prev_view_proj_unjittered = camera.view_proj_unjittered;
         return hierro::Ok();
       }
     );
@@ -155,6 +199,7 @@ hierro::Status TaaPlugin::build(App& app) {
       ctx.draw(3);
       return hierro::Ok();
     });
+    world.resource<TaaState>().active = true;
     return hierro::Ok();
   });
   return hierro::Ok();
