@@ -10,6 +10,7 @@
 #include "hierro/core/surface_provider.hpp"
 #include "hierro/core/types.hpp"
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -20,6 +21,13 @@
 namespace hierro {
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 3;
+
+// Latest completed GPU-frame occlusion query results. Backend-free.
+struct OcclusionQuerySnapshot {
+  uint64_t generation = 0;
+  std::vector<uint64_t> samples;
+  std::vector<uint8_t> available;
+};
 
 class ResourceManager;
 struct MeshData;
@@ -48,6 +56,14 @@ public:
   hierro::Extent2D get_extent() const;
   // Resizes headless/offscreen renderers.
   hierro::Status resize_headless(hierro::Extent2D extent);
+
+  // Enables per-frame hardware occlusion query pools. Safe to call during
+  // startup before the first frame; re-calling with a different capacity waits
+  // for idle and recreates the pools.
+  hierro::Status enable_occlusion_queries(uint32_t capacity);
+  uint32_t occlusion_query_capacity() const;
+  const OcclusionQuerySnapshot& occlusion_results() const;
+  uint64_t current_occlusion_generation() const;
 
   // Batch replacement of existing textures (same shape and format) in one submit.
   hierro::Status upload_textures(std::span<const TextureUpload> uploads);

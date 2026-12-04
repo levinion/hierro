@@ -8,6 +8,7 @@
 #include "hierro/render/vulkan/texture_data.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <unordered_set>
@@ -413,6 +414,22 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
     return hierro::ResourceExhausted("create_geometry: vertex buffer size overflows VkDeviceSize");
   }
 
+  MeshBounds bounds;
+  bounds.aabb_min = parsed.vertices.front().pos;
+  bounds.aabb_max = parsed.vertices.front().pos;
+  for (const auto& vertex : parsed.vertices) {
+    bounds.aabb_min = glm::min(bounds.aabb_min, vertex.pos);
+    bounds.aabb_max = glm::max(bounds.aabb_max, vertex.pos);
+  }
+  bounds.sphere_center = (bounds.aabb_min + bounds.aabb_max) * 0.5f;
+  float radius_sq = 0.f;
+  for (const auto& vertex : parsed.vertices) {
+    const glm::vec3 offset = vertex.pos - bounds.sphere_center;
+    radius_sq = std::max(radius_sq, glm::dot(offset, offset));
+  }
+  bounds.sphere_radius = std::sqrt(radius_sq);
+  bounds.valid = true;
+
   const vk::DeviceSize vertex_size = vk::DeviceSize(sizeof(Vertex)) * parsed.vertices.size();
   const vk::DeviceSize index_size = vk::DeviceSize(sizeof(uint32_t)) * parsed.indices.size();
   if (vertex_size > std::numeric_limits<vk::DeviceSize>::max() - 3) {
@@ -489,6 +506,7 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
   geometry->vertex_buffer = std::move(vertex_buffer);
   geometry->index_buffer = std::move(index_buffer);
   geometry->index_count = static_cast<uint32_t>(parsed.indices.size());
+  geometry->bounds = bounds;
   return GeometryInternal::create(std::move(geometry));
 }
 

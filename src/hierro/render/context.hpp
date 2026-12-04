@@ -43,6 +43,10 @@ public:
   // Makes prior storage writes visible to host reads from this buffer.
   hierro::Status host_read(Buffer& buffer);
 
+  // Recorded inside the current pass; requires Renderer::enable_occlusion_queries.
+  hierro::Status begin_occlusion_query(uint32_t query_index);
+  hierro::Status end_occlusion_query(uint32_t query_index);
+
   hierro::StatusOr<SampledImage> sampled(ImageId id);
   hierro::StatusOr<uint32_t> storage(ImageId id);
   hierro::StatusOr<uint32_t> sampler(Sampler preset);

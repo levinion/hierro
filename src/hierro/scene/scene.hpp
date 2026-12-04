@@ -7,6 +7,8 @@
 #include "hierro/scene/fly_camera_plugin.hpp"
 #include "hierro/scene/gltf_loader.hpp"
 #include "hierro/scene/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/frustum_culling_plugin.hpp"
+#include "hierro/scene/occlusion_culling_plugin.hpp"
 #include "hierro/scene/deferred_pbr_plugin.hpp"
 #include "hierro/scene/forward_pbr_plugin.hpp"
 #include "hierro/scene/skybox_plugin.hpp"

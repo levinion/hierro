@@ -156,6 +156,22 @@ hierro::Status Renderer::resize_headless(hierro::Extent2D extent) {
   return hierro::Ok();
 }
 
+hierro::Status Renderer::enable_occlusion_queries(uint32_t capacity) {
+  return this->impl_->scheduler->enable_occlusion_queries(capacity);
+}
+
+uint32_t Renderer::occlusion_query_capacity() const {
+  return this->impl_->scheduler->occlusion_query_capacity();
+}
+
+const OcclusionQuerySnapshot& Renderer::occlusion_results() const {
+  return this->impl_->scheduler->occlusion_results();
+}
+
+uint64_t Renderer::current_occlusion_generation() const {
+  return this->impl_->scheduler->current_occlusion_generation();
+}
+
 hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads) {
   return this->impl_->transfer->upload_textures(uploads, *this->impl_->graph);
 }

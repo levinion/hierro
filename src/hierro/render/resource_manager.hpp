@@ -2,6 +2,7 @@
 
 #include "hierro/render/buffer.hpp"
 #include "hierro/render/geometry.hpp"
+#include "hierro/render/vertex.hpp"
 #include "hierro/core/handle.hpp"
 #include "hierro/core/status.hpp"
 #include <filesystem>
@@ -37,9 +38,12 @@ public:
   hierro::Status destroy(TextureHandle handle);
 
   hierro::StatusOr<MeshHandle> add_mesh(std::string_view name, MeshData data);
+  // Auto-named convenience upload; bounds are computed by add_mesh.
+  hierro::StatusOr<MeshHandle> upload_mesh(const MeshData& data);
   MeshHandle find_mesh(std::string_view name) const;
   Geometry* get(MeshHandle handle) const;
   hierro::StatusOr<MeshAddress> mesh_address(MeshHandle handle) const;
+  hierro::StatusOr<MeshBounds> mesh_bounds(MeshHandle handle) const;
   hierro::Status destroy(MeshHandle handle);
 
   hierro::StatusOr<BufferHandle> create_buffer(std::string_view name, BufferDesc desc);

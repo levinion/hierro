@@ -6,6 +6,8 @@
 #include "hierro/scene/cascaded_shadow_plugin.hpp"
 #include "hierro/scene/deferred_pbr_plugin.hpp"
 #include "hierro/scene/forward_pbr_plugin.hpp"
+#include "hierro/scene/frustum_culling_plugin.hpp"
+#include "hierro/scene/occlusion_culling_plugin.hpp"
 #include "hierro/scene/post_process_plugin.hpp"
 #include "hierro/scene/taa_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
@@ -89,6 +91,12 @@ hierro::Status DefaultPlugins::build(App& app) {
     PostProcessConfig post;
     post.enable_bloom = this->config_.enable_bloom;
     app.add_plugin<PostProcessPlugin>(post);
+  }
+  if (this->config_.enable_frustum_culling && !app.has_plugin<FrustumCullingPlugin>()) {
+    app.add_plugin<FrustumCullingPlugin>();
+  }
+  if (this->config_.enable_occlusion_culling && !app.has_plugin<OcclusionCullingPlugin>()) {
+    app.add_plugin<OcclusionCullingPlugin>();
   }
   return hierro::Ok();
 }

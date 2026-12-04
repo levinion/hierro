@@ -32,6 +32,15 @@ static_assert(offsetof(Vertex, tex_coord) == 24);
 static_assert(offsetof(Vertex, normal) == 32);
 static_assert(offsetof(Vertex, tangent) == 44);
 
+// Local-space mesh bounds computed from the uploaded vertex positions.
+struct MeshBounds {
+  glm::vec3 aabb_min { 0.f };
+  glm::vec3 aabb_max { 0.f };
+  glm::vec3 sphere_center { 0.f };
+  float sphere_radius = 0.f;
+  bool valid = false;
+};
+
 // CPU-side index/vertex data, e.g. generated shapes or glTF before upload.
 struct MeshData {
   std::vector<Vertex> vertices;

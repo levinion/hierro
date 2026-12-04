@@ -74,6 +74,7 @@ if(HIERRO_BUILD_SCENE)
   set_tests_properties(hierro_test_scene PROPERTIES
     FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
   add_dependencies(hierro_test_scene hierro_shader_scene_mesh)
+  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_occlusion)
   add_custom_command(TARGET hierro_test_scene POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -81,6 +82,8 @@ if(HIERRO_BUILD_SCENE)
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.spv

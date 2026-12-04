@@ -1,0 +1,239 @@
+#include "hierro/scene/occlusion_culling_plugin.hpp"
+#include "hierro/core/app.hpp"
+#include "hierro/render/context.hpp"
+#include "hierro/render/pass.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/render/vertex.hpp"
+#include "hierro/scene/extract.hpp"
+#include "hierro/scene/frustum_culling_plugin.hpp"
+#include "hierro/scene/scene_plugin.hpp"
+#include <algorithm>
+#include <array>
+#include <glm/glm.hpp>
+#include <limits>
+#include <glm/gtc/matrix_transform.hpp>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace hierro {
+namespace {
+  struct alignas(16) OcclusionPush {
+    GpuAddress verts = 0;
+    GpuAddress indices = 0;
+    glm::mat4 mvp { 1.f };
+  };
+
+  static_assert(sizeof(OcclusionPush) == 80);
+
+  bool point_inside_expanded_aabb(const DrawItem& draw, const glm::vec3& point, float margin) {
+    if (!draw.local_bounds.valid) {
+      return false;
+    }
+    glm::vec3 world_min(std::numeric_limits<float>::max());
+    glm::vec3 world_max(-std::numeric_limits<float>::max());
+    const glm::vec3& local_min = draw.local_bounds.aabb_min;
+    const glm::vec3& local_max = draw.local_bounds.aabb_max;
+    for (uint32_t index = 0; index < 8; ++index) {
+      const glm::vec3 corner {
+        (index & 1u) != 0u ? local_max.x : local_min.x,
+        (index & 2u) != 0u ? local_max.y : local_min.y,
+        (index & 4u) != 0u ? local_max.z : local_min.z,
+      };
+      const glm::vec3 world = glm::vec3(draw.model * glm::vec4(corner, 1.f));
+      world_min = glm::min(world_min, world);
+      world_max = glm::max(world_max, world);
+    }
+    return point.x >= world_min.x - margin && point.x <= world_max.x + margin
+      && point.y >= world_min.y - margin && point.y <= world_max.y + margin
+      && point.z >= world_min.z - margin && point.z <= world_max.z + margin;
+  }
+
+  glm::mat4 aabb_matrix(const MeshBounds& bounds) {
+    const glm::vec3 size = glm::max(bounds.aabb_max - bounds.aabb_min, glm::vec3(1e-4f));
+    const glm::vec3 center = (bounds.aabb_min + bounds.aabb_max) * 0.5f;
+    return glm::translate(glm::mat4(1.f), center) * glm::scale(glm::mat4(1.f), size);
+  }
+
+  void prune_history(
+    std::unordered_map<uint64_t, std::vector<uint32_t>>& history,
+    uint64_t current_generation
+  ) {
+    for (auto it = history.begin(); it != history.end();) {
+      if (current_generation > it->first && current_generation - it->first > 16u) {
+        it = history.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+} // namespace
+
+struct OcclusionCullingPlugin::State {
+  MeshAddress proxy {};
+  std::unordered_map<uint32_t, bool> entity_visibility;
+  std::unordered_map<uint64_t, std::vector<uint32_t>> generation_entities;
+};
+
+OcclusionCullingPlugin::OcclusionCullingPlugin(OcclusionCullingConfig config) :
+  config_(std::move(config)),
+  state_(std::make_unique<State>()) {}
+
+OcclusionCullingPlugin::~OcclusionCullingPlugin() = default;
+
+std::string_view OcclusionCullingPlugin::name() const {
+  return "occlusion_culling";
+}
+
+std::vector<PluginId> OcclusionCullingPlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
+}
+
+std::vector<PluginId> OcclusionCullingPlugin::after_plugins() const {
+  return { plugin_id<FrustumCullingPlugin>() };
+}
+
+std::vector<std::string_view> OcclusionCullingPlugin::after_slots() const {
+  return { "main_renderer" };
+}
+
+hierro::Status OcclusionCullingPlugin::build(App& app) {
+  app.world().ensure_resource<CullingStats>();
+  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return hierro::Ok();
+    }
+    auto& renderer = render->get_renderer();
+    RETURN_IF_ERROR(renderer.enable_occlusion_queries(std::max(1u, this->config_.max_queries)));
+
+    auto& resources = render->resources();
+    auto proxy_handle = resources.find_mesh("hierro_occlusion_proxy");
+    if (!proxy_handle) {
+      ASSIGN_OR_RETURN(
+        proxy_handle,
+        resources.add_mesh("hierro_occlusion_proxy", MeshData::cube())
+      );
+    }
+    ASSIGN_OR_RETURN(this->state_->proxy, resources.mesh_address(proxy_handle));
+
+    auto& graph = render->graph();
+    const auto depth = graph.find_image(this->config_.depth_input_name);
+    if (!depth) {
+      return hierro::Ok();
+    }
+    graph.export_image(*depth);
+
+    auto* world_ptr = &world;
+    auto& pass = graph.add_pass("occlusion_query");
+    pass.write_depth(DepthAttachment { *depth, LoadOp::eLoad, 1.f, 0 });
+    RETURN_IF_ERROR(pass.attach_pipeline(
+      this->config_.shader_path,
+      GraphicsPipelineState {
+        .cull_mode = CullMode::eNone,
+        .depth_compare = CompareOp::eLessOrEqual,
+        .depth_test = true,
+        .depth_write = false,
+        .samples = graph.image_samples(*depth),
+        .fragment_entry = "",
+      }
+    ));
+    pass.on_execute([this, world_ptr](RenderContext& ctx) -> hierro::Status {
+      const auto& frame = world_ptr->resource<FrameSceneData>();
+      auto& renderer = world_ptr->resource<RenderDevice>().get_renderer();
+      const uint64_t generation = renderer.current_occlusion_generation();
+      const uint32_t query_limit = std::min(
+        this->config_.max_queries,
+        static_cast<uint32_t>(frame.occlusion_candidates.size())
+      );
+      std::vector<uint32_t> queried_entities;
+      queried_entities.reserve(query_limit);
+      uint32_t query_index = 0;
+      for (const uint32_t draw_index : frame.occlusion_candidates) {
+        if (query_index >= query_limit) {
+          break;
+        }
+        if (draw_index >= frame.draws.size()) {
+          continue;
+        }
+        const auto& draw = frame.draws[draw_index];
+        if (!draw.local_bounds.valid) {
+          continue;
+        }
+        const glm::mat4 mvp = frame.proj * frame.view * draw.model * aabb_matrix(draw.local_bounds);
+        RETURN_IF_ERROR(ctx.begin_occlusion_query(query_index));
+        ctx.push_data(
+          OcclusionPush {
+            this->state_->proxy.verts,
+            this->state_->proxy.indices,
+            mvp,
+          }
+        );
+        ctx.draw(this->state_->proxy.index_count);
+        RETURN_IF_ERROR(ctx.end_occlusion_query(query_index));
+        queried_entities.push_back(draw.entity_id);
+        ++query_index;
+      }
+      if (!queried_entities.empty()) {
+        this->state_->generation_entities[generation] = std::move(queried_entities);
+        prune_history(this->state_->generation_entities, generation);
+      }
+      return hierro::Ok();
+    });
+    return hierro::Ok();
+  });
+
+  app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return hierro::Ok();
+    }
+    auto& frame = world.resource<FrameSceneData>();
+    auto& stats = world.resource<CullingStats>();
+    const auto& snapshot = render->get_renderer().occlusion_results();
+    if (snapshot.generation != 0) {
+      const auto found = this->state_->generation_entities.find(snapshot.generation);
+      if (found != this->state_->generation_entities.end()) {
+        const size_t count =
+          std::min({ found->second.size(), snapshot.samples.size(), snapshot.available.size() });
+        for (size_t i = 0; i < count; ++i) {
+          if (snapshot.available[i] != 0) {
+            this->state_->entity_visibility[found->second[i]] = snapshot.samples[i] > 0;
+          }
+        }
+      }
+    }
+
+    std::vector<uint32_t> visible;
+    visible.reserve(frame.visible_draws.size());
+    uint32_t occlusion_culled = 0;
+    for (const uint32_t draw_index : frame.visible_draws) {
+      if (draw_index >= frame.draws.size()) {
+        continue;
+      }
+      const auto& draw = frame.draws[draw_index];
+      bool draw_visible = true;
+      if (draw.local_bounds.valid) {
+        const auto visibility = this->state_->entity_visibility.find(draw.entity_id);
+        const bool camera_inside = point_inside_expanded_aabb(draw, frame.camera_pos, 0.25f);
+        if (visibility != this->state_->entity_visibility.end() && !camera_inside) {
+          draw_visible = visibility->second;
+        }
+      }
+      if (draw_visible) {
+        visible.push_back(draw_index);
+      } else {
+        ++occlusion_culled;
+      }
+    }
+    frame.visible_draws = std::move(visible);
+    stats.total_draws = static_cast<uint32_t>(frame.draws.size());
+    stats.occlusion_culled = occlusion_culled;
+    stats.visible_draws = static_cast<uint32_t>(frame.visible_draws.size());
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro

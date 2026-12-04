@@ -70,6 +70,14 @@ hierro::Status setup_scene(hierro::World& world) {
     }
   }
 
+  hierro::StandardMaterial wall_material;
+  wall_material.base_color = { 0.42f, 0.45f, 0.5f, 1.f };
+  wall_material.roughness = 0.8f;
+  world.spawn(
+    hierro::Transform { .position = { 5.2f, 1.5f, 5.5f }, .scale = { 0.6f, 8.f, 8.f } },
+    hierro::MeshRenderer { cube, {}, {}, true, materials.add(wall_material) }
+  );
+
   const auto root = world.spawn(
     hierro::Transform { .position = { 0.f, 1.f, 0.f }, .scale = { 0.45f, 0.45f, 0.45f } },
     hierro::MeshRenderer { cube, {}, {}, true, metal_handle },
@@ -160,6 +168,7 @@ void print_usage() {
     "  --renderer forward|deferred\n"
     "  --aa none|msaa|taa\n"
     "  --shadow-cascades 1..4  --debug-cascades\n"
+    "  --culling none|frustum|occlusion|both  --log-culling\n"
     "  --no-shadows  --no-skybox  --no-post-process  --no-bloom\n"
   );
 }
@@ -167,6 +176,7 @@ void print_usage() {
 
 int main(int argc, char** argv) {
   hierro::DefaultPluginsConfig config;
+  bool log_culling = false;
   for (int i = 1; i < argc; ++i) {
     const std::string_view argument(argv[i]);
     if (argument == "--help") {
@@ -200,6 +210,26 @@ int main(int argc, char** argv) {
       config.shadow_cascades = static_cast<uint32_t>(std::clamp(value, 1, 4));
     } else if (argument == "--debug-cascades") {
       config.debug_shadow_cascades = true;
+    } else if (argument == "--culling" && i + 1 < argc) {
+      const std::string_view value(argv[++i]);
+      if (value == "none") {
+        config.enable_frustum_culling = false;
+        config.enable_occlusion_culling = false;
+      } else if (value == "frustum") {
+        config.enable_frustum_culling = true;
+        config.enable_occlusion_culling = false;
+      } else if (value == "occlusion") {
+        config.enable_frustum_culling = false;
+        config.enable_occlusion_culling = true;
+      } else if (value == "both") {
+        config.enable_frustum_culling = true;
+        config.enable_occlusion_culling = true;
+      } else {
+        print_usage();
+        return 1;
+      }
+    } else if (argument == "--log-culling") {
+      log_culling = true;
     } else if (argument == "--no-shadows") {
       config.enable_shadows = false;
     } else if (argument == "--no-skybox") {
@@ -218,6 +248,25 @@ int main(int argc, char** argv) {
   app.add_plugin<hierro::DefaultPlugins>(config)
     .add_plugin<hierro::FlyCameraPlugin>()
     .add_system(hierro::Stage::Startup, setup_scene)
-    .add_system(hierro::Stage::Update, animate_scene);
+    .add_system(hierro::Stage::Update, animate_scene)
+    .add_system(hierro::Stage::Last, [log_culling, next_log = 0.0](hierro::World& world) mutable {
+      if (!log_culling) {
+        return;
+      }
+      const auto* time = world.try_resource<hierro::Time>();
+      const auto* stats = world.try_resource<hierro::CullingStats>();
+      if (!time || !stats || time->elapsed_seconds < next_log) {
+        return;
+      }
+      next_log = time->elapsed_seconds + 1.0;
+      std::fprintf(
+        stderr,
+        "[culling] total=%u frustum_culled=%u occlusion_culled=%u visible=%u\n",
+        stats->total_draws,
+        stats->frustum_culled,
+        stats->occlusion_culled,
+        stats->visible_draws
+      );
+    });
   EXIT_IF_ERROR(app.run());
 }

@@ -177,6 +177,22 @@ hierro::StatusOr<MeshAddress> ResourceManager::mesh_address(MeshHandle handle) c
   return mesh->address();
 }
 
+hierro::StatusOr<MeshBounds> ResourceManager::mesh_bounds(MeshHandle handle) const {
+  auto* mesh = this->get(handle);
+  if (!mesh) {
+    return hierro::NotFound("mesh handle is invalid");
+  }
+  return GeometryInternal::get(*mesh).bounds;
+}
+
+hierro::StatusOr<MeshHandle> ResourceManager::upload_mesh(const MeshData& data) {
+  std::string name;
+  do {
+    name = "uploaded_mesh_" + std::to_string(this->impl_->next_uploaded_mesh_name++);
+  } while (this->find_mesh(name));
+  return this->add_mesh(name, data);
+}
+
 hierro::Status ResourceManager::destroy(MeshHandle handle) {
   auto& impl = *this->impl_;
   auto removed = impl.meshes.remove(handle);

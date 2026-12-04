@@ -83,7 +83,11 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     ));
     gbuffer.on_execute([world_ptr](RenderContext& ctx) -> hierro::Status {
       const auto& frame = world_ptr->resource<FrameSceneData>();
-      for (const auto& draw : frame.draws) {
+      for (const uint32_t draw_index : frame.visible_draws) {
+        if (draw_index >= frame.draws.size()) {
+          continue;
+        }
+        const auto& draw = frame.draws[draw_index];
         detail::DeferredGbufferUbo ubo;
         ubo.model = draw.model;
         ubo.view = frame.view;

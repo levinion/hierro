@@ -1,5 +1,6 @@
 #include "hierro/hierro.hpp"
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <utility>
@@ -168,11 +169,45 @@ hierro::Status run_buffer_and_mesh_lifetime() {
   return hierro::Ok();
 }
 
+hierro::Status run_mesh_bounds() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& resources = renderer->resources();
+
+  ASSIGN_OR_RETURN(auto handle, resources.add_mesh("bounds", make_mesh()));
+  ASSIGN_OR_RETURN(auto bounds, resources.mesh_bounds(handle));
+  test::check(bounds.valid, "mesh bounds are marked valid");
+  test::check(
+    bounds.aabb_min == glm::vec3(-1.f, -1.f, 0.f) && bounds.aabb_max == glm::vec3(1.f, 1.f, 0.f),
+    "mesh bounds contain the exact local AABB"
+  );
+  test::check(
+    bounds.sphere_center == glm::vec3(0.f)
+      && std::abs(bounds.sphere_radius - std::sqrt(2.f)) < 1e-4f,
+    "mesh bounds sphere covers every vertex"
+  );
+
+  ASSIGN_OR_RETURN(auto uploaded, resources.upload_mesh(make_mesh()));
+  ASSIGN_OR_RETURN(auto uploaded_bounds, resources.mesh_bounds(uploaded));
+  test::check(
+    uploaded_bounds.valid && uploaded_bounds.sphere_radius == bounds.sphere_radius,
+    "auto-named upload_mesh stores bounds"
+  );
+
+  hierro::MeshHandle invalid {};
+  auto missing = resources.mesh_bounds(invalid);
+  test::check(
+    !missing && missing.error().code == hierro::Code::NotFound,
+    "mesh_bounds rejects invalid handles"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run_texture_lifetime());
   EXIT_IF_ERROR(run_slot_reuse());
   EXIT_IF_ERROR(run_buffer_and_mesh_lifetime());
+  EXIT_IF_ERROR(run_mesh_bounds());
   return test::report();
 }

@@ -1120,6 +1120,8 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
 
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
+  // Query-pool resets must happen outside dynamic rendering.
+  RendererInternal::scheduler(*this->renderer_).reset_occlusion_queries(cb);
   RendererInternal::descriptors(*this->renderer_).on_begin_command_buffer(cb);
 
   // Execution-local initialization view: pass load ops must observe earlier

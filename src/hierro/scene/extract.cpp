@@ -4,7 +4,10 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/scene/cascaded_shadow_plugin.hpp"
+#include <algorithm>
 #include <cmath>
+#include <numeric>
+#include <utility>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -207,6 +210,16 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     DrawItem item;
     item.model = world.matrix;
     item.mesh = mesh->address();
+    item.entity_id = static_cast<uint32_t>(entt::to_integral(entity));
+    ASSIGN_OR_RETURN(item.local_bounds, resources.mesh_bounds(renderer.mesh));
+    item.world_sphere_center =
+      glm::vec3(item.model * glm::vec4(item.local_bounds.sphere_center, 1.f));
+    const float max_scale = std::max(
+      { glm::length(glm::vec3(item.model[0])),
+        glm::length(glm::vec3(item.model[1])),
+        glm::length(glm::vec3(item.model[2])) }
+    );
+    item.world_sphere_radius = item.local_bounds.sphere_radius * max_scale;
 
     const StandardMaterial* material = nullptr;
     if (materials && renderer.material.valid()) {
@@ -230,6 +243,14 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     }
     data.draws.push_back(item);
   }
+
+  data.visible_draws.resize(data.draws.size());
+  std::iota(data.visible_draws.begin(), data.visible_draws.end(), 0u);
+  data.occlusion_candidates = data.visible_draws;
+  CullingStats stats;
+  stats.total_draws = static_cast<uint32_t>(data.draws.size());
+  stats.visible_draws = stats.total_draws;
+  registry.ctx().insert_or_assign<CullingStats>(std::move(stats));
   return data;
 }
 

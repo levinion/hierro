@@ -6,6 +6,7 @@
 #include "hierro/scene/scene.hpp"
 #include "hierro/core/status.hpp"
 #include <array>
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -18,6 +19,10 @@ struct DrawItem {
   float roughness = 0.5f;
   glm::vec3 emissive { 0.f };
   MeshAddress mesh;
+  uint32_t entity_id = 0;
+  MeshBounds local_bounds;
+  glm::vec3 world_sphere_center { 0.f };
+  float world_sphere_radius = 0.f;
   SampledImage albedo; // { UINT32_MAX, UINT32_MAX } when untextured.
   SampledImage metallic_roughness; // { UINT32_MAX, UINT32_MAX } when absent.
   SampledImage normal_map; // { UINT32_MAX, UINT32_MAX } when absent.
@@ -58,6 +63,17 @@ struct FrameSceneData {
   uint32_t point_light_count = 0;
   Environment environment;
   std::vector<DrawItem> draws;
+  // Indices into draws. visible_draws is consumed by camera renderers; the
+  // shadow pass always consumes the full draws list.
+  std::vector<uint32_t> visible_draws;
+  std::vector<uint32_t> occlusion_candidates;
+};
+
+struct CullingStats {
+  uint32_t total_draws = 0;
+  uint32_t frustum_culled = 0;
+  uint32_t occlusion_culled = 0;
+  uint32_t visible_draws = 0;
 };
 
 hierro::StatusOr<FrameSceneData>

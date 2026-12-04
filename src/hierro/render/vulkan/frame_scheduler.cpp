@@ -5,6 +5,7 @@
 #include "hierro/render/renderer.hpp"
 #include <format>
 #include <limits>
+#include <algorithm>
 #include <cstring>
 #include <spdlog/spdlog.h>
 
@@ -86,6 +87,142 @@ void FrameScheduler::mark_unusable(std::string_view reason) {
   this->unusable_reason_ = std::string(reason);
 }
 
+hierro::Status FrameScheduler::enable_occlusion_queries(uint32_t capacity) {
+  if (capacity == 0) {
+    return hierro::InvalidArgument("enable_occlusion_queries: capacity must be non-zero");
+  }
+  if (this->occlusion_capacity_ == capacity && !this->occlusion_pools_.empty()) {
+    return hierro::Ok();
+  }
+  if (this->recording_) {
+    return hierro::FailedPrecondition(
+      "enable_occlusion_queries cannot run while a frame is recording"
+    );
+  }
+  if (this->occlusion_capacity_ != 0) {
+    this->wait_idle();
+  }
+  this->occlusion_pools_.clear();
+  this->occlusion_capacity_ = 0;
+  this->submitted_count_.fill(0);
+  this->submitted_generation_.fill(0);
+  this->query_active_.assign(capacity, 0);
+  this->current_generation_ = 0;
+  this->occlusion_results_ = {};
+  for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+    VK_ASSIGN_OR_RETURN(
+      auto pool,
+      this->gpu_->device->device.createQueryPool(
+        vk::QueryPoolCreateInfo().setQueryType(vk::QueryType::eOcclusion).setQueryCount(capacity)
+      )
+    );
+    this->occlusion_pools_.emplace_back(std::move(pool));
+  }
+  this->occlusion_capacity_ = capacity;
+  return hierro::Ok();
+}
+
+uint32_t FrameScheduler::occlusion_query_capacity() const {
+  return this->occlusion_capacity_;
+}
+
+const OcclusionQuerySnapshot& FrameScheduler::occlusion_results() const {
+  return this->occlusion_results_;
+}
+
+uint64_t FrameScheduler::current_occlusion_generation() const {
+  return this->occlusion_capacity_ == 0 ? 0 : this->current_generation_;
+}
+
+void FrameScheduler::reset_occlusion_queries(vk::raii::CommandBuffer& cb) {
+  if (this->occlusion_capacity_ == 0 || this->occlusion_pools_.empty()) {
+    return;
+  }
+  cb.resetQueryPool(*this->occlusion_pools_[this->frame_index_], 0, this->occlusion_capacity_);
+}
+
+hierro::Status FrameScheduler::begin_occlusion_query(uint32_t query_index) {
+  if (this->occlusion_capacity_ == 0 || this->occlusion_pools_.empty()) {
+    return hierro::NotInitialized("begin_occlusion_query: occlusion queries are disabled");
+  }
+  if (!this->recording_) {
+    return hierro::FailedPrecondition("begin_occlusion_query: no frame is recording");
+  }
+  if (query_index >= this->occlusion_capacity_) {
+    return hierro::InvalidArgument("begin_occlusion_query: query index out of range");
+  }
+  if (this->query_active_[query_index] != 0) {
+    return hierro::FailedPrecondition("begin_occlusion_query: query already active");
+  }
+  auto& cb = this->command_buffers_[this->frame_index_];
+  cb.beginQuery(*this->occlusion_pools_[this->frame_index_], query_index, {});
+  this->query_active_[query_index] = 1;
+  auto& count = this->submitted_count_[this->frame_index_];
+  if (count == 0) {
+    this->submitted_generation_[this->frame_index_] = this->current_generation_;
+  }
+  count = std::max(count, query_index + 1);
+  return hierro::Ok();
+}
+
+hierro::Status FrameScheduler::end_occlusion_query(uint32_t query_index) {
+  if (this->occlusion_capacity_ == 0 || this->occlusion_pools_.empty()) {
+    return hierro::NotInitialized("end_occlusion_query: occlusion queries are disabled");
+  }
+  if (!this->recording_) {
+    return hierro::FailedPrecondition("end_occlusion_query: no frame is recording");
+  }
+  if (query_index >= this->occlusion_capacity_) {
+    return hierro::InvalidArgument("end_occlusion_query: query index out of range");
+  }
+  if (this->query_active_[query_index] == 0) {
+    return hierro::FailedPrecondition("end_occlusion_query: query was not begun");
+  }
+  auto& cb = this->command_buffers_[this->frame_index_];
+  cb.endQuery(*this->occlusion_pools_[this->frame_index_], query_index);
+  this->query_active_[query_index] = 0;
+  return hierro::Ok();
+}
+
+void FrameScheduler::collect_occlusion_results(uint32_t slot) {
+  const uint32_t count = this->submitted_count_[slot];
+  if (count == 0 || slot >= this->occlusion_pools_.size()) {
+    return;
+  }
+  // Slots complete in a ring; never let an older slot overwrite a newer
+  // published snapshot when the headless path collects twice.
+  if (this->occlusion_results_.generation > this->submitted_generation_[slot]) {
+    return;
+  }
+  constexpr size_t kEntryValues = 2; // 64-bit result followed by VkBool32 availability.
+  constexpr size_t kStride = kEntryValues * sizeof(uint64_t);
+  std::vector<uint64_t> values(static_cast<size_t>(count) * kEntryValues, 0);
+  const vk::Device device = *this->gpu_->device->device;
+  const auto result = device.getQueryPoolResults(
+    *this->occlusion_pools_[slot],
+    0,
+    count,
+    values.size() * sizeof(uint64_t),
+    values.data(),
+    kStride,
+    vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWithAvailability
+  );
+  if (result != vk::Result::eSuccess && result != vk::Result::eNotReady) {
+    this->occlusion_results_ = {};
+    return;
+  }
+  OcclusionQuerySnapshot snapshot;
+  snapshot.generation = this->submitted_generation_[slot];
+  snapshot.samples.resize(count);
+  snapshot.available.resize(count);
+  for (uint32_t i = 0; i < count; ++i) {
+    snapshot.samples[i] = values[static_cast<size_t>(i) * kEntryValues];
+    snapshot.available[i] =
+      (values[static_cast<size_t>(i) * kEntryValues + 1] & 0xFFFFFFFFu) != 0 ? 1 : 0;
+  }
+  this->occlusion_results_ = std::move(snapshot);
+}
+
 hierro::Status FrameScheduler::begin_frame(std::string_view what) {
   if (this->unusable_) {
     return hierro::FailedPrecondition(
@@ -96,6 +233,13 @@ hierro::Status FrameScheduler::begin_frame(std::string_view what) {
   if (!status) {
     this->mark_unusable(status.error().message);
     return std::unexpected(status.error());
+  }
+  if (this->occlusion_capacity_ != 0) {
+    this->collect_occlusion_results(this->frame_index_);
+    this->submitted_count_[this->frame_index_] = 0;
+    this->submitted_generation_[this->frame_index_] = 0;
+    std::fill(this->query_active_.begin(), this->query_active_.end(), 0);
+    ++this->current_generation_;
   }
   this->flush_frame_deletions(this->frame_index_);
   this->transient_offsets_[this->frame_index_] = 0;
@@ -337,6 +481,11 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
   if (!wait_status) {
     this->mark_unusable(wait_status.error().message);
     return std::unexpected(wait_status.error());
+  }
+  // Headless rendering waits on the submission fence immediately; publish
+  // query availability one frame earlier so RenderExtract can consume it.
+  if (this->occlusion_capacity_ != 0) {
+    this->collect_occlusion_results(this->frame_index_);
   }
   this->frame_index_ = (this->frame_index_ + 1) % MAX_FRAMES_IN_FLIGHT;
   return hierro::Ok();

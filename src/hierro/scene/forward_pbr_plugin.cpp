@@ -125,7 +125,11 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
           ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
         }
-        for (const auto& draw : frame.draws) {
+        for (const uint32_t draw_index : frame.visible_draws) {
+          if (draw_index >= frame.draws.size()) {
+            continue;
+          }
+          const auto& draw = frame.draws[draw_index];
           detail::SceneMeshUbo ubo;
           ubo.model = draw.model;
           ubo.view = frame.view;

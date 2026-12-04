@@ -104,6 +104,14 @@ hierro::Status RenderContext::host_read(Buffer& buffer) {
   return hierro::Ok();
 }
 
+hierro::Status RenderContext::begin_occlusion_query(uint32_t query_index) {
+  return RendererInternal::scheduler(*this->impl_->renderer).begin_occlusion_query(query_index);
+}
+
+hierro::Status RenderContext::end_occlusion_query(uint32_t query_index) {
+  return RendererInternal::scheduler(*this->impl_->renderer).end_occlusion_query(query_index);
+}
+
 hierro::StatusOr<SampledImage> RenderContext::sampled(ImageId id) {
   return RendererInternal::sampled(*this->impl_->renderer, id);
 }

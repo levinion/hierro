@@ -1104,6 +1104,14 @@ hierro::Status run_default_plugins_headless() {
     "DefaultPlugins group expands CascadedShadowPlugin"
   );
   test::check(
+    app.has_plugin<hierro::FrustumCullingPlugin>(),
+    "DefaultPlugins group expands FrustumCullingPlugin"
+  );
+  test::check(
+    app.has_plugin<hierro::OcclusionCullingPlugin>(),
+    "DefaultPlugins group expands OcclusionCullingPlugin"
+  );
+  test::check(
     app.has_plugin<hierro::ForwardPbrPlugin>(),
     "DefaultPlugins group expands ForwardPbrPlugin"
   );
@@ -1356,6 +1364,208 @@ hierro::Status run_cascaded_shadow_splits() {
   return hierro::Ok();
 }
 
+struct FrustumSceneState {
+  entt::entity front = entt::null;
+};
+
+hierro::Status setup_frustum_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("frustum test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(
+    auto mesh,
+    render->resources().add_mesh("frustum_cube", hierro::MeshData::cube())
+  );
+  auto& state = world.insert_resource<FrustumSceneState>();
+  state.front = world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, -2.f } },
+    hierro::MeshRenderer { mesh, {}, {}, true, {} }
+  );
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 8.f } },
+    hierro::MeshRenderer { mesh, {}, {}, true, {} }
+  );
+  world.spawn(
+    hierro::Transform { .position = { 20.f, 0.f, 0.f } },
+    hierro::MeshRenderer { mesh, {}, {}, true, {} }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
+    hierro::Camera {}
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_frustum_culling() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::FrustumCullingPlugin>();
+  app.add_system(hierro::Stage::Startup, setup_frustum_scene);
+  RETURN_IF_ERROR(app.update());
+
+  const auto& frame = app.world().resource<hierro::FrameSceneData>();
+  const auto& stats = app.world().resource<hierro::CullingStats>();
+  const auto& state = app.world().resource<FrustumSceneState>();
+  test::check(frame.draws.size() == 3, "frustum culling keeps the full draw list");
+  test::check(frame.visible_draws.size() == 1, "frustum culling keeps one visible draw");
+  test::check(stats.total_draws == 3, "frustum stats report every draw");
+  test::check(stats.frustum_culled == 2, "frustum stats report two culled draws");
+  test::check(stats.visible_draws == 1, "frustum stats report one visible draw");
+  test::check(
+    frame.draws[frame.visible_draws[0]].entity_id
+      == static_cast<uint32_t>(entt::to_integral(state.front)),
+    "frustum culling keeps the draw in front of the camera"
+  );
+  return hierro::Ok();
+}
+
+struct OcclusionSceneState {
+  entt::entity plate = entt::null;
+  entt::entity hidden = entt::null;
+};
+
+hierro::Status setup_occlusion_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("occlusion test requires RenderPlugin");
+  }
+  auto& resources = render->resources();
+  ASSIGN_OR_RETURN(
+    auto plate_mesh,
+    resources.add_mesh("occlusion_plate", hierro::MeshData::quad())
+  );
+  ASSIGN_OR_RETURN(
+    auto hidden_mesh,
+    resources.add_mesh("occlusion_hidden", hierro::MeshData::cube())
+  );
+  auto& state = world.insert_resource<OcclusionSceneState>();
+  state.plate = world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 1.f }, .scale = { 20.f, 20.f, 20.f } },
+    hierro::MeshRenderer { plate_mesh, {}, {}, true, {} }
+  );
+  state.hidden = world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, -2.f } },
+    hierro::MeshRenderer { hidden_mesh, {}, {}, true, {} }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
+    hierro::Camera {}
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_occlusion_culling() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::FrustumCullingPlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = color;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  hierro::OcclusionCullingConfig occlusion;
+  occlusion.max_queries = 8;
+  app.add_plugin<hierro::OcclusionCullingPlugin>(occlusion);
+  app.add_system(hierro::Stage::Startup, setup_occlusion_scene);
+  auto& world = app.world();
+  uint64_t last_generation = 0;
+  bool monotonic = true;
+  for (uint32_t frame = 0; frame < 4; ++frame) {
+    RETURN_IF_ERROR(app.update());
+    auto* active_render = world.try_resource<hierro::RenderDevice>();
+    const uint64_t generation = active_render->get_renderer().occlusion_results().generation;
+    monotonic = monotonic && generation >= last_generation;
+    last_generation = generation;
+  }
+  test::check(monotonic, "occlusion results never regress to an older generation");
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  test::check(
+    render && render->get_renderer().occlusion_query_capacity() == 8,
+    "occlusion query pools expose their configured capacity"
+  );
+  const auto& snapshot = render->get_renderer().occlusion_results();
+  test::check(
+    snapshot.generation != 0 && !snapshot.samples.empty(),
+    "occlusion query results publish a completed generation"
+  );
+  const auto& initial_frame = world.resource<hierro::FrameSceneData>();
+  test::check(
+    initial_frame.visible_draws.size() == 1 && initial_frame.occlusion_candidates.size() == 2,
+    "occluded draws stay in the query candidate list"
+  );
+  const auto& stats = world.resource<hierro::CullingStats>();
+  test::check(stats.occlusion_culled >= 1, "frustum-then-occlusion keeps the second layer's stats");
+  test::check(stats.occlusion_culled >= 1, "hardware occlusion culling removes the hidden draw");
+  const auto hidden_entity = world.resource<OcclusionSceneState>().hidden;
+  world.registry().get<hierro::MeshRenderer>(world.resource<OcclusionSceneState>().plate).visible =
+    false;
+  for (uint32_t frame = 0; frame < 4; ++frame) {
+    RETURN_IF_ERROR(app.update());
+  }
+  const auto& recovered = world.resource<hierro::CullingStats>();
+  test::check(
+    recovered.occlusion_culled == 0,
+    "occlusion culling recovers after the occluder moves"
+  );
+  const auto& frame_data = world.resource<hierro::FrameSceneData>();
+  bool hidden_visible = false;
+  for (const uint32_t index : frame_data.visible_draws) {
+    hidden_visible = hidden_visible
+      || (index < frame_data.draws.size()
+          && frame_data.draws[index].entity_id
+            == static_cast<uint32_t>(entt::to_integral(hidden_entity)));
+  }
+  test::check(hidden_visible, "the formerly hidden draw returns to the visible list");
+  return hierro::Ok();
+}
+
+hierro::Status run_culling_topology() {
+  {
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>(0.016f);
+    app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+    app.add_plugin<hierro::ScenePlugin>();
+    app.add_plugin<hierro::FrustumCullingPlugin>();
+    RETURN_IF_ERROR(app.finish());
+    test::check(app.has_plugin<hierro::FrustumCullingPlugin>(), "frustum-only topology builds");
+  }
+  {
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>(0.016f);
+    app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+    app.add_plugin<hierro::ScenePlugin>();
+    app.add_plugin<hierro::OcclusionCullingPlugin>();
+    RETURN_IF_ERROR(app.finish());
+    test::check(app.has_plugin<hierro::OcclusionCullingPlugin>(), "occlusion-only topology builds");
+  }
+  {
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>(0.016f);
+    app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+    app.add_plugin<hierro::ScenePlugin>();
+    // Deliberately register the second layer before its soft dependency.
+    app.add_plugin<hierro::OcclusionCullingPlugin>();
+    app.add_plugin<hierro::FrustumCullingPlugin>();
+    RETURN_IF_ERROR(app.finish());
+    test::check(
+      app.has_plugin<hierro::FrustumCullingPlugin>()
+        && app.has_plugin<hierro::OcclusionCullingPlugin>(),
+      "combined culling topology builds"
+    );
+    hierro::OcclusionCullingPlugin occlusion;
+    const auto dependencies = occlusion.after_plugins();
+    test::check(
+      std::ranges::contains(dependencies, hierro::plugin_id<hierro::FrustumCullingPlugin>()),
+      "occlusion culling orders itself after frustum culling"
+    );
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1368,6 +1578,9 @@ int main() {
   EXIT_IF_ERROR(run_deferred_taa_topology());
   EXIT_IF_ERROR(run_deferred_pbr());
   EXIT_IF_ERROR(run_cascaded_shadow_splits());
+  EXIT_IF_ERROR(run_frustum_culling());
+  EXIT_IF_ERROR(run_occlusion_culling());
+  EXIT_IF_ERROR(run_culling_topology());
   EXIT_IF_ERROR(run_taa_jitter());
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_plugin_integration());

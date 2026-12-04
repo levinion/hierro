@@ -7,6 +7,7 @@
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -26,6 +27,13 @@ public:
   ~FrameScheduler();
 
   hierro::Status init();
+  hierro::Status enable_occlusion_queries(uint32_t capacity);
+  uint32_t occlusion_query_capacity() const;
+  const OcclusionQuerySnapshot& occlusion_results() const;
+  uint64_t current_occlusion_generation() const;
+  hierro::Status begin_occlusion_query(uint32_t query_index);
+  hierro::Status end_occlusion_query(uint32_t query_index);
+  void reset_occlusion_queries(vk::raii::CommandBuffer& cb);
   hierro::Status render_frame(RenderGraph& graph);
   hierro::Status recreate_swapchain(RenderGraph& graph);
   hierro::StatusOr<GpuAddress> alloc_transient(const void* data, size_t size, size_t align);
@@ -94,6 +102,7 @@ private:
   hierro::Status create_command_buffers();
   hierro::Status create_sync_objects();
   void mark_unusable(std::string_view reason);
+  void collect_occlusion_results(uint32_t slot);
 
   GpuContext* gpu_;
   std::unique_ptr<Swapchain> swapchain_;
@@ -114,6 +123,14 @@ private:
   std::vector<std::unique_ptr<BufferInternal>> transient_buffers_;
   std::vector<size_t> transient_offsets_;
   std::array<std::vector<DeferredAction>, MAX_FRAMES_IN_FLIGHT> deferred_deletions_;
+
+  uint32_t occlusion_capacity_ = 0;
+  std::vector<vk::raii::QueryPool> occlusion_pools_;
+  std::array<uint32_t, MAX_FRAMES_IN_FLIGHT> submitted_count_ {};
+  std::array<uint64_t, MAX_FRAMES_IN_FLIGHT> submitted_generation_ {};
+  std::vector<uint8_t> query_active_;
+  uint64_t current_generation_ = 0;
+  OcclusionQuerySnapshot occlusion_results_;
 };
 
 } // namespace hierro
