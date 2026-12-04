@@ -21,7 +21,7 @@ hierro_compile_slang(hierro_scene_skybox
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang)
 hierro_compile_slang(hierro_scene_shadow
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_shadow.slang
-  ENTRIES vertMain
+  ENTRIES vertMain fragMain
   TARGET hierro_scene)
 hierro_compile_slang(hierro_scene_occlusion
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_occlusion.slang

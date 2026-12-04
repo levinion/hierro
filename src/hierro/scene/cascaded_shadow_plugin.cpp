@@ -15,9 +15,13 @@ namespace {
   struct alignas(16) SceneShadowUbo {
     glm::mat4 model { 1.f };
     glm::mat4 cascade_view_proj { 1.f };
+    uint32_t albedo_tex = UINT32_MAX;
+    uint32_t albedo_samp = UINT32_MAX;
+    float alpha_cutoff = 0.f;
+    uint32_t pad0 = 0;
   };
 
-  static_assert(sizeof(SceneShadowUbo) == 128);
+  static_assert(sizeof(SceneShadowUbo) == 144);
 
   struct ShadowPush {
     GpuAddress verts = 0;
@@ -171,7 +175,7 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       shadow_pass.write_depth(DepthAttachment { shadow_map, LoadOp::eClear, 1.f, 0 });
       RETURN_IF_ERROR(shadow_pass.attach_pipeline(
         this->config_.shader_path,
-        GraphicsPipelineState { .cull_mode = CullMode::eBack, .fragment_entry = "" }
+        GraphicsPipelineState { .cull_mode = CullMode::eBack, .fragment_entry = "fragMain" }
       ));
       shadow_pass.on_execute([world_ptr, i](RenderContext& ctx) -> hierro::Status {
         const auto* lights = world_ptr->try_resource<FrameLights>();
@@ -181,7 +185,12 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
           return hierro::Ok();
         }
         for (const auto& draw : draws->items) {
-          SceneShadowUbo ubo { draw.model, cascades->view_proj[i] };
+          SceneShadowUbo ubo;
+          ubo.model = draw.model;
+          ubo.cascade_view_proj = cascades->view_proj[i];
+          ubo.albedo_tex = draw.albedo.image;
+          ubo.albedo_samp = draw.albedo.sampler;
+          ubo.alpha_cutoff = draw.alpha_cutoff;
           ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(ShadowPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
           ctx.draw(draw.mesh.index_count);

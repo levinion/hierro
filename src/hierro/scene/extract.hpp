@@ -29,6 +29,7 @@ struct DrawItem {
   SampledImage metallic_roughness; // { UINT32_MAX, UINT32_MAX } when absent.
   SampledImage normal_map; // { UINT32_MAX, UINT32_MAX } when absent.
   float normal_scale = 1.f;
+  float alpha_cutoff = 0.f;
 };
 
 struct PointLightData {

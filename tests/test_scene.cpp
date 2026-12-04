@@ -1766,6 +1766,32 @@ hierro::Status run_decoupled_extract() {
   return hierro::Ok();
 }
 
+hierro::Status run_alpha_cutoff_extract() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  hierro::Scene scene;
+  auto& resources = renderer->resources();
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("alpha_cutoff_mesh", make_triangle()));
+  auto& materials = scene.registry().ctx().emplace<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial material;
+  material.alpha_cutoff = 0.35f;
+  const auto material_handle = materials.add(material);
+  const auto camera = scene.create_entity("camera");
+  scene.registry().emplace<hierro::Camera>(camera);
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
+  const auto entity = scene.create_entity("masked");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    entity,
+    hierro::MeshRenderer { mesh, {}, {}, true, material_handle }
+  );
+  RETURN_IF_ERROR(hierro::extract_scene(scene, resources, 1.f));
+  const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
+  test::check(
+    draws.items.size() == 1 && draws.items.front().alpha_cutoff == 0.35f,
+    "extract copies StandardMaterial alpha cutoff into the draw"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1799,6 +1825,7 @@ int main() {
   EXIT_IF_ERROR(run_fly_camera());
   EXIT_IF_ERROR(run_transform_plugin());
   EXIT_IF_ERROR(run_extract_filtering());
+  EXIT_IF_ERROR(run_alpha_cutoff_extract());
   EXIT_IF_ERROR(run_end_to_end());
   return test::report();
 }

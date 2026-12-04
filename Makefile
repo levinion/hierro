@@ -3,7 +3,7 @@
 BUILD_TYPE ?= Release
 BUILD_DIR  ?= build
 JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-EXAMPLES   := render_graph ray_query scene
+EXAMPLES   := scene
 
 # Share CPM downloads across build/ trees.
 export CPM_SOURCE_CACHE ?= $(HOME)/.cache/CPM
@@ -70,13 +70,10 @@ run-%: init install-resources
 .PHONY: install install-resources
 install: build examples install-resources
 	mkdir -p dist
-	install -m 755 $(BUILD_DIR)/examples/render_graph/render_graph dist/
-	install -m 755 $(BUILD_DIR)/examples/ray_query/ray_query dist/
 	install -m 755 $(BUILD_DIR)/examples/scene/scene dist/
 
 install-resources:
-	@mkdir -p dist/textures
-	@rsync -ar --delete examples/assets/textures/ dist/textures/ 2>/dev/null || true
+	@mkdir -p dist
 
 # ---- clean ---------------------------------------------------------------
 .PHONY: clean

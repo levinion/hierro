@@ -9,4 +9,4 @@ run-%:
 clean:
 	@echo "examples are cleaned by the root Makefile"
 help:
-	@echo "Use the root Makefile: make examples / make run-scene / make run-render_graph"
+	@echo "Use the root Makefile: make examples / make run-scene"

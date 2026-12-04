@@ -129,6 +129,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       );
       ASSIGN_OR_RETURN(item.normal_map, resolve_texture(material->normal_texture));
       item.normal_scale = material->normal_scale;
+      item.alpha_cutoff = material->alpha_cutoff;
     } else {
       item.base_color = renderer.base_color;
       ASSIGN_OR_RETURN(item.albedo, resolve_texture(renderer.albedo));

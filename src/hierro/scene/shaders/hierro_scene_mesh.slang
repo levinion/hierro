@@ -53,7 +53,7 @@ struct SceneUbo {
   uint normal_samp;
   uint point_light_count;
   uint apply_tonemap;
-  uint point_light_pad1;
+  float alpha_cutoff;
   PointLightData point_lights[8];
   CascadeData cascades;
 };
@@ -132,6 +132,9 @@ float4 fragMain(VSOutput input) : SV_Target {
     Texture2D<float4> texture = hierro_texture(ubo.albedo_tex);
     SamplerState sampler = hierro_sampler(ubo.albedo_samp);
     albedo *= texture.Sample(sampler, input.uv);
+  }
+  if (ubo.alpha_cutoff > 0.0 && albedo.a < ubo.alpha_cutoff) {
+    discard;
   }
 
   float metallic = ubo.metallic;

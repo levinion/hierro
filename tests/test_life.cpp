@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <filesystem>
 #include <utility>
 #include <vector>
 
@@ -182,19 +181,36 @@ hierro::Status run_imported_texture() {
   return hierro::Ok();
 }
 
-hierro::Status run_imported_mips() {
+hierro::Status run_procedural_checker_texture() {
   constexpr uint32_t W = 8, H = 8;
   ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
-  auto asset = std::filesystem::path(__FILE__).parent_path().parent_path()
-    / "examples/assets/textures/texture.jpg";
-  ASSIGN_OR_RETURN(auto texture_handle, r->resources().load_texture("mip_jpeg", asset));
-  auto* texture = r->resources().get(texture_handle);
-  if (!texture) {
-    return hierro::Internal("mip texture handle failed to resolve");
+
+  std::vector<uint8_t> pixels(size_t(W) * H * 4);
+  for (uint32_t y = 0; y < H; ++y) {
+    for (uint32_t x = 0; x < W; ++x) {
+      const bool bright = ((x ^ y) & 1u) != 0u;
+      const uint8_t value = bright ? 230 : 32;
+      const size_t index = (size_t(y) * W + x) * 4;
+      pixels[index + 0] = value;
+      pixels[index + 1] = bright ? 160 : 48;
+      pixels[index + 2] = bright ? 64 : 200;
+      pixels[index + 3] = 255;
+    }
   }
-  auto imported = r->graph().add_texture("mip_jpeg", *texture);
+
+  hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
+  ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*r, desc));
+  ASSIGN_OR_RETURN(
+    auto owned_texture_handle,
+    r->resources().add_texture("checker", std::move(texture))
+  );
+  auto* owned_texture = r->resources().get(owned_texture_handle);
+  if (!owned_texture) {
+    return hierro::Internal("checker texture handle failed to resolve");
+  }
+  auto imported = r->graph().add_texture("checker", *owned_texture);
   auto output = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
-  auto& pass = r->graph().add_pass("read_imported_mip").read(imported).write(output);
+  auto& pass = r->graph().add_pass("read_imported_checker").read(imported).write(output);
   RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/mip_read.spv"));
   pass.on_execute([imported, output](hierro::RenderContext& ctx) -> hierro::Status {
     ASSIGN_OR_RETURN(auto sampled, ctx.sampled(imported));
@@ -207,11 +223,11 @@ hierro::Status run_imported_mips() {
   });
   RETURN_IF_ERROR(r->render_frame());
   ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(output));
-  bool alpha = px.size() == size_t(W) * H * 4;
-  for (size_t i = 3; alpha && i < px.size(); i += 4) {
-    alpha = px[i] == 255;
+  bool matches = px.size() == pixels.size();
+  for (size_t i = 0; matches && i < px.size(); ++i) {
+    matches = px[i] == pixels[i];
   }
-  test::check(alpha, "imported mip 1 is readable by compute shader");
+  test::check(matches, "procedural checker texture is readable by compute shader");
   return hierro::Ok();
 }
 
@@ -275,7 +291,7 @@ hierro::Status run_soup() {
 int main() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_imported_texture());
-  EXIT_IF_ERROR(run_imported_mips());
+  EXIT_IF_ERROR(run_procedural_checker_texture());
   EXIT_IF_ERROR(run_soup());
   return test::report();
 }

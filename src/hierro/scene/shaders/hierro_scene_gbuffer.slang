@@ -22,7 +22,7 @@ struct GbufferUbo {
   uint mr_samp;
   uint normal_tex;
   uint normal_samp;
-  uint pad0;
+  float alpha_cutoff;
   uint pad1;
 };
 
@@ -106,6 +106,9 @@ GBufferOut fragMain(VSOut input) {
   float4 albedo = ubo.base_color;
   if (ubo.material_params.y > 0.5) {
     albedo *= hierro_texture(ubo.albedo_tex).Sample(hierro_sampler(ubo.albedo_samp), input.uv);
+  }
+  if (ubo.alpha_cutoff > 0.0 && albedo.a < ubo.alpha_cutoff) {
+    discard;
   }
   float metallic = 0.0;
   float roughness = 0.5;

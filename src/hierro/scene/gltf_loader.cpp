@@ -208,6 +208,8 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
     };
     ASSIGN_OR_RETURN(material.normal_texture, load_texture_view(source.normal_texture, false));
     material.normal_scale = source.normal_texture.scale;
+    material.alpha_cutoff =
+      source.alpha_mode == cgltf_alpha_mode_mask ? std::max(source.alpha_cutoff, 0.001f) : 0.f;
     auto handle = material_assets.add(std::move(material));
     material_cache.emplace(&source, handle);
     loaded.materials.push_back(handle);

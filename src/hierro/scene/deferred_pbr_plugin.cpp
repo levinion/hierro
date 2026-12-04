@@ -49,7 +49,7 @@ namespace {
     uint32_t mr_samp = UINT32_MAX;
     uint32_t normal_tex = UINT32_MAX;
     uint32_t normal_samp = UINT32_MAX;
-    uint32_t pad0 = 0;
+    float alpha_cutoff = 0.f;
     uint32_t pad1 = 0;
   };
 
@@ -212,6 +212,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         ubo.mr_samp = draw.metallic_roughness.sampler;
         ubo.normal_tex = draw.normal_map.image;
         ubo.normal_samp = draw.normal_map.sampler;
+        ubo.alpha_cutoff = draw.alpha_cutoff;
         ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
         ctx.draw(draw.mesh.index_count);

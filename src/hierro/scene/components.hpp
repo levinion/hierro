@@ -49,6 +49,7 @@ struct StandardMaterial {
   TextureHandle metallic_roughness_texture {};
   TextureHandle normal_texture {};
   float normal_scale = 1.f;
+  float alpha_cutoff = 0.f;
 };
 
 using MaterialHandle = Handle<StandardMaterial>;

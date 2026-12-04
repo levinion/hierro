@@ -1,3 +1,5 @@
+#include "bindless.slang"
+
 struct Vertex {
   float pos[3];
   float color[3];
@@ -9,6 +11,10 @@ struct Vertex {
 struct ShadowUbo {
   float4x4 model;
   float4x4 cascade_view_proj;
+  uint albedo_tex;
+  uint albedo_samp;
+  float alpha_cutoff;
+  uint pad0;
 };
 
 struct Push {
@@ -20,10 +26,29 @@ struct Push {
 [[vk::push_constant]]
 Push push;
 
+struct VSOutput {
+  float4 pos : SV_Position;
+  float2 uv : TEXCOORD0;
+};
+
 [shader("vertex")]
-float4 vertMain(uint vid : SV_VertexID) : SV_Position {
+VSOutput vertMain(uint vid : SV_VertexID) {
   Vertex v = push.verts[push.indices[vid]];
   ShadowUbo ubo = *push.ubo;
   float4 world = mul(ubo.model, float4(v.pos[0], v.pos[1], v.pos[2], 1.0));
-  return mul(ubo.cascade_view_proj, world);
+  VSOutput o;
+  o.pos = mul(ubo.cascade_view_proj, world);
+  o.uv = float2(v.uv[0], v.uv[1]);
+  return o;
+}
+
+[shader("fragment")]
+void fragMain(VSOutput input) {
+  ShadowUbo ubo = *push.ubo;
+  if (ubo.alpha_cutoff > 0.0 && ubo.albedo_tex != 0xffffffffu) {
+    float4 albedo = hierro_texture(ubo.albedo_tex).Sample(hierro_sampler(ubo.albedo_samp), input.uv);
+    if (albedo.a < ubo.alpha_cutoff) {
+      discard;
+    }
+  }
 }

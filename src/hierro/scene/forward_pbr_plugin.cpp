@@ -73,7 +73,7 @@ namespace {
     uint32_t normal_samp = UINT32_MAX;
     uint32_t point_light_count = 0;
     uint32_t apply_tonemap = 0;
-    uint32_t point_light_pad1 = 0;
+    float alpha_cutoff = 0.f;
     alignas(16) std::array<PointLightData, FrameLights::kMaxPointLights> point_lights {};
     alignas(16) CascadeData cascades {};
   };
@@ -266,6 +266,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
             ubo.point_lights[i] = lights.point_lights[i];
           }
           ubo.apply_tonemap = apply_tonemap ? 1u : 0u;
+          ubo.alpha_cutoff = draw.alpha_cutoff;
           ubo.cascades.count = active_cascades;
           if (cascades) {
             ubo.cascades.blend = cascades->blend;

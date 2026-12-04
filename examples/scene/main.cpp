@@ -1,171 +1,115 @@
 #include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
-#include <cmath>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <string>
 #include <string_view>
+#include <system_error>
+#include <vector>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
 #include <hierro/scene/culling_stats.hpp>
 
 namespace {
-struct Spin {
-  float speed = 1.f;
-};
 
-struct SunState {
-  bool paused = false;
-};
+std::filesystem::path source_root() {
+  const auto file = std::filesystem::path(__FILE__);
+  return file.parent_path().parent_path().parent_path();
+}
 
-struct Orbit {
-  glm::vec3 center { 0.f };
-  float radius = 4.f;
-  float speed = 0.5f;
-  float phase = 0.f;
-};
+bool is_file(const std::filesystem::path& path) {
+  std::error_code error;
+  return std::filesystem::is_regular_file(path, error) && !error;
+}
 
-hierro::Status setup_scene(hierro::World& world) {
-  ASSIGN_OR_RETURN(auto* render, world.require_resource<hierro::RenderDevice>());
-  auto& resources = render->resources();
-  ASSIGN_OR_RETURN(auto ground, resources.add_mesh("ground", hierro::MeshData::quad()));
-  ASSIGN_OR_RETURN(auto sphere, resources.add_mesh("sphere", hierro::MeshData::sphere()));
-  ASSIGN_OR_RETURN(auto cube, resources.add_mesh("cube", hierro::MeshData::cube()));
-  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
-
-  hierro::StandardMaterial ground_material;
-  ground_material.base_color = { 0.18f, 0.2f, 0.24f, 1.f };
-  ground_material.roughness = 0.92f;
-  const auto ground_handle = materials.add(ground_material);
-
-  hierro::StandardMaterial metal;
-  metal.base_color = { 0.9f, 0.55f, 0.15f, 1.f };
-  metal.metallic = 1.f;
-  metal.roughness = 0.15f;
-  hierro::StandardMaterial child_material;
-  child_material.base_color = { 0.3f, 0.75f, 0.95f, 1.f };
-  child_material.metallic = 0.65f;
-  child_material.roughness = 0.25f;
-  const auto metal_handle = materials.add(metal);
-  const auto child_handle = materials.add(child_material);
-
-  auto floor = hierro::Transform {};
-  floor.position = { 0.f, -1.f, 0.f };
-  floor.rotation = glm::angleAxis(glm::radians(-90.f), glm::vec3(1.f, 0.f, 0.f));
-  floor.scale = { 20.f, 20.f, 20.f };
-  world.spawn(floor, hierro::MeshRenderer { ground, {}, {}, true, ground_handle });
-
-  for (uint32_t y = 0; y < 5; ++y) {
-    for (uint32_t x = 0; x < 5; ++x) {
-      hierro::StandardMaterial material;
-      material.base_color = { 0.95f, 0.95f, 0.95f, 1.f };
-      material.roughness = 0.08f + 0.87f * (float(x) / 4.f);
-      material.metallic = float(y) / 4.f;
-      world.spawn(
-        hierro::Transform {
-          .position = { -4.2f + 0.9f * float(x), -0.65f, -1.8f + 0.9f * float(y) },
-          .scale = { 0.7f, 0.7f, 0.7f },
-        },
-        hierro::MeshRenderer { sphere, {}, {}, true, materials.add(material) }
-      );
+hierro::StatusOr<std::filesystem::path>
+resolve_scene_path(const std::filesystem::path& requested, bool explicit_path) {
+  std::error_code error;
+  const auto cwd = std::filesystem::current_path(error);
+  std::vector<std::filesystem::path> candidates;
+  if (explicit_path) {
+    candidates.push_back(requested);
+    if (!cwd.empty() && requested.is_relative()) {
+      candidates.push_back(cwd / requested);
+    }
+    if (requested.is_relative()) {
+      candidates.push_back(source_root() / requested);
+    }
+  } else {
+    candidates.push_back(requested);
+    if (!cwd.empty()) {
+      candidates.push_back(cwd / requested);
+      candidates.push_back(cwd / ".." / requested);
+      candidates.push_back(cwd / ".." / ".." / requested);
+      candidates.push_back(cwd / ".." / ".." / ".." / requested);
+    }
+    candidates.push_back(source_root() / requested);
+  }
+  for (const auto& candidate : candidates) {
+    if (is_file(candidate)) {
+      return candidate.lexically_normal();
     }
   }
+  return hierro::NotFound(
+    "Sponza glTF not found: " + requested.string()
+    + "\nrun ./scripts/fetch_sponza.sh to download examples/assets/sponza/"
+  );
+}
 
-  hierro::StandardMaterial wall_material;
-  wall_material.base_color = { 0.42f, 0.45f, 0.5f, 1.f };
-  wall_material.roughness = 0.8f;
-  world.spawn(
-    hierro::Transform { .position = { 5.2f, 1.5f, 5.5f }, .scale = { 0.6f, 8.f, 8.f } },
-    hierro::MeshRenderer { cube, {}, {}, true, materials.add(wall_material) }
-  );
+hierro::Status setup_sponza(hierro::World& world, const std::filesystem::path& scene_path) {
+  ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(world, scene_path));
+  (void)loaded;
 
-  const auto root = world.spawn(
-    hierro::Transform { .position = { 0.f, 1.f, 0.f }, .scale = { 0.45f, 0.45f, 0.45f } },
-    hierro::MeshRenderer { cube, {}, {}, true, metal_handle },
-    Spin { 0.6f }
-  );
-  world.spawn(
-    hierro::Transform { .position = { 1.3f, 0.f, 0.f }, .scale = { 0.35f, 0.35f, 0.35f } },
-    hierro::Parent { root },
-    hierro::MeshRenderer { cube, {}, {}, true, child_handle },
-    Spin { 1.8f }
-  );
-
-  hierro::StandardMaterial glow_material;
-  glow_material.base_color = { 0.15f, 0.35f, 0.2f, 1.f };
-  glow_material.roughness = 0.4f;
-  glow_material.emissive = { 4.f, 1.5f, 0.25f };
-  world.spawn(
-    hierro::Transform { .position = { 2.8f, 1.3f, 2.4f }, .scale = { 0.6f, 0.6f, 0.6f } },
-    hierro::MeshRenderer { sphere, {}, {}, true, materials.add(glow_material) }
-  );
+  auto camera_transform =
+    hierro::Transform::looking_at({ 0.f, 2.f, 0.f }, { -8.f, 2.f, 0.f }, { 0.f, 1.f, 0.f });
+  const auto camera_entity = world.spawn(camera_transform, hierro::Camera {}, hierro::FlyCamera {});
+  auto& camera = world.registry().get<hierro::Camera>(camera_entity);
+  camera.fov_y_deg = 65.f;
+  camera.near_plane = 0.1f;
+  camera.far_plane = 120.f;
 
   world.spawn(
-    hierro::Transform::looking_at({ 0.f, 3.f, 10.f }, { 0.f, 0.6f, 0.f }, { 0.f, 1.f, 0.f }),
-    hierro::Camera {},
-    hierro::FlyCamera {}
-  );
-  world.spawn(hierro::DirectionalLight {});
-  world.spawn(
-    hierro::Transform {},
-    hierro::PointLight {
-      .color = { 1.f, 0.32f, 0.08f },
-      .intensity = 16.f,
-      .range = 11.f,
-    },
-    Orbit { .center = { -2.4f, 1.2f, 0.f }, .radius = 4.2f, .speed = 0.55f, .phase = 0.f }
-  );
-  world.spawn(
-    hierro::Transform {},
-    hierro::PointLight {
-      .color = { 0.08f, 0.55f, 1.f },
-      .intensity = 14.f,
-      .range = 11.f,
-    },
-    Orbit {
-      .center = { -2.4f, 1.1f, 0.f },
-      .radius = 4.2f,
-      .speed = 0.55f,
-      .phase = 3.14159265f,
+    hierro::DirectionalLight {
+      .direction = { -0.4f, -1.f, -0.25f },
+      .color = { 1.f, 0.94f, 0.82f },
+      .intensity = 4.5f,
+      .cast_shadows = true,
+      .shadow_max_distance = 80.f,
+      .shadow_bias = 0.0005f,
     }
   );
-  world.insert_resource<SunState>(SunState {});
+
+  struct FireLight {
+    glm::vec3 position;
+    glm::vec3 color;
+    float intensity;
+    float range;
+  };
+
+  const FireLight fires[] = {
+    { { -8.f, 1.2f, 0.f }, { 1.f, 0.34f, 0.08f }, 28.f, 11.f },
+    { { 8.f, 1.2f, 0.f }, { 1.f, 0.4f, 0.12f }, 24.f, 10.f },
+    { { 0.f, 1.2f, -5.f }, { 0.95f, 0.24f, 0.06f }, 20.f, 9.f },
+  };
+  for (const auto& fire : fires) {
+    world.spawn(
+      hierro::Transform { .position = fire.position },
+      hierro::PointLight {
+        .color = fire.color,
+        .intensity = fire.intensity,
+        .range = fire.range,
+      }
+    );
+  }
   return hierro::Ok();
 }
 
-hierro::Status animate_scene(hierro::World& world) {
-  const auto& time = world.resource<hierro::Time>();
-  if (auto* input = world.try_resource<hierro::Input>(); input) {
-    if (input->just_pressed(hierro::Key::Space) || input->just_pressed(hierro::Key::P)) {
-      world.resource<SunState>().paused = !world.resource<SunState>().paused;
-    }
-  }
-  if (!world.resource<SunState>().paused) {
-    const glm::vec3 base { -0.4f, -1.f, -0.5f };
-    const glm::vec3 direction =
-      glm::angleAxis(float(time.elapsed_seconds) * 0.35f, glm::vec3(0.f, 1.f, 0.f)) * base;
-    world.each<hierro::DirectionalLight>([&](hierro::DirectionalLight& light) {
-      light.direction = direction;
-    });
-  }
-  world.each<hierro::Transform, Spin>([&](hierro::Transform& transform, Spin& spin) {
-    transform.rotation =
-      glm::angleAxis(float(time.elapsed_seconds) * spin.speed, glm::vec3(0.f, 1.f, 0.f));
-  });
-  world.each<hierro::Transform, Orbit>([&](hierro::Transform& transform, const Orbit& orbit) {
-    const float angle = float(time.elapsed_seconds) * orbit.speed + orbit.phase;
-    transform.position =
-      orbit.center + glm::vec3(std::cos(angle) * orbit.radius, 0.f, std::sin(angle) * orbit.radius);
-  });
-  return hierro::Ok();
-}
-} // namespace
-
-namespace {
 void print_usage() {
   std::fprintf(
     stderr,
     "usage: scene [options]\n"
+    "  --scene <path/to/model.gltf>   default: examples/assets/sponza/Sponza.gltf\n"
     "  --renderer forward|deferred\n"
     "  --aa none|msaa|taa\n"
     "  --shadow-cascades 1..4  --debug-cascades\n"
@@ -178,13 +122,19 @@ void print_usage() {
 int main(int argc, char** argv) {
   hierro::DefaultPluginsConfig config;
   bool log_culling = false;
+  bool explicit_scene = false;
+  std::filesystem::path requested_scene = "examples/assets/sponza/Sponza.gltf";
+
   for (int i = 1; i < argc; ++i) {
     const std::string_view argument(argv[i]);
     if (argument == "--help") {
       print_usage();
       return 0;
     }
-    if (argument == "--renderer" && i + 1 < argc) {
+    if (argument == "--scene" && i + 1 < argc) {
+      requested_scene = argv[++i];
+      explicit_scene = true;
+    } else if (argument == "--renderer" && i + 1 < argc) {
       const std::string_view value(argv[++i]);
       if (value == "forward") {
         config.renderer = hierro::MainRendererMode::Forward;
@@ -245,11 +195,27 @@ int main(int argc, char** argv) {
     }
   }
 
+  const auto resolved = resolve_scene_path(requested_scene, explicit_scene);
+  if (!resolved) {
+    std::fprintf(
+      stderr,
+      "error: %s: %s\n",
+      hierro::to_string(resolved.error().code),
+      resolved.error().message.c_str()
+    );
+    return 1;
+  }
+
   hierro::App app;
+  const auto scene_path = *resolved;
   app.add_plugin<hierro::DefaultPlugins>(config)
     .add_plugin<hierro::FlyCameraPlugin>()
-    .add_system(hierro::Stage::Startup, setup_scene)
-    .add_system(hierro::Stage::Update, animate_scene)
+    .add_system(
+      hierro::Stage::Startup,
+      [scene_path](hierro::World& world) -> hierro::Status {
+        return setup_sponza(world, scene_path);
+      }
+    )
     .add_system(hierro::Stage::Last, [log_culling, next_log = 0.0](hierro::World& world) mutable {
       if (!log_culling) {
         return;
