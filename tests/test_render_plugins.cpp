@@ -440,6 +440,14 @@ hierro::Status run_default_plugins_headless() {
     app.has_plugin<hierro::TransparentPbrPlugin>(),
     "DefaultPlugins group expands TransparentPbrPlugin"
   );
+  test::check(
+    app.has_plugin<hierro::ShaderHotReloadPlugin>(),
+    "DefaultPlugins group expands ShaderHotReloadPlugin"
+  );
+  test::check(
+    app.has_plugin<hierro::AsyncAssetPlugin>(),
+    "DefaultPlugins group expands AsyncAssetPlugin"
+  );
   test::check(app.has_plugin<hierro::SkyboxPlugin>(), "DefaultPlugins group expands SkyboxPlugin");
   test::check(
     app.has_plugin<hierro::PostProcessPlugin>(),
@@ -461,12 +469,16 @@ hierro::Status run_default_plugins_headless() {
   disabled_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
   disabled_config.enable_clustered_lights = false;
   disabled_config.enable_transparent_pbr = false;
+  disabled_config.enable_shader_hot_reload = false;
+  disabled_config.enable_async_assets = false;
   disabled_app.add_plugin<hierro::DefaultPlugins>(disabled_config);
   RETURN_IF_ERROR(disabled_app.finish());
   test::check(
     !disabled_app.has_plugin<hierro::ClusteredLightPlugin>()
-      && !disabled_app.has_plugin<hierro::TransparentPbrPlugin>(),
-    "DefaultPlugins honors the clustered/transparent disable switches"
+      && !disabled_app.has_plugin<hierro::TransparentPbrPlugin>()
+      && !disabled_app.has_plugin<hierro::ShaderHotReloadPlugin>()
+      && !disabled_app.has_plugin<hierro::AsyncAssetPlugin>(),
+    "DefaultPlugins honors the feature disable switches"
   );
 
   hierro::App screen_app;
@@ -938,6 +950,119 @@ hierro::Status run_clustered_transparent_topology() {
   return hierro::Ok();
 }
 
+hierro::Status run_shader_hot_reload() {
+  constexpr uint32_t W = 8, H = 8;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  RETURN_IF_ERROR(app.finish());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("shader reload test requires RenderPlugin");
+  }
+  auto& renderer = render->get_renderer();
+
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto directory =
+    std::filesystem::temp_directory_path() / ("hierro_shader_reload_" + std::to_string(unique));
+  std::error_code fs_error;
+  if (!std::filesystem::create_directories(directory, fs_error) || fs_error) {
+    return hierro::IoError("failed to create shader reload test directory");
+  }
+  const auto source_dir = std::filesystem::current_path() / "shaders";
+  const auto source_heap = source_dir / "scene_mesh.spv";
+  const auto source_bindless = source_dir / "scene_mesh.bindless.spv";
+  const auto test_heap = directory / "scene_mesh.spv";
+  const auto test_bindless = directory / "scene_mesh.bindless.spv";
+  const auto copy = [](const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::error_code error;
+    std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, error);
+    return !error;
+  };
+  if (!copy(source_heap, test_heap) || !copy(source_bindless, test_bindless)) {
+    std::filesystem::remove_all(directory, fs_error);
+    return hierro::IoError("failed to copy shader files for reload test");
+  }
+  const auto read_bytes = [](const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::vector<uint8_t>(
+      std::istreambuf_iterator<char>(file),
+      std::istreambuf_iterator<char>()
+    );
+  };
+  const auto original_heap = read_bytes(test_heap);
+  const auto original_bindless = read_bytes(test_bindless);
+  const auto original_time = std::filesystem::last_write_time(test_heap, fs_error);
+  test::check(!original_heap.empty() && !fs_error, "hot reload starts with a valid SPIR-V shader");
+
+  hierro::PipelineDesc desc;
+  desc.shader = test_heap;
+  desc.color_formats = { hierro::Format::eR8G8B8A8Unorm };
+  desc.graphics.fragment_entry = "fragMain";
+  auto pipeline = renderer.create_pipeline(desc);
+  test::check(static_cast<bool>(pipeline), "hot reload test creates a cached pipeline");
+  if (!pipeline) {
+    std::filesystem::remove_all(directory, fs_error);
+    return hierro::Ok();
+  }
+  hierro::Pipeline* const pipeline_address = *pipeline;
+
+  std::filesystem::last_write_time(test_heap, original_time + std::chrono::seconds(5), fs_error);
+  std::filesystem::last_write_time(
+    test_bindless,
+    original_time + std::chrono::seconds(5),
+    fs_error
+  );
+  auto reloaded = renderer.reload_modified_pipelines(false);
+  test::check(
+    static_cast<bool>(reloaded) && reloaded->reloaded_pipelines >= 1,
+    "hot reload rebuilds a modified SPIR-V pipeline"
+  );
+  test::check(
+    renderer.create_pipeline(desc) == pipeline_address,
+    "hot reload keeps the original Pipeline* address"
+  );
+
+  {
+    std::ofstream corrupt(test_heap, std::ios::binary | std::ios::trunc);
+    const uint32_t invalid = 0xdeadbeefu;
+    corrupt.write(reinterpret_cast<const char*>(&invalid), sizeof(invalid));
+  }
+  {
+    std::ofstream corrupt(test_bindless, std::ios::binary | std::ios::trunc);
+    const uint32_t invalid = 0xdeadbeefu;
+    corrupt.write(reinterpret_cast<const char*>(&invalid), sizeof(invalid));
+  }
+  auto failed = renderer.reload_modified_pipelines(true);
+  test::check(
+    static_cast<bool>(failed) && failed->failed_pipelines >= 1,
+    "invalid shader reload fails without destroying the old pipeline"
+  );
+  test::check(
+    renderer.create_pipeline(desc) == pipeline_address,
+    "failed hot reload preserves the original Pipeline* address"
+  );
+
+  {
+    std::ofstream restore(test_heap, std::ios::binary | std::ios::trunc);
+    restore.write(
+      reinterpret_cast<const char*>(original_heap.data()),
+      static_cast<std::streamsize>(original_heap.size())
+    );
+  }
+  {
+    std::ofstream restore(test_bindless, std::ios::binary | std::ios::trunc);
+    restore.write(
+      reinterpret_cast<const char*>(original_bindless.data()),
+      static_cast<std::streamsize>(original_bindless.size())
+    );
+  }
+  std::filesystem::last_write_time(test_heap, original_time, fs_error);
+  std::filesystem::last_write_time(test_bindless, original_time, fs_error);
+  std::filesystem::remove_all(directory, fs_error);
+  return hierro::Ok();
+}
+
 hierro::Status run_transparent_forward_msaa() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
@@ -1026,6 +1151,7 @@ int main() {
   EXIT_IF_ERROR(run_point_light());
   EXIT_IF_ERROR(run_skybox());
   EXIT_IF_ERROR(run_default_plugins_headless());
+  EXIT_IF_ERROR(run_shader_hot_reload());
   EXIT_IF_ERROR(run_clustered_transparent_topology());
   EXIT_IF_ERROR(run_transparent_forward_msaa());
   EXIT_IF_ERROR(run_transparent_headless());

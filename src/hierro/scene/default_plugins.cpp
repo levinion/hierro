@@ -8,6 +8,8 @@
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/pbr/forward_pbr_plugin.hpp"
 #include "hierro/scene/pbr/transparent_pbr_plugin.hpp"
+#include "hierro/scene/async_asset_plugin.hpp"
+#include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
 #include "hierro/scene/post/post_process_plugin.hpp"
@@ -63,6 +65,12 @@ hierro::Status DefaultPlugins::build(App& app) {
   }
   if (!app.has_plugin<TransformPlugin>()) {
     app.add_plugin<TransformPlugin>();
+  }
+  if (this->config_.enable_shader_hot_reload && !app.has_plugin<ShaderHotReloadPlugin>()) {
+    app.add_plugin<ShaderHotReloadPlugin>();
+  }
+  if (this->config_.enable_async_assets && !app.has_plugin<AsyncAssetPlugin>()) {
+    app.add_plugin<AsyncAssetPlugin>();
   }
   if (
     this->config_.enable_shadows && this->config_.renderer != MainRendererMode::RayTrace

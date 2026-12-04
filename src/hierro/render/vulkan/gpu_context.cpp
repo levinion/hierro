@@ -179,11 +179,23 @@ GpuContext::create_shader_module(const std::vector<char>& code) const {
       "shader code size not multiple of 4: " + std::to_string(code.size())
     );
   }
-  auto create_info = vk::ShaderModuleCreateInfo()
-                       .setCodeSize(code.size())
-                       .setPCode(reinterpret_cast<const uint32_t*>(code.data()));
-  VK_ASSIGN_OR_RETURN(auto shader_module, this->device->device.createShaderModule(create_info));
-  return shader_module;
+  VkShaderModuleCreateInfo create_info {};
+  create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+  create_info.codeSize = code.size();
+  create_info.pCode = reinterpret_cast<const uint32_t*>(code.data());
+  VkShaderModule raw_module = VK_NULL_HANDLE;
+  const VkResult result = vkCreateShaderModule(
+    static_cast<VkDevice>(*this->device->device),
+    &create_info,
+    nullptr,
+    &raw_module
+  );
+  if (result != VK_SUCCESS) {
+    return hierro::DeviceError(
+      "vkCreateShaderModule failed: " + std::to_string(static_cast<int>(result))
+    );
+  }
+  return vk::raii::ShaderModule(this->device->device, raw_module);
 }
 
 hierro::Status GpuContext::create_single_time_pool() {

@@ -217,23 +217,40 @@ hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::create(
   GpuContext& gpu,
   TransferManager& transfer,
   DescriptorBackend& descriptors,
-  const TextureDesc& desc
+  const TextureDesc& desc,
+  bool mipmapped
 ) {
   auto texture = TextureInternal::create(gpu, transfer, descriptors);
-  RETURN_IF_ERROR(initialize_image(*texture, desc, 1));
+  const uint32_t mip_levels = mipmapped
+    ? static_cast<uint32_t>(
+        std::floor(std::log2(float(std::max(1u, std::max(desc.width, desc.height)))))
+      )
+      + 1u
+    : 1u;
+  RETURN_IF_ERROR(initialize_image(*texture, desc, mip_levels));
 
-  texture->impl_->sampler_info = vk::SamplerCreateInfo()
-                                   .setMagFilter(vk::Filter::eLinear)
-                                   .setMinFilter(vk::Filter::eLinear)
-                                   .setMipmapMode(vk::SamplerMipmapMode::eNearest)
-                                   .setAddressModeU(vk::SamplerAddressMode::eClampToEdge)
-                                   .setAddressModeV(vk::SamplerAddressMode::eClampToEdge)
-                                   .setAddressModeW(vk::SamplerAddressMode::eClampToEdge)
-                                   .setAnisotropyEnable(vk::False)
-                                   .setCompareEnable(vk::False)
-                                   .setCompareOp(vk::CompareOp::eAlways)
-                                   .setMinLod(0.0f)
-                                   .setMaxLod(0.0f);
+  auto properties = gpu.device->physical_device.getProperties();
+  texture->impl_->sampler_info =
+    vk::SamplerCreateInfo()
+      .setMagFilter(vk::Filter::eLinear)
+      .setMinFilter(vk::Filter::eLinear)
+      .setMipmapMode(mipmapped ? vk::SamplerMipmapMode::eLinear : vk::SamplerMipmapMode::eNearest)
+      .setAddressModeU(
+        mipmapped ? vk::SamplerAddressMode::eRepeat : vk::SamplerAddressMode::eClampToEdge
+      )
+      .setAddressModeV(
+        mipmapped ? vk::SamplerAddressMode::eRepeat : vk::SamplerAddressMode::eClampToEdge
+      )
+      .setAddressModeW(
+        mipmapped ? vk::SamplerAddressMode::eRepeat : vk::SamplerAddressMode::eClampToEdge
+      )
+      .setMipLodBias(0.0f)
+      .setAnisotropyEnable(mipmapped ? vk::True : vk::False)
+      .setMaxAnisotropy(mipmapped ? properties.limits.maxSamplerAnisotropy : 1.f)
+      .setCompareEnable(vk::False)
+      .setCompareOp(vk::CompareOp::eAlways)
+      .setMinLod(0.0f)
+      .setMaxLod(mipmapped ? vk::LodClampNone : 0.0f);
   return texture;
 }
 
@@ -260,12 +277,13 @@ Texture::load_memory(Renderer& renderer, std::span<const uint8_t> encoded_bytes,
 }
 
 hierro::StatusOr<std::unique_ptr<Texture>>
-Texture::create(Renderer& renderer, const TextureDesc& desc) {
+Texture::create(Renderer& renderer, const TextureDesc& desc, bool mipmapped) {
   return TextureInternal::create(
     RendererInternal::gpu(renderer),
     RendererInternal::transfer(renderer),
     RendererInternal::descriptors(renderer),
-    desc
+    desc,
+    mipmapped
   );
 }
 

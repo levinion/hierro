@@ -5,6 +5,7 @@
 #include "hierro/core/fs.hpp"
 #include "hierro/render/renderer.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/render/pipeline.hpp"
 #include "hierro/render/buffer.hpp"
 #include "hierro/core/handle.hpp"

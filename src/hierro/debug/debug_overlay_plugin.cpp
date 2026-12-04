@@ -14,6 +14,8 @@
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"
+#include "hierro/scene/async_asset_plugin.hpp"
+#include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/scene/post/taa_plugin.hpp"
 #include <algorithm>
 #include <imgui.h>
@@ -132,6 +134,43 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           ImGui::Text("Clustered culling: %s (16x9x24)", clustered->valid ? "enabled" : "pending");
         } else {
           ImGui::TextUnformatted("Clustered culling: disabled");
+        }
+      }
+
+      if (
+        (world.try_resource<AsyncAssetLoader>() != nullptr
+         || world.try_resource<ShaderHotReloadStatus>() != nullptr)
+        && ImGui::CollapsingHeader("Assets & Shaders")
+      ) {
+        if (const auto* loader = world.try_resource<AsyncAssetLoader>(); loader) {
+          const auto state = loader->state();
+          const auto filename = loader->active_path().filename().string();
+          if (state == AssetLoadState::Loading) {
+            ImGui::Text("Loading %s...", filename.c_str());
+          } else if (state == AssetLoadState::Ready) {
+            ImGui::Text("Ready (%.1f ms)", loader->last_load_ms());
+          } else if (state == AssetLoadState::Failed) {
+            ImGui::Text("Failed: %s", loader->last_error().c_str());
+          } else {
+            ImGui::TextUnformatted("Idle");
+          }
+          if (loader->pending_count() > 1) {
+            ImGui::Text("Pending requests: %u", loader->pending_count());
+          }
+        }
+        if (auto* reload = world.try_resource<ShaderHotReloadStatus>(); reload) {
+          ImGui::Text("Shader reloads: %u", reload->total_reloads);
+          ImGui::Text(
+            "Last: %u reloaded / %u failed",
+            reload->last_reloaded_count,
+            reload->last_failed_count
+          );
+          if (!reload->last_error.empty()) {
+            ImGui::TextWrapped("Error: %s", reload->last_error.c_str());
+          }
+          if (ImGui::Button("Reload Shaders (F5)")) {
+            reload->request_reload = true;
+          }
         }
       }
 

@@ -7,6 +7,7 @@
 #include "hierro/core/world.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/resource_manager.hpp"
+#include "hierro/render/texture.hpp"
 #include "hierro/render/vertex.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
@@ -15,10 +16,13 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <span>
+#include <stb_image.h>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace hierro {
 namespace {
@@ -28,6 +32,16 @@ namespace {
     ~CgltfOwner() {
       if (this->value) {
         cgltf_free(this->value);
+      }
+    }
+  };
+
+  struct StbiOwner {
+    stbi_uc* value = nullptr;
+
+    ~StbiOwner() {
+      if (this->value) {
+        stbi_image_free(this->value);
       }
     }
   };
@@ -92,15 +106,7 @@ namespace {
   }
 } // namespace
 
-hierro::StatusOr<LoadedGltf>
-load_gltf(World& world, const std::filesystem::path& path, std::string_view name_prefix) {
-  ASSIGN_OR_RETURN(
-    RenderDevice * render,
-    world.require_resource<RenderDevice>("load_gltf requires RenderPlugin")
-  );
-  auto& resources = render->resources();
-  auto& material_assets = world.ensure_resource<Assets<StandardMaterial>>();
-
+hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
   cgltf_options options {};
   cgltf_data* raw_data = nullptr;
   const std::string path_string = path.string();
@@ -118,70 +124,87 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
     );
   }
 
-  std::string prefix = name_prefix.empty() ? path.stem().string() : std::string(name_prefix);
-  if (prefix.empty()) {
-    prefix = "gltf";
+  ParsedGltf parsed;
+  parsed.default_prefix = path.stem().string();
+  if (parsed.default_prefix.empty()) {
+    parsed.default_prefix = "gltf";
   }
-  const auto scoped_name = [&prefix](std::string_view base) {
-    return prefix.empty() ? std::string(base) : prefix + "." + std::string(base);
-  };
+  parsed.images.resize(static_cast<size_t>(raw_data->images_count));
 
-  LoadedGltf loaded;
-
-  std::unordered_map<const cgltf_image*, TextureHandle> srgb_image_cache;
-  std::unordered_map<const cgltf_image*, TextureHandle> linear_image_cache;
-  std::unordered_map<const cgltf_material*, MaterialHandle> material_cache;
-
-  const auto load_image =
-    [&](const cgltf_image* image, bool srgb) -> hierro::StatusOr<TextureHandle> {
+  const auto decode_image = [&](const cgltf_image* image) -> hierro::StatusOr<uint32_t> {
     if (!image) {
-      return TextureHandle {};
-    }
-    auto& image_cache = srgb ? srgb_image_cache : linear_image_cache;
-    if (const auto found = image_cache.find(image); found != image_cache.end()) {
-      return found->second;
+      return hierro::InvalidArgument("glTF texture has no image");
     }
     const auto index = static_cast<size_t>(image - raw_data->images);
-    const auto name = scoped_name("image_" + std::to_string(index) + (srgb ? "_srgb" : "_linear"));
-    hierro::StatusOr<TextureHandle> result =
-      hierro::FailedPrecondition("glTF image has neither a URI nor a buffer view");
+    if (index >= parsed.images.size()) {
+      return hierro::Internal("glTF image index is out of range");
+    }
+    if (parsed.images[index].valid()) {
+      return static_cast<uint32_t>(index);
+    }
+
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    StbiOwner pixels;
+    const auto image_name = "image_" + std::to_string(index);
     if (image->buffer_view) {
       const auto* view = image->buffer_view;
       const auto* buffer = view->buffer;
       if (!buffer || !buffer->data) {
-        return hierro::IoError("glTF image '" + name + "' has no decoded buffer data");
+        return hierro::IoError("glTF " + image_name + " has no decoded buffer data");
       }
       if (view->offset > buffer->size || view->size > buffer->size - view->offset) {
-        return hierro::IoError("glTF image '" + name + "' buffer view is out of bounds");
+        return hierro::IoError("glTF " + image_name + " buffer view is out of bounds");
+      }
+      if (view->size > size_t(std::numeric_limits<int>::max())) {
+        return hierro::ResourceExhausted("glTF " + image_name + " is too large");
       }
       const auto* bytes = static_cast<const uint8_t*>(buffer->data) + view->offset;
-      result = resources.load_texture_memory(
-        name,
-        std::span<const uint8_t>(bytes, static_cast<size_t>(view->size)),
-        srgb
+      pixels.value = stbi_load_from_memory(
+        bytes,
+        static_cast<int>(view->size),
+        &width,
+        &height,
+        &channels,
+        STBI_rgb_alpha
       );
     } else if (image->uri && image->uri[0] != '\0') {
-      result =
-        resources.load_texture(name, path.parent_path() / std::filesystem::path(image->uri), srgb);
+      const auto image_path = path.parent_path() / std::filesystem::path(image->uri);
+      pixels.value =
+        stbi_load(image_path.string().c_str(), &width, &height, &channels, STBI_rgb_alpha);
+    } else {
+      return hierro::IoError("glTF " + image_name + " has neither a URI nor a buffer view");
     }
-    ASSIGN_OR_RETURN(auto handle, result);
-    image_cache.emplace(image, handle);
-    loaded.textures.push_back(handle);
-    return handle;
+
+    if (!pixels.value || width <= 0 || height <= 0) {
+      return hierro::IoError(
+        "failed to decode glTF " + image_name + ": "
+        + std::string(stbi_failure_reason() ? stbi_failure_reason() : "unknown")
+      );
+    }
+    const auto pixel_count = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    ParsedImage decoded;
+    decoded.width = static_cast<uint32_t>(width);
+    decoded.height = static_cast<uint32_t>(height);
+    decoded.rgba.assign(pixels.value, pixels.value + pixel_count);
+    parsed.images[index] = std::move(decoded);
+    return static_cast<uint32_t>(index);
   };
 
-  const auto load_texture_view =
-    [&](const cgltf_texture_view& view, bool srgb) -> hierro::StatusOr<TextureHandle> {
-    if (!view.texture) {
-      return TextureHandle {};
+  const auto parse_texture =
+    [&](const cgltf_texture_view& view, bool srgb) -> hierro::StatusOr<ParsedTextureRef> {
+    if (!view.texture || !view.texture->image) {
+      return ParsedTextureRef {};
     }
-    return load_image(view.texture->image, srgb);
+    ASSIGN_OR_RETURN(auto image_index, decode_image(view.texture->image));
+    return ParsedTextureRef { image_index, srgb };
   };
 
-  loaded.materials.reserve(static_cast<size_t>(raw_data->materials_count));
+  parsed.materials.reserve(static_cast<size_t>(raw_data->materials_count));
   for (cgltf_size i = 0; i < raw_data->materials_count; ++i) {
     const auto& source = raw_data->materials[i];
-    StandardMaterial material;
+    ParsedMaterial material;
     if (source.has_pbr_metallic_roughness) {
       const auto& pbr = source.pbr_metallic_roughness;
       material.base_color = {
@@ -192,13 +215,12 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
       };
       material.metallic = pbr.metallic_factor;
       material.roughness = pbr.roughness_factor;
-      ASSIGN_OR_RETURN(material.albedo_texture, load_texture_view(pbr.base_color_texture, true));
+      ASSIGN_OR_RETURN(material.albedo, parse_texture(pbr.base_color_texture, true));
       ASSIGN_OR_RETURN(
-        material.metallic_roughness_texture,
-        load_texture_view(pbr.metallic_roughness_texture, false)
+        material.metallic_roughness,
+        parse_texture(pbr.metallic_roughness_texture, false)
       );
     } else {
-      // glTF's default material is dielectric with roughness 1.0.
       material.roughness = 1.f;
     }
     material.emissive = {
@@ -206,7 +228,7 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
       source.emissive_factor[1],
       source.emissive_factor[2],
     };
-    ASSIGN_OR_RETURN(material.normal_texture, load_texture_view(source.normal_texture, false));
+    ASSIGN_OR_RETURN(material.normal, parse_texture(source.normal_texture, false));
     material.normal_scale = source.normal_texture.scale;
     if (source.alpha_mode == cgltf_alpha_mode_mask) {
       material.alpha_mode = AlphaMode::Mask;
@@ -218,21 +240,13 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
       material.alpha_mode = AlphaMode::Opaque;
       material.alpha_cutoff = 0.f;
     }
-    auto handle = material_assets.add(std::move(material));
-    material_cache.emplace(&source, handle);
-    loaded.materials.push_back(handle);
+    parsed.materials.push_back(std::move(material));
   }
 
-  struct PrimitiveBinding {
-    MeshHandle mesh;
-    MaterialHandle material;
-  };
-
-  std::unordered_map<const cgltf_mesh*, std::vector<PrimitiveBinding>> mesh_bindings;
-
+  parsed.mesh_primitives.resize(static_cast<size_t>(raw_data->meshes_count));
   for (cgltf_size mesh_index = 0; mesh_index < raw_data->meshes_count; ++mesh_index) {
     const auto& source_mesh = raw_data->meshes[mesh_index];
-    auto& bindings = mesh_bindings[&source_mesh];
+    auto& primitive_indices = parsed.mesh_primitives[static_cast<size_t>(mesh_index)];
     for (cgltf_size primitive_index = 0; primitive_index < source_mesh.primitives_count;
          ++primitive_index) {
       const auto& primitive = source_mesh.primitives[primitive_index];
@@ -340,29 +354,23 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
         compute_tangents(mesh);
       }
 
-      const auto mesh_name =
-        scoped_name("mesh_" + std::to_string(mesh_index) + "_" + std::to_string(primitive_index));
-      ASSIGN_OR_RETURN(auto mesh_handle, resources.add_mesh(mesh_name, std::move(mesh)));
-      MaterialHandle material;
+      ParsedMesh parsed_mesh;
+      parsed_mesh.name =
+        "mesh_" + std::to_string(mesh_index) + "_" + std::to_string(primitive_index);
+      parsed_mesh.data = std::move(mesh);
       if (primitive.material) {
-        if (
-          const auto found = material_cache.find(primitive.material); found != material_cache.end()
-        ) {
-          material = found->second;
-        }
+        parsed_mesh.material_index =
+          static_cast<uint32_t>(primitive.material - raw_data->materials);
       }
-      bindings.push_back({ mesh_handle, material });
-      loaded.meshes.push_back(mesh_handle);
+      primitive_indices.push_back(static_cast<uint32_t>(parsed.meshes.size()));
+      parsed.meshes.push_back(std::move(parsed_mesh));
     }
   }
 
-  const auto root_name = prefix.empty() ? std::string("gltf_root") : prefix + "_root";
-  loaded.root = world.spawn(Transform {}, Name { root_name });
-  loaded.entities.push_back(loaded.root);
-
-  std::function<void(const cgltf_node*, entt::entity, size_t)> import_node;
-  import_node = [&](const cgltf_node* node, entt::entity parent, size_t node_index) {
-    Transform transform;
+  parsed.nodes.resize(static_cast<size_t>(raw_data->nodes_count));
+  for (cgltf_size i = 0; i < raw_data->nodes_count; ++i) {
+    const auto* node = &raw_data->nodes[i];
+    ParsedNode parsed_node;
     if (node->has_matrix) {
       glm::vec3 scale;
       glm::quat rotation;
@@ -371,75 +379,214 @@ load_gltf(World& world, const std::filesystem::path& path, std::string_view name
       glm::vec4 perspective;
       const auto matrix = glm::make_mat4(node->matrix);
       if (glm::decompose(matrix, scale, rotation, translation, skew, perspective)) {
-        transform.scale = scale;
-        transform.rotation = rotation;
-        transform.position = translation;
+        parsed_node.transform.scale = scale;
+        parsed_node.transform.rotation = rotation;
+        parsed_node.transform.position = translation;
       }
     } else {
-      transform.position = {
+      parsed_node.transform.position = {
         node->translation[0],
         node->translation[1],
         node->translation[2],
       };
-      // glTF stores quaternions in xyzw order while glm::quat's constructor is wxyz.
-      transform.rotation =
+      parsed_node.transform.rotation =
         glm::quat(node->rotation[3], node->rotation[0], node->rotation[1], node->rotation[2]);
-      transform.scale = { node->scale[0], node->scale[1], node->scale[2] };
+      parsed_node.transform.scale = { node->scale[0], node->scale[1], node->scale[2] };
     }
+    parsed_node.name =
+      node->name && node->name[0] != '\0' ? std::string(node->name) : "node_" + std::to_string(i);
+    if (node->mesh) {
+      parsed_node.source_mesh = static_cast<uint32_t>(node->mesh - raw_data->meshes);
+    }
+    parsed_node.children.reserve(static_cast<size_t>(node->children_count));
+    for (cgltf_size child = 0; child < node->children_count; ++child) {
+      parsed_node.children.push_back(
+        static_cast<uint32_t>(node->children[child] - raw_data->nodes)
+      );
+    }
+    parsed.nodes[static_cast<size_t>(i)] = std::move(parsed_node);
+  }
 
-    const auto entity = world.spawn(transform, Parent { parent });
-    const auto node_name = node->name && node->name[0] != '\0'
-      ? std::string(node->name)
-      : "node_" + std::to_string(node_index);
-    world.registry().emplace<Name>(entity, Name { scoped_name(node_name) });
+  if (raw_data->scene) {
+    parsed.roots.reserve(static_cast<size_t>(raw_data->scene->nodes_count));
+    for (cgltf_size i = 0; i < raw_data->scene->nodes_count; ++i) {
+      parsed.roots.push_back(static_cast<uint32_t>(raw_data->scene->nodes[i] - raw_data->nodes));
+    }
+  } else {
+    for (cgltf_size i = 0; i < raw_data->nodes_count; ++i) {
+      if (!raw_data->nodes[i].parent) {
+        parsed.roots.push_back(static_cast<uint32_t>(i));
+      }
+    }
+  }
+  return parsed;
+}
+
+hierro::StatusOr<LoadedGltf>
+commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
+  ASSIGN_OR_RETURN(
+    RenderDevice * render,
+    world.require_resource<RenderDevice>("commit_gltf requires RenderPlugin")
+  );
+  auto& renderer = render->get_renderer();
+  auto& resources = render->resources();
+  auto& material_assets = world.ensure_resource<Assets<StandardMaterial>>();
+
+  std::string prefix = name_prefix.empty() ? parsed.default_prefix : std::string(name_prefix);
+  if (prefix.empty()) {
+    prefix = "gltf";
+  }
+  const auto scoped_name = [&prefix](std::string_view base) {
+    return prefix.empty() ? std::string(base) : prefix + "." + std::string(base);
+  };
+
+  LoadedGltf loaded;
+  std::unordered_map<uint64_t, TextureHandle> texture_cache;
+  const auto upload_texture = [&](const ParsedTextureRef& ref) -> hierro::StatusOr<TextureHandle> {
+    if (ref.image_index == UINT32_MAX) {
+      return TextureHandle {};
+    }
+    if (ref.image_index >= parsed.images.size()) {
+      return hierro::Internal("glTF texture references an invalid image");
+    }
+    const auto& image = parsed.images[ref.image_index];
+    if (!image.valid()) {
+      return hierro::IoError("glTF texture image was not decoded");
+    }
+    const uint64_t key = (uint64_t(ref.image_index) << 1u) | (ref.srgb ? 1u : 0u);
+    if (const auto found = texture_cache.find(key); found != texture_cache.end()) {
+      return found->second;
+    }
+    const auto name =
+      scoped_name("image_" + std::to_string(ref.image_index) + (ref.srgb ? "_srgb" : "_linear"));
+    if (const auto existing = resources.find_texture(name)) {
+      texture_cache.emplace(key, existing);
+      loaded.textures.push_back(existing);
+      return existing;
+    }
+    ASSIGN_OR_RETURN(
+      auto texture,
+      Texture::create(
+        renderer,
+        TextureDesc {
+          image.width,
+          image.height,
+          ref.srgb ? Format::eR8G8B8A8Srgb : Format::eR8G8B8A8Unorm,
+          image.rgba.data(),
+        },
+        true
+      )
+    );
+    ASSIGN_OR_RETURN(auto handle, resources.add_texture(name, std::move(texture)));
+    texture_cache.emplace(key, handle);
+    loaded.textures.push_back(handle);
+    return handle;
+  };
+
+  loaded.materials.reserve(parsed.materials.size());
+  for (const auto& source : parsed.materials) {
+    StandardMaterial material;
+    material.base_color = source.base_color;
+    material.metallic = source.metallic;
+    material.roughness = source.roughness;
+    material.emissive = source.emissive;
+    material.normal_scale = source.normal_scale;
+    material.alpha_cutoff = source.alpha_cutoff;
+    material.alpha_mode = source.alpha_mode;
+    ASSIGN_OR_RETURN(material.albedo_texture, upload_texture(source.albedo));
+    ASSIGN_OR_RETURN(
+      material.metallic_roughness_texture,
+      upload_texture(source.metallic_roughness)
+    );
+    ASSIGN_OR_RETURN(material.normal_texture, upload_texture(source.normal));
+    loaded.materials.push_back(material_assets.add(std::move(material)));
+  }
+
+  std::vector<MeshHandle> mesh_handles(parsed.meshes.size());
+  loaded.meshes.reserve(parsed.meshes.size());
+  for (size_t i = 0; i < parsed.meshes.size(); ++i) {
+    auto& source = parsed.meshes[i];
+    ASSIGN_OR_RETURN(
+      mesh_handles[i],
+      resources.add_mesh(scoped_name(source.name), std::move(source.data))
+    );
+    loaded.meshes.push_back(mesh_handles[i]);
+  }
+
+  struct Binding {
+    MeshHandle mesh;
+    MaterialHandle material;
+  };
+
+  std::vector<std::vector<Binding>> mesh_bindings(parsed.mesh_primitives.size());
+  for (size_t source_mesh = 0; source_mesh < parsed.mesh_primitives.size(); ++source_mesh) {
+    auto& bindings = mesh_bindings[source_mesh];
+    for (const auto mesh_index : parsed.mesh_primitives[source_mesh]) {
+      if (mesh_index >= mesh_handles.size()) {
+        continue;
+      }
+      MaterialHandle material;
+      const auto material_index = parsed.meshes[mesh_index].material_index;
+      if (material_index < loaded.materials.size()) {
+        material = loaded.materials[material_index];
+      }
+      bindings.push_back(Binding { mesh_handles[mesh_index], material });
+    }
+  }
+
+  const auto root_name = prefix + "_root";
+  loaded.root = world.spawn(Transform {}, Name { root_name });
+  loaded.entities.push_back(loaded.root);
+
+  std::function<void(uint32_t, entt::entity)> import_node;
+  import_node = [&](uint32_t node_index, entt::entity parent) {
+    if (node_index >= parsed.nodes.size()) {
+      return;
+    }
+    const auto& source = parsed.nodes[node_index];
+    const auto node_name = scoped_name(source.name);
+    const auto entity = world.spawn(source.transform, Parent { parent });
+    world.registry().emplace<Name>(entity, Name { node_name });
     loaded.entities.push_back(entity);
 
-    if (node->mesh) {
-      if (const auto found = mesh_bindings.find(node->mesh); found != mesh_bindings.end()) {
-        const auto& bindings = found->second;
-        if (bindings.size() == 1) {
-          world.registry().emplace<MeshRenderer>(
-            entity,
-            MeshRenderer { bindings[0].mesh, {}, {}, true, bindings[0].material }
+    if (source.source_mesh < mesh_bindings.size()) {
+      const auto& bindings = mesh_bindings[source.source_mesh];
+      if (bindings.size() == 1) {
+        world.registry().emplace<MeshRenderer>(
+          entity,
+          MeshRenderer { bindings[0].mesh, {}, {}, true, bindings[0].material }
+        );
+      } else {
+        for (size_t i = 0; i < bindings.size(); ++i) {
+          const auto child = world.spawn(
+            Transform {},
+            Parent { entity },
+            Name { scoped_name(source.name + "_primitive_" + std::to_string(i)) }
           );
-        } else {
-          for (size_t i = 0; i < bindings.size(); ++i) {
-            const auto child = world.spawn(
-              Transform {},
-              Parent { entity },
-              Name { scoped_name(node_name + "_primitive_" + std::to_string(i)) }
-            );
-            world.registry().emplace<MeshRenderer>(
-              child,
-              MeshRenderer { bindings[i].mesh, {}, {}, true, bindings[i].material }
-            );
-            loaded.entities.push_back(child);
-          }
+          world.registry().emplace<MeshRenderer>(
+            child,
+            MeshRenderer { bindings[i].mesh, {}, {}, true, bindings[i].material }
+          );
+          loaded.entities.push_back(child);
         }
       }
     }
 
-    for (cgltf_size i = 0; i < node->children_count; ++i) {
-      const auto* child = node->children[i];
-      import_node(child, entity, static_cast<size_t>(child - raw_data->nodes));
+    for (const auto child : source.children) {
+      import_node(child, entity);
     }
   };
 
-  if (raw_data->scene) {
-    for (cgltf_size i = 0; i < raw_data->scene->nodes_count; ++i) {
-      const auto* node = raw_data->scene->nodes[i];
-      import_node(node, loaded.root, static_cast<size_t>(node - raw_data->nodes));
-    }
-  } else {
-    for (cgltf_size i = 0; i < raw_data->nodes_count; ++i) {
-      const auto* node = &raw_data->nodes[i];
-      if (!node->parent) {
-        import_node(node, loaded.root, static_cast<size_t>(i));
-      }
-    }
+  for (const auto root : parsed.roots) {
+    import_node(root, loaded.root);
   }
-
   return loaded;
+}
+
+hierro::StatusOr<LoadedGltf>
+load_gltf(World& world, const std::filesystem::path& path, std::string_view name_prefix) {
+  ASSIGN_OR_RETURN(auto parsed, parse_gltf_cpu(path));
+  return commit_gltf(world, std::move(parsed), name_prefix);
 }
 
 } // namespace hierro

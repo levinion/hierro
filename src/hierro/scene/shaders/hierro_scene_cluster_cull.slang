@@ -57,15 +57,12 @@ compMain(uint3 dispatch_id : SV_DispatchThreadID) {
   };
   for (uint i = 0u; i < 4u; ++i) {
     const float2 ndc = corners[i];
-    const float3 near_pos = view_position_from_ndc(*push.ubo, ndc, 0.0);
-    const float3 far_pos = view_position_from_ndc(*push.ubo, ndc, 1.0);
-    aabb_min = min(aabb_min, min(near_pos, far_pos));
-    aabb_max = max(aabb_max, max(near_pos, far_pos));
+    const float3 ray = view_position_from_ndc(*push.ubo, ndc, 1.0); // ray.z < 0
+    const float3 slice_near = ray * (-z_near / ray.z);
+    const float3 slice_far = ray * (-z_far / ray.z);
+    aabb_min = min(aabb_min, min(slice_near, slice_far));
+    aabb_max = max(aabb_max, max(slice_near, slice_far));
   }
-  // Vulkan's inverse projection already produces the view-space z range, but
-  // clamp the frustum slice to the logarithmic near/far planes as a guard.
-  aabb_min.z = min(aabb_min.z, -z_far);
-  aabb_max.z = max(aabb_max.z, -z_near);
 
   uint count = 0u;
   const uint light_count = min(push.ubo->light_count, 256u);

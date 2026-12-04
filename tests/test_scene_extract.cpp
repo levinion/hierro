@@ -1,4 +1,5 @@
 #include "scene_test_support.hpp"
+#include <thread>
 #include "hierro/scene.hpp"
 
 namespace {
@@ -557,6 +558,113 @@ hierro::Status run_glb_embedded_textures() {
   return hierro::Ok();
 }
 
+hierro::Status run_async_gltf_loading() {
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto directory =
+    std::filesystem::temp_directory_path() / ("hierro_async_" + std::to_string(unique));
+  std::error_code fs_error;
+  if (!std::filesystem::create_directories(directory, fs_error) || fs_error) {
+    return hierro::IoError("failed to create async glTF test directory");
+  }
+  const auto bin_path = directory / "triangle.bin";
+  const auto gltf_path = directory / "triangle.gltf";
+  const float positions[] = {
+    -0.5f, -0.5f, 0.f, 0.5f, -0.5f, 0.f, 0.f, 0.5f, 0.f,
+  };
+  const float normals[] = {
+    0.f, 0.f, 1.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f,
+  };
+  const uint16_t indices[] = { 0, 1, 2 };
+  {
+    std::ofstream bin(bin_path, std::ios::binary);
+    bin.write(reinterpret_cast<const char*>(positions), sizeof(positions));
+    bin.write(reinterpret_cast<const char*>(normals), sizeof(normals));
+    bin.write(reinterpret_cast<const char*>(indices), sizeof(indices));
+  }
+  {
+    std::ofstream gltf(gltf_path);
+    gltf << R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [ { "name": "async_node", "mesh": 0 } ],
+  "materials": [ { "pbrMetallicRoughness": { "baseColorFactor": [ 0.2, 0.8, 0.3, 1.0 ] } } ],
+  "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0, "NORMAL": 1 }, "indices": 2, "material": 0 } ] } ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" }
+  ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 72, "byteLength": 6 }
+  ],
+  "buffers": [ { "uri": "triangle.bin", "byteLength": 78 } ]
+})";
+  }
+
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 16, 16 });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::AsyncAssetPlugin>();
+  app.world().spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }),
+    hierro::Camera {}
+  );
+  RETURN_IF_ERROR(app.finish());
+  auto& loader = app.world().resource<hierro::AsyncAssetLoader>();
+  RETURN_IF_ERROR(loader.request_gltf(gltf_path));
+  for (uint32_t frame = 0; frame < 2000 && loader.state() == hierro::AssetLoadState::Loading;
+       ++frame) {
+    RETURN_IF_ERROR(app.update());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  test::check(loader.state() == hierro::AssetLoadState::Ready, "async glTF loading completes");
+  const auto& events = app.world().resource<hierro::Events<hierro::GltfLoadedEvent>>();
+  bool found = false;
+  hierro::GltfLoadedEvent event {};
+  const auto consume = [&](const hierro::GltfLoadedEvent& value) {
+    if (value.path == gltf_path) {
+      found = true;
+      event = value;
+    }
+  };
+  for (const auto& value : events.previous()) {
+    consume(value);
+  }
+  for (const auto& value : events.current()) {
+    consume(value);
+  }
+  test::check(found && event.entity_count == 2 && event.mesh_count == 1, "async glTF event counts");
+
+  auto loaded = hierro::load_gltf(app.world(), gltf_path, "sync");
+  test::check(static_cast<bool>(loaded), "sync glTF wrapper still works");
+  if (loaded) {
+    test::check(
+      loaded->entities.size() == event.entity_count && loaded->meshes.size() == event.mesh_count,
+      "async and sync glTF entity/mesh counts agree"
+    );
+  }
+
+  RETURN_IF_ERROR(loader.request_gltf(directory / "missing.gltf"));
+  for (uint32_t frame = 0; frame < 2000 && loader.state() == hierro::AssetLoadState::Loading;
+       ++frame) {
+    RETURN_IF_ERROR(app.update());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  test::check(
+    loader.state() == hierro::AssetLoadState::Failed,
+    "missing async glTF reports Failed"
+  );
+  test::check(!loader.last_error().empty(), "async glTF failure stores an error message");
+
+  std::filesystem::remove_all(directory, fs_error);
+  return hierro::Ok();
+}
+
 hierro::Status run_decoupled_extract() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
@@ -708,6 +816,7 @@ int main() {
   EXIT_IF_ERROR(run_gltf_import());
   EXIT_IF_ERROR(run_glb_embedded_textures());
   EXIT_IF_ERROR(run_decoupled_extract());
+  EXIT_IF_ERROR(run_async_gltf_loading());
   EXIT_IF_ERROR(run_local_lights_and_alpha_modes());
   EXIT_IF_ERROR(run_alpha_cutoff_extract());
   return test::report();

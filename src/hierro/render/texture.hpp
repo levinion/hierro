@@ -53,7 +53,7 @@ public:
 
   // Single-mip, clamp-to-edge, linear-filtered texture from raw pixels.
   static hierro::StatusOr<std::unique_ptr<Texture>>
-  create(Renderer& renderer, const TextureDesc& desc);
+  create(Renderer& renderer, const TextureDesc& desc, bool mipmapped = false);
 
   const TextureInfo& info() const;
   hierro::StatusOr<TextureHandles> handles();

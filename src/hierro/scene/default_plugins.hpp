@@ -33,6 +33,8 @@ struct DefaultPluginsConfig {
   bool enable_ssgi = false;
   bool enable_clustered_lights = true;
   bool enable_transparent_pbr = true;
+  bool enable_shader_hot_reload = true;
+  bool enable_async_assets = true;
   RayTraceBackend rt_backend = RayTraceBackend::Auto;
 };
 

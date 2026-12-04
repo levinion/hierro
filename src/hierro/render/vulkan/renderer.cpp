@@ -264,6 +264,10 @@ hierro::Status Renderer::recreate_swapchain() {
   return this->impl_->scheduler->recreate_swapchain(*this->impl_->graph);
 }
 
+hierro::StatusOr<ShaderReloadResult> Renderer::reload_modified_pipelines(bool force) {
+  return RendererInternal::reload_modified_pipelines(*this, force);
+}
+
 template<>
 hierro::StatusOr<std::vector<std::vector<uint8_t>>>
 Renderer::readback_all<uint8_t>(std::span<const ImageId> ids) {
@@ -385,20 +389,102 @@ RendererInternal::create_pipeline(Renderer& renderer, PipelineDesc desc) {
   auto& impl = get(renderer);
   std::string key = pipeline_cache_key(desc);
   if (auto it = impl.pipelines.find(key); it != impl.pipelines.end()) {
-    return it->second.get();
+    return it->second.pipeline.get();
   }
+  ASSIGN_OR_RETURN(auto resolved_spv, impl.descriptors->resolve_shader_path(desc.shader));
+  std::error_code time_error;
+  const auto mtime = std::filesystem::last_write_time(resolved_spv, time_error);
   ASSIGN_OR_RETURN(
     auto pipeline,
     create_pipeline_impl(
       *impl.gpu,
       *impl.descriptors,
-      std::move(desc),
+      desc,
       RendererInternal::color_format(renderer)
     )
   );
   Pipeline* raw = pipeline.get();
-  impl.pipelines.emplace(std::move(key), std::move(pipeline));
+  impl.pipelines.emplace(
+    std::move(key),
+    Renderer::Impl::CachedPipeline {
+      .desc = std::move(desc),
+      .resolved_spv = std::move(resolved_spv),
+      .mtime = time_error ? std::filesystem::file_time_type {} : mtime,
+      .pipeline = std::move(pipeline),
+    }
+  );
   return raw;
+}
+
+hierro::StatusOr<ShaderReloadResult>
+RendererInternal::reload_modified_pipelines(Renderer& renderer, bool force) {
+  auto& impl = get(renderer);
+
+  struct PendingReload {
+    Renderer::Impl::CachedPipeline* entry = nullptr;
+    std::unique_ptr<Pipeline> replacement;
+    std::filesystem::path resolved_spv;
+    std::filesystem::file_time_type mtime {};
+  };
+
+  ShaderReloadResult result;
+  std::vector<PendingReload> pending;
+  for (auto& [key, entry] : impl.pipelines) {
+    (void)key;
+    std::error_code resolve_error;
+    const auto resolved = impl.descriptors->resolve_shader_path(entry.desc.shader);
+    if (!resolved) {
+      ++result.failed_pipelines;
+      result.last_error = resolved.error().message;
+      continue;
+    }
+    std::error_code time_error;
+    const auto mtime = std::filesystem::last_write_time(*resolved, time_error);
+    if (time_error) {
+      ++result.failed_pipelines;
+      result.last_error =
+        "cannot stat shader '" + resolved->string() + "': " + time_error.message();
+      continue;
+    }
+    if (!force && *resolved == entry.resolved_spv && mtime == entry.mtime) {
+      continue;
+    }
+    auto replacement = create_pipeline_impl(
+      *impl.gpu,
+      *impl.descriptors,
+      entry.desc,
+      RendererInternal::color_format(renderer)
+    );
+    if (!replacement) {
+      ++result.failed_pipelines;
+      result.last_error = replacement.error().message;
+      continue;
+    }
+    pending.push_back(
+      PendingReload {
+        .entry = &entry,
+        .replacement = std::move(*replacement),
+        .resolved_spv = *resolved,
+        .mtime = mtime,
+      }
+    );
+  }
+
+  if (!pending.empty()) {
+    impl.scheduler->wait_idle();
+    for (auto& item : pending) {
+      auto old_impl = PipelineInternal::take_impl(*item.entry->pipeline);
+      auto replacement_impl = PipelineInternal::take_impl(*item.replacement);
+      PipelineInternal::replace_impl(*item.entry->pipeline, std::move(replacement_impl));
+      // `item.replacement` now owns the old implementation and is destroyed
+      // after the device has gone idle.
+      item.entry->resolved_spv = std::move(item.resolved_spv);
+      item.entry->mtime = item.mtime;
+      ++result.reloaded_pipelines;
+      (void)old_impl;
+    }
+  }
+  return result;
 }
 
 hierro::StatusOr<Pipeline*> RendererInternal::create_pipeline_for_pass(

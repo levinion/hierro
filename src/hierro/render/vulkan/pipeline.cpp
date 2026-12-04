@@ -6,6 +6,7 @@
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/fs.hpp"
+#include <cstring>
 
 namespace hierro {
 namespace {
@@ -112,6 +113,14 @@ const Pipeline::Impl& PipelineInternal::get(const Pipeline& pipeline) {
   return *pipeline.impl_;
 }
 
+std::unique_ptr<Pipeline::Impl> PipelineInternal::take_impl(Pipeline& pipeline) {
+  return std::move(pipeline.impl_);
+}
+
+void PipelineInternal::replace_impl(Pipeline& pipeline, std::unique_ptr<Pipeline::Impl> impl) {
+  pipeline.impl_ = std::move(impl);
+}
+
 hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
   GpuContext& gpu,
   DescriptorBackend& descriptors,
@@ -125,6 +134,18 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
 
   ASSIGN_OR_RETURN(auto shader_path, descriptors.resolve_shader_path(desc.shader));
   ASSIGN_OR_RETURN(auto shader_code, hierro::read_to_bytes(shader_path));
+  if (shader_code.size() < sizeof(uint32_t)) {
+    return hierro::InvalidArgument(
+      "invalid SPIR-V shader '" + shader_path.string() + "': file is too short"
+    );
+  }
+  uint32_t magic = 0;
+  std::memcpy(&magic, shader_code.data(), sizeof(magic));
+  if (magic != 0x07230203u) {
+    return hierro::InvalidArgument(
+      "invalid SPIR-V shader '" + shader_path.string() + "': bad magic number"
+    );
+  }
   ASSIGN_OR_RETURN(auto shader_module, gpu.create_shader_module(shader_code));
 
   if (desc.compute) {

@@ -176,6 +176,8 @@ struct PipelineInternal {
   static std::unique_ptr<Pipeline> create(std::unique_ptr<Pipeline::Impl> impl);
   static Pipeline::Impl& get(Pipeline& pipeline);
   static const Pipeline::Impl& get(const Pipeline& pipeline);
+  static std::unique_ptr<Pipeline::Impl> take_impl(Pipeline& pipeline);
+  static void replace_impl(Pipeline& pipeline, std::unique_ptr<Pipeline::Impl> impl);
 };
 
 hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
@@ -245,7 +247,8 @@ struct TextureInternal {
     GpuContext& gpu,
     TransferManager& transfer,
     DescriptorBackend& descriptors,
-    const TextureDesc& desc
+    const TextureDesc& desc,
+    bool mipmapped = false
   );
   static Texture::Impl& get(Texture& texture);
   static const Texture::Impl& get(const Texture& texture);

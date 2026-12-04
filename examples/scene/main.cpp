@@ -63,10 +63,7 @@ resolve_scene_path(const std::filesystem::path& requested, bool explicit_path) {
   );
 }
 
-hierro::Status setup_sponza(hierro::World& world, const std::filesystem::path& scene_path) {
-  ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(world, scene_path));
-  (void)loaded;
-
+hierro::Status setup_sponza_environment(hierro::World& world) {
   auto camera_transform =
     hierro::Transform::looking_at({ 0.f, 2.f, 0.f }, { -8.f, 2.f, 0.f }, { 0.f, 1.f, 0.f });
   const auto camera_entity = world.spawn(camera_transform, hierro::Camera {}, hierro::FlyCamera {});
@@ -189,6 +186,21 @@ hierro::Status setup_sponza(hierro::World& world, const std::filesystem::path& s
   return hierro::Ok();
 }
 
+hierro::Status
+setup_sponza(hierro::World& world, const std::filesystem::path& scene_path, bool sync_load) {
+  if (sync_load) {
+    ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(world, scene_path));
+    (void)loaded;
+  } else {
+    auto* loader = world.try_resource<hierro::AsyncAssetLoader>();
+    if (!loader) {
+      return hierro::FailedPrecondition("async Sponza loading requires AsyncAssetPlugin");
+    }
+    RETURN_IF_ERROR(loader->request_gltf(scene_path));
+  }
+  return setup_sponza_environment(world);
+}
+
 void print_usage() {
   std::fprintf(
     stderr,
@@ -199,6 +211,7 @@ void print_usage() {
     "  --aa none|msaa|taa\n"
     "  --shadow-cascades 1..4  --debug-cascades\n"
     "  --culling none|frustum|occlusion|both  --log-culling\n"
+    "  --sync-load                    block on glTF loading instead of using the background loader\n"
     "  --no-debug-ui  --no-ssr  --no-ssgi\n"
     "  --no-shadows  --no-skybox  --no-post-process  --no-bloom\n"
   );
@@ -213,6 +226,7 @@ int main(int argc, char** argv) {
   config.enable_ssgi = true;
   bool log_culling = false;
   bool no_debug_ui = false;
+  bool sync_load = false;
   bool explicit_scene = false;
   bool aa_explicit = false;
   bool renderer_explicit = false;
@@ -294,6 +308,8 @@ int main(int argc, char** argv) {
       }
     } else if (argument == "--log-culling") {
       log_culling = true;
+    } else if (argument == "--sync-load") {
+      sync_load = true;
     } else if (argument == "--no-debug-ui") {
       no_debug_ui = true;
     } else if (argument == "--no-shadows") {
@@ -351,8 +367,8 @@ int main(int argc, char** argv) {
     .add_plugin<hierro::FlyCameraPlugin>()
     .add_system(
       hierro::Stage::Startup,
-      [scene_path](hierro::World& world) -> hierro::Status {
-        return setup_sponza(world, scene_path);
+      [scene_path, sync_load](hierro::World& world) -> hierro::Status {
+        return setup_sponza(world, scene_path, sync_load);
       }
     )
     .add_system(hierro::Stage::Last, [log_culling, next_log = 0.0](hierro::World& world) mutable {

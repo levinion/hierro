@@ -32,7 +32,14 @@ struct Renderer::Impl {
   std::unique_ptr<ResourceManager> resources;
   DescriptorCache descriptor_cache;
 
-  std::unordered_map<std::string, std::unique_ptr<Pipeline>> pipelines;
+  struct CachedPipeline {
+    PipelineDesc desc;
+    std::filesystem::path resolved_spv;
+    std::filesystem::file_time_type mtime {};
+    std::unique_ptr<Pipeline> pipeline;
+  };
+
+  std::unordered_map<std::string, CachedPipeline> pipelines;
 };
 
 struct RendererInternal {
@@ -49,6 +56,8 @@ struct RendererInternal {
   static hierro::Status refresh_desc(Renderer& renderer, ImageId id, const Image& image);
   static hierro::StatusOr<uint32_t> get_desc(Renderer& renderer, ImageId id, bool storage);
   static hierro::StatusOr<Pipeline*> create_pipeline(Renderer& renderer, PipelineDesc desc);
+  static hierro::StatusOr<ShaderReloadResult>
+  reload_modified_pipelines(Renderer& renderer, bool force);
   static hierro::StatusOr<Pipeline*> create_pipeline_for_pass(
     Renderer& renderer,
     Pass& pass,

@@ -35,6 +35,12 @@ struct PassTiming {
   float gpu_ms = 0.f;
 };
 
+struct ShaderReloadResult {
+  uint32_t reloaded_pipelines = 0;
+  uint32_t failed_pipelines = 0;
+  std::string last_error;
+};
+
 class ResourceManager;
 struct MeshData;
 
@@ -85,6 +91,11 @@ public:
   hierro::Status upload_textures(std::span<const TextureUpload> uploads);
 
   hierro::Status recreate_swapchain();
+
+  // Rebuilds cached pipelines whose resolved .spv changed on disk. The
+  // Pipeline* addresses stay stable; failed rebuilds leave the old pipeline
+  // untouched. force reloads every cached pipeline.
+  hierro::StatusOr<ShaderReloadResult> reload_modified_pipelines(bool force = false);
 
   // Borrowed, cached, valid for renderer lifetime. Prefer pass.attach_pipeline().
   hierro::StatusOr<Pipeline*> create_pipeline(PipelineDesc desc);
