@@ -2,12 +2,13 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/ray_tracing_scene_plugin.hpp"
 #include "hierro/window/window.hpp"
 #include <optional>
 
 namespace hierro {
 
-enum class MainRendererMode : uint8_t { Forward, Deferred };
+enum class MainRendererMode : uint8_t { Forward, Deferred, RayTrace };
 enum class AntiAliasingMode : uint8_t { None, Msaa4x, Taa };
 
 struct DefaultPluginsConfig {
@@ -29,6 +30,7 @@ struct DefaultPluginsConfig {
   bool enable_post_process = true;
   bool enable_bloom = true;
   bool enable_ssrt = false;
+  RayTraceBackend rt_backend = RayTraceBackend::Auto;
 };
 
 class DefaultPlugins final: public Plugin {

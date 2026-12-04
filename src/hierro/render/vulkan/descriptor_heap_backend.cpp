@@ -5,6 +5,7 @@
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
+#include "hierro/render/acceleration_structure.hpp"
 #include <limits>
 #include <spdlog/spdlog.h>
 
@@ -59,6 +60,13 @@ namespace {
     hierro::Status update_storage_image(uint32_t index, const Image& image) override;
     void free_image(uint32_t index) override;
     void free_storage_image(uint32_t index) override;
+    uint32_t
+    alloc_acceleration_structure(const AccelerationStructure& acceleration_structure) override;
+    hierro::Status update_acceleration_structure(
+      uint32_t index,
+      const AccelerationStructure& acceleration_structure
+    ) override;
+    void free_acceleration_structure(uint32_t index) override;
 
     void on_begin_command_buffer(vk::raii::CommandBuffer& command_buffer) override;
     void on_bind_pipeline(
@@ -98,8 +106,11 @@ namespace {
     std::unique_ptr<BufferInternal> sampler_heap_buffer_;
     uint32_t resource_index_ = 0;
     uint32_t sampler_index_ = 0;
+    uint32_t tlas_index_ = 0;
     std::vector<uint32_t> free_resource_slots_;
     std::vector<bool> allocated_slots_;
+    std::vector<bool> tlas_allocated_;
+    std::vector<uint32_t> free_tlas_slots_;
   };
 
   hierro::Status DescriptorHeapBackend::init() {
@@ -328,6 +339,75 @@ namespace {
 
   void DescriptorHeapBackend::free_storage_image(uint32_t index) {
     this->free_resource(index);
+  }
+
+  uint32_t DescriptorHeapBackend::alloc_acceleration_structure(
+    const AccelerationStructure& acceleration_structure
+  ) {
+    if (!this->gpu_->device->ray_query_enabled) {
+      return UINT32_MAX;
+    }
+    uint32_t index = 0;
+    if (!this->free_tlas_slots_.empty()) {
+      index = this->free_tlas_slots_.back();
+      this->free_tlas_slots_.pop_back();
+    } else {
+      if (this->tlas_index_ >= this->resource_descriptor_limit_) {
+        return UINT32_MAX;
+      }
+      index = this->tlas_index_++;
+    }
+    if (this->tlas_allocated_.size() <= index) {
+      this->tlas_allocated_.resize(index + 1, false);
+    }
+    auto status = this->update_acceleration_structure(index, acceleration_structure);
+    if (!status) {
+      return UINT32_MAX;
+    }
+    this->tlas_allocated_[index] = true;
+    return index;
+  }
+
+  hierro::Status DescriptorHeapBackend::update_acceleration_structure(
+    uint32_t index,
+    const AccelerationStructure& acceleration_structure
+  ) {
+    if (!this->gpu_->device->ray_query_enabled || index >= this->resource_descriptor_limit_) {
+      return hierro::InvalidArgument(
+        "DescriptorHeapBackend::update_acceleration_structure: invalid slot"
+      );
+    }
+    auto mapped = this->resource_heap_buffer_->mapped();
+    if (mapped.empty()) {
+      return hierro::NotInitialized("DescriptorHeapBackend: resource heap unmapped");
+    }
+    const size_t offset = static_cast<size_t>(this->resource_heap_offset_)
+      + size_t(index) * this->properties_.imageDescriptorSize;
+    const size_t size = this->properties_.imageDescriptorSize;
+    if (offset > mapped.size() || size > mapped.size() - offset) {
+      return hierro::Internal(
+        "DescriptorHeapBackend: acceleration descriptor range exceeds mapped buffer"
+      );
+    }
+    auto address_range =
+      vk::DeviceAddressRangeKHR().setAddress(acceleration_structure.address()).setSize(1);
+    auto descriptor_data = vk::ResourceDescriptorDataEXT().setPAddressRange(&address_range);
+    auto descriptor_info = vk::ResourceDescriptorInfoEXT()
+                             .setType(vk::DescriptorType::eAccelerationStructureKHR)
+                             .setData(descriptor_data);
+    auto heap_address_range =
+      vk::HostAddressRangeEXT().setAddress(mapped.data() + offset).setSize(size);
+    VK_RETURN_IF_ERROR(this->gpu_->device->device
+                         .writeResourceDescriptorsEXT({ descriptor_info }, { heap_address_range }));
+    return this->resource_heap_buffer_->flush(offset, size);
+  }
+
+  void DescriptorHeapBackend::free_acceleration_structure(uint32_t index) {
+    if (index >= this->tlas_allocated_.size() || !this->tlas_allocated_[index]) {
+      return;
+    }
+    this->tlas_allocated_[index] = false;
+    this->free_tlas_slots_.push_back(index);
   }
 
   hierro::Status DescriptorHeapBackend::write_resource(

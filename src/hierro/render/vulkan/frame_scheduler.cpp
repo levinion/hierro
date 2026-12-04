@@ -330,7 +330,10 @@ void FrameScheduler::collect_gpu_timings(uint32_t slot) {
     }
     const uint64_t start = values[start_entry];
     const uint64_t end = values[end_entry];
-    if (end >= start) {
+    // Some drivers return a null start timestamp for the first graphics pass
+    // after a compute dispatch. Do not interpret that absolute end value as a
+    // multi-second pass duration.
+    if (start != 0 && end >= start) {
       timings[i].gpu_ms = float(end - start) * this->gpu_->timestamp_period_ns() * 1e-6f;
       total += timings[i].gpu_ms;
     }

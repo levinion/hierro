@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/render/geometry.hpp"
+#include "hierro/render/acceleration_structure.hpp"
 #include "hierro/render/pipeline.hpp"
 #include "hierro/render/render_graph.hpp"
 #include "hierro/render/resource_id.hpp"
@@ -56,6 +57,13 @@ public:
 
   bool is_headless() const;
   bool has_surface() const;
+  bool ray_query_enabled() const;
+
+  // Registers a top-level acceleration structure in the bindless RT table.
+  // The returned index stays valid until unregister_acceleration_structure().
+  hierro::StatusOr<uint32_t> register_acceleration_structure(const AccelerationStructure& tlas);
+  hierro::Status update_acceleration_structure(uint32_t index, const AccelerationStructure& tlas);
+  void unregister_acceleration_structure(uint32_t index);
   SampleCount clamp_sample_count(SampleCount requested) const;
   // Swapchain extent when windowed, configured extent when headless.
   hierro::Extent2D get_extent() const;

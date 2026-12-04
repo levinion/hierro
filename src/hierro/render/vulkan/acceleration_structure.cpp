@@ -1,4 +1,5 @@
 #include "hierro/native/vulkan.hpp"
+#include "hierro/render/acceleration_structure.hpp"
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/render/vulkan/renderer_internal.hpp"
@@ -45,10 +46,6 @@ AccelerationStructure::AccelerationStructure(AccelerationStructure&&) noexcept =
 AccelerationStructure& AccelerationStructure::operator=(AccelerationStructure&&) noexcept = default;
 
 AccelerationStructure::AccelerationStructure(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
-
-vk::AccelerationStructureKHR AccelerationStructure::handle() const {
-  return *this->impl_->structure;
-}
 
 GpuAddress AccelerationStructure::address() const {
   return this->impl_->address;
@@ -236,6 +233,17 @@ AccelerationStructure::build_bottom_level(Renderer& renderer, const Geometry& ge
   );
 }
 
+namespace {
+  vk::TransformMatrixKHR to_vulkan_transform(const glm::mat4& matrix) {
+    // glm is column-major; Vulkan expects the top three rows of the 3x4 matrix.
+    return vk::TransformMatrixKHR(
+      { std::array<float, 4> { matrix[0][0], matrix[1][0], matrix[2][0], matrix[3][0] },
+        std::array<float, 4> { matrix[0][1], matrix[1][1], matrix[2][1], matrix[3][1] },
+        std::array<float, 4> { matrix[0][2], matrix[1][2], matrix[2][2], matrix[3][2] } }
+    );
+  }
+} // namespace
+
 hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::build_top_level(
   Renderer& renderer,
   std::span<const RayTracingInstance> instances
@@ -264,11 +272,11 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
       return hierro::InvalidArgument("TLAS custom index exceeds its 24-bit field");
     }
     gpu_instances.emplace_back(
-      instance.transform,
+      to_vulkan_transform(instance.transform),
       instance.custom_index,
       instance.mask,
       0,
-      instance.flags,
+      vk::GeometryInstanceFlagBitsKHR::eTriangleFacingCullDisable,
       instance.bottom_level->address()
     );
   }
@@ -303,5 +311,12 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
     static_cast<uint32_t>(gpu_instances.size())
   );
 }
+
+namespace native::vulkan {
+  vk::AccelerationStructureKHR
+  acceleration_structure_handle(const AccelerationStructure& acceleration_structure) {
+    return *AccelerationStructureInternal::get(acceleration_structure).structure;
+  }
+} // namespace native::vulkan
 
 } // namespace hierro

@@ -42,6 +42,7 @@ struct DeviceSupport {
   bool descriptor_heap_feature = false;
   bool shader_untyped_pointers_feature = false;
   bool acceleration_structure_feature = false;
+  bool acceleration_structure_update_after_bind = false;
   bool ray_query_feature = false;
   bool device_fault_feature = false;
 
@@ -217,9 +218,10 @@ query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceK
     auto accel = device.getFeatures2<
       vk::PhysicalDeviceFeatures2,
       vk::PhysicalDeviceAccelerationStructureFeaturesKHR>();
-    support.acceleration_structure_feature =
-      accel.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>().accelerationStructure
-      == vk::True;
+    const auto& acceleration = accel.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>();
+    support.acceleration_structure_feature = acceleration.accelerationStructure == vk::True;
+    support.acceleration_structure_update_after_bind =
+      acceleration.descriptorBindingAccelerationStructureUpdateAfterBind == vk::True;
   }
   if (support.ray_query_extension) {
     auto ray_query =
@@ -342,6 +344,8 @@ hierro::Status Device::pick_physical_device() {
   this->binding_model = selected->model;
   this->portability_subset_enabled = selected->support.portability_subset_extension;
   this->ray_query_enabled = selected->support.ray_query;
+  this->acceleration_structure_update_after_bind =
+    selected->support.acceleration_structure_update_after_bind;
   this->device_fault_enabled = selected->support.device_fault;
   this->support_ = std::make_unique<DeviceSupport>(std::move(selected->support));
 
@@ -422,9 +426,11 @@ hierro::Status Device::create_logical_device() {
   auto untyped =
     vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR().setShaderUntypedPointers(vk::True);
   auto acceleration_structure =
-    vk::PhysicalDeviceAccelerationStructureFeaturesKHR().setAccelerationStructure(
-      this->ray_query_enabled
-    );
+    vk::PhysicalDeviceAccelerationStructureFeaturesKHR()
+      .setAccelerationStructure(this->ray_query_enabled)
+      .setDescriptorBindingAccelerationStructureUpdateAfterBind(
+        this->ray_query_enabled && this->acceleration_structure_update_after_bind
+      );
   auto ray_query = vk::PhysicalDeviceRayQueryFeaturesKHR().setRayQuery(this->ray_query_enabled);
   auto fault = vk::PhysicalDeviceFaultFeaturesEXT().setDeviceFault(this->device_fault_enabled);
 

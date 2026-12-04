@@ -104,6 +104,10 @@ public:
   // Default entry is compMain; declare accessed images with read()/write().
   hierro::Status
   attach_compute_pipeline(const std::filesystem::path& shader, std::string entry = "compMain");
+  // Creates a cached compute pipeline without replacing pass.pipeline; use
+  // with RenderContext::bind_pipeline for a software/hardware fallback pair.
+  hierro::StatusOr<Pipeline*>
+  create_compute_pipeline(const std::filesystem::path& shader, std::string entry = "compMain");
 
   Pipeline* pipeline = nullptr;
 

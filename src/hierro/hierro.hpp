@@ -15,6 +15,7 @@
 #include "hierro/render/context.hpp"
 #include "hierro/render/resource_id.hpp"
 #include "hierro/render/geometry.hpp"
+#include "hierro/render/acceleration_structure.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/snapshot.hpp"
 #include "hierro/window/window.hpp"

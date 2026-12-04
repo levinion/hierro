@@ -13,6 +13,8 @@
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/skybox_plugin.hpp"
 #include "hierro/scene/ssrt_plugin.hpp"
+#include "hierro/scene/ray_tracing_scene_plugin.hpp"
+#include "hierro/scene/ray_trace_pbr_plugin.hpp"
 #include "hierro/scene/transform_plugin.hpp"
 #include "hierro/window/window_plugin.hpp"
 #include <algorithm>
@@ -58,7 +60,10 @@ hierro::Status DefaultPlugins::build(App& app) {
   if (!app.has_plugin<TransformPlugin>()) {
     app.add_plugin<TransformPlugin>();
   }
-  if (this->config_.enable_shadows && !app.has_plugin<CascadedShadowPlugin>()) {
+  if (
+    this->config_.enable_shadows && this->config_.renderer != MainRendererMode::RayTrace
+    && !app.has_plugin<CascadedShadowPlugin>()
+  ) {
     CascadedShadowConfig shadow;
     shadow.cascade_count = std::clamp(this->config_.shadow_cascades, 1u, 4u);
     shadow.resolution = this->config_.shadow_resolution;
@@ -82,16 +87,33 @@ hierro::Status DefaultPlugins::build(App& app) {
       app.add_plugin<DeferredPbrPlugin>(deferred);
     }
   }
-  if (this->config_.enable_skybox && !app.has_plugin<SkyboxPlugin>()) {
+  if (this->config_.enable_main_renderer && this->config_.renderer == MainRendererMode::RayTrace) {
+    if (!app.has_plugin<RayTracingScenePlugin>()) {
+      app.add_plugin<RayTracingScenePlugin>();
+    }
+    if (!app.has_plugin<RayTracePbrPlugin>()) {
+      app.add_plugin<RayTracePbrPlugin>();
+    }
+    auto& settings = app.world().ensure_resource<RayTraceSettings>();
+    settings.requested_backend = this->config_.rt_backend;
+  }
+  if (
+    this->config_.renderer != MainRendererMode::RayTrace && this->config_.enable_skybox
+    && !app.has_plugin<SkyboxPlugin>()
+  ) {
     app.add_plugin<SkyboxPlugin>();
   }
   if (
     this->config_.enable_ssrt && this->config_.enable_post_process
-    && this->config_.aa != AntiAliasingMode::Msaa4x && !app.has_plugin<SsrtPlugin>()
+    && this->config_.aa != AntiAliasingMode::Msaa4x
+    && this->config_.renderer != MainRendererMode::RayTrace && !app.has_plugin<SsrtPlugin>()
   ) {
     app.add_plugin<SsrtPlugin>();
   }
-  if (this->config_.aa == AntiAliasingMode::Taa && !app.has_plugin<TaaPlugin>()) {
+  if (
+    this->config_.aa == AntiAliasingMode::Taa
+    && this->config_.renderer != MainRendererMode::RayTrace && !app.has_plugin<TaaPlugin>()
+  ) {
     app.add_plugin<TaaPlugin>();
   }
   if (this->config_.enable_post_process && !app.has_plugin<PostProcessPlugin>()) {
@@ -99,10 +121,16 @@ hierro::Status DefaultPlugins::build(App& app) {
     post.enable_bloom = this->config_.enable_bloom;
     app.add_plugin<PostProcessPlugin>(post);
   }
-  if (this->config_.enable_frustum_culling && !app.has_plugin<FrustumCullingPlugin>()) {
+  if (
+    this->config_.enable_frustum_culling && this->config_.renderer != MainRendererMode::RayTrace
+    && !app.has_plugin<FrustumCullingPlugin>()
+  ) {
     app.add_plugin<FrustumCullingPlugin>();
   }
-  if (this->config_.enable_occlusion_culling && !app.has_plugin<OcclusionCullingPlugin>()) {
+  if (
+    this->config_.enable_occlusion_culling && this->config_.renderer != MainRendererMode::RayTrace
+    && !app.has_plugin<OcclusionCullingPlugin>()
+  ) {
     app.add_plugin<OcclusionCullingPlugin>();
   }
   return hierro::Ok();

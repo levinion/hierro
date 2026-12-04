@@ -103,6 +103,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     item.model = world.matrix;
     item.normal_matrix = glm::transpose(glm::inverse(item.model));
     item.mesh = mesh->address();
+    item.mesh_handle = renderer.mesh;
     item.entity_id = static_cast<uint32_t>(entt::to_integral(entity));
     ASSIGN_OR_RETURN(item.local_bounds, resources.mesh_bounds(renderer.mesh));
     item.world_sphere_center =

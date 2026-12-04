@@ -4,6 +4,8 @@
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
+#include "hierro/render/acceleration_structure.hpp"
+#include "hierro/native/vulkan.hpp"
 #include <array>
 #include <spdlog/spdlog.h>
 
@@ -12,6 +14,8 @@ namespace {
   constexpr uint32_t kSampledBinding = 0;
   constexpr uint32_t kStorageBinding = 1;
   constexpr uint32_t kSamplerBinding = 2;
+  constexpr uint32_t kTlasBinding = 3;
+  constexpr uint32_t kTlasDescriptorLimit = 16;
 
   class BindlessSetBackend final: public DescriptorBackend {
   public:
@@ -26,6 +30,13 @@ namespace {
     hierro::Status update_storage_image(uint32_t index, const Image& image) override;
     void free_image(uint32_t index) override;
     void free_storage_image(uint32_t index) override;
+    uint32_t
+    alloc_acceleration_structure(const AccelerationStructure& acceleration_structure) override;
+    hierro::Status update_acceleration_structure(
+      uint32_t index,
+      const AccelerationStructure& acceleration_structure
+    ) override;
+    void free_acceleration_structure(uint32_t index) override;
 
     void on_begin_command_buffer(vk::raii::CommandBuffer& command_buffer) override;
     void on_bind_pipeline(
@@ -62,14 +73,17 @@ namespace {
     uint32_t sampler_descriptor_limit_ = 16;
     uint32_t resource_index_ = 0;
     uint32_t sampler_index_ = 0;
+    uint32_t tlas_index_ = 0;
     std::vector<uint32_t> free_resource_slots_;
     std::vector<bool> allocated_slots_;
+    std::vector<bool> tlas_allocated_;
+    std::vector<uint32_t> free_tlas_slots_;
   };
 
   hierro::Status BindlessSetBackend::init() {
     auto& device = this->gpu_->device->device;
 
-    std::array<vk::DescriptorSetLayoutBinding, 3> bindings = {
+    std::vector<vk::DescriptorSetLayoutBinding> bindings = {
       vk::DescriptorSetLayoutBinding()
         .setBinding(kSampledBinding)
         .setDescriptorType(vk::DescriptorType::eSampledImage)
@@ -95,7 +109,7 @@ namespace {
           | vk::ShaderStageFlagBits::eCompute
         ),
     };
-    std::array<vk::DescriptorBindingFlags, 3> binding_flags = {
+    std::vector<vk::DescriptorBindingFlags> binding_flags = {
       vk::DescriptorBindingFlagBits::ePartiallyBound
         | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
       vk::DescriptorBindingFlagBits::ePartiallyBound
@@ -103,6 +117,20 @@ namespace {
       vk::DescriptorBindingFlagBits::ePartiallyBound
         | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
     };
+    if (this->gpu_->device->ray_query_enabled) {
+      bindings.push_back(
+        vk::DescriptorSetLayoutBinding()
+          .setBinding(kTlasBinding)
+          .setDescriptorType(vk::DescriptorType::eAccelerationStructureKHR)
+          .setDescriptorCount(kTlasDescriptorLimit)
+          .setStageFlags(vk::ShaderStageFlagBits::eCompute)
+      );
+      vk::DescriptorBindingFlags tlas_flags = vk::DescriptorBindingFlagBits::ePartiallyBound;
+      if (this->gpu_->device->acceleration_structure_update_after_bind) {
+        tlas_flags |= vk::DescriptorBindingFlagBits::eUpdateAfterBind;
+      }
+      binding_flags.push_back(tlas_flags);
+    }
     auto binding_flags_info =
       vk::DescriptorSetLayoutBindingFlagsCreateInfo().setBindingFlags(binding_flags);
 
@@ -116,7 +144,7 @@ namespace {
       )
     );
 
-    std::array<vk::DescriptorPoolSize, 3> pool_sizes = {
+    std::vector<vk::DescriptorPoolSize> pool_sizes = {
       vk::DescriptorPoolSize()
         .setType(vk::DescriptorType::eSampledImage)
         .setDescriptorCount(this->resource_descriptor_limit_),
@@ -127,6 +155,13 @@ namespace {
         .setType(vk::DescriptorType::eSampler)
         .setDescriptorCount(this->sampler_descriptor_limit_),
     };
+    if (this->gpu_->device->ray_query_enabled) {
+      pool_sizes.push_back(
+        vk::DescriptorPoolSize()
+          .setType(vk::DescriptorType::eAccelerationStructureKHR)
+          .setDescriptorCount(kTlasDescriptorLimit)
+      );
+    }
     VK_ASSIGN_OR_RETURN(
       this->bindless_pool_,
       device.createDescriptorPool(
@@ -305,6 +340,70 @@ namespace {
 
   void BindlessSetBackend::free_storage_image(uint32_t index) {
     this->free_resource(index);
+  }
+
+  uint32_t BindlessSetBackend::alloc_acceleration_structure(
+    const AccelerationStructure& acceleration_structure
+  ) {
+    if (!this->gpu_->device->ray_query_enabled) {
+      return UINT32_MAX;
+    }
+    uint32_t index = 0;
+    if (!this->free_tlas_slots_.empty()) {
+      index = this->free_tlas_slots_.back();
+      this->free_tlas_slots_.pop_back();
+    } else {
+      if (this->tlas_index_ >= kTlasDescriptorLimit) {
+        spdlog::error("BindlessSetBackend TLAS overflow (limit {})", kTlasDescriptorLimit);
+        return UINT32_MAX;
+      }
+      index = this->tlas_index_++;
+    }
+    if (this->tlas_allocated_.size() <= index) {
+      this->tlas_allocated_.resize(index + 1, false);
+    }
+    auto status = this->update_acceleration_structure(index, acceleration_structure);
+    if (!status) {
+      spdlog::error("BindlessSetBackend TLAS write failed: {}", status.error().message);
+      return UINT32_MAX;
+    }
+    this->tlas_allocated_[index] = true;
+    return index;
+  }
+
+  hierro::Status BindlessSetBackend::update_acceleration_structure(
+    uint32_t index,
+    const AccelerationStructure& acceleration_structure
+  ) {
+    if (!this->gpu_->device->ray_query_enabled || index >= kTlasDescriptorLimit) {
+      return hierro::InvalidArgument(
+        "BindlessSetBackend::update_acceleration_structure: invalid slot"
+      );
+    }
+    const std::array structures {
+      hierro::native::vulkan::acceleration_structure_handle(acceleration_structure)
+    };
+    auto as_info =
+      vk::WriteDescriptorSetAccelerationStructureKHR().setAccelerationStructures(structures);
+    const std::array writes {
+      vk::WriteDescriptorSet()
+        .setPNext(&as_info)
+        .setDstSet(*this->bindless_set_)
+        .setDstBinding(kTlasBinding)
+        .setDstArrayElement(index)
+        .setDescriptorCount(1)
+        .setDescriptorType(vk::DescriptorType::eAccelerationStructureKHR),
+    };
+    this->gpu_->device->device.updateDescriptorSets(writes, {});
+    return hierro::Ok();
+  }
+
+  void BindlessSetBackend::free_acceleration_structure(uint32_t index) {
+    if (index >= this->tlas_allocated_.size() || !this->tlas_allocated_[index]) {
+      return;
+    }
+    this->tlas_allocated_[index] = false;
+    this->free_tlas_slots_.push_back(index);
   }
 
   hierro::Status

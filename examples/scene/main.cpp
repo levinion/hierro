@@ -148,7 +148,8 @@ void print_usage() {
     stderr,
     "usage: scene [options]\n"
     "  --scene <path/to/model.gltf>   default: examples/assets/sponza/Sponza.gltf\n"
-    "  --renderer forward|deferred\n"
+    "  --renderer forward|deferred|raytrace\n"
+    "  --rt-backend auto|hw|sw\n"
     "  --aa none|msaa|taa\n"
     "  --shadow-cascades 1..4  --debug-cascades\n"
     "  --culling none|frustum|occlusion|both  --log-culling\n"
@@ -186,6 +187,8 @@ int main(int argc, char** argv) {
         config.renderer = hierro::MainRendererMode::Forward;
       } else if (value == "deferred") {
         config.renderer = hierro::MainRendererMode::Deferred;
+      } else if (value == "raytrace") {
+        config.renderer = hierro::MainRendererMode::RayTrace;
       } else {
         print_usage();
         return 1;
@@ -199,6 +202,18 @@ int main(int argc, char** argv) {
         config.aa = hierro::AntiAliasingMode::Msaa4x;
       } else if (value == "taa") {
         config.aa = hierro::AntiAliasingMode::Taa;
+      } else {
+        print_usage();
+        return 1;
+      }
+    } else if (argument == "--rt-backend" && i + 1 < argc) {
+      const std::string_view value(argv[++i]);
+      if (value == "auto") {
+        config.rt_backend = hierro::RayTraceBackend::Auto;
+      } else if (value == "hw") {
+        config.rt_backend = hierro::RayTraceBackend::Hardware;
+      } else if (value == "sw") {
+        config.rt_backend = hierro::RayTraceBackend::Software;
       } else {
         print_usage();
         return 1;

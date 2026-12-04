@@ -94,6 +94,8 @@ if(HIERRO_BUILD_SCENE)
   add_dependencies(hierro_test_scene hierro_shader_hierro_scene_ssrt_trace)
   add_dependencies(hierro_test_scene hierro_shader_hierro_scene_ssrt_denoise)
   add_dependencies(hierro_test_scene hierro_shader_hierro_scene_ssrt_composite)
+  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_raytrace_sw)
+  add_dependencies(hierro_test_scene hierro_shader_hierro_scene_raytrace_copy)
   add_custom_command(TARGET hierro_test_scene POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -111,6 +113,10 @@ if(HIERRO_BUILD_SCENE)
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssrt_denoise.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssrt_composite.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssrt_composite.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_sw.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_sw.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_copy.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_copy.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.spv

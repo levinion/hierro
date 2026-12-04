@@ -9,12 +9,21 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace hierro {
 
 class Renderer;
 class Texture;
 struct MeshData;
+
+// Lightweight CPU copy retained for ray-tracing BLAS construction. Positions
+// and indices are enough to build a local BVH without reading GPU buffers.
+struct CpuMeshGeometry {
+  std::vector<glm::vec3> positions;
+  std::vector<uint32_t> indices;
+  MeshBounds bounds {};
+};
 
 // Owns named textures/meshes/buffers borrowed by the graph.
 class ResourceManager {
@@ -44,6 +53,8 @@ public:
   Geometry* get(MeshHandle handle) const;
   hierro::StatusOr<MeshAddress> mesh_address(MeshHandle handle) const;
   hierro::StatusOr<MeshBounds> mesh_bounds(MeshHandle handle) const;
+  // Null when the mesh was not uploaded through this manager.
+  const CpuMeshGeometry* cpu_geometry(MeshHandle handle) const;
   hierro::Status destroy(MeshHandle handle);
 
   hierro::StatusOr<BufferHandle> create_buffer(std::string_view name, BufferDesc desc);

@@ -10,6 +10,8 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/post_process_plugin.hpp"
 #include "hierro/scene/ssrt_plugin.hpp"
+#include "hierro/scene/ray_tracing_scene_plugin.hpp"
+#include "hierro/scene/ray_trace_pbr_plugin.hpp"
 #include "hierro/scene/taa_plugin.hpp"
 #include <algorithm>
 #include <imgui.h>
@@ -150,6 +152,36 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         ImGui::SliderFloat("Bloom threshold", &post->bloom_threshold, 0.f, 4.f);
         ImGui::SliderFloat("Bloom soft knee", &post->bloom_soft_knee, 0.f, 1.f);
         ImGui::SliderFloat("Bloom intensity", &post->bloom_intensity, 0.f, 1.f);
+      }
+
+      if (
+        auto* rt = world.try_resource<RayTraceSettings>();
+        rt && ImGui::CollapsingHeader("Ray Tracing")
+      ) {
+        if (auto* data = world.try_resource<SceneRayTracingData>(); data) {
+          const char* backend = data->active_backend == RayTraceBackend::Hardware
+            ? "Hardware RayQuery"
+            : "Software BVH2";
+          ImGui::Text("Backend: %s", backend);
+          ImGui::Text("Instances: %u", data->instance_count);
+          ImGui::Text("Triangles: %u", data->total_triangles);
+        }
+        if (auto* stats = world.try_resource<RayTraceStats>(); stats) {
+          ImGui::Text("Accumulated frames: %u", stats->accum_frames);
+        }
+        int bounces = static_cast<int>(rt->max_bounces);
+        if (ImGui::SliderInt("Max Bounces", &bounces, 1, 4)) {
+          rt->max_bounces = static_cast<uint32_t>(bounces);
+        }
+        int spp = static_cast<int>(rt->samples_per_pixel);
+        if (ImGui::SliderInt("Samples per pixel", &spp, 1, 4)) {
+          rt->samples_per_pixel = static_cast<uint32_t>(spp);
+        }
+        ImGui::SliderFloat("Sun softness", &rt->sun_angular_radius, 0.f, 0.2f);
+        ImGui::Checkbox("Enable accumulation", &rt->enable_accumulation);
+        if (ImGui::Button("Reset accumulation")) {
+          rt->reset_accumulation = true;
+        }
       }
 
       if (

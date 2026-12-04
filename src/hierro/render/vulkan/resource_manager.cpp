@@ -151,11 +151,34 @@ hierro::StatusOr<MeshHandle> ResourceManager::add_mesh(std::string_view name, Me
     return hierro::InvalidArgument("mesh '" + std::string(name) + "' already registered");
   }
   auto& impl = *this->impl_;
+  CpuMeshGeometry cpu;
+  cpu.positions.reserve(data.vertices.size());
+  for (const auto& vertex : data.vertices) {
+    cpu.positions.push_back(vertex.pos);
+  }
+  cpu.indices = data.indices;
+  if (!cpu.positions.empty()) {
+    cpu.bounds.aabb_min = cpu.positions.front();
+    cpu.bounds.aabb_max = cpu.positions.front();
+    for (const auto& position : cpu.positions) {
+      cpu.bounds.aabb_min = glm::min(cpu.bounds.aabb_min, position);
+      cpu.bounds.aabb_max = glm::max(cpu.bounds.aabb_max, position);
+    }
+    cpu.bounds.sphere_center = (cpu.bounds.aabb_min + cpu.bounds.aabb_max) * 0.5f;
+    float radius_sq = 0.f;
+    for (const auto& position : cpu.positions) {
+      const glm::vec3 delta = position - cpu.bounds.sphere_center;
+      radius_sq = std::max(radius_sq, glm::dot(delta, delta));
+    }
+    cpu.bounds.sphere_radius = std::sqrt(radius_sq);
+    cpu.bounds.valid = true;
+  }
   ASSIGN_OR_RETURN(auto geometry, impl.transfer->upload_geometry(std::move(data)));
   auto owned = std::make_unique<Geometry>(std::move(geometry));
   name_mesh(impl, *owned, name);
   auto handle = impl.meshes.emplace(std::move(owned));
   impl.mesh_names.emplace(std::string(name), handle);
+  impl.cpu_geometries.emplace(handle, std::move(cpu));
   return handle;
 }
 
@@ -185,6 +208,11 @@ hierro::StatusOr<MeshBounds> ResourceManager::mesh_bounds(MeshHandle handle) con
   return GeometryInternal::get(*mesh).bounds;
 }
 
+const CpuMeshGeometry* ResourceManager::cpu_geometry(MeshHandle handle) const {
+  auto found = this->impl_->cpu_geometries.find(handle);
+  return found == this->impl_->cpu_geometries.end() ? nullptr : &found->second;
+}
+
 hierro::StatusOr<MeshHandle> ResourceManager::upload_mesh(const MeshData& data) {
   std::string name;
   do {
@@ -200,6 +228,7 @@ hierro::Status ResourceManager::destroy(MeshHandle handle) {
     return hierro::NotFound("mesh handle is invalid");
   }
   erase_name_entry(impl.mesh_names, handle);
+  impl.cpu_geometries.erase(handle);
   impl.scheduler->defer_release([mesh = std::move(removed)]() mutable { mesh.reset(); });
   return hierro::Ok();
 }

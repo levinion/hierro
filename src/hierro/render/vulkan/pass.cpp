@@ -145,6 +145,20 @@ Pass::attach_compute_pipeline(const std::filesystem::path& shader, std::string e
   return hierro::Ok();
 }
 
+hierro::StatusOr<Pipeline*>
+Pass::create_compute_pipeline(const std::filesystem::path& shader, std::string entry) {
+  if (!this->impl_->renderer) {
+    return hierro::NotInitialized(
+      "create_compute_pipeline: pass '" + this->name + "' has no renderer"
+    );
+  }
+  PipelineDesc desc;
+  desc.shader = shader;
+  desc.compute = true;
+  desc.compute_entry = std::move(entry);
+  return RendererInternal::create_pipeline(*this->impl_->renderer, std::move(desc));
+}
+
 Pass& Pass::on_execute(std::function<hierro::Status(RenderContext&)> cb) {
   this->impl_->ctx_callback = std::move(cb);
   return *this;

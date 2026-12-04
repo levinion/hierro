@@ -65,3 +65,24 @@ hierro_compile_slang(hierro_scene_ssrt_composite
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ssrt_composite.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene)
+hierro_compile_slang(hierro_scene_raytrace_sw
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_sw.slang
+  ENTRIES compMain
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang)
+hierro_compile_slang(hierro_scene_raytrace_copy
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_copy.slang
+  ENTRIES compMain
+  TARGET hierro_scene)
+option(HIERRO_ENABLE_HW_RAYTRACE_SHADERS "Compile VK_KHR_ray_query path-tracing shaders" OFF)
+if(NOT APPLE)
+  set(HIERRO_ENABLE_HW_RAYTRACE_SHADERS ON CACHE BOOL "Compile VK_KHR_ray_query path-tracing shaders")
+endif()
+if(HIERRO_ENABLE_HW_RAYTRACE_SHADERS)
+  hierro_compile_slang(hierro_scene_raytrace_hw
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_hw.slang
+    ENTRIES compMain
+    TARGET hierro_scene
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${HIERRO_ROOT_DIR}/src/hierro/render/shaders/bindless_rt.slang
+    EXTRA_FLAGS -capability SPV_KHR_ray_query)
+endif()

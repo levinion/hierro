@@ -137,6 +137,43 @@ bool Renderer::is_headless() const {
   return !this->has_surface();
 }
 
+bool Renderer::ray_query_enabled() const {
+  return this->impl_ && this->impl_->gpu && this->impl_->gpu->device
+    && this->impl_->gpu->device->ray_query_enabled;
+}
+
+hierro::StatusOr<uint32_t>
+Renderer::register_acceleration_structure(const AccelerationStructure& tlas) {
+  if (!this->ray_query_enabled()) {
+    return hierro::Unsupported("hardware ray query is not enabled on this device");
+  }
+  if (!tlas.is_top_level()) {
+    return hierro::InvalidArgument("register_acceleration_structure requires a TLAS");
+  }
+  const uint32_t index = this->impl_->descriptors->alloc_acceleration_structure(tlas);
+  if (index == UINT32_MAX) {
+    return hierro::ResourceExhausted("acceleration-structure descriptor table is full");
+  }
+  return index;
+}
+
+hierro::Status
+Renderer::update_acceleration_structure(uint32_t index, const AccelerationStructure& tlas) {
+  if (index == UINT32_MAX) {
+    return hierro::InvalidArgument("update_acceleration_structure: invalid index");
+  }
+  if (!tlas.is_top_level()) {
+    return hierro::InvalidArgument("update_acceleration_structure requires a TLAS");
+  }
+  return this->impl_->descriptors->update_acceleration_structure(index, tlas);
+}
+
+void Renderer::unregister_acceleration_structure(uint32_t index) {
+  if (this->impl_ && this->impl_->descriptors) {
+    this->impl_->descriptors->free_acceleration_structure(index);
+  }
+}
+
 SampleCount Renderer::clamp_sample_count(SampleCount requested) const {
   return this->impl_->gpu->clamp_sample_count(requested);
 }

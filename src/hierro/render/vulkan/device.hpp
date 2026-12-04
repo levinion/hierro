@@ -44,6 +44,7 @@ public:
   bool device_fault_enabled = false;
   // Optional hardware ray-query support (VK_KHR_acceleration_structure + VK_KHR_ray_query).
   bool ray_query_enabled = false;
+  bool acceleration_structure_update_after_bind = false;
   // No-op without debug utils or for a null handle.
   void set_name(vk::ObjectType type, uint64_t handle, std::string_view name) const;
 

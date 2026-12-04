@@ -14,6 +14,7 @@ namespace hierro {
 
 class GpuContext;
 class Image;
+class AccelerationStructure;
 
 // Uniform binding-model interface. Device probing decides which implementation
 // is created; every other subsystem talks to this class only.
@@ -31,6 +32,16 @@ public:
   virtual hierro::Status update_storage_image(uint32_t index, const Image& image) = 0;
   virtual void free_image(uint32_t index) = 0;
   virtual void free_storage_image(uint32_t index) = 0;
+
+  // Optional RT descriptor slots. Backends without ray-query support return
+  // UINT32_MAX and reject updates.
+  virtual uint32_t
+  alloc_acceleration_structure(const AccelerationStructure& acceleration_structure) = 0;
+  virtual hierro::Status update_acceleration_structure(
+    uint32_t index,
+    const AccelerationStructure& acceleration_structure
+  ) = 0;
+  virtual void free_acceleration_structure(uint32_t index) = 0;
   TextureHandles alloc_texture(Texture& texture);
 
   // Command-buffer binding hooks: either a no-op or the backend's real binding.

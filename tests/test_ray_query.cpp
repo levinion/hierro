@@ -105,7 +105,9 @@ hierro::Status run() {
     )
   );
   auto& descriptor_set = descriptor_sets.front();
-  const std::array acceleration_structures { tlas->handle() };
+  const std::array acceleration_structures {
+    hierro::native::vulkan::acceleration_structure_handle(*tlas)
+  };
   auto as_write_info = vk::WriteDescriptorSetAccelerationStructureKHR().setAccelerationStructures(
     acceleration_structures
   );
