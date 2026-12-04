@@ -9,6 +9,8 @@
 namespace hierro {
 
 App::App() {
+  this->schedule_.set_task_pool(&this->task_pool_);
+  this->schedule_.set_parallel(true);
   this->add_event<AppExit>();
 }
 
@@ -57,6 +59,10 @@ hierro::Status App::finish() {
     }
   }
   if (concrete.empty()) {
+    const auto compile_status = this->schedule_.compile();
+    if (!compile_status) {
+      return fail(compile_status.error());
+    }
     this->finished_ = true;
     return hierro::Ok();
   }
@@ -182,6 +188,10 @@ hierro::Status App::finish() {
     }
   }
   this->building_ = false;
+  const auto compile_status = this->schedule_.compile();
+  if (!compile_status) {
+    return fail(compile_status.error());
+  }
   this->finished_ = true;
   return hierro::Ok();
 }

@@ -1,6 +1,7 @@
 #include "hierro/scene/fly_camera_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/input.hpp"
+#include "hierro/core/system_param.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/window/window.hpp"
 #include "hierro/scene/components.hpp"
@@ -36,90 +37,93 @@ std::vector<PluginId> FlyCameraPlugin::requires_plugins() const {
 }
 
 hierro::Status FlyCameraPlugin::build(App& app) {
-  app.add_system(Stage::PostUpdate, [this](World& world) -> hierro::Status {
-    auto* input = world.try_resource<Input>();
-    auto* time = world.try_resource<Time>();
-    if (!input || !time) {
-      return hierro::Ok();
-    }
-
-    if (input->just_pressed(Key::Escape)) {
-      if (auto* exits = world.try_resource<Events<AppExit>>()) {
-        exits->send(AppExit { 0 });
-      }
-    }
-
-    const auto* capture = world.try_resource<UiInputCapture>();
-    const bool want_mouse = capture && capture->want_mouse;
-    const bool want_keyboard = capture && capture->want_keyboard;
-    const bool look = input->pressed(MouseButton::Right) && !want_mouse;
-    if (auto* window = world.try_resource<Window>(); window && look != this->cursor_locked_) {
-      window->set_cursor_locked(look);
-      this->cursor_locked_ = look;
-    }
-
-    auto view = world.registry().view<Transform, Camera, FlyCamera>();
-    view.each([&](Transform& transform, Camera& camera, FlyCamera& fly) {
-      if (!camera.active) {
-        return;
-      }
-
-      const glm::vec3 up = safe_up(fly.world_up);
-      const glm::vec3 reference = yaw_reference(up);
-      const glm::vec3 forward0 = glm::normalize(reference - up * glm::dot(reference, up));
-      const glm::vec3 right0 = glm::normalize(glm::cross(forward0, up));
-
-      if (!fly.initialized) {
-        const glm::vec3 initial_forward =
-          glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
-        fly.yaw =
-          std::atan2(glm::dot(initial_forward, right0), glm::dot(initial_forward, forward0));
-        fly.pitch = std::asin(std::clamp(glm::dot(initial_forward, up), -1.f, 1.f));
-        fly.initialized = true;
-      }
-
-      if (look) {
-        const glm::vec2 delta = input->mouse_delta();
-        fly.yaw += delta.x * fly.look_sensitivity;
-        fly.pitch = std::clamp(fly.pitch - delta.y * fly.look_sensitivity, -1.55f, 1.55f);
-      }
-
-      const glm::vec3 forward =
-        std::cos(fly.pitch) * (std::cos(fly.yaw) * forward0 + std::sin(fly.yaw) * right0)
-        + std::sin(fly.pitch) * up;
-      const glm::vec3 normalized_forward = glm::normalize(forward);
-      transform.rotation = rotation_from_forward(normalized_forward, up);
-
-      const glm::vec3 right = glm::normalize(glm::cross(normalized_forward, up));
-      glm::vec3 movement(0.f);
-      if (!want_keyboard) {
-        if (input->pressed(Key::W)) {
-          movement += normalized_forward;
+  app
+    .add_system(
+      Stage::PostUpdate,
+      [this](
+        Res<Time> time,
+        Res<Input> input,
+        TryRes<UiInputCapture> capture,
+        TryResMut<Window> window,
+        ResMut<Events<AppExit>> exits,
+        Query<Write<Transform>, Read<Camera>, Write<FlyCamera>> query
+      ) -> hierro::Status {
+        if (input->just_pressed(Key::Escape)) {
+          exits->send(AppExit { 0 });
         }
-        if (input->pressed(Key::S)) {
-          movement -= normalized_forward;
+
+        const auto* capture_value = capture.get();
+        const bool want_mouse = capture_value && capture_value->want_mouse;
+        const bool want_keyboard = capture_value && capture_value->want_keyboard;
+        const bool look = input->pressed(MouseButton::Right) && !want_mouse;
+        if (auto* window_value = window.get(); window_value && look != this->cursor_locked_) {
+          window_value->set_cursor_locked(look);
+          this->cursor_locked_ = look;
         }
-        if (input->pressed(Key::D)) {
-          movement += right;
-        }
-        if (input->pressed(Key::A)) {
-          movement -= right;
-        }
-        if (input->pressed(Key::E) || input->pressed(Key::Space)) {
-          movement += up;
-        }
-        if (input->pressed(Key::Q) || input->pressed(Key::LeftControl)) {
-          movement -= up;
-        }
+
+        query.each([&](Transform& transform, const Camera& camera, FlyCamera& fly) {
+          if (!camera.active) {
+            return;
+          }
+
+          const glm::vec3 up = safe_up(fly.world_up);
+          const glm::vec3 reference = yaw_reference(up);
+          const glm::vec3 forward0 = glm::normalize(reference - up * glm::dot(reference, up));
+          const glm::vec3 right0 = glm::normalize(glm::cross(forward0, up));
+
+          if (!fly.initialized) {
+            const glm::vec3 initial_forward =
+              glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
+            fly.yaw =
+              std::atan2(glm::dot(initial_forward, right0), glm::dot(initial_forward, forward0));
+            fly.pitch = std::asin(std::clamp(glm::dot(initial_forward, up), -1.f, 1.f));
+            fly.initialized = true;
+          }
+
+          if (look) {
+            const glm::vec2 delta = input->mouse_delta();
+            fly.yaw += delta.x * fly.look_sensitivity;
+            fly.pitch = std::clamp(fly.pitch - delta.y * fly.look_sensitivity, -1.55f, 1.55f);
+          }
+
+          const glm::vec3 forward =
+            std::cos(fly.pitch) * (std::cos(fly.yaw) * forward0 + std::sin(fly.yaw) * right0)
+            + std::sin(fly.pitch) * up;
+          const glm::vec3 normalized_forward = glm::normalize(forward);
+          transform.rotation = rotation_from_forward(normalized_forward, up);
+
+          const glm::vec3 right = glm::normalize(glm::cross(normalized_forward, up));
+          glm::vec3 movement(0.f);
+          if (!want_keyboard) {
+            if (input->pressed(Key::W)) {
+              movement += normalized_forward;
+            }
+            if (input->pressed(Key::S)) {
+              movement -= normalized_forward;
+            }
+            if (input->pressed(Key::D)) {
+              movement += right;
+            }
+            if (input->pressed(Key::A)) {
+              movement -= right;
+            }
+            if (input->pressed(Key::E) || input->pressed(Key::Space)) {
+              movement += up;
+            }
+            if (input->pressed(Key::Q) || input->pressed(Key::LeftControl)) {
+              movement -= up;
+            }
+          }
+          if (glm::dot(movement, movement) > 0.000001f) {
+            const float speed =
+              fly.move_speed * (input->pressed(Key::LeftShift) ? fly.boost_multiplier : 1.f);
+            transform.position += glm::normalize(movement) * speed * time->delta_seconds;
+          }
+        });
+        return hierro::Ok();
       }
-      if (glm::dot(movement, movement) > 0.000001f) {
-        const float speed =
-          fly.move_speed * (input->pressed(Key::LeftShift) ? fly.boost_multiplier : 1.f);
-        transform.position += glm::normalize(movement) * speed * time->delta_seconds;
-      }
-    });
-    return hierro::Ok();
-  });
+    )
+    .main_thread();
   return hierro::Ok();
 }
 

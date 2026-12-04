@@ -3,6 +3,8 @@
 #include "hierro/core/events.hpp"
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/schedule.hpp"
+#include "hierro/core/state.hpp"
+#include "hierro/core/task_pool.hpp"
 #include "hierro/core/world.hpp"
 #include "hierro/core/status.hpp"
 #include <concepts>
@@ -56,15 +58,66 @@ public:
     return *this;
   }
 
-  App& add_system(Stage stage, SystemFn fn) {
-    this->schedule_.add_system(stage, std::move(fn));
+  template<typename F>
+  SystemBuilder add_system(Stage stage, F&& fn) {
+    return this->schedule_.add_system(stage, std::forward<F>(fn));
+  }
+
+  template<typename Tag>
+  SetBuilder configure_set(Stage stage) {
+    return this->schedule_.configure_set<Tag>(stage);
+  }
+
+  App& set_fixed_time(FixedTimeConfig config) {
+    this->schedule_.set_fixed_time(config);
     return *this;
   }
 
-  template<typename F>
-    requires(!std::is_same_v<std::decay_t<F>, SystemFn>) && std::is_invocable_v<F&, World&>
-  App& add_system(Stage stage, F&& fn) {
-    this->schedule_.add_system(stage, std::forward<F>(fn));
+  App& set_parallel(bool enabled) {
+    this->schedule_.set_parallel(enabled);
+    return *this;
+  }
+
+  Schedule& schedule() {
+    return this->schedule_;
+  }
+
+  const Schedule& schedule() const {
+    return this->schedule_;
+  }
+
+  TaskPool& task_pool() {
+    return this->task_pool_;
+  }
+
+  const TaskPool& task_pool() const {
+    return this->task_pool_;
+  }
+
+  template<typename S>
+  App& init_state(S initial = S {}) {
+    if (!this->world_.has_resource<State<S>>()) {
+      this->world_.insert_resource<State<S>>(initial);
+    }
+    this->world_.ensure_resource<NextState<S>>();
+    this->world_.ensure_resource<StateHooks<S>>();
+    this->schedule_.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
+      return run_state_transition<S>(world);
+    });
+    return *this;
+  }
+
+  template<typename S, typename Fn>
+  App& add_on_enter(S state, Fn&& fn) {
+    auto& hooks = this->world_.ensure_resource<StateHooks<S>>();
+    hooks.on_enter.emplace_back(state, make_state_callback(std::forward<Fn>(fn)));
+    return *this;
+  }
+
+  template<typename S, typename Fn>
+  App& add_on_exit(S state, Fn&& fn) {
+    auto& hooks = this->world_.ensure_resource<StateHooks<S>>();
+    hooks.on_exit.emplace_back(state, make_state_callback(std::forward<Fn>(fn)));
     return *this;
   }
 
@@ -115,6 +168,7 @@ private:
   };
 
   World world_;
+  TaskPool task_pool_;
   Schedule schedule_;
   std::vector<PendingPlugin> plugins_;
   std::unordered_set<PluginId> plugin_hashes_;

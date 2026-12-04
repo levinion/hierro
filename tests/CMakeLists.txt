@@ -70,6 +70,8 @@ add_dependencies(hierro_test_graph hierro_shader_geometry)
 hierro_add_test(app_loop test_app_loop.cpp)
 target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
 
+hierro_add_test(schedule test_schedule.cpp)
+
 # Core-only test: deliberately links neither hierro nor any rendering backend.
 add_executable(hierro_test_app_core test_app_core.cpp)
 target_link_libraries(hierro_test_app_core PRIVATE hierro::core)
@@ -175,6 +177,7 @@ foreach(test_target
   hierro_test_graph
   hierro_test_app_loop
   hierro_test_app_core
+  hierro_test_schedule
 )
   add_dependencies(hierro_tests ${test_target})
 endforeach()

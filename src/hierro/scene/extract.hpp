@@ -12,6 +12,10 @@
 
 namespace hierro {
 
+struct ExtractCoreSet {};
+
+struct ExtractCullingSet {};
+
 struct DrawItem {
   glm::mat4 model { 1.f };
   glm::mat4 normal_matrix { 1.f };

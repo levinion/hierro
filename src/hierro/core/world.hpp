@@ -47,7 +47,7 @@ public:
 
   template<typename T, typename... Args>
   T& insert_resource(Args&&... args) {
-    return this->registry_.ctx().emplace<T>(std::forward<Args>(args)...);
+    return this->registry_.ctx().insert_or_assign<T>(T(std::forward<Args>(args)...));
   }
 
   template<typename T, typename... Args>

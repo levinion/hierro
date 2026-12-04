@@ -29,18 +29,23 @@ hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<FrameDraws>();
   app.world().ensure_resource<VisibleDraws>();
 
-  app.add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
-    auto* render = world.try_resource<RenderDevice>();
-    if (!render) {
-      return hierro::Ok();
-    }
-    if (auto* exits = world.try_resource<Events<AppExit>>(); exits && !exits->empty()) {
-      return hierro::Ok();
-    }
-    const auto extent = render->get_renderer().get_extent();
-    const float aspect = extent.height > 0 ? float(extent.width) / float(extent.height) : 1.f;
-    return extract_scene(world.registry(), render->resources(), aspect);
-  });
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [](World& world) -> hierro::Status {
+        auto* render = world.try_resource<RenderDevice>();
+        if (!render) {
+          return hierro::Ok();
+        }
+        if (auto* exits = world.try_resource<Events<AppExit>>(); exits && !exits->empty()) {
+          return hierro::Ok();
+        }
+        const auto extent = render->get_renderer().get_extent();
+        const float aspect = extent.height > 0 ? float(extent.width) / float(extent.height) : 1.f;
+        return extract_scene(world.registry(), render->resources(), aspect);
+      }
+    )
+    .in_set<ExtractCoreSet>();
   return hierro::Ok();
 }
 
