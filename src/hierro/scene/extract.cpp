@@ -58,18 +58,46 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     frame_lights.shadow_max_distance = light.shadow_max_distance;
     break;
   }
+  frame_lights.local_lights.reserve(FrameLights::kMaxLocalLights);
   for (auto entity : registry.view<const WorldTransform, const PointLight>()) {
-    if (frame_lights.point_light_count >= FrameLights::kMaxPointLights) {
+    if (frame_lights.local_lights.size() >= FrameLights::kMaxLocalLights) {
       break;
     }
     const auto& light = registry.get<PointLight>(entity);
     const auto& world = registry.get<WorldTransform>(entity);
     const auto& position = world.matrix[3];
-    frame_lights.point_lights[frame_lights.point_light_count] = PointLightData {
-      glm::vec4(position.x, position.y, position.z, light.range),
-      glm::vec4(light.color, light.intensity),
-    };
-    ++frame_lights.point_light_count;
+    frame_lights.local_lights.push_back(
+      LocalLightData {
+        glm::vec4(position.x, position.y, position.z, light.range),
+        glm::vec4(light.color, light.intensity),
+        glm::vec4(0.f),
+        glm::vec4(0.f),
+      }
+    );
+  }
+  for (auto entity : registry.view<const WorldTransform, const SpotLight>()) {
+    if (frame_lights.local_lights.size() >= FrameLights::kMaxLocalLights) {
+      break;
+    }
+    const auto& light = registry.get<SpotLight>(entity);
+    const auto& world = registry.get<WorldTransform>(entity);
+    const auto& position = world.matrix[3];
+    const glm::vec3 forward_unscaled = glm::mat3(world.matrix) * glm::vec3(0.f, 0.f, -1.f);
+    const glm::vec3 forward = glm::length(forward_unscaled) > 1e-6f
+      ? glm::normalize(forward_unscaled)
+      : glm::vec3(0.f, 0.f, -1.f);
+    const float inner_deg = glm::clamp(light.inner_cone_deg, 0.f, 89.9f);
+    const float outer_deg = glm::clamp(light.outer_cone_deg, inner_deg, 89.9f);
+    const float inner = glm::cos(glm::radians(inner_deg));
+    const float outer = glm::cos(glm::radians(outer_deg));
+    frame_lights.local_lights.push_back(
+      LocalLightData {
+        glm::vec4(position.x, position.y, position.z, light.range),
+        glm::vec4(light.color, light.intensity),
+        glm::vec4(forward, inner),
+        glm::vec4(1.f, outer, 0.f, 0.f),
+      }
+    );
   }
   registry.ctx().insert_or_assign<FrameLights>(std::move(frame_lights));
 
@@ -132,6 +160,10 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       ASSIGN_OR_RETURN(item.normal_map, resolve_texture(material->normal_texture));
       item.normal_scale = material->normal_scale;
       item.alpha_cutoff = material->alpha_cutoff;
+      item.alpha_mode = material->alpha_mode;
+      if (item.alpha_mode == AlphaMode::Opaque && item.alpha_cutoff > 0.f) {
+        item.alpha_mode = AlphaMode::Mask;
+      }
     } else {
       item.base_color = renderer.base_color;
       ASSIGN_OR_RETURN(item.albedo, resolve_texture(renderer.albedo));

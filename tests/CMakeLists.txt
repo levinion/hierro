@@ -88,6 +88,8 @@ if(HIERRO_BUILD_SCENE)
   set(HIERRO_SCENE_TEST_SHADERS
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_cluster_cull.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_cluster_cull.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.spv
@@ -148,7 +150,8 @@ if(HIERRO_BUILD_SCENE)
       hierro_shader_hierro_scene_tonemap
       hierro_shader_hierro_scene_gbuffer
       hierro_shader_hierro_scene_deferred_lighting
-      hierro_shader_hierro_scene_taa)
+      hierro_shader_hierro_scene_taa
+      hierro_shader_hierro_scene_cluster_cull)
     add_custom_command(TARGET hierro_test_${name} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
       COMMAND ${CMAKE_COMMAND} -E copy_if_different

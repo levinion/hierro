@@ -242,7 +242,7 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
         RETURN_IF_ERROR(draw_batch(false));
         bool has_masked = false;
         for (const auto& draw : draws->items) {
-          if (draw.alpha_cutoff > 0.f) {
+          if (draw.alpha_mode == AlphaMode::Mask) {
             has_masked = true;
             break;
           }

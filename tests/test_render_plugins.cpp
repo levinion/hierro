@@ -145,6 +145,74 @@ hierro::Status setup_point_light_scene(hierro::World& world) {
   return hierro::Ok();
 }
 
+hierro::Status setup_transparent_scene(hierro::World& world) {
+  world.resource<hierro::Environment>().ibl_intensity = 0.f;
+  world.resource<hierro::Environment>().draw_skybox = false;
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("transparent test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(
+    auto cube,
+    render->resources().add_mesh("transparent_cube", hierro::MeshData::cube())
+  );
+  auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+
+  hierro::StandardMaterial background;
+  background.base_color = { 0.9f, 0.05f, 0.05f, 1.f };
+  background.emissive = { 0.8f, 0.02f, 0.02f };
+  background.roughness = 0.8f;
+  hierro::StandardMaterial glass;
+  glass.base_color = { 0.05f, 0.12f, 0.95f, 0.35f };
+  glass.emissive = { 0.03f, 0.08f, 0.7f };
+  glass.roughness = 0.08f;
+  glass.alpha_mode = hierro::AlphaMode::Blend;
+  const auto background_material = materials.add(background);
+  const auto glass_material = materials.add(glass);
+
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, -1.5f }, .scale = { 5.f, 5.f, 0.1f } },
+    hierro::MeshRenderer { cube, {}, {}, true, background_material }
+  );
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 0.1f }, .scale = { 1.8f, 1.8f, 0.08f } },
+    hierro::MeshRenderer { cube, {}, {}, true, glass_material }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 3.2f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  hierro::DirectionalLight directional;
+  directional.intensity = 0.f;
+  directional.cast_shadows = false;
+  world.spawn(directional);
+
+  for (uint32_t i = 0; i < 16; ++i) {
+    const float angle = float(i) * 0.3926991f;
+    world.spawn(
+      hierro::Transform {
+        .position = { std::cos(angle) * 2.f, std::sin(angle) * 1.2f, 1.5f },
+      },
+      hierro::PointLight {
+        .color = { 1.f, 0.6f, 0.25f },
+        .intensity = 8.f,
+        .range = 6.f,
+      }
+    );
+  }
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 2.5f, 2.2f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::SpotLight {
+      .color = { 0.8f, 0.9f, 1.f },
+      .intensity = 20.f,
+      .range = 10.f,
+      .inner_cone_deg = 20.f,
+      .outer_cone_deg = 40.f,
+    }
+  );
+  return hierro::Ok();
+}
+
 hierro::Status setup_skybox_scene(hierro::World& world) {
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
@@ -364,6 +432,14 @@ hierro::Status run_default_plugins_headless() {
     app.has_plugin<hierro::ForwardPbrPlugin>(),
     "DefaultPlugins group expands ForwardPbrPlugin"
   );
+  test::check(
+    app.has_plugin<hierro::ClusteredLightPlugin>(),
+    "DefaultPlugins group expands ClusteredLightPlugin"
+  );
+  test::check(
+    app.has_plugin<hierro::TransparentPbrPlugin>(),
+    "DefaultPlugins group expands TransparentPbrPlugin"
+  );
   test::check(app.has_plugin<hierro::SkyboxPlugin>(), "DefaultPlugins group expands SkyboxPlugin");
   test::check(
     app.has_plugin<hierro::PostProcessPlugin>(),
@@ -377,6 +453,20 @@ hierro::Status run_default_plugins_headless() {
   test::check(
     render != nullptr && render->get_renderer().is_headless(),
     "headless DefaultPlugins installs a headless renderer"
+  );
+
+  hierro::App disabled_app;
+  hierro::DefaultPluginsConfig disabled_config;
+  disabled_config.windowed = false;
+  disabled_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
+  disabled_config.enable_clustered_lights = false;
+  disabled_config.enable_transparent_pbr = false;
+  disabled_app.add_plugin<hierro::DefaultPlugins>(disabled_config);
+  RETURN_IF_ERROR(disabled_app.finish());
+  test::check(
+    !disabled_app.has_plugin<hierro::ClusteredLightPlugin>()
+      && !disabled_app.has_plugin<hierro::TransparentPbrPlugin>(),
+    "DefaultPlugins honors the clustered/transparent disable switches"
   );
 
   hierro::App screen_app;
@@ -822,6 +912,110 @@ hierro::Status run_screen_space_headless(bool ssr, bool ssgi) {
   return hierro::Ok();
 }
 
+hierro::Status run_clustered_transparent_topology() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 16, 16 });
+  // Deliberately reverse the lighting/transparent/post stack.
+  app.add_plugin<hierro::PostProcessPlugin>();
+  app.add_plugin<hierro::TaaPlugin>();
+  app.add_plugin<hierro::TransparentPbrPlugin>();
+  app.add_plugin<hierro::SsgiPlugin>();
+  app.add_plugin<hierro::SsrPlugin>();
+  app.add_plugin<hierro::SkyboxPlugin>();
+  app.add_plugin<hierro::DeferredPbrPlugin>();
+  app.add_plugin<hierro::ClusteredLightPlugin>();
+  app.add_plugin<hierro::CascadedShadowPlugin>();
+  app.add_plugin<hierro::HiZPlugin>();
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  test::check(app.has_plugin<hierro::ClusteredLightPlugin>(), "clustered light topology builds");
+  test::check(app.has_plugin<hierro::TransparentPbrPlugin>(), "transparent PBR topology builds");
+  test::check(app.has_plugin<hierro::DeferredPbrPlugin>(), "deferred topology builds");
+  test::check(app.has_plugin<hierro::TaaPlugin>(), "TAA topology builds after transparency");
+  test::check(app.has_plugin<hierro::PostProcessPlugin>(), "post-process topology builds");
+  return hierro::Ok();
+}
+
+hierro::Status run_transparent_forward_msaa() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::ClusteredLightPlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = color;
+  forward.hdr_target = false;
+  forward.samples = hierro::SampleCount::e4;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  app.add_plugin<hierro::TransparentPbrPlugin>();
+  app.add_system(hierro::Stage::Startup, setup_transparent_scene);
+  for (uint32_t frame = 0; frame < 2; ++frame) {
+    RETURN_IF_ERROR(app.update());
+  }
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  const size_t center = (size_t(H / 2) * W + W / 2) * 4;
+  test::check(
+    snapshot.pixels[center] > 10 && snapshot.pixels[center + 2] > 10,
+    "transparent glass blends on the Forward MSAA path"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_transparent_headless() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("transparent test requires RenderPlugin");
+    }
+    (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    const auto final_target = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    render->graph().export_image(final_target);
+    return hierro::Ok();
+  });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::ClusteredLightPlugin>();
+  hierro::DeferredPbrConfig deferred;
+  deferred.target = hierro::ImageId { 1 };
+  deferred.hdr_target = false;
+  app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
+  app.add_plugin<hierro::TransparentPbrPlugin>();
+  hierro::PostProcessConfig post;
+  post.input_color_name = "scene.main_color";
+  post.output_target = hierro::ImageId { 2 };
+  post.enable_bloom = false;
+  app.add_plugin<hierro::PostProcessPlugin>(post);
+  app.add_system(hierro::Stage::Startup, setup_transparent_scene);
+
+  for (uint32_t frame = 0; frame < 3; ++frame) {
+    RETURN_IF_ERROR(app.update());
+  }
+  test::check(
+    app.world().has_resource<hierro::FrameClusteredLights>(),
+    "clustered light data is published"
+  );
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 2 }));
+  const size_t center = (size_t(H / 2) * W + W / 2) * 4;
+  const auto red = snapshot.pixels[center + 0];
+  const auto blue = snapshot.pixels[center + 2];
+  test::check(
+    red > 10 && blue > 10,
+    "transparent glass blends with the opaque background instead of replacing it"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -832,6 +1026,9 @@ int main() {
   EXIT_IF_ERROR(run_point_light());
   EXIT_IF_ERROR(run_skybox());
   EXIT_IF_ERROR(run_default_plugins_headless());
+  EXIT_IF_ERROR(run_clustered_transparent_topology());
+  EXIT_IF_ERROR(run_transparent_forward_msaa());
+  EXIT_IF_ERROR(run_transparent_headless());
   EXIT_IF_ERROR(run_screen_space_topology());
   EXIT_IF_ERROR(run_screen_space_headless(true, false));
   EXIT_IF_ERROR(run_screen_space_headless(false, true));

@@ -592,6 +592,83 @@ hierro::Status run_decoupled_extract() {
   return hierro::Ok();
 }
 
+hierro::Status run_local_lights_and_alpha_modes() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  hierro::World scene;
+  auto& resources = renderer->resources();
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("local_light_mesh", make_triangle()));
+  const auto camera = create_entity(scene, "camera");
+  scene.registry().emplace<hierro::Camera>(camera);
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
+
+  for (uint32_t i = 0; i < 32; ++i) {
+    const auto light = create_entity(scene, "point_" + std::to_string(i));
+    scene.registry().get<hierro::Transform>(light).position = {
+      float(i % 4) * 0.1f,
+      float(i / 4) * 0.1f,
+      0.f,
+    };
+    scene.registry().emplace<hierro::PointLight>(
+      light,
+      hierro::PointLight { .color = { 1.f, 0.5f, 0.2f }, .intensity = 4.f, .range = 6.f }
+    );
+  }
+  const auto spot = create_entity(scene, "spot");
+  scene.registry().get<hierro::Transform>(spot) =
+    hierro::Transform::looking_at({ 0.f, 0.f, 1.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f });
+  scene.registry().emplace<hierro::SpotLight>(
+    spot,
+    hierro::SpotLight {
+      .color = { 0.8f, 0.9f, 1.f },
+      .intensity = 20.f,
+      .range = 9.f,
+      .inner_cone_deg = 30.f,
+      .outer_cone_deg = 60.f,
+    }
+  );
+
+  auto& materials = scene.registry().ctx().emplace<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial glass;
+  glass.base_color = { 0.2f, 0.5f, 0.9f, 0.35f };
+  glass.alpha_mode = hierro::AlphaMode::Blend;
+  const auto material = materials.add(glass);
+  const auto panel = create_entity(scene, "glass");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    panel,
+    hierro::MeshRenderer { mesh, {}, {}, true, material }
+  );
+
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  const auto& lights = scene.registry().ctx().get<hierro::FrameLights>();
+  test::check(
+    lights.local_lights.size() == 33,
+    "extract keeps more than eight Point/Spot local lights"
+  );
+  test::check(
+    lights.local_lights.size() == 33 && lights.local_lights[0].type_outer_pad.x == 0.f,
+    "PointLight extracts as a local point light"
+  );
+  const auto& spot_data = lights.local_lights.back();
+  const float inner = std::cos(glm::radians(30.f));
+  const float outer = std::cos(glm::radians(60.f));
+  test::check(
+    spot_data.type_outer_pad.x == 1.f && std::abs(spot_data.direction_inner.z + 1.f) < 0.001f,
+    "SpotLight extracts its world-space forward direction"
+  );
+  test::check(
+    std::abs(spot_data.direction_inner.w - inner) < 0.001f
+      && std::abs(spot_data.type_outer_pad.y - outer) < 0.001f,
+    "SpotLight extracts inner/outer cone cosines"
+  );
+
+  const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
+  test::check(
+    draws.items.size() == 1 && draws.items.front().alpha_mode == hierro::AlphaMode::Blend,
+    "extract preserves AlphaMode::Blend on a draw"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_alpha_cutoff_extract() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
   hierro::World scene;
@@ -612,8 +689,9 @@ hierro::Status run_alpha_cutoff_extract() {
   RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
   test::check(
-    draws.items.size() == 1 && draws.items.front().alpha_cutoff == 0.35f,
-    "extract copies StandardMaterial alpha cutoff into the draw"
+    draws.items.size() == 1 && draws.items.front().alpha_cutoff == 0.35f
+      && draws.items.front().alpha_mode == hierro::AlphaMode::Mask,
+    "extract copies StandardMaterial alpha cutoff and infers Mask"
   );
   return hierro::Ok();
 }
@@ -630,6 +708,7 @@ int main() {
   EXIT_IF_ERROR(run_gltf_import());
   EXIT_IF_ERROR(run_glb_embedded_textures());
   EXIT_IF_ERROR(run_decoupled_extract());
+  EXIT_IF_ERROR(run_local_lights_and_alpha_modes());
   EXIT_IF_ERROR(run_alpha_cutoff_extract());
   return test::report();
 }

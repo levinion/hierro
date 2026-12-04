@@ -7,7 +7,7 @@
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
-#include "hierro/scene/internal/lighting_ubo.hpp"
+#include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <array>
@@ -15,59 +15,6 @@
 #include <utility>
 
 namespace hierro {
-namespace {
-  struct alignas(16) SceneFrameUbo {
-    glm::mat4 view { 1.f };
-    glm::mat4 proj { 1.f };
-    glm::vec4 camera_pos { 0.f };
-    glm::vec4 light_dir { 0.f, 0.f, 1.f, 0.f };
-    glm::vec4 light_color { 1.f };
-    glm::vec4 sky_zenith { 0.f };
-    glm::vec4 sky_horizon { 0.f };
-    glm::vec4 ground_color { 0.f };
-    glm::vec4 sun_dir { 0.f, 1.f, 0.f, 0.f };
-    glm::vec4 sun_color { 1.f };
-    float ibl_intensity = 0.85f;
-    float shadow_bias = 0.0005f;
-    uint32_t point_light_count = 0;
-    uint32_t apply_tonemap = 0;
-    alignas(16) std::array<PointLightData, FrameLights::kMaxPointLights> point_lights {};
-    alignas(16) scene_internal::CascadeUboData cascades {};
-  };
-
-  static_assert(sizeof(SceneFrameUbo) == 880);
-
-  struct alignas(16) SceneDrawUbo {
-    glm::mat4 model { 1.f };
-    glm::mat4 normal_matrix { 1.f };
-    glm::vec4 base_color { 1.f };
-    glm::vec4 emissive { 0.f };
-    float metallic = 0.f;
-    float roughness = 0.5f;
-    float normal_scale = 1.f;
-    float alpha_cutoff = 0.f;
-    uint32_t albedo_tex = UINT32_MAX;
-    uint32_t albedo_samp = UINT32_MAX;
-    uint32_t mr_tex = UINT32_MAX;
-    uint32_t mr_samp = UINT32_MAX;
-    uint32_t normal_tex = UINT32_MAX;
-    uint32_t normal_samp = UINT32_MAX;
-    uint32_t pad0 = 0;
-    uint32_t pad1 = 0;
-  };
-
-  static_assert(sizeof(SceneDrawUbo) == 208);
-
-  struct SceneMeshPush {
-    GpuAddress verts = 0;
-    GpuAddress indices = 0;
-    GpuAddress frame_ubo = 0;
-    GpuAddress draw_ubo = 0;
-  };
-
-  static_assert(sizeof(SceneMeshPush) == 32);
-
-} // namespace
 
 ForwardPbrPlugin::ForwardPbrPlugin(ForwardPbrConfig config) : config_(std::move(config)) {}
 
@@ -84,7 +31,7 @@ std::vector<PluginId> ForwardPbrPlugin::requires_plugins() const {
 }
 
 std::vector<std::string_view> ForwardPbrPlugin::after_slots() const {
-  return { "shadow_provider" };
+  return { "shadow_provider", "light_culling" };
 }
 
 hierro::Status ForwardPbrPlugin::build(App& app) {
@@ -121,9 +68,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         color_target = graph.add_color_target(this->config_.hdr_format);
         msaa_color = graph.add_color_target(this->config_.hdr_format, actual_samples);
       } else {
-        const Format msaa_format = this->config_.hdr_target ? this->config_.hdr_format
-          : this->config_.target == SWAPCHAIN_ID            ? Format::eB8G8R8A8Srgb
-                                                            : Format::eB8G8R8A8Unorm;
+        const Format msaa_format = graph.image_format(color_target);
         msaa_color = graph.add_color_target(msaa_format, actual_samples);
       }
       depth = graph.add_depth_target(Format::eD32Sfloat, actual_samples);
@@ -140,6 +85,16 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     }
 
     auto& pass = graph.add_pass("mesh_render");
+    const std::array<std::string_view, 5> cluster_buffer_names { "scene.cluster_grid",
+                                                                 "scene.cluster_indices",
+                                                                 "scene.cluster_lights.0",
+                                                                 "scene.cluster_lights.1",
+                                                                 "scene.cluster_lights.2" };
+    for (const auto name : cluster_buffer_names) {
+      if (const auto buffer = graph.find_buffer(name)) {
+        pass.read_buffer(*buffer);
+      }
+    }
     const ImageId pass_color = actual_samples != SampleCount::e1 ? msaa_color : color_target;
     pass.write_color(
       ColorAttachment {
@@ -202,32 +157,19 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         const uint32_t active_cascades =
           cascades && lights.cast_shadows ? std::min(shadow_cascade_count, cascades->count) : 0u;
 
-        SceneFrameUbo frame;
-        frame.view = camera.view;
-        frame.proj = camera.proj;
-        frame.camera_pos = glm::vec4(camera.camera_pos, 1.f);
-        frame.light_dir = scene_internal::normalized_light_direction(lights.directional_dir);
-        frame.light_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
-        frame.sky_zenith = glm::vec4(environment.sky_zenith, 0.f);
-        frame.sky_horizon = glm::vec4(environment.sky_horizon, 0.f);
-        frame.ground_color = glm::vec4(environment.ground_color, 0.f);
-        const glm::vec4 sun_direction =
-          scene_internal::normalized_light_direction(lights.directional_dir);
-        frame.sun_dir = glm::vec4(-sun_direction.x, -sun_direction.y, -sun_direction.z, 0.f);
-        frame.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
-        frame.ibl_intensity = environment.ibl_intensity;
-        frame.shadow_bias = lights.shadow_bias;
-        frame.point_light_count = std::min(lights.point_light_count, FrameLights::kMaxPointLights);
-        for (uint32_t i = 0; i < frame.point_light_count; ++i) {
-          frame.point_lights[i] = lights.point_lights[i];
-        }
-        frame.apply_tonemap = apply_tonemap ? 1u : 0u;
-        scene_internal::fill_cascade_ubo(
-          frame.cascades,
+        const auto* clustered = world_ptr->try_resource<FrameClusteredLights>();
+        const auto cluster = scene_internal::make_cluster_push(clustered);
+        scene_internal::SceneFrameUbo frame;
+        scene_internal::fill_scene_frame_ubo(
+          frame,
+          camera,
+          lights,
+          environment,
           cascades,
           active_cascades,
           shadow_resolutions,
-          shadows
+          shadows,
+          apply_tonemap
         );
         ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
 
@@ -237,31 +179,20 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
               continue;
             }
             const auto& draw = draws.items[draw_index];
-            if ((draw.alpha_cutoff > 0.f) != masked) {
+            if (
+              draw.alpha_mode == AlphaMode::Blend || (draw.alpha_mode == AlphaMode::Mask) != masked
+            ) {
               continue;
             }
-            SceneDrawUbo draw_ubo;
-            draw_ubo.model = draw.model;
-            draw_ubo.normal_matrix = draw.normal_matrix;
-            draw_ubo.base_color = draw.base_color;
-            draw_ubo.emissive = glm::vec4(draw.emissive, 0.f);
-            draw_ubo.metallic = draw.metallic;
-            draw_ubo.roughness = draw.roughness;
-            draw_ubo.normal_scale = draw.normal_scale;
-            draw_ubo.alpha_cutoff = draw.alpha_cutoff;
-            draw_ubo.albedo_tex = draw.albedo.image;
-            draw_ubo.albedo_samp = draw.albedo.sampler;
-            draw_ubo.mr_tex = draw.metallic_roughness.image;
-            draw_ubo.mr_samp = draw.metallic_roughness.sampler;
-            draw_ubo.normal_tex = draw.normal_map.image;
-            draw_ubo.normal_samp = draw.normal_map.sampler;
+            const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
             ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
             ctx.push_data(
-              SceneMeshPush {
+              scene_internal::SceneMeshPush {
                 draw.mesh.verts,
                 draw.mesh.indices,
                 frame_address,
                 draw_address,
+                cluster,
               }
             );
             ctx.draw(draw.mesh.index_count);
@@ -272,7 +203,9 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         RETURN_IF_ERROR(draw_batch(false));
         bool has_masked = false;
         for (const uint32_t draw_index : visible_draws.visible) {
-          if (draw_index < draws.items.size() && draws.items[draw_index].alpha_cutoff > 0.f) {
+          if (
+            draw_index < draws.items.size() && draws.items[draw_index].alpha_mode == AlphaMode::Mask
+          ) {
             has_masked = true;
             break;
           }

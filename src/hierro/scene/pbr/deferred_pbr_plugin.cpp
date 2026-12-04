@@ -7,6 +7,7 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/lighting_ubo.hpp"
+#include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
 #include <algorithm>
@@ -53,15 +54,15 @@ namespace {
     float shadow_bias = 0.0005f;
     float shadow_texel = 1.f / 2048.f;
     uint32_t use_shadow = 0;
-    uint32_t point_light_count = 0;
+    uint32_t local_light_count = 0;
     uint32_t apply_tonemap = 0;
     uint32_t pad0 = 0;
     uint32_t pad1 = 0;
-    alignas(16) std::array<PointLightData, FrameLights::kMaxPointLights> point_lights {};
+    alignas(16) std::array<LocalLightData, scene_internal::kFallbackLocalLights> local_lights {};
     alignas(16) scene_internal::CascadeUboData cascades {};
   };
 
-  static_assert(sizeof(DeferredLightingUbo) == 912);
+  static_assert(sizeof(DeferredLightingUbo) == 2704);
 
   struct DeferredLightingPush {
     uint32_t albedo_tex = UINT32_MAX;
@@ -75,9 +76,10 @@ namespace {
     uint32_t shadow_tex = UINT32_MAX;
     uint32_t shadow_samp = UINT32_MAX;
     GpuAddress ubo = 0;
+    scene_internal::ClusterPush cluster {};
   };
 
-  static_assert(sizeof(DeferredLightingPush) == 48);
+  static_assert(sizeof(DeferredLightingPush) == 88);
 
   struct SceneMeshPush {
     GpuAddress verts = 0;
@@ -104,7 +106,7 @@ std::vector<PluginId> DeferredPbrPlugin::requires_plugins() const {
 }
 
 std::vector<std::string_view> DeferredPbrPlugin::after_slots() const {
-  return { "shadow_provider" };
+  return { "shadow_provider", "light_culling" };
 }
 
 hierro::Status DeferredPbrPlugin::build(App& app) {
@@ -180,7 +182,9 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
             continue;
           }
           const auto& draw = draws.items[draw_index];
-          if ((draw.alpha_cutoff > 0.f) != masked) {
+          if (
+            draw.alpha_mode == AlphaMode::Blend || (draw.alpha_mode == AlphaMode::Mask) != masked
+          ) {
             continue;
           }
           DeferredGbufferUbo ubo;
@@ -215,7 +219,9 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
       RETURN_IF_ERROR(draw_batch(false));
       bool has_masked = false;
       for (const uint32_t draw_index : visible_draws.visible) {
-        if (draw_index < draws.items.size() && draws.items[draw_index].alpha_cutoff > 0.f) {
+        if (
+          draw_index < draws.items.size() && draws.items[draw_index].alpha_mode == AlphaMode::Mask
+        ) {
           has_masked = true;
           break;
         }
@@ -228,6 +234,15 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     });
 
     auto& lighting = graph.add_pass("deferred_lighting");
+    const std::array<std::string_view, 5> cluster_buffer_names {
+      "scene.cluster_grid",     "scene.cluster_indices",  "scene.cluster_lights.0",
+      "scene.cluster_lights.1", "scene.cluster_lights.2",
+    };
+    for (const auto name : cluster_buffer_names) {
+      if (const auto buffer = graph.find_buffer(name)) {
+        lighting.read_buffer(*buffer);
+      }
+    }
     lighting.read(g_albedo, g_normal, g_emissive, depth);
     for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
       lighting.read(shadow_maps[i]);
@@ -262,6 +277,8 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
           ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
         }
+        const auto* clustered = world_ptr->try_resource<FrameClusteredLights>();
+        const auto cluster = scene_internal::make_cluster_push(clustered);
         DeferredLightingUbo ubo;
         ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
         ubo.view = camera.view;
@@ -285,9 +302,11 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         ubo.shadow_bias = lights.shadow_bias;
         ubo.shadow_texel = 1.f / float(std::max(shadow_resolutions[0], 1u));
         ubo.use_shadow = 0;
-        ubo.point_light_count = std::min(lights.point_light_count, FrameLights::kMaxPointLights);
-        for (uint32_t i = 0; i < ubo.point_light_count; ++i) {
-          ubo.point_lights[i] = lights.point_lights[i];
+        ubo.local_light_count = static_cast<uint32_t>(
+          std::min<size_t>(lights.local_lights.size(), scene_internal::kFallbackLocalLights)
+        );
+        for (uint32_t i = 0; i < ubo.local_light_count; ++i) {
+          ubo.local_lights[i] = lights.local_lights[i];
         }
         ubo.apply_tonemap = apply_tonemap ? 1u : 0u;
         const uint32_t active_cascades =
@@ -313,6 +332,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
             shadows[0].image,
             shadows[0].sampler,
             ubo_address,
+            cluster,
           }
         );
         ctx.draw(3);

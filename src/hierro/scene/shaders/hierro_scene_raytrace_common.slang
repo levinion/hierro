@@ -1,6 +1,7 @@
 // Shared CPU-independent path-tracing core. The hardware and software wrappers
 // provide trace_closest()/trace_any_hit(); everything else is identical.
 #include "hierro_scene_sky.slang"
+#include "hierro_scene_lights.slang"
 
 struct BvhNode {
   float3 aabb_min;
@@ -33,11 +34,6 @@ struct RtInstanceGpuData {
   uint normal_samp;
 };
 
-struct RtPointLight {
-  float4 position_range;
-  float4 color_intensity;
-};
-
 struct RayTraceUbo {
   float4x4 inv_view_proj;
   float4x4 view;
@@ -48,9 +44,9 @@ struct RayTraceUbo {
   float4 sky_zenith;
   float4 sky_horizon;
   float4 ground_color;
-  float4 params;  // max_bounces, spp, accum_frames, history_valid
-  float4 params1; // frame, width, height, point_light_count
-  RtPointLight point_lights[8];
+  float4 params; // max_bounces, spp, accum_frames, history_valid
+  float4 params1; // frame, width, height, local_light_count
+  LocalLightData local_lights[256];
 };
 
 struct RtPush {
@@ -87,16 +83,14 @@ bool trace_any_hit(float3 origin, float3 direction, float t_min, float t_max);
 struct Rng {
   uint state;
 
-  [mutating]
-  float next() {
+  [mutating] float next() {
     state = state * 747796405u + 2891336453u;
     uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
     word = (word >> 22u) ^ word;
     return float(word) * (1.0 / 4294967295.0);
   }
 
-  [mutating]
-  float3 cosine_hemisphere(float3 normal) {
+    [mutating] float3 cosine_hemisphere(float3 normal) {
     const float r1 = next();
     const float r2 = next();
     const float phi = 6.28318530718 * r1;
@@ -133,9 +127,16 @@ float4 load_vertex_tangent(RtInstanceGpuData instance, uint vertex_index) {
   return float4(values[11], values[12], values[13], values[14]);
 }
 
-bool aabb_hit(float3 origin, float3 direction, float3 aabb_min, float3 aabb_max, float t_min, float t_max, inout float best) {
-  const float3 safe_direction = max(abs(direction), float3(1e-8))
-    * sign(direction + 1e-20);
+bool aabb_hit(
+  float3 origin,
+  float3 direction,
+  float3 aabb_min,
+  float3 aabb_max,
+  float t_min,
+  float t_max,
+  inout float best
+) {
+  const float3 safe_direction = max(abs(direction), float3(1e-8)) * sign(direction + 1e-20);
   const float3 inv_direction = 1.0 / safe_direction;
   const float3 t0 = (aabb_min - origin) * inv_direction;
   const float3 t1 = (aabb_max - origin) * inv_direction;
@@ -187,11 +188,9 @@ float3 eval_pbr(
   const float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
   const float distribution = a2 / (PI * denom * denom);
   const float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-  const float geometry =
-    (ndotv / (ndotv * (1.0 - k) + k)) * (ndotl / (ndotl * (1.0 - k) + k));
+  const float geometry = (ndotv / (ndotv * (1.0 - k) + k)) * (ndotl / (ndotl * (1.0 - k) + k));
   const float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - hdotv, 5.0);
-  const float3 specular =
-    (distribution * geometry * fresnel) / (4.0 * ndotv * ndotl + 0.0001);
+  const float3 specular = (distribution * geometry * fresnel) / (4.0 * ndotv * ndotl + 0.0001);
   const float3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * albedo / PI;
   return (diffuse + specular) * radiance * ndotl;
 }
@@ -219,9 +218,8 @@ Surface sample_surface(RtInstanceGpuData instance, Hit hit) {
   surface.albedo = instance.base_color.rgb;
   surface.metallic = instance.metallic;
   surface.roughness = instance.roughness;
-  surface.normal = dot(hit.normal, hit.normal) > 1e-8
-    ? normalize(hit.normal)
-    : float3(0.0, 1.0, 0.0);
+  surface.normal =
+    dot(hit.normal, hit.normal) > 1e-8 ? normalize(hit.normal) : float3(0.0, 1.0, 0.0);
   surface.alpha = 1.0;
   surface.valid = true;
 
@@ -231,31 +229,31 @@ Surface sample_surface(RtInstanceGpuData instance, Hit hit) {
     surface.albedo = albedo.rgb;
     surface.alpha = albedo.a;
   }
-  if (
-    instance.emissive_alpha.a > 0.0
-    && surface.alpha < instance.emissive_alpha.a
-  ) {
+  if (instance.emissive_alpha.a > 0.0 && surface.alpha < instance.emissive_alpha.a) {
     surface.valid = false;
   }
   if (instance.has_mr != 0u) {
-    const float4 mr = hierro_texture(instance.mr_tex)
-                        .SampleLevel(hierro_sampler(instance.mr_samp), hit.uv, 0.0);
+    const float4 mr =
+      hierro_texture(instance.mr_tex).SampleLevel(hierro_sampler(instance.mr_samp), hit.uv, 0.0);
     surface.roughness = clamp(mr.g * instance.roughness, 0.04, 1.0);
     surface.metallic = clamp(mr.b, 0.0, 1.0);
   }
   if (instance.has_normal != 0u) {
     const float3 tangent = dot(hit.tangent, hit.tangent) > 1e-8
       ? normalize(hit.tangent)
-      : normalize(cross(abs(surface.normal.y) < 0.95 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0), surface.normal));
+      : normalize(cross(
+          abs(surface.normal.y) < 0.95 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0),
+          surface.normal
+        ));
     const float3 bitangent = cross(surface.normal, tangent) * sign(hit.handedness);
     const float3 sampled = hierro_texture(instance.normal_tex)
-                             .SampleLevel(hierro_sampler(instance.normal_samp), hit.uv, 0.0).xyz
-      * 2.0 - 1.0;
+                             .SampleLevel(hierro_sampler(instance.normal_samp), hit.uv, 0.0)
+                             .xyz
+        * 2.0
+      - 1.0;
     const float3 mapped = tangent * sampled.x + bitangent * sampled.y + surface.normal * sampled.z;
     const float3 blended = lerp(surface.normal, mapped, instance.normal_scale);
-    surface.normal = dot(blended, blended) > 1e-8
-      ? normalize(blended)
-      : surface.normal;
+    surface.normal = dot(blended, blended) > 1e-8 ? normalize(blended) : surface.normal;
   }
   return surface;
 }
@@ -288,13 +286,13 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
     if (!found) {
       radiance += throughput
         * sample_sky_radiance(
-          ray_direction,
-          0.0,
-          ubo.sky_zenith.rgb,
-          ubo.sky_horizon.rgb,
-          ubo.ground_color.rgb,
-          sun_dir,
-          ubo.sun_color.rgb
+                    ray_direction,
+                    0.0,
+                    ubo.sky_zenith.rgb,
+                    ubo.sky_horizon.rgb,
+                    ubo.ground_color.rgb,
+                    sun_dir,
+                    ubo.sun_color.rgb
         );
       break;
     }
@@ -302,51 +300,55 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
     const RtInstanceGpuData instance = load_instance(hit.instance);
     const Surface surface = sample_surface(instance, hit);
     const float3 view_dir = -ray_direction;
-    const float3 geometric_normal = dot(hit.normal, hit.normal) > 1e-8
-      ? normalize(hit.normal)
-      : surface.normal;
+    const float3 geometric_normal =
+      dot(hit.normal, hit.normal) > 1e-8 ? normalize(hit.normal) : surface.normal;
     const float3 position = hit.position + geometric_normal * 0.03;
 
     const float3 soft_sun = sun_direction_soft(rng, ubo.sun_direction.w);
-    if (dot(surface.normal, soft_sun) > 0.0
-      && !trace_any_hit(position, soft_sun, 0.02, 1.0e30)) {
+    if (dot(surface.normal, soft_sun) > 0.0 && !trace_any_hit(position, soft_sun, 0.02, 1.0e30)) {
       radiance += throughput
-        * eval_pbr(
-          surface.albedo,
-          surface.metallic,
-          surface.roughness,
-          surface.normal,
-          view_dir,
-          soft_sun,
-          ubo.sun_color.rgb
-        );
+        * eval_pbr(surface.albedo,
+                   surface.metallic,
+                   surface.roughness,
+                   surface.normal,
+                   view_dir,
+                   soft_sun,
+                   ubo.sun_color.rgb);
     }
 
-    const uint light_count = (uint)clamp(ubo.params1.w, 0.0, 8.0);
+    const uint light_count = (uint)clamp(ubo.params1.w, 0.0, 256.0);
     for (uint light = 0u; light < light_count; ++light) {
-      const float3 to_light = ubo.point_lights[light].position_range.xyz - position;
+      const float3 to_light = ubo.local_lights[light].position_range.xyz - position;
       const float distance = length(to_light);
-      const float range = ubo.point_lights[light].position_range.w;
+      const float range = ubo.local_lights[light].position_range.w;
       if (distance >= range || distance <= 0.0001) {
         continue;
       }
       const float3 light_dir = to_light / distance;
-      if (dot(surface.normal, light_dir) <= 0.0
-        || trace_any_hit(position, light_dir, 0.02, distance - 0.02)) {
+      if (
+        dot(surface.normal, light_dir) <= 0.0
+        || trace_any_hit(position, light_dir, 0.02, distance - 0.02)
+      ) {
         continue;
       }
-      const float3 light_color = ubo.point_lights[light].color_intensity.rgb
-        * ubo.point_lights[light].color_intensity.w * point_attenuation(distance, range);
-      radiance += throughput
-        * eval_pbr(
-          surface.albedo,
-          surface.metallic,
-          surface.roughness,
-          surface.normal,
-          view_dir,
-          light_dir,
-          light_color
+      float3 light_color = ubo.local_lights[light].color_intensity.rgb
+        * ubo.local_lights[light].color_intensity.w * point_attenuation(distance, range);
+      if (ubo.local_lights[light].type_outer_pad.x > 0.5) {
+        const float cone = smoothstep(
+          ubo.local_lights[light].type_outer_pad.y,
+          ubo.local_lights[light].direction_inner.w,
+          dot(-light_dir, normalize(ubo.local_lights[light].direction_inner.xyz))
         );
+        light_color *= cone;
+      }
+      radiance += throughput
+        * eval_pbr(surface.albedo,
+                   surface.metallic,
+                   surface.roughness,
+                   surface.normal,
+                   view_dir,
+                   light_dir,
+                   light_color);
     }
 
     radiance += throughput * instance.emissive_alpha.rgb;
@@ -374,9 +376,7 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
   return radiance;
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void compMain(uint3 dispatch_id : SV_DispatchThreadID) {
+[shader("compute")][numthreads(8, 8, 1)] void compMain(uint3 dispatch_id : SV_DispatchThreadID) {
   const RayTraceUbo ubo = *push.ubo;
   const uint width = (uint)max(ubo.params1.y, 1.0);
   const uint height = (uint)max(ubo.params1.z, 1.0);
@@ -392,8 +392,8 @@ void compMain(uint3 dispatch_id : SV_DispatchThreadID) {
   float3 radiance = float3(0.0);
   for (uint sample_index = 0u; sample_index < spp; ++sample_index) {
     Rng rng;
-    rng.state = pixel.x * 1973u + pixel.y * 9277u + uint(frame) * 26699u
-      + sample_index * 6151u + 1u;
+    rng.state =
+      pixel.x * 1973u + pixel.y * 9277u + uint(frame) * 26699u + sample_index * 6151u + 1u;
     const float2 jitter = float2(rng.next(), rng.next()) - 0.5;
     const float2 uv = (float2(pixel) + 0.5 + jitter) / float2(width, height);
     const float2 ndc = float2(uv.x * 2.0 - 1.0, uv.y * 2.0 - 1.0);
@@ -407,7 +407,11 @@ void compMain(uint3 dispatch_id : SV_DispatchThreadID) {
 
   if (history_valid != 0u && accum_frames > 1.0) {
     const float3 history = hierro_texture(push.history_tex)
-                             .SampleLevel(hierro_sampler(push.history_samp), (float2(pixel) + 0.5) / float2(width, height), 0.0)
+                             .SampleLevel(
+                               hierro_sampler(push.history_samp),
+                               (float2(pixel) + 0.5) / float2(width, height),
+                               0.0
+                             )
                              .rgb;
     radiance = lerp(history, radiance, 1.0 / accum_frames);
   }

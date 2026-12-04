@@ -1,0 +1,183 @@
+#include "hierro/scene/pbr/transparent_pbr_plugin.hpp"
+#include "hierro/core/app.hpp"
+#include "hierro/render/context.hpp"
+#include "hierro/render/pass.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/components.hpp"
+#include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/pbr_ubo.hpp"
+#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/scene_plugin.hpp"
+#include <algorithm>
+#include <array>
+#include <glm/glm.hpp>
+#include <utility>
+
+namespace hierro {
+
+TransparentPbrPlugin::TransparentPbrPlugin(TransparentPbrConfig config) :
+  config_(std::move(config)) {}
+
+std::string_view TransparentPbrPlugin::name() const {
+  return "transparent_pbr";
+}
+
+std::optional<std::string_view> TransparentPbrPlugin::slot() const {
+  return "transparent_renderer";
+}
+
+std::vector<PluginId> TransparentPbrPlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
+}
+
+std::vector<std::string_view> TransparentPbrPlugin::after_slots() const {
+  return { "main_renderer", "skybox", "ssr", "ssgi" };
+}
+
+hierro::Status TransparentPbrPlugin::build(App& app) {
+  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return hierro::Ok();
+    }
+    auto& graph = render->graph();
+    const auto color_target = graph.find_image(this->config_.color_input_name);
+    if (!color_target) {
+      return hierro::Ok();
+    }
+    const auto depth_target = graph.find_image(this->config_.depth_input_name);
+    const auto msaa_target = graph.find_image(this->config_.msaa_color_name);
+    const ImageId color_attachment = msaa_target ? *msaa_target : *color_target;
+    const ImageId resolve_target = msaa_target ? *color_target : INVALID_IMAGE_ID;
+    const SampleCount samples = msaa_target ? graph.image_samples(*msaa_target) : SampleCount::e1;
+    const bool apply_tonemap = *color_target == SWAPCHAIN_ID;
+
+    std::array<ImageId, 4> shadow_maps {};
+    std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
+    uint32_t shadow_count = 0;
+    for (uint32_t i = 0; i < shadow_maps.size(); ++i) {
+      const auto shadow =
+        graph.find_image(this->config_.shadow_input_prefix + "." + std::to_string(i));
+      if (!shadow) {
+        continue;
+      }
+      shadow_maps[shadow_count++] = *shadow;
+      if (const auto extent = graph.image_extent(*shadow); extent && extent->width > 0) {
+        shadow_resolutions[i] = extent->width;
+      }
+    }
+
+    auto& pass = graph.add_pass("transparent_pbr");
+    pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
+    if (depth_target) {
+      pass.write_depth(DepthAttachment { *depth_target, LoadOp::eLoad, 1.f, 0 });
+    }
+    for (uint32_t i = 0; i < shadow_count; ++i) {
+      pass.read(shadow_maps[i]);
+    }
+    const std::array<std::string_view, 5> cluster_buffer_names {
+      "scene.cluster_grid",     "scene.cluster_indices",  "scene.cluster_lights.0",
+      "scene.cluster_lights.1", "scene.cluster_lights.2",
+    };
+    for (const auto name : cluster_buffer_names) {
+      if (const auto buffer = graph.find_buffer(name)) {
+        pass.read_buffer(*buffer);
+      }
+    }
+
+    RETURN_IF_ERROR(pass.attach_pipeline(
+      this->config_.shader_path,
+      GraphicsPipelineState {
+        .cull_mode = CullMode::eNone,
+        .depth_compare = CompareOp::eLessOrEqual,
+        .depth_test = depth_target.has_value(),
+        .depth_write = false,
+        .blend = BlendMode::eAlpha,
+        .samples = samples,
+        .fragment_entry = "fragMain",
+      }
+    ));
+
+    auto* world_ptr = &world;
+    pass.on_execute(
+      [world_ptr, shadow_maps, shadow_count, shadow_resolutions, apply_tonemap](
+        RenderContext& ctx
+      ) -> hierro::Status {
+        const auto& camera = world_ptr->resource<FrameCamera>();
+        const auto& lights = world_ptr->resource<FrameLights>();
+        const auto& draws = world_ptr->resource<FrameDraws>();
+        const auto& visible_draws = world_ptr->resource<VisibleDraws>();
+        const auto& environment = world_ptr->resource<Environment>();
+        const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
+
+        std::vector<uint32_t> transparent;
+        transparent.reserve(visible_draws.visible.size());
+        for (const uint32_t draw_index : visible_draws.visible) {
+          if (
+            draw_index < draws.items.size()
+            && draws.items[draw_index].alpha_mode == AlphaMode::Blend
+          ) {
+            transparent.push_back(draw_index);
+          }
+        }
+        if (transparent.empty()) {
+          return hierro::Ok();
+        }
+        std::sort(
+          transparent.begin(),
+          transparent.end(),
+          [&draws, &camera](uint32_t lhs, uint32_t rhs) {
+            const glm::vec3 a = glm::vec3(draws.items[lhs].model[3]) - camera.camera_pos;
+            const glm::vec3 b = glm::vec3(draws.items[rhs].model[3]) - camera.camera_pos;
+            return glm::dot(a, a) > glm::dot(b, b);
+          }
+        );
+
+        std::array<SampledImage, 4> shadows {};
+        for (uint32_t i = 0; i < shadow_count; ++i) {
+          ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
+        }
+        const uint32_t active_cascades = cascades && lights.cast_shadows
+          ? std::min(shadow_count, static_cast<uint32_t>(cascades->count))
+          : 0u;
+        const auto* clustered = world_ptr->try_resource<FrameClusteredLights>();
+        const auto cluster = scene_internal::make_cluster_push(clustered);
+
+        scene_internal::SceneFrameUbo frame;
+        scene_internal::fill_scene_frame_ubo(
+          frame,
+          camera,
+          lights,
+          environment,
+          cascades,
+          active_cascades,
+          shadow_resolutions,
+          shadows,
+          apply_tonemap
+        );
+        ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+
+        for (const uint32_t draw_index : transparent) {
+          const auto& draw = draws.items[draw_index];
+          const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
+          ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
+          ctx.push_data(
+            scene_internal::SceneMeshPush {
+              draw.mesh.verts,
+              draw.mesh.indices,
+              frame_address,
+              draw_address,
+              cluster,
+            }
+          );
+          ctx.draw(draw.mesh.index_count);
+        }
+        return hierro::Ok();
+      }
+    );
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro

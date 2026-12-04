@@ -5,6 +5,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/debug/imgui_plugin.hpp"
 #include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/pbr/clustered_light_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
@@ -123,6 +124,14 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         if (auto* environment = world.try_resource<Environment>(); environment) {
           ImGui::Checkbox("Draw skybox", &environment->draw_skybox);
           ImGui::SliderFloat("IBL intensity", &environment->ibl_intensity, 0.f, 2.f);
+        }
+        if (const auto* lights = world.try_resource<FrameLights>(); lights) {
+          ImGui::Text("Local lights: %zu (Point + Spot)", lights->local_lights.size());
+        }
+        if (const auto* clustered = world.try_resource<FrameClusteredLights>(); clustered) {
+          ImGui::Text("Clustered culling: %s (16x9x24)", clustered->valid ? "enabled" : "pending");
+        } else {
+          ImGui::TextUnformatted("Clustered culling: disabled");
         }
       }
 

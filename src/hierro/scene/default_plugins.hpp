@@ -31,6 +31,8 @@ struct DefaultPluginsConfig {
   bool enable_bloom = true;
   bool enable_ssr = false;
   bool enable_ssgi = false;
+  bool enable_clustered_lights = true;
+  bool enable_transparent_pbr = true;
   RayTraceBackend rt_backend = RayTraceBackend::Auto;
 };
 

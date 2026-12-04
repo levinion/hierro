@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
@@ -116,30 +117,75 @@ hierro::Status setup_sponza(hierro::World& world, const std::filesystem::path& s
       hierro::Transform { .position = { -4.f, 0.69f, 0.f }, .scale = { 0.65f, 0.65f, 0.65f } },
       hierro::MeshRenderer { sphere_mesh, {}, {}, true, materials.add(chrome) }
     );
+
+    hierro::StandardMaterial warm_glass;
+    warm_glass.base_color = { 0.95f, 0.45f, 0.18f, 0.35f };
+    warm_glass.metallic = 0.0f;
+    warm_glass.roughness = 0.08f;
+    warm_glass.alpha_mode = hierro::AlphaMode::Blend;
+    warm_glass.emissive = { 0.12f, 0.035f, 0.01f };
+    const auto warm_glass_material = materials.add(warm_glass);
+
+    hierro::StandardMaterial cool_glass;
+    cool_glass.base_color = { 0.16f, 0.48f, 0.92f, 0.35f };
+    cool_glass.metallic = 0.0f;
+    cool_glass.roughness = 0.08f;
+    cool_glass.alpha_mode = hierro::AlphaMode::Blend;
+    cool_glass.emissive = { 0.02f, 0.06f, 0.14f };
+    const auto cool_glass_material = materials.add(cool_glass);
+
+    for (const auto& [material, z] :
+         { std::pair { warm_glass_material, -2.2f }, std::pair { cool_glass_material, 2.2f } }) {
+      world.spawn(
+        hierro::Transform { .position = { -3.6f, 1.45f, z }, .scale = { 0.05f, 1.5f, 1.25f } },
+        hierro::MeshRenderer { platform_mesh, {}, {}, true, material }
+      );
+    }
+
+    hierro::StandardMaterial glass_sphere;
+    glass_sphere.base_color = { 0.55f, 0.82f, 0.95f, 0.35f };
+    glass_sphere.roughness = 0.08f;
+    glass_sphere.alpha_mode = hierro::AlphaMode::Blend;
+    glass_sphere.emissive = { 0.04f, 0.08f, 0.12f };
+    world.spawn(
+      hierro::Transform { .position = { -6.2f, 1.0f, 0.f }, .scale = { 0.8f, 0.8f, 0.8f } },
+      hierro::MeshRenderer { sphere_mesh, {}, {}, true, materials.add(glass_sphere) }
+    );
   }
 
-  struct FireLight {
-    glm::vec3 position;
-    glm::vec3 color;
-    float intensity;
-    float range;
-  };
-
-  const FireLight fires[] = {
-    { { -8.f, 1.2f, 0.f }, { 1.f, 0.34f, 0.08f }, 28.f, 11.f },
-    { { 8.f, 1.2f, 0.f }, { 1.f, 0.4f, 0.12f }, 24.f, 10.f },
-    { { 0.f, 1.2f, -5.f }, { 0.95f, 0.24f, 0.06f }, 20.f, 9.f },
-  };
-  for (const auto& fire : fires) {
+  for (uint32_t i = 0; i < 24; ++i) {
+    const float x = -2.f - float(i / 2) * 2.f;
+    const float z = (i % 2 == 0) ? 2.1f : -2.1f;
     world.spawn(
-      hierro::Transform { .position = fire.position },
+      hierro::Transform { .position = { x, 2.35f, z } },
       hierro::PointLight {
-        .color = fire.color,
-        .intensity = fire.intensity,
-        .range = fire.range,
+        .color = { 1.f, 0.62f + 0.05f * float(i % 3), 0.28f },
+        .intensity = 18.f,
+        .range = 7.f,
       }
     );
   }
+
+  world.spawn(
+    hierro::Transform::looking_at({ -3.5f, 5.5f, 3.2f }, { -4.f, 0.7f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::SpotLight {
+      .color = { 1.f, 0.86f, 0.62f },
+      .intensity = 120.f,
+      .range = 18.f,
+      .inner_cone_deg = 18.f,
+      .outer_cone_deg = 34.f,
+    }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ -10.f, 4.8f, -3.4f }, { -12.f, 2.2f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::SpotLight {
+      .color = { 1.f, 0.72f, 0.42f },
+      .intensity = 90.f,
+      .range = 16.f,
+      .inner_cone_deg = 22.f,
+      .outer_cone_deg = 40.f,
+    }
+  );
   return hierro::Ok();
 }
 

@@ -99,6 +99,7 @@ struct RenderGraph::Impl {
   void bind_buffer(std::string_view name, BufferId id);
   std::optional<BufferId> find_buffer(std::string_view name) const;
   std::optional<hierro::Extent2D> image_extent(ImageId id) const;
+  Format image_format(ImageId id) const;
   SampleCount image_samples(ImageId id) const;
   void export_image(ImageId id);
   void export_buffer(BufferId id);

@@ -4,8 +4,10 @@
 #include "hierro/core/time.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/pbr/clustered_light_plugin.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/pbr/forward_pbr_plugin.hpp"
+#include "hierro/scene/pbr/transparent_pbr_plugin.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
 #include "hierro/scene/post/post_process_plugin.hpp"
@@ -72,6 +74,13 @@ hierro::Status DefaultPlugins::build(App& app) {
     shadow.debug_cascades = this->config_.debug_shadow_cascades;
     app.add_plugin<CascadedShadowPlugin>(shadow);
   }
+  if (
+    this->config_.enable_main_renderer && this->config_.enable_clustered_lights
+    && this->config_.renderer != MainRendererMode::RayTrace
+    && !app.has_plugin<ClusteredLightPlugin>()
+  ) {
+    app.add_plugin<ClusteredLightPlugin>();
+  }
   if (this->config_.enable_main_renderer && this->config_.renderer == MainRendererMode::Forward) {
     if (!app.has_plugin<ForwardPbrPlugin>()) {
       ForwardPbrConfig forward;
@@ -98,6 +107,13 @@ hierro::Status DefaultPlugins::build(App& app) {
     }
     auto& settings = app.world().ensure_resource<RayTraceSettings>();
     settings.requested_backend = this->config_.rt_backend;
+  }
+  if (
+    this->config_.enable_main_renderer && this->config_.enable_transparent_pbr
+    && this->config_.renderer != MainRendererMode::RayTrace
+    && !app.has_plugin<TransparentPbrPlugin>()
+  ) {
+    app.add_plugin<TransparentPbrPlugin>();
   }
   if (
     this->config_.renderer != MainRendererMode::RayTrace && this->config_.enable_skybox

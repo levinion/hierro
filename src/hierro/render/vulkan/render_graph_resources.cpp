@@ -258,6 +258,14 @@ std::optional<BufferId> RenderGraph::Impl::find_buffer(std::string_view name) co
   return found->second;
 }
 
+Format RenderGraph::Impl::image_format(ImageId id) const {
+  if (id == SWAPCHAIN_ID) {
+    return from_vk(RendererInternal::color_format(*this->renderer_));
+  }
+  const auto* entry = this->find(id);
+  return entry ? from_vk(entry->info.format) : Format::eUndefined;
+}
+
 SampleCount RenderGraph::Impl::image_samples(ImageId id) const {
   if (id == INVALID_IMAGE_ID || id == SWAPCHAIN_ID) {
     return SampleCount::e1;

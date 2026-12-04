@@ -182,7 +182,7 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
           continue;
         }
         const auto& draw = draws.items[draw_index];
-        if (!draw.local_bounds.valid) {
+        if (draw.alpha_mode == AlphaMode::Blend || !draw.local_bounds.valid) {
           continue;
         }
         const glm::mat4 mvp =
@@ -247,6 +247,10 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
         continue;
       }
       const auto& draw = draws.items[draw_index];
+      if (draw.alpha_mode == AlphaMode::Blend) {
+        visible.push_back(draw_index);
+        continue;
+      }
       bool draw_visible = true;
       if (draw.local_bounds.valid) {
         auto streak = this->state_->occluded_streak.find(draw.entity_id);
@@ -271,7 +275,9 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
     std::unordered_set<uint32_t> active_entities;
     active_entities.reserve(visible_draws.occlusion_candidates.size());
     for (const uint32_t draw_index : visible_draws.occlusion_candidates) {
-      if (draw_index < draws.items.size()) {
+      if (
+        draw_index < draws.items.size() && draws.items[draw_index].alpha_mode != AlphaMode::Blend
+      ) {
         active_entities.insert(draws.items[draw_index].entity_id);
       }
     }

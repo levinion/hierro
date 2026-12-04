@@ -2,11 +2,6 @@
 #include "hierro_scene_pbr.slang"
 #include "hierro_scene_screen.slang"
 
-struct PointLightData {
-  float4 position_range;
-  float4 color_intensity;
-};
-
 struct DeferredLightingUbo {
   float4x4 inv_view_proj;
   float4x4 view;
@@ -23,11 +18,11 @@ struct DeferredLightingUbo {
   float shadow_bias;
   float shadow_texel;
   uint use_shadow;
-  uint point_light_count;
+  uint local_light_count;
   uint apply_tonemap;
   uint pad0;
   uint pad1;
-  PointLightData point_lights[8];
+  LocalLightData local_lights[32];
   CascadeData cascades;
 };
 
@@ -43,20 +38,24 @@ struct Push {
   uint shadow_tex;
   uint shadow_samp;
   DeferredLightingUbo* ubo;
+  LocalLightData* cluster_lights;
+  ClusterGrid* cluster_grid;
+  uint* cluster_light_indices;
+  uint cluster_light_count;
+  float cluster_z_scale;
+  float cluster_z_bias;
+  uint cluster_valid;
 };
 
 [[vk::push_constant]]
 Push push;
 
-
-
-[shader("vertex")]
-FullscreenVSOut vertMain(uint vid : SV_VertexID) {
+[shader("vertex")] FullscreenVSOut vertMain(uint vid : SV_VertexID) {
   return fullscreen_triangle(vid);
 }
 
-[shader("fragment")]
-float4 fragMain(FullscreenVSOut input) : SV_Target {
+  [shader("fragment")] float4 fragMain(FullscreenVSOut input) :
+  SV_Target {
   DeferredLightingUbo ubo = *push.ubo;
   const float4 albedo_metallic =
     hierro_texture(push.albedo_tex).Sample(hierro_sampler(push.albedo_samp), input.uv);
@@ -65,8 +64,8 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float4 emissive_mask =
     hierro_texture(push.emissive_tex).Sample(hierro_sampler(push.emissive_samp), input.uv);
   if (emissive_mask.a < 0.5) {
-    const float3 clear = ubo.apply_tonemap != 0u ? aces_filmic(ubo.clear_color.rgb)
-                                                 : ubo.clear_color.rgb;
+    const float3 clear =
+      ubo.apply_tonemap != 0u ? aces_filmic(ubo.clear_color.rgb) : ubo.clear_color.rgb;
     return float4(clear, 1.0);
   }
 
@@ -101,29 +100,27 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     ubo.light_color.rgb * visibility
   );
 
-  for (uint i = 0u; i < ubo.point_light_count && i < 8u; ++i) {
-    const float3 to_light = ubo.point_lights[i].position_range.xyz - world_pos;
-    const float distance_to_light = length(to_light);
-    const float range = ubo.point_lights[i].position_range.w;
-    if (distance_to_light <= 0.0001 || range <= 0.0001) {
-      continue;
-    }
-    const float3 light_dir = to_light / distance_to_light;
-    const float attenuation = point_light_attenuation(distance_to_light, range);
-    const float3 radiance =
-      ubo.point_lights[i].color_intensity.rgb * ubo.point_lights[i].color_intensity.w
-      * attenuation;
-    direct += eval_pbr_light(
-      albedo,
-      metallic,
-      roughness,
-      f0,
-      normal,
-      view_dir,
-      light_dir,
-      radiance
-    );
-  }
+  const float view_z = -mul(ubo.view, float4(world_pos, 1.0)).z;
+  direct += eval_local_lights(
+    &push.ubo->local_lights[0],
+    ubo.local_light_count,
+    push.cluster_lights,
+    push.cluster_grid,
+    push.cluster_light_indices,
+    push.cluster_light_count,
+    push.cluster_z_scale,
+    push.cluster_z_bias,
+    push.cluster_valid,
+    input.uv,
+    view_z,
+    albedo,
+    metallic,
+    roughness,
+    f0,
+    normal,
+    view_dir,
+    world_pos
+  );
 
   const float3 ibl = environment_lighting(
     albedo,
@@ -141,11 +138,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   );
   float3 hdr = ibl + direct + emissive_mask.rgb;
   if (ubo.cascades.debug != 0u && ubo.cascades.count > 0u) {
-    hdr = lerp(
-      hdr,
-      cascade_debug_color(ubo.cascades, ubo.view, world_pos) * 0.6,
-      0.15
-    );
+    hdr = lerp(hdr, cascade_debug_color(ubo.cascades, ubo.view, world_pos) * 0.6, 0.15);
   }
   const float3 color = ubo.apply_tonemap != 0u ? aces_filmic(hdr) : hdr;
   return float4(color, 1.0);

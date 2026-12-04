@@ -1,0 +1,32 @@
+#pragma once
+
+#include "hierro/core/plugin.hpp"
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+namespace hierro {
+
+struct TransparentPbrConfig {
+  std::filesystem::path shader_path = "shaders/hierro_scene_mesh.spv";
+  std::string color_input_name = "scene.main_color";
+  std::string depth_input_name = "scene.main_depth";
+  std::string msaa_color_name = "scene.msaa_color";
+  std::string shadow_input_prefix = "scene.shadow_map";
+};
+
+class TransparentPbrPlugin final: public Plugin {
+public:
+  explicit TransparentPbrPlugin(TransparentPbrConfig config = {});
+
+  std::string_view name() const override;
+  std::optional<std::string_view> slot() const override;
+  std::vector<PluginId> requires_plugins() const override;
+  std::vector<std::string_view> after_slots() const override;
+  hierro::Status build(App& app) override;
+
+private:
+  TransparentPbrConfig config_;
+};
+
+} // namespace hierro

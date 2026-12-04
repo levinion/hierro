@@ -63,7 +63,7 @@ std::vector<PluginId> PostProcessPlugin::requires_plugins() const {
 }
 
 std::vector<std::string_view> PostProcessPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "ssr", "ssgi", "anti_aliasing" };
+  return { "main_renderer", "skybox", "ssr", "ssgi", "anti_aliasing", "transparent_renderer" };
 }
 
 hierro::Status PostProcessPlugin::build(App& app) {

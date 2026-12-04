@@ -17,11 +17,6 @@
 
 namespace hierro {
 namespace {
-  struct alignas(16) RtPointLightGpu {
-    glm::vec4 position_range { 0.f };
-    glm::vec4 color_intensity { 0.f };
-  };
-
   struct alignas(16) RayTraceUbo {
     glm::mat4 inv_view_proj { 1.f };
     glm::mat4 view { 1.f };
@@ -34,11 +29,11 @@ namespace {
     glm::vec4 ground_color { 0.f };
     glm::vec4 params { 2.f, 1.f, 1.f, 0.f };
     glm::vec4 params1 { 0.f, 800.f, 600.f, 0.f };
-    std::array<RtPointLightGpu, FrameLights::kMaxPointLights> point_lights {};
+    std::array<LocalLightData, FrameLights::kMaxLocalLights> local_lights {};
   };
 
-  static_assert(sizeof(RayTraceUbo) == 528);
-  static_assert(offsetof(RayTraceUbo, point_lights) == 272);
+  static_assert(sizeof(RayTraceUbo) == 16656);
+  static_assert(offsetof(RayTraceUbo, local_lights) == 272);
 
   struct RayTracePush {
     GpuAddress instances = 0;
@@ -246,17 +241,16 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
           float(this->state_->accum_frames),
           this->state_->accum_frames > 1 ? 1.f : 0.f
         );
-        const uint32_t point_count =
-          std::min(lights.point_light_count, FrameLights::kMaxPointLights);
+        const uint32_t local_count =
+          std::min<uint32_t>(lights.local_lights.size(), FrameLights::kMaxLocalLights);
         ubo.params1 = glm::vec4(
           float(this->state_->frame_index),
           float(width),
           float(height),
-          float(point_count)
+          float(local_count)
         );
-        for (uint32_t i = 0; i < point_count; ++i) {
-          ubo.point_lights[i].position_range = lights.point_lights[i].position_range;
-          ubo.point_lights[i].color_intensity = lights.point_lights[i].color_intensity;
+        for (uint32_t i = 0; i < local_count; ++i) {
+          ubo.local_lights[i] = lights.local_lights[i];
         }
         ASSIGN_OR_RETURN(auto history, ctx.sampled(accum));
         ASSIGN_OR_RETURN(uint32_t output_image, ctx.storage(output));

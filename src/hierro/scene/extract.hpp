@@ -3,9 +3,9 @@
 #include "hierro/core/assets.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/scene/components.hpp"
 #include <entt/entt.hpp>
 #include "hierro/core/status.hpp"
-#include <array>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <vector>
@@ -34,12 +34,17 @@ struct DrawItem {
   SampledImage normal_map; // { UINT32_MAX, UINT32_MAX } when absent.
   float normal_scale = 1.f;
   float alpha_cutoff = 0.f;
+  AlphaMode alpha_mode = AlphaMode::Opaque;
 };
 
-struct PointLightData {
+struct alignas(16) LocalLightData {
   glm::vec4 position_range { 0.f };
   glm::vec4 color_intensity { 0.f };
+  glm::vec4 direction_inner { 0.f };
+  glm::vec4 type_outer_pad { 0.f };
 };
+
+static_assert(sizeof(LocalLightData) == 64);
 
 // Algorithm-independent camera data for one extracted frame. Render features
 // that need jitter (TAA) may modify proj after extraction.
@@ -58,7 +63,7 @@ struct FrameCamera {
 };
 
 struct FrameLights {
-  static constexpr uint32_t kMaxPointLights = 8;
+  static constexpr uint32_t kMaxLocalLights = 256;
 
   glm::vec3 directional_dir { 0.f, -1.f, -1.f };
   glm::vec3 directional_color { 1.f };
@@ -67,8 +72,7 @@ struct FrameLights {
   float shadow_bias = 0.0005f;
   float shadow_max_distance = 50.f;
 
-  std::array<PointLightData, kMaxPointLights> point_lights {};
-  uint32_t point_light_count = 0;
+  std::vector<LocalLightData> local_lights;
 };
 
 struct FrameDraws {

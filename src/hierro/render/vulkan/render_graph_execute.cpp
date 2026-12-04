@@ -253,6 +253,10 @@ std::optional<hierro::Extent2D> RenderGraph::image_extent(ImageId id) const {
   return this->impl_->image_extent(id);
 }
 
+Format RenderGraph::image_format(ImageId id) const {
+  return this->impl_->image_format(id);
+}
+
 SampleCount RenderGraph::image_samples(ImageId id) const {
   return this->impl_->image_samples(id);
 }

@@ -119,7 +119,9 @@ hierro::Status run_default_plugins_raytrace() {
     !app.has_plugin<hierro::CascadedShadowPlugin>() && !app.has_plugin<hierro::SkyboxPlugin>()
       && !app.has_plugin<hierro::SsrPlugin>() && !app.has_plugin<hierro::SsgiPlugin>()
       && !app.has_plugin<hierro::TaaPlugin>() && !app.has_plugin<hierro::FrustumCullingPlugin>()
-      && !app.has_plugin<hierro::OcclusionCullingPlugin>(),
+      && !app.has_plugin<hierro::OcclusionCullingPlugin>()
+      && !app.has_plugin<hierro::ClusteredLightPlugin>()
+      && !app.has_plugin<hierro::TransparentPbrPlugin>(),
     "DefaultPlugins skips raster-only plugins for the ray-tracing renderer"
   );
   return hierro::Ok();

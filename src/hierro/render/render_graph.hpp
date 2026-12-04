@@ -57,6 +57,7 @@ public:
   std::optional<BufferId> find_buffer(std::string_view name) const;
   // Fixed-size targets expose their extent; dynamic/swapchain ids return nullopt.
   std::optional<hierro::Extent2D> image_extent(ImageId id) const;
+  Format image_format(ImageId id) const;
   SampleCount image_samples(ImageId id) const;
 
   // Mark external-consumption roots used by dead-pass culling.

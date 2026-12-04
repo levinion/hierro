@@ -40,6 +40,8 @@ struct WorldTransform {
   glm::mat4 matrix { 1.f };
 };
 
+enum class AlphaMode : uint8_t { Opaque = 0, Mask = 1, Blend = 2 };
+
 struct StandardMaterial {
   glm::vec4 base_color { 1.f };
   float metallic = 0.0f;
@@ -50,6 +52,7 @@ struct StandardMaterial {
   TextureHandle normal_texture {};
   float normal_scale = 1.f;
   float alpha_cutoff = 0.f;
+  AlphaMode alpha_mode = AlphaMode::Opaque;
 };
 
 using MaterialHandle = Handle<StandardMaterial>;
@@ -89,6 +92,14 @@ struct PointLight {
   glm::vec3 color { 1.f };
   float intensity = 8.f;
   float range = 10.f;
+};
+
+struct SpotLight {
+  glm::vec3 color { 1.f };
+  float intensity = 16.f;
+  float range = 18.f;
+  float inner_cone_deg = 20.f;
+  float outer_cone_deg = 35.f;
 };
 
 struct Environment {
