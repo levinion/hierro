@@ -1125,11 +1125,38 @@ hierro::Status run_default_plugins_headless() {
     app.has_plugin<hierro::PostProcessPlugin>(),
     "DefaultPlugins group expands PostProcessPlugin"
   );
+  test::check(
+    !app.has_plugin<hierro::SsrtPlugin>(),
+    "DefaultPlugins leaves SSRT disabled by default"
+  );
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(
     render != nullptr && render->get_renderer().is_headless(),
     "headless DefaultPlugins installs a headless renderer"
   );
+
+  hierro::App ssrt_app;
+  hierro::DefaultPluginsConfig ssrt_config;
+  ssrt_config.windowed = false;
+  ssrt_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
+  ssrt_config.renderer = hierro::MainRendererMode::Deferred;
+  ssrt_config.enable_ssrt = true;
+  ssrt_app.add_plugin<hierro::DefaultPlugins>(ssrt_config);
+  RETURN_IF_ERROR(ssrt_app.finish());
+  test::check(
+    ssrt_app.has_plugin<hierro::SsrtPlugin>(),
+    "DefaultPlugins registers SSRT with deferred rendering and post-processing"
+  );
+
+  hierro::App msaa_app;
+  hierro::DefaultPluginsConfig msaa_config;
+  msaa_config.windowed = false;
+  msaa_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
+  msaa_config.aa = hierro::AntiAliasingMode::Msaa4x;
+  msaa_config.enable_ssrt = true;
+  msaa_app.add_plugin<hierro::DefaultPlugins>(msaa_config);
+  RETURN_IF_ERROR(msaa_app.finish());
+  test::check(!msaa_app.has_plugin<hierro::SsrtPlugin>(), "DefaultPlugins disables SSRT with MSAA");
   return hierro::Ok();
 }
 
@@ -1840,6 +1867,93 @@ hierro::Status run_shadow_resolution_split() {
   return hierro::Ok();
 }
 
+hierro::Status run_ssrt_topology() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  app.add_plugin<hierro::PostProcessPlugin>();
+  app.add_plugin<hierro::TaaPlugin>();
+  app.add_plugin<hierro::SsrtPlugin>();
+  app.add_plugin<hierro::SkyboxPlugin>();
+  app.add_plugin<hierro::DeferredPbrPlugin>();
+  app.add_plugin<hierro::CascadedShadowPlugin>();
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  test::check(app.has_plugin<hierro::SsrtPlugin>(), "SSRT topology builds");
+  test::check(app.has_plugin<hierro::TaaPlugin>(), "TAA topology builds with SSRT");
+  test::check(
+    app.has_plugin<hierro::PostProcessPlugin>(),
+    "post-process topology builds with SSRT"
+  );
+
+  hierro::CascadedShadowPlugin shadow;
+  hierro::DeferredPbrPlugin deferred;
+  hierro::SkyboxPlugin skybox;
+  hierro::SsrtPlugin ssrt;
+  hierro::TaaPlugin taa;
+  hierro::PostProcessPlugin post;
+  const auto deferred_after = deferred.after_slots();
+  const auto skybox_after = skybox.after_slots();
+  const auto ssrt_after = ssrt.after_slots();
+  const auto taa_after = taa.after_slots();
+  const auto post_after = post.after_slots();
+  test::check(
+    shadow.slot() == std::optional<std::string_view>("shadow_provider")
+      && std::ranges::contains(deferred_after, std::string_view("shadow_provider")),
+    "deferred renderer orders after cascaded shadows"
+  );
+  test::check(
+    std::ranges::contains(skybox_after, std::string_view("main_renderer")),
+    "skybox orders after the main renderer"
+  );
+  test::check(
+    std::ranges::contains(ssrt_after, std::string_view("main_renderer"))
+      && std::ranges::contains(ssrt_after, std::string_view("skybox")),
+    "SSRT orders after the main renderer and skybox"
+  );
+  test::check(std::ranges::contains(taa_after, std::string_view("ssrt")), "TAA orders after SSRT");
+  test::check(
+    std::ranges::contains(post_after, std::string_view("ssrt")),
+    "post-process orders after SSRT"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_ssrt_headless() {
+  constexpr uint32_t W = 32, H = 32;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("SSRT test requires RenderPlugin");
+    }
+    const auto target = render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    render->graph().export_image(target);
+    return hierro::Ok();
+  });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::DeferredPbrConfig deferred;
+  deferred.target = hierro::ImageId { 1 };
+  deferred.hdr_target = false;
+  app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
+  app.add_plugin<hierro::SsrtPlugin>();
+  hierro::PostProcessConfig post;
+  post.input_color_name = "scene.main_color";
+  post.output_target = hierro::ImageId { 1 };
+  post.enable_bloom = false;
+  app.add_plugin<hierro::PostProcessPlugin>(post);
+  app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  for (uint32_t frame = 0; frame < 3; ++frame) {
+    RETURN_IF_ERROR(app.update());
+  }
+  test::check(true, "SSRT deferred pipeline runs for three frames");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1851,6 +1965,8 @@ int main() {
   EXIT_IF_ERROR(run_main_renderer_slot_conflict());
   EXIT_IF_ERROR(run_invalid_default_plugins_modes());
   EXIT_IF_ERROR(run_deferred_taa_topology());
+  EXIT_IF_ERROR(run_ssrt_topology());
+  EXIT_IF_ERROR(run_ssrt_headless());
   EXIT_IF_ERROR(run_deferred_pbr());
   EXIT_IF_ERROR(run_cascaded_shadow_splits());
   EXIT_IF_ERROR(run_shadow_resolution_split());

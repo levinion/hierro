@@ -9,6 +9,7 @@
 #include "hierro/scene/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/post_process_plugin.hpp"
+#include "hierro/scene/ssrt_plugin.hpp"
 #include "hierro/scene/taa_plugin.hpp"
 #include <algorithm>
 #include <imgui.h>
@@ -149,6 +150,29 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         ImGui::SliderFloat("Bloom threshold", &post->bloom_threshold, 0.f, 4.f);
         ImGui::SliderFloat("Bloom soft knee", &post->bloom_soft_knee, 0.f, 1.f);
         ImGui::SliderFloat("Bloom intensity", &post->bloom_intensity, 0.f, 1.f);
+      }
+
+      if (
+        auto* ssrt = world.try_resource<SsrtSettings>();
+        ssrt && ImGui::CollapsingHeader("SSRT (SSR + SSGI)")
+      ) {
+        ImGui::Checkbox("Enable SSR", &ssrt->enable_ssr);
+        ImGui::Checkbox("Enable SSGI", &ssrt->enable_ssgi);
+        ImGui::SliderFloat("SSR intensity", &ssrt->ssr_intensity, 0.f, 2.f);
+        ImGui::SliderFloat("SSR max roughness", &ssrt->ssr_max_roughness, 0.f, 1.f);
+        ImGui::SliderFloat("SSGI intensity", &ssrt->ssgi_intensity, 0.f, 2.f);
+        ImGui::SliderFloat("Max distance", &ssrt->max_distance, 1.f, 100.f);
+        ImGui::SliderFloat("Thickness", &ssrt->thickness, 0.01f, 1.f);
+        int steps = static_cast<int>(ssrt->max_steps);
+        if (ImGui::SliderInt("Max steps", &steps, 8, 48)) {
+          ssrt->max_steps = static_cast<uint32_t>(steps);
+        }
+        ImGui::SliderFloat("Temporal blend", &ssrt->temporal_blend, 0.f, 1.f);
+        int debug_view = static_cast<int>(ssrt->debug_view);
+        const char* views[] = { "Composite", "SSR Only", "SSGI Only" };
+        if (ImGui::Combo("Debug view", &debug_view, views, 3)) {
+          ssrt->debug_view = static_cast<SsrtDebugView>(debug_view);
+        }
       }
       ImGui::End();
     });

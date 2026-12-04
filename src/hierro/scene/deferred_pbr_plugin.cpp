@@ -168,6 +168,8 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     auto depth = graph.add_depth_target(Format::eD32Sfloat);
     graph.bind_image(this->config_.color_output_name, color_target);
     graph.bind_image(this->config_.depth_output_name, depth);
+    graph.bind_image("scene.g_albedo", g_albedo);
+    graph.bind_image("scene.g_normal", g_normal);
 
     auto& gbuffer = graph.add_pass("deferred_gbuffer");
     gbuffer.write_color(ColorAttachment { g_albedo, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })

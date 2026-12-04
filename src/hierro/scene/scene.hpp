@@ -12,6 +12,7 @@
 #include "hierro/scene/deferred_pbr_plugin.hpp"
 #include "hierro/scene/forward_pbr_plugin.hpp"
 #include "hierro/scene/skybox_plugin.hpp"
+#include "hierro/scene/ssrt_plugin.hpp"
 #include "hierro/scene/post_process_plugin.hpp"
 #include "hierro/scene/taa_plugin.hpp"
 #include <entt/entt.hpp>

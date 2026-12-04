@@ -12,6 +12,7 @@
 #include "hierro/scene/taa_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/skybox_plugin.hpp"
+#include "hierro/scene/ssrt_plugin.hpp"
 #include "hierro/scene/transform_plugin.hpp"
 #include "hierro/window/window_plugin.hpp"
 #include <algorithm>
@@ -83,6 +84,12 @@ hierro::Status DefaultPlugins::build(App& app) {
   }
   if (this->config_.enable_skybox && !app.has_plugin<SkyboxPlugin>()) {
     app.add_plugin<SkyboxPlugin>();
+  }
+  if (
+    this->config_.enable_ssrt && this->config_.enable_post_process
+    && this->config_.aa != AntiAliasingMode::Msaa4x && !app.has_plugin<SsrtPlugin>()
+  ) {
+    app.add_plugin<SsrtPlugin>();
   }
   if (this->config_.aa == AntiAliasingMode::Taa && !app.has_plugin<TaaPlugin>()) {
     app.add_plugin<TaaPlugin>();

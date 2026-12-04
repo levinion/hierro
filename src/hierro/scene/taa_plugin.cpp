@@ -64,7 +64,7 @@ std::vector<PluginId> TaaPlugin::requires_plugins() const {
 }
 
 std::vector<std::string_view> TaaPlugin::after_slots() const {
-  return { "main_renderer", "skybox" };
+  return { "main_renderer", "skybox", "ssrt" };
 }
 
 hierro::Status TaaPlugin::build(App& app) {

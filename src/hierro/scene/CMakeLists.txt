@@ -49,3 +49,19 @@ hierro_compile_slang(hierro_scene_tonemap
   ENTRIES vertMain fragMain
   TARGET hierro_scene
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang)
+hierro_compile_slang(hierro_scene_hiz
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_hiz.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene)
+hierro_compile_slang(hierro_scene_ssrt_trace
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ssrt_trace.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene)
+hierro_compile_slang(hierro_scene_ssrt_denoise
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ssrt_denoise.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene)
+hierro_compile_slang(hierro_scene_ssrt_composite
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ssrt_composite.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene)

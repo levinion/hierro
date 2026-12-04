@@ -28,6 +28,7 @@ struct DefaultPluginsConfig {
   bool enable_skybox = true;
   bool enable_post_process = true;
   bool enable_bloom = true;
+  bool enable_ssrt = false;
 };
 
 class DefaultPlugins final: public Plugin {

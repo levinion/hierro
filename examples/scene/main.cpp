@@ -119,7 +119,7 @@ void print_usage() {
     "  --aa none|msaa|taa\n"
     "  --shadow-cascades 1..4  --debug-cascades\n"
     "  --culling none|frustum|occlusion|both  --log-culling\n"
-    "  --no-debug-ui\n"
+    "  --no-debug-ui  --ssrt  --no-ssrt\n"
     "  --no-shadows  --no-skybox  --no-post-process  --no-bloom\n"
   );
 }
@@ -127,9 +127,14 @@ void print_usage() {
 
 int main(int argc, char** argv) {
   hierro::DefaultPluginsConfig config;
+  config.renderer = hierro::MainRendererMode::Deferred;
+  config.aa = hierro::AntiAliasingMode::Taa;
+  config.enable_ssrt = true;
   bool log_culling = false;
   bool no_debug_ui = false;
   bool explicit_scene = false;
+  bool aa_explicit = false;
+  bool renderer_explicit = false;
   std::filesystem::path requested_scene = "examples/assets/sponza/Sponza.gltf";
 
   for (int i = 1; i < argc; ++i) {
@@ -142,6 +147,7 @@ int main(int argc, char** argv) {
       requested_scene = argv[++i];
       explicit_scene = true;
     } else if (argument == "--renderer" && i + 1 < argc) {
+      renderer_explicit = true;
       const std::string_view value(argv[++i]);
       if (value == "forward") {
         config.renderer = hierro::MainRendererMode::Forward;
@@ -152,6 +158,7 @@ int main(int argc, char** argv) {
         return 1;
       }
     } else if (argument == "--aa" && i + 1 < argc) {
+      aa_explicit = true;
       const std::string_view value(argv[++i]);
       if (value == "none") {
         config.aa = hierro::AntiAliasingMode::None;
@@ -168,6 +175,10 @@ int main(int argc, char** argv) {
       config.shadow_cascades = static_cast<uint32_t>(std::clamp(value, 1, 4));
     } else if (argument == "--debug-cascades") {
       config.debug_shadow_cascades = true;
+    } else if (argument == "--ssrt") {
+      config.enable_ssrt = true;
+    } else if (argument == "--no-ssrt") {
+      config.enable_ssrt = false;
     } else if (argument == "--culling" && i + 1 < argc) {
       const std::string_view value(argv[++i]);
       if (value == "none") {
@@ -201,6 +212,19 @@ int main(int argc, char** argv) {
     } else {
       print_usage();
       return 1;
+    }
+  }
+
+  if (!config.enable_post_process) {
+    config.enable_ssrt = false;
+    if (!aa_explicit) {
+      config.aa = hierro::AntiAliasingMode::None;
+    }
+  }
+  if (config.aa == hierro::AntiAliasingMode::Msaa4x) {
+    config.enable_ssrt = false;
+    if (!renderer_explicit) {
+      config.renderer = hierro::MainRendererMode::Forward;
     }
   }
 
