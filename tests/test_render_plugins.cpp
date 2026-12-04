@@ -1018,10 +1018,25 @@ hierro::Status run_rt_fallback_combinations() {
       for (uint32_t frame = 0; frame < 3; ++frame) {
         RETURN_IF_ERROR(app.update());
       }
+      const auto& data = app.world().resource<hierro::SceneRayTracingData>();
       test::check(
         app.world().has_resource<hierro::SceneRayTracingData>(),
         "RT fallback combination has scene ray-tracing data"
       );
+      if (ssr) {
+        const auto& settings = app.world().resource<hierro::SsrRtFallbackSettings>();
+        test::check(
+          settings.trace_shadows == (data.active_backend == hierro::RayTraceBackend::Hardware),
+          "SSR RT shadows default to hardware-only"
+        );
+      }
+      if (ssgi) {
+        const auto& settings = app.world().resource<hierro::SsgiRtFallbackSettings>();
+        test::check(
+          settings.trace_shadows == (data.active_backend == hierro::RayTraceBackend::Hardware),
+          "SSGI RT shadows default to hardware-only"
+        );
+      }
     }
   }
   return hierro::Ok();

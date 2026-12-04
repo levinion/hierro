@@ -76,6 +76,12 @@ std::vector<PluginId> SsgiRtFallbackPlugin::requires_plugins() const {
 
 hierro::Status SsgiRtFallbackPlugin::build(App& app) {
   app.world().ensure_resource<SsgiRtFallbackSettings>();
+  if (
+    auto* render = app.world().try_resource<RenderDevice>();
+    render && !render->get_renderer().ray_query_enabled()
+  ) {
+    app.world().resource<SsgiRtFallbackSettings>().trace_shadows = false;
+  }
   app
     .add_system(
       Stage::Startup,
@@ -91,7 +97,7 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
           return hierro::Ok();
         }
         const auto normal = graph.find_image("scene.g_normal");
-        const auto merged = graph.add_storage_target_scaled(Format::eR16G16B16A16F, 2);
+        const auto merged = graph.add_storage_target_scaled(Format::eR16G16B16A16F, 4);
         graph.bind_image("scene.ssgi.raw", merged);
 
         auto& pass = graph.add_pass("ssgi_rt_fallback");
@@ -115,13 +121,17 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
 
         auto* world_ptr = &world;
         pass.on_execute(
-          [world_ptr, raw = *raw, hiz = *hiz, normal, merged, hardware_pipeline](
+          [this, world_ptr, raw = *raw, hiz = *hiz, normal, merged, hardware_pipeline](
             RenderContext& ctx
           ) -> hierro::Status {
             auto* data = world_ptr->try_resource<SceneRayTracingData>();
             auto* settings = world_ptr->try_resource<SsgiRtFallbackSettings>();
             if (!data || !settings) {
               return hierro::Ok();
+            }
+            if (!this->shadow_default_applied_) {
+              settings->trace_shadows = data->active_backend == RayTraceBackend::Hardware;
+              this->shadow_default_applied_ = true;
             }
             if (data->active_backend == RayTraceBackend::Hardware && hardware_pipeline) {
               RETURN_IF_ERROR(ctx.bind_pipeline(hardware_pipeline));

@@ -236,6 +236,10 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
       }
 
       if (auto* ssr = world.try_resource<SsrSettings>(); ssr && ImGui::CollapsingHeader("SSR")) {
+        ImGui::PushID("ssr");
+        if (auto* fallback = world.try_resource<SsrRtFallbackSettings>(); fallback) {
+          ImGui::Checkbox("RT Fallback enabled", &fallback->enabled);
+        }
         ImGui::Checkbox("Enabled", &ssr->enabled);
         ImGui::SliderFloat("Intensity", &ssr->intensity, 0.f, 2.f);
         ImGui::SliderFloat("Max roughness", &ssr->max_roughness, 0.f, 1.f);
@@ -254,16 +258,20 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
             : "Software BVH2";
           ImGui::Separator();
           ImGui::Text("RT Fallback backend: %s", backend);
-          ImGui::Checkbox("RT Fallback enabled", &fallback->enabled);
           ImGui::Checkbox("RT Shadows", &fallback->trace_shadows);
           ImGui::SliderFloat("RT Max distance", &fallback->max_distance, 1.f, 150.f);
           ImGui::Checkbox("RT Debug mask", &fallback->debug_mask);
         }
+        ImGui::PopID();
       }
 
       if (
         auto* ssgi = world.try_resource<SsgiSettings>(); ssgi && ImGui::CollapsingHeader("SSGI")
       ) {
+        ImGui::PushID("ssgi");
+        if (auto* fallback = world.try_resource<SsgiRtFallbackSettings>(); fallback) {
+          ImGui::Checkbox("RT Fallback enabled", &fallback->enabled);
+        }
         ImGui::Checkbox("Enabled", &ssgi->enabled);
         ImGui::SliderFloat("Intensity", &ssgi->intensity, 0.f, 2.f);
         ImGui::SliderFloat("Max distance", &ssgi->max_distance, 1.f, 100.f);
@@ -281,11 +289,11 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
             : "Software BVH2";
           ImGui::Separator();
           ImGui::Text("RT Fallback backend: %s", backend);
-          ImGui::Checkbox("RT Fallback enabled", &fallback->enabled);
           ImGui::Checkbox("RT Shadows", &fallback->trace_shadows);
           ImGui::SliderFloat("RT Max distance", &fallback->max_distance, 1.f, 150.f);
           ImGui::Checkbox("RT Debug mask", &fallback->debug_mask);
         }
+        ImGui::PopID();
       }
       ImGui::End();
     });

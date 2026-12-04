@@ -29,6 +29,7 @@ public:
 
 private:
   SsgiRtFallbackConfig config_;
+  bool shadow_default_applied_ = false;
 };
 
 } // namespace hierro

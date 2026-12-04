@@ -38,8 +38,8 @@ public:
   const std::vector<PassTiming>& pass_timings() const;
   float total_gpu_ms() const;
   void reset_gpu_timings(vk::raii::CommandBuffer& cb);
-  uint32_t begin_gpu_pass(vk::raii::CommandBuffer& cb, std::string_view name);
-  void end_gpu_pass(vk::raii::CommandBuffer& cb, uint32_t index);
+  uint32_t begin_gpu_pass(vk::raii::CommandBuffer& cb, std::string_view name, bool compute = false);
+  void end_gpu_pass(vk::raii::CommandBuffer& cb, uint32_t index, bool compute = false);
   void finish_gpu_timings();
   hierro::Status render_frame(RenderGraph& graph);
   hierro::Status recreate_swapchain(RenderGraph& graph);

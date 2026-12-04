@@ -109,9 +109,10 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
       );
     }
     auto& pass_impl = PassInternal::get(*pass);
+    const bool is_compute = pass_impl.is_compute;
     const uint32_t timing_index =
-      RendererInternal::scheduler(*this->renderer_).begin_gpu_pass(cb, pass->name);
-    const hierro::Extent2D pass_extent = pass_impl.is_compute ? ext : pass_plan.extent;
+      RendererInternal::scheduler(*this->renderer_).begin_gpu_pass(cb, pass->name, is_compute);
+    const hierro::Extent2D pass_extent = is_compute ? ext : pass_plan.extent;
     auto rctx_ptr = RenderContextInternal::create(cb, *this->renderer_, pass_extent, table);
     auto& rctx = *rctx_ptr;
     if (pass_impl.is_compute) {
@@ -144,7 +145,7 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
       }
       cb.endRendering();
     }
-    RendererInternal::scheduler(*this->renderer_).end_gpu_pass(cb, timing_index);
+    RendererInternal::scheduler(*this->renderer_).end_gpu_pass(cb, timing_index, is_compute);
     for (auto id : PassInternal::get(*pass).image_writes) {
       // Swapchain content is initialized for later passes in this frame, but
       // must not leak into the cross-frame initialized_images_ set.
