@@ -78,11 +78,18 @@ foreach(ss_pass ssr ssgi)
     TARGET hierro_scene
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 endforeach()
+foreach(ss_fallback ssr ssgi)
+  hierro_compile_slang(hierro_scene_${ss_fallback}_rt_fallback_sw
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_${ss_fallback}_rt_fallback_sw.slang
+    ENTRIES compMain
+    TARGET hierro_scene
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_fallback_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_types.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_sw_trace.slang)
+endforeach()
 hierro_compile_slang(hierro_scene_raytrace_sw
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_sw.slang
   ENTRIES compMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_types.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_sw_trace.slang)
 hierro_compile_slang(hierro_scene_raytrace_copy
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_copy.slang
   ENTRIES compMain
@@ -96,6 +103,14 @@ if(HIERRO_ENABLE_HW_RAYTRACE_SHADERS)
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_hw.slang
     ENTRIES compMain
     TARGET hierro_scene
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${HIERRO_ROOT_DIR}/src/hierro/render/shaders/bindless_rt.slang
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_types.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_hw_trace.slang ${HIERRO_ROOT_DIR}/src/hierro/render/shaders/bindless_rt.slang
     EXTRA_FLAGS -capability SPV_KHR_ray_query)
+  foreach(ss_fallback ssr ssgi)
+    hierro_compile_slang(hierro_scene_${ss_fallback}_rt_fallback_hw
+      SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_${ss_fallback}_rt_fallback_hw.slang
+      ENTRIES compMain
+      TARGET hierro_scene
+      DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_fallback_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_types.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_hw_trace.slang ${HIERRO_ROOT_DIR}/src/hierro/render/shaders/bindless_rt.slang
+      EXTRA_FLAGS -capability SPV_KHR_ray_query)
+  endforeach()
 endif()

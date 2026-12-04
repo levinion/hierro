@@ -9,6 +9,12 @@
 
 namespace hierro {
 
+struct SsgiTraceSet {};
+
+struct SsgiFallbackSet {};
+
+struct SsgiResolveSet {};
+
 struct SsgiSettings {
   bool enabled = true;
   float intensity = 1.2f;

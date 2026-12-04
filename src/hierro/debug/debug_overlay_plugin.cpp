@@ -14,6 +14,8 @@
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"
+#include "hierro/scene/rt/ssr_rt_fallback_plugin.hpp"
+#include "hierro/scene/rt/ssgi_rt_fallback_plugin.hpp"
 #include "hierro/scene/async_asset_plugin.hpp"
 #include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/scene/post/taa_plugin.hpp"
@@ -245,6 +247,18 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         }
         ImGui::SliderFloat("Temporal blend", &ssr->temporal_blend, 0.f, 1.f);
         ImGui::Checkbox("Debug only", &ssr->debug_only);
+        if (auto* fallback = world.try_resource<SsrRtFallbackSettings>(); fallback) {
+          const auto* data = world.try_resource<SceneRayTracingData>();
+          const char* backend = data && data->active_backend == RayTraceBackend::Hardware
+            ? "Hardware RayQuery"
+            : "Software BVH2";
+          ImGui::Separator();
+          ImGui::Text("RT Fallback backend: %s", backend);
+          ImGui::Checkbox("RT Fallback enabled", &fallback->enabled);
+          ImGui::Checkbox("RT Shadows", &fallback->trace_shadows);
+          ImGui::SliderFloat("RT Max distance", &fallback->max_distance, 1.f, 150.f);
+          ImGui::Checkbox("RT Debug mask", &fallback->debug_mask);
+        }
       }
 
       if (
@@ -260,6 +274,18 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         }
         ImGui::SliderFloat("Temporal blend", &ssgi->temporal_blend, 0.f, 1.f);
         ImGui::Checkbox("Debug only", &ssgi->debug_only);
+        if (auto* fallback = world.try_resource<SsgiRtFallbackSettings>(); fallback) {
+          const auto* data = world.try_resource<SceneRayTracingData>();
+          const char* backend = data && data->active_backend == RayTraceBackend::Hardware
+            ? "Hardware RayQuery"
+            : "Software BVH2";
+          ImGui::Separator();
+          ImGui::Text("RT Fallback backend: %s", backend);
+          ImGui::Checkbox("RT Fallback enabled", &fallback->enabled);
+          ImGui::Checkbox("RT Shadows", &fallback->trace_shadows);
+          ImGui::SliderFloat("RT Max distance", &fallback->max_distance, 1.f, 150.f);
+          ImGui::Checkbox("RT Debug mask", &fallback->debug_mask);
+        }
       }
       ImGui::End();
     });

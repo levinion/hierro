@@ -1,38 +1,9 @@
 // Shared CPU-independent path-tracing core. The hardware and software wrappers
 // provide trace_closest()/trace_any_hit(); everything else is identical.
+#include "bindless.slang"
 #include "hierro_scene_sky.slang"
 #include "hierro_scene_lights.slang"
-
-struct BvhNode {
-  float3 aabb_min;
-  uint left_or_first;
-  float3 aabb_max;
-  uint tri_count;
-};
-
-struct RtInstanceGpuData {
-  float4x4 model;
-  float4x4 inv_model;
-  float4x4 normal_matrix;
-  float4 base_color;
-  float4 emissive_alpha;
-  float* verts;
-  uint* indices;
-  BvhNode* blas_nodes;
-  uint* blas_tri_indices;
-  float metallic;
-  float roughness;
-  float normal_scale;
-  uint has_albedo;
-  uint albedo_tex;
-  uint albedo_samp;
-  uint has_mr;
-  uint mr_tex;
-  uint mr_samp;
-  uint has_normal;
-  uint normal_tex;
-  uint normal_samp;
-};
+#include "hierro_scene_rt_types.slang"
 
 struct RayTraceUbo {
   float4x4 inv_view_proj;
@@ -50,11 +21,7 @@ struct RayTraceUbo {
 };
 
 struct RtPush {
-  RtInstanceGpuData* instances;
-  BvhNode* tlas_nodes;
-  uint* tlas_instance_indices;
-  uint tlas_descriptor;
-  uint instance_count;
+  RtTraceScene trace;
   uint total_triangles;
   uint history_tex;
   uint history_samp;
@@ -64,21 +31,6 @@ struct RtPush {
 
 [[vk::push_constant]]
 RtPush push;
-
-struct Hit {
-  float t;
-  float3 position;
-  float3 normal;
-  float3 tangent;
-  float handedness;
-  float2 uv;
-  uint instance;
-  uint primitive;
-  bool hit;
-};
-
-Hit trace_closest(float3 origin, float3 direction, float t_min, float t_max);
-bool trace_any_hit(float3 origin, float3 direction, float t_min, float t_max);
 
 struct Rng {
   uint state;
@@ -102,54 +54,6 @@ struct Rng {
     return normalize(normal * z + tangent * cos(phi) * radial + bitangent * sin(phi) * radial);
   }
 };
-
-RtInstanceGpuData load_instance(uint index) {
-  return push.instances[index];
-}
-
-float3 load_vertex_position(RtInstanceGpuData instance, uint vertex_index) {
-  float* values = instance.verts + vertex_index * 15u;
-  return float3(values[0], values[1], values[2]);
-}
-
-float2 load_vertex_uv(RtInstanceGpuData instance, uint vertex_index) {
-  float* values = instance.verts + vertex_index * 15u;
-  return float2(values[6], values[7]);
-}
-
-float3 load_vertex_normal(RtInstanceGpuData instance, uint vertex_index) {
-  float* values = instance.verts + vertex_index * 15u;
-  return float3(values[8], values[9], values[10]);
-}
-
-float4 load_vertex_tangent(RtInstanceGpuData instance, uint vertex_index) {
-  float* values = instance.verts + vertex_index * 15u;
-  return float4(values[11], values[12], values[13], values[14]);
-}
-
-bool aabb_hit(
-  float3 origin,
-  float3 direction,
-  float3 aabb_min,
-  float3 aabb_max,
-  float t_min,
-  float t_max,
-  inout float best
-) {
-  const float3 safe_direction = max(abs(direction), float3(1e-8)) * sign(direction + 1e-20);
-  const float3 inv_direction = 1.0 / safe_direction;
-  const float3 t0 = (aabb_min - origin) * inv_direction;
-  const float3 t1 = (aabb_max - origin) * inv_direction;
-  const float3 near = min(t0, t1);
-  const float3 far = max(t0, t1);
-  const float enter = max(max(near.x, near.y), near.z);
-  const float exit = min(min(far.x, far.y), far.z);
-  if (enter > exit || exit < t_min || enter > t_max) {
-    return false;
-  }
-  best = max(enter, t_min);
-  return true;
-}
 
 float3 sun_direction_soft(inout Rng rng, float angular_radius) {
   const float3 sun = normalize(push.ubo->sun_direction.xyz);
@@ -213,7 +117,7 @@ struct Surface {
   bool valid;
 };
 
-Surface sample_surface(RtInstanceGpuData instance, Hit hit) {
+Surface sample_surface(RtInstanceGpuData instance, RtHit hit) {
   Surface surface;
   surface.albedo = instance.base_color.rgb;
   surface.metallic = instance.metallic;
@@ -268,14 +172,14 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
   const float3 sun_dir = normalize(ubo.sun_direction.xyz);
 
   for (uint bounce = 0u; bounce < max_bounces; ++bounce) {
-    Hit hit;
+    RtHit hit;
     bool found = false;
     for (uint attempt = 0u; attempt < 4u; ++attempt) {
-      hit = trace_closest(ray_origin, ray_direction, 0.001, 1.0e30);
+      hit = trace_closest(push.trace, ray_origin, ray_direction, 0.001, 1.0e30);
       if (!hit.hit) {
         break;
       }
-      const RtInstanceGpuData instance = load_instance(hit.instance);
+      const RtInstanceGpuData instance = load_instance(push.trace, hit.instance);
       const Surface surface = sample_surface(instance, hit);
       if (surface.valid) {
         found = true;
@@ -297,7 +201,7 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
       break;
     }
 
-    const RtInstanceGpuData instance = load_instance(hit.instance);
+    const RtInstanceGpuData instance = load_instance(push.trace, hit.instance);
     const Surface surface = sample_surface(instance, hit);
     const float3 view_dir = -ray_direction;
     const float3 geometric_normal =
@@ -305,7 +209,10 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
     const float3 position = hit.position + geometric_normal * 0.03;
 
     const float3 soft_sun = sun_direction_soft(rng, ubo.sun_direction.w);
-    if (dot(surface.normal, soft_sun) > 0.0 && !trace_any_hit(position, soft_sun, 0.02, 1.0e30)) {
+    if (
+      dot(surface.normal, soft_sun) > 0.0
+      && !trace_any_hit(push.trace, position, soft_sun, 0.02, 1.0e30)
+    ) {
       radiance += throughput
         * eval_pbr(surface.albedo,
                    surface.metallic,
@@ -327,7 +234,7 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
       const float3 light_dir = to_light / distance;
       if (
         dot(surface.normal, light_dir) <= 0.0
-        || trace_any_hit(position, light_dir, 0.02, distance - 0.02)
+        || trace_any_hit(push.trace, position, light_dir, 0.02, distance - 0.02)
       ) {
         continue;
       }

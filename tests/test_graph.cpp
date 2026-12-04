@@ -5,6 +5,13 @@
 
 namespace {
 
+struct FillImagePush {
+  uint32_t out_img = 0;
+  uint32_t pad0 = 0;
+  uint32_t width = 1;
+  uint32_t height = 1;
+};
+
 hierro::Status run() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
@@ -81,6 +88,47 @@ hierro::Status run() {
   test::check(
     !invalid && invalid.error().code == hierro::Code::InvalidArgument,
     "foreign pass dependency rejected"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_storage_target_scaled() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  auto storage = graph.add_storage_target_scaled(hierro::Format::eR8G8B8A8Unorm, 16);
+  auto& pass = graph.add_pass("storage_scaled");
+  pass.write(storage);
+  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill_image.spv"));
+  pass.on_execute([storage](hierro::RenderContext& ctx) -> hierro::Status {
+    ASSIGN_OR_RETURN(auto output, ctx.storage(storage));
+    const auto extent = ctx.extent();
+    ctx.push_data(FillImagePush { output, 0, extent.width, extent.height });
+    return ctx.dispatch_2d(extent.width, extent.height, 8, 8);
+  });
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(storage));
+  test::check(
+    pixels.size() == size_t(1) * 1 * 4,
+    "add_storage_target_scaled clamps a tiny target to at least 1x1"
+  );
+
+  ASSIGN_OR_RETURN(auto larger, hierro::Renderer::init_headless({ 64, 48 }));
+  auto& larger_graph = larger->graph();
+  auto larger_storage = larger_graph.add_storage_target_scaled(hierro::Format::eR8G8B8A8Unorm, 2);
+  auto& larger_pass = larger_graph.add_pass("storage_scaled_large");
+  larger_pass.write(larger_storage);
+  RETURN_IF_ERROR(larger_pass.attach_compute_pipeline("shaders/fill_image.spv"));
+  larger_pass.on_execute([larger_storage](hierro::RenderContext& ctx) -> hierro::Status {
+    ASSIGN_OR_RETURN(auto output, ctx.storage(larger_storage));
+    const auto extent = ctx.extent();
+    ctx.push_data(FillImagePush { output, 0, extent.width, extent.height });
+    return ctx.dispatch_2d(extent.width, extent.height, 8, 8);
+  });
+  RETURN_IF_ERROR(larger->render_frame());
+  ASSIGN_OR_RETURN(auto larger_pixels, larger->readback<uint8_t>(larger_storage));
+  test::check(
+    larger_pixels.size() == size_t(32) * 24 * 4,
+    "add_storage_target_scaled divides the target extent by the divisor"
   );
   return hierro::Ok();
 }
@@ -386,6 +434,7 @@ hierro::Status run_auxiliary_pipeline() {
 int main() {
   EXIT_IF_ERROR(run_auxiliary_pipeline());
   EXIT_IF_ERROR(run());
+  EXIT_IF_ERROR(run_storage_target_scaled());
   EXIT_IF_ERROR(run_named_blackboard());
   EXIT_IF_ERROR(run_scaled_targets());
   EXIT_IF_ERROR(run_msaa_target_and_resolve());

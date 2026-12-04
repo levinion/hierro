@@ -205,6 +205,10 @@ ImageId RenderGraph::add_storage_target(Format format) {
   return this->impl_->add_storage_target(format);
 }
 
+ImageId RenderGraph::add_storage_target_scaled(Format format, uint32_t divisor) {
+  return this->impl_->add_storage_target_scaled(format, divisor);
+}
+
 ImageId RenderGraph::add_storage_target(Format format, hierro::Extent2D extent) {
   return this->impl_->add_storage_target(format, extent);
 }

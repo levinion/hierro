@@ -185,6 +185,21 @@ ImageId RenderGraph::Impl::add_storage_target(Format format) {
   );
 }
 
+ImageId RenderGraph::Impl::add_storage_target_scaled(Format format, uint32_t divisor) {
+  ImageId id = this->add_storage_target(format);
+  auto& target = this->registered_.at(id);
+  target.extent_divisor = divisor == 0 ? 1u : divisor;
+  const auto base = this->renderer_->get_extent();
+  target.info.setExtent(
+    {
+      std::max(1u, base.width / target.extent_divisor),
+      std::max(1u, base.height / target.extent_divisor),
+      1,
+    }
+  );
+  return id;
+}
+
 ImageId RenderGraph::Impl::add_storage_target(Format format, hierro::Extent2D extent) {
   ImageId id = this->add_storage_target(format);
   if (extent.width != 0 && extent.height != 0) {

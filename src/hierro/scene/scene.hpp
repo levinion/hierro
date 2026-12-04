@@ -21,6 +21,8 @@
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"
+#include "hierro/scene/rt/ssr_rt_fallback_plugin.hpp"
+#include "hierro/scene/rt/ssgi_rt_fallback_plugin.hpp"
 #include "hierro/scene/post/post_process_plugin.hpp"
 #include "hierro/scene/post/taa_plugin.hpp"
 #include <entt/entt.hpp>

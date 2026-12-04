@@ -38,6 +38,9 @@ public:
   // divisor (clamped to at least one pixel).
   ImageId add_color_target_scaled(Format format, uint32_t divisor);
   ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
+  // Dynamic storage target whose size follows the swapchain/headless extent
+  // divided by divisor (clamped to at least one pixel).
+  ImageId add_storage_target_scaled(Format format, uint32_t divisor);
   // Fixed-size target; unaffected by headless resize.
   ImageId add_storage_target(Format format, hierro::Extent2D extent);
   ImageId add_depth_target(Format format = Format::eD32Sfloat);

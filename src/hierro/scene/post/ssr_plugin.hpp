@@ -9,6 +9,12 @@
 
 namespace hierro {
 
+struct SsrTraceSet {};
+
+struct SsrFallbackSet {};
+
+struct SsrResolveSet {};
+
 struct SsrSettings {
   bool enabled = true;
   float intensity = 1.0f;

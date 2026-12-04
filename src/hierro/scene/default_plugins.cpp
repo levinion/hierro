@@ -19,6 +19,8 @@
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/scene/post/ssgi_plugin.hpp"
+#include "hierro/scene/rt/ssr_rt_fallback_plugin.hpp"
+#include "hierro/scene/rt/ssgi_rt_fallback_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"
 #include "hierro/scene/transform_plugin.hpp"
@@ -142,6 +144,25 @@ hierro::Status DefaultPlugins::build(App& app) {
     }
     if (this->config_.enable_ssgi && !app.has_plugin<SsgiPlugin>()) {
       app.add_plugin<SsgiPlugin>();
+    }
+  }
+  const bool wants_ssr_rt_fallback =
+    this->config_.enable_ssr && this->config_.enable_ssr_rt_fallback;
+  const bool wants_ssgi_rt_fallback =
+    this->config_.enable_ssgi && this->config_.enable_ssgi_rt_fallback;
+  if (
+    (wants_ssr_rt_fallback || wants_ssgi_rt_fallback) && this->config_.enable_post_process
+    && this->config_.aa != AntiAliasingMode::Msaa4x
+    && this->config_.renderer != MainRendererMode::RayTrace
+  ) {
+    if (!app.has_plugin<RayTracingScenePlugin>()) {
+      app.add_plugin<RayTracingScenePlugin>();
+    }
+    if (wants_ssr_rt_fallback && !app.has_plugin<SsrRtFallbackPlugin>()) {
+      app.add_plugin<SsrRtFallbackPlugin>();
+    }
+    if (wants_ssgi_rt_fallback && !app.has_plugin<SsgiRtFallbackPlugin>()) {
+      app.add_plugin<SsgiRtFallbackPlugin>();
     }
   }
   if (

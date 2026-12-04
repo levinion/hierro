@@ -463,6 +463,24 @@ hierro::Status run_default_plugins_headless() {
     "headless DefaultPlugins installs a headless renderer"
   );
 
+  hierro::App rt_fallback_app;
+  hierro::DefaultPluginsConfig rt_fallback_config;
+  rt_fallback_config.windowed = false;
+  rt_fallback_config.render = hierro::RenderConfig { 16, 16 };
+  rt_fallback_config.renderer = hierro::MainRendererMode::Deferred;
+  rt_fallback_config.enable_ssr = true;
+  rt_fallback_config.enable_ssgi = true;
+  rt_fallback_config.enable_ssr_rt_fallback = true;
+  rt_fallback_config.enable_ssgi_rt_fallback = true;
+  rt_fallback_app.add_plugin<hierro::DefaultPlugins>(rt_fallback_config);
+  RETURN_IF_ERROR(rt_fallback_app.finish());
+  test::check(
+    rt_fallback_app.has_plugin<hierro::RayTracingScenePlugin>()
+      && rt_fallback_app.has_plugin<hierro::SsrRtFallbackPlugin>()
+      && rt_fallback_app.has_plugin<hierro::SsgiRtFallbackPlugin>(),
+    "DefaultPlugins registers RT fallback plugins and the ray-tracing scene"
+  );
+
   hierro::App disabled_app;
   hierro::DefaultPluginsConfig disabled_config;
   disabled_config.windowed = false;
@@ -950,6 +968,80 @@ hierro::Status run_clustered_transparent_topology() {
   return hierro::Ok();
 }
 
+hierro::Status run_rt_fallback_combinations() {
+  for (const bool ssr : { true, false }) {
+    for (const bool ssgi : { true, false }) {
+      if (!ssr && !ssgi) {
+        continue;
+      }
+      constexpr uint32_t W = 32, H = 32;
+      hierro::App app;
+      app.add_plugin<hierro::TimePlugin>(0.016f);
+      app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+      app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+        auto* render = world.try_resource<hierro::RenderDevice>();
+        if (!render) {
+          return hierro::FailedPrecondition("RT fallback test requires RenderPlugin");
+        }
+        (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+        return hierro::Ok();
+      });
+      app.add_plugin<hierro::ScenePlugin>();
+      app.add_plugin<hierro::TransformPlugin>();
+      app.add_plugin<hierro::RayTracingScenePlugin>();
+      if (ssr) {
+        app.add_plugin<hierro::HiZPlugin>();
+        app.add_plugin<hierro::SsrPlugin>();
+      }
+      if (ssgi) {
+        if (!ssr) {
+          app.add_plugin<hierro::HiZPlugin>();
+        }
+        app.add_plugin<hierro::SsgiPlugin>();
+      }
+      if (ssr) {
+        app.add_plugin<hierro::SsrRtFallbackPlugin>();
+      }
+      if (ssgi) {
+        app.add_plugin<hierro::SsgiRtFallbackPlugin>();
+      }
+      hierro::DeferredPbrConfig deferred;
+      deferred.target = hierro::ImageId { 1 };
+      deferred.hdr_target = false;
+      app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
+      hierro::PostProcessConfig post;
+      post.input_color_name = "scene.main_color";
+      post.output_target = hierro::ImageId { 1 };
+      post.enable_bloom = false;
+      app.add_plugin<hierro::PostProcessPlugin>(post);
+      app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+      for (uint32_t frame = 0; frame < 3; ++frame) {
+        RETURN_IF_ERROR(app.update());
+      }
+      test::check(
+        app.world().has_resource<hierro::SceneRayTracingData>(),
+        "RT fallback combination has scene ray-tracing data"
+      );
+    }
+  }
+  return hierro::Ok();
+}
+
+hierro::Status run_missing_ssr_fallback_prerequisite() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::RayTracingScenePlugin>();
+  app.add_plugin<hierro::SsrRtFallbackPlugin>();
+  auto status = app.finish();
+  test::check(
+    !status && status.error().code == hierro::Code::FailedPrecondition,
+    "SsrRtFallbackPlugin requires SsrPlugin"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_shader_hot_reload() {
   constexpr uint32_t W = 8, H = 8;
   hierro::App app;
@@ -1152,6 +1244,8 @@ int main() {
   EXIT_IF_ERROR(run_skybox());
   EXIT_IF_ERROR(run_default_plugins_headless());
   EXIT_IF_ERROR(run_shader_hot_reload());
+  EXIT_IF_ERROR(run_rt_fallback_combinations());
+  EXIT_IF_ERROR(run_missing_ssr_fallback_prerequisite());
   EXIT_IF_ERROR(run_clustered_transparent_topology());
   EXIT_IF_ERROR(run_transparent_forward_msaa());
   EXIT_IF_ERROR(run_transparent_headless());

@@ -66,7 +66,13 @@ add_dependencies(hierro_test_preserve hierro_shader_depth_preserve)
 hierro_add_test(graphics test_graphics.cpp)
 add_dependencies(hierro_test_graphics hierro_shader_geometry)
 hierro_add_test(graph test_graph.cpp)
-add_dependencies(hierro_test_graph hierro_shader_geometry)
+add_dependencies(hierro_test_graph hierro_shader_geometry hierro_shader_fill_image)
+add_custom_command(TARGET hierro_test_graph POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${CMAKE_BINARY_DIR}/shaders/fill_image.spv
+    ${CMAKE_BINARY_DIR}/shaders/fill_image.bindless.spv
+    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
 hierro_add_test(app_loop test_app_loop.cpp)
 target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
 
@@ -90,6 +96,10 @@ if(HIERRO_BUILD_SCENE)
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_cluster_cull.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_cluster_cull.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_rt_fallback_sw.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_rt_fallback_sw.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_rt_fallback_sw.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_rt_fallback_sw.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.spv
@@ -151,7 +161,9 @@ if(HIERRO_BUILD_SCENE)
       hierro_shader_hierro_scene_gbuffer
       hierro_shader_hierro_scene_deferred_lighting
       hierro_shader_hierro_scene_taa
-      hierro_shader_hierro_scene_cluster_cull)
+      hierro_shader_hierro_scene_cluster_cull
+      hierro_shader_hierro_scene_ssr_rt_fallback_sw
+      hierro_shader_hierro_scene_ssgi_rt_fallback_sw)
     add_custom_command(TARGET hierro_test_${name} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
       COMMAND ${CMAKE_COMMAND} -E copy_if_different

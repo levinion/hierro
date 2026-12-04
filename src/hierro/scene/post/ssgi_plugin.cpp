@@ -119,248 +119,289 @@ std::vector<std::string_view> SsgiPlugin::after_slots() const {
 
 hierro::Status SsgiPlugin::build(App& app) {
   app.world().ensure_resource<SsgiSettings>();
-  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
-    auto* render = world.try_resource<RenderDevice>();
-    if (!render) {
-      return hierro::Ok();
-    }
-    auto& graph = render->graph();
-    const auto input = graph.find_image(this->config_.input_color_name);
-    const auto depth = graph.find_image(this->config_.depth_input_name);
-    const auto hiz = graph.find_image(this->config_.hiz_input_name);
-    if (
-      !input || !depth || !hiz || *input == SWAPCHAIN_ID
-      || graph.find_image("scene.msaa_color").has_value()
-    ) {
-      return hierro::Ok();
-    }
-    const auto normal = graph.find_image(this->config_.normal_input_name);
-    const auto albedo = graph.find_image(this->config_.albedo_input_name);
-    auto* world_ptr = &world;
-
-    const auto raw = graph.add_color_target_scaled(this->config_.color_format, 2);
-    const auto history = graph.add_color_target_scaled(this->config_.color_format, 2);
-    const auto denoised = graph.add_color_target_scaled(this->config_.color_format, 2);
-    graph.export_image(history);
-    const auto output = graph.add_color_target(this->config_.color_format);
-    graph.bind_image(this->config_.output_color_name, output);
-
-    auto& trace = graph.add_pass("ssgi_trace");
-    trace.read(*input, *depth, *hiz);
-    if (normal) {
-      trace.read(*normal);
-    }
-    trace.write_color(ColorAttachment { raw, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
-    RETURN_IF_ERROR(trace.attach_pipeline(
-      this->config_.trace_shader_path,
-      GraphicsPipelineState { .cull_mode = CullMode::eNone }
-    ));
-    trace.on_execute(
-      [this, world_ptr, input, depth, hiz, normal](RenderContext& ctx) -> hierro::Status {
-        const auto& camera = world_ptr->resource<FrameCamera>();
-        const auto& settings = world_ptr->resource<SsgiSettings>();
-        auto& state = *this->state_;
-        ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
-        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
-        ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(*hiz));
-        SampledImage normal_image {};
-        if (normal) {
-          ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+  app
+    .add_system(
+      Stage::Startup,
+      [this](World& world) -> hierro::Status {
+        auto* render = world.try_resource<RenderDevice>();
+        if (!render) {
+          return hierro::Ok();
         }
-        SsgiTraceUbo ubo;
-        ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
-        ubo.view_proj = camera.proj * camera.view;
-        ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
-        ubo.params0 = glm::vec4(
-          settings.max_distance,
-          settings.thickness,
-          float(state.frame_index),
-          normal ? 1.f : 0.f
-        );
-        ubo.params1 = glm::vec4(
-          float(std::clamp(settings.max_steps, 1u, 48u)),
-          settings.enabled ? 1.f : 0.f,
-          0.f,
-          0.f
-        );
-        const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
-        ubo.screen = glm::vec4(
-          1.f / float(std::max(extent.width, 1u)),
-          1.f / float(std::max(extent.height, 1u)),
-          camera.near_plane,
-          camera.far_plane
-        );
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-        ctx.push_data(
-          SsgiTracePush {
-            color_image.image,
-            color_image.sampler,
-            depth_image.image,
-            depth_image.sampler,
-            hiz_image.image,
-            hiz_image.sampler,
-            normal_image.image,
-            normal_image.sampler,
-            ubo_address,
+        auto& graph = render->graph();
+        const auto input = graph.find_image(this->config_.input_color_name);
+        const auto depth = graph.find_image(this->config_.depth_input_name);
+        const auto hiz = graph.find_image(this->config_.hiz_input_name);
+        if (
+          !input || !depth || !hiz || *input == SWAPCHAIN_ID
+          || graph.find_image("scene.msaa_color").has_value()
+        ) {
+          return hierro::Ok();
+        }
+        const auto normal = graph.find_image(this->config_.normal_input_name);
+        auto* world_ptr = &world;
+
+        const auto raw = graph.add_color_target_scaled(this->config_.color_format, 2);
+        graph.bind_image("scene.ssgi.raw", raw);
+        auto& trace = graph.add_pass("ssgi_trace");
+        trace.read(*input, *depth, *hiz);
+        if (normal) {
+          trace.read(*normal);
+        }
+        trace.write_color(ColorAttachment { raw, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
+        RETURN_IF_ERROR(trace.attach_pipeline(
+          this->config_.trace_shader_path,
+          GraphicsPipelineState { .cull_mode = CullMode::eNone }
+        ));
+        trace.on_execute(
+          [this, world_ptr, input, depth, hiz, normal](RenderContext& ctx) -> hierro::Status {
+            const auto& camera = world_ptr->resource<FrameCamera>();
+            const auto& settings = world_ptr->resource<SsgiSettings>();
+            auto& state = *this->state_;
+            ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
+            ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
+            ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(*hiz));
+            SampledImage normal_image {};
+            if (normal) {
+              ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+            }
+            SsgiTraceUbo ubo;
+            ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
+            ubo.view_proj = camera.proj * camera.view;
+            ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
+            ubo.params0 = glm::vec4(
+              settings.max_distance,
+              settings.thickness,
+              float(state.frame_index),
+              normal ? 1.f : 0.f
+            );
+            ubo.params1 = glm::vec4(
+              float(std::clamp(settings.max_steps, 1u, 48u)),
+              settings.enabled ? 1.f : 0.f,
+              0.f,
+              0.f
+            );
+            const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+            ubo.screen = glm::vec4(
+              1.f / float(std::max(extent.width, 1u)),
+              1.f / float(std::max(extent.height, 1u)),
+              camera.near_plane,
+              camera.far_plane
+            );
+            ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+            ctx.push_data(
+              SsgiTracePush {
+                color_image.image,
+                color_image.sampler,
+                depth_image.image,
+                depth_image.sampler,
+                hiz_image.image,
+                hiz_image.sampler,
+                normal_image.image,
+                normal_image.sampler,
+                ubo_address,
+              }
+            );
+            ctx.draw(3);
+            ++state.frame_index;
+            return hierro::Ok();
           }
         );
-        ctx.draw(3);
-        ++state.frame_index;
         return hierro::Ok();
       }
-    );
+    )
+    .in_set<SsgiTraceSet>();
 
-    auto& denoise = graph.add_pass("ssgi_denoise");
-    denoise.read(raw, *hiz, history);
-    if (normal) {
-      denoise.read(*normal);
-    }
-    denoise.write_color(ColorAttachment { denoised, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
-    RETURN_IF_ERROR(denoise.attach_pipeline(
-      this->config_.denoise_shader_path,
-      GraphicsPipelineState { .cull_mode = CullMode::eNone }
-    ));
-    denoise.on_execute(
-      [this, world_ptr, raw, hiz, normal, history](RenderContext& ctx) -> hierro::Status {
-        const auto& camera = world_ptr->resource<FrameCamera>();
-        const auto& settings = world_ptr->resource<SsgiSettings>();
-        auto& state = *this->state_;
-        const auto full_extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
-        const bool history_valid = state.active && state.extent == full_extent;
-        const auto half_extent = ctx.extent();
-        ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
-        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*hiz));
-        ASSIGN_OR_RETURN(auto history_image, ctx.sampled(history));
-        SampledImage normal_image {};
-        if (normal) {
-          ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+  app
+    .add_system(
+      Stage::Startup,
+      [this](World& world) -> hierro::Status {
+        auto* render = world.try_resource<RenderDevice>();
+        if (!render) {
+          return hierro::Ok();
         }
-        SsgiDenoiseUbo ubo;
-        ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
-        ubo.prev_view_proj = state.prev_view_proj;
-        ubo.params0 =
-          glm::vec4(settings.temporal_blend, history_valid ? 1.f : 0.f, normal ? 1.f : 0.f, 0.f);
-        ubo.params1 = glm::vec4(
-          1.f / float(std::max(full_extent.width, 1u)),
-          1.f / float(std::max(full_extent.height, 1u)),
-          1.f / float(std::max(half_extent.width, 1u)),
-          1.f / float(std::max(half_extent.height, 1u))
-        );
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-        ctx.push_data(
-          SsgiDenoisePush {
-            raw_image.image,
-            raw_image.sampler,
-            depth_image.image,
-            depth_image.sampler,
-            normal_image.image,
-            normal_image.sampler,
-            history_image.image,
-            history_image.sampler,
-            ubo_address,
+        auto& graph = render->graph();
+        const auto input = graph.find_image(this->config_.input_color_name);
+        const auto depth = graph.find_image(this->config_.depth_input_name);
+        const auto hiz = graph.find_image(this->config_.hiz_input_name);
+        const auto raw_found = graph.find_image("scene.ssgi.raw");
+        if (
+          !input || !depth || !hiz || !raw_found || *input == SWAPCHAIN_ID
+          || graph.find_image("scene.msaa_color").has_value()
+        ) {
+          return hierro::Ok();
+        }
+        const ImageId raw = *raw_found;
+        const auto normal = graph.find_image(this->config_.normal_input_name);
+        const auto albedo = graph.find_image(this->config_.albedo_input_name);
+        auto* world_ptr = &world;
+        const auto history = graph.add_color_target_scaled(this->config_.color_format, 2);
+        const auto denoised = graph.add_color_target_scaled(this->config_.color_format, 2);
+        graph.export_image(history);
+        const auto output = graph.add_color_target(this->config_.color_format);
+        graph.bind_image(this->config_.output_color_name, output);
+
+        auto& denoise = graph.add_pass("ssgi_denoise");
+        denoise.read(raw, *hiz, history);
+        if (normal) {
+          denoise.read(*normal);
+        }
+        denoise.write_color(ColorAttachment { denoised, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
+        RETURN_IF_ERROR(denoise.attach_pipeline(
+          this->config_.denoise_shader_path,
+          GraphicsPipelineState { .cull_mode = CullMode::eNone }
+        ));
+        denoise.on_execute(
+          [this, world_ptr, raw, hiz, normal, history](RenderContext& ctx) -> hierro::Status {
+            const auto& camera = world_ptr->resource<FrameCamera>();
+            const auto& settings = world_ptr->resource<SsgiSettings>();
+            auto& state = *this->state_;
+            const auto full_extent =
+              world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+            const bool history_valid = state.active && state.extent == full_extent;
+            const auto half_extent = ctx.extent();
+            ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
+            ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*hiz));
+            ASSIGN_OR_RETURN(auto history_image, ctx.sampled(history));
+            SampledImage normal_image {};
+            if (normal) {
+              ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+            }
+            SsgiDenoiseUbo ubo;
+            ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
+            ubo.prev_view_proj = state.prev_view_proj;
+            ubo.params0 = glm::vec4(
+              settings.temporal_blend,
+              history_valid ? 1.f : 0.f,
+              normal ? 1.f : 0.f,
+              0.f
+            );
+            ubo.params1 = glm::vec4(
+              1.f / float(std::max(full_extent.width, 1u)),
+              1.f / float(std::max(full_extent.height, 1u)),
+              1.f / float(std::max(half_extent.width, 1u)),
+              1.f / float(std::max(half_extent.height, 1u))
+            );
+            ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+            ctx.push_data(
+              SsgiDenoisePush {
+                raw_image.image,
+                raw_image.sampler,
+                depth_image.image,
+                depth_image.sampler,
+                normal_image.image,
+                normal_image.sampler,
+                history_image.image,
+                history_image.sampler,
+                ubo_address,
+              }
+            );
+            ctx.draw(3);
+            state.extent = full_extent;
+            state.prev_view_proj = camera.view_proj_unjittered;
+            state.active = true;
+            return hierro::Ok();
           }
         );
-        ctx.draw(3);
-        state.extent = full_extent;
-        state.prev_view_proj = camera.view_proj_unjittered;
-        state.active = true;
-        return hierro::Ok();
-      }
-    );
 
-    auto& copy = graph.add_pass("ssgi_copy_history");
-    copy.read(denoised).write_color(
-      ColorAttachment { history, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } }
-    );
-    RETURN_IF_ERROR(copy.attach_pipeline(
-      this->config_.denoise_shader_path,
-      GraphicsPipelineState { .cull_mode = CullMode::eNone }
-    ));
-    copy.on_execute([denoised](RenderContext& ctx) -> hierro::Status {
-      ASSIGN_OR_RETURN(auto image, ctx.sampled(denoised));
-      SsgiDenoiseUbo ubo;
-      ubo.params0 = glm::vec4(0.f, 0.f, 0.f, 1.f);
-      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-      ctx.push_data(
-        SsgiDenoisePush {
-          image.image,
-          image.sampler,
-          UINT32_MAX,
-          UINT32_MAX,
-          UINT32_MAX,
-          UINT32_MAX,
-          UINT32_MAX,
-          UINT32_MAX,
-          ubo_address,
+        auto& copy = graph.add_pass("ssgi_copy_history");
+        copy.read(denoised).write_color(
+          ColorAttachment { history, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } }
+        );
+        RETURN_IF_ERROR(copy.attach_pipeline(
+          this->config_.denoise_shader_path,
+          GraphicsPipelineState { .cull_mode = CullMode::eNone }
+        ));
+        copy.on_execute([denoised](RenderContext& ctx) -> hierro::Status {
+          ASSIGN_OR_RETURN(auto image, ctx.sampled(denoised));
+          SsgiDenoiseUbo ubo;
+          ubo.params0 = glm::vec4(0.f, 0.f, 0.f, 1.f);
+          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+          ctx.push_data(
+            SsgiDenoisePush {
+              image.image,
+              image.sampler,
+              UINT32_MAX,
+              UINT32_MAX,
+              UINT32_MAX,
+              UINT32_MAX,
+              UINT32_MAX,
+              UINT32_MAX,
+              ubo_address,
+            }
+          );
+          ctx.draw(3);
+          return hierro::Ok();
+        });
+
+        auto& composite = graph.add_pass("ssgi_composite");
+        composite.read(*input, denoised, *depth);
+        if (normal) {
+          composite.read(*normal);
         }
-      );
-      ctx.draw(3);
-      return hierro::Ok();
-    });
-
-    auto& composite = graph.add_pass("ssgi_composite");
-    composite.read(*input, denoised, *depth);
-    if (normal) {
-      composite.read(*normal);
-    }
-    if (albedo) {
-      composite.read(*albedo);
-    }
-    composite.write_color(ColorAttachment { output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
-    RETURN_IF_ERROR(composite.attach_pipeline(
-      this->config_.composite_shader_path,
-      GraphicsPipelineState { .cull_mode = CullMode::eNone }
-    ));
-    composite.on_execute(
-      [world_ptr, input, denoised, depth, albedo, normal](RenderContext& ctx) -> hierro::Status {
-        const auto& camera = world_ptr->resource<FrameCamera>();
-        const auto& settings = world_ptr->resource<SsgiSettings>();
-        const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
-        ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
-        ASSIGN_OR_RETURN(auto gi_image, ctx.sampled(denoised));
-        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
-        SampledImage albedo_image {};
-        SampledImage normal_image {};
         if (albedo) {
-          ASSIGN_OR_RETURN(albedo_image, ctx.sampled(*albedo));
+          composite.read(*albedo);
         }
-        if (normal) {
-          ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
-        }
-        SsgiCompositeUbo ubo;
-        ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
-        ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
-        ubo.params0 = glm::vec4(settings.intensity, settings.debug_only ? 1.f : 0.f, 0.f, 0.f);
-        ubo.params1 =
-          glm::vec4(normal ? 1.f : 0.f, albedo ? 1.f : 0.f, settings.enabled ? 1.f : 0.f, 0.f);
-        ubo.screen = glm::vec4(
-          1.f / float(std::max(extent.width, 1u)),
-          1.f / float(std::max(extent.height, 1u)),
-          0.f,
-          0.f
-        );
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-        ctx.push_data(
-          SsgiCompositePush {
-            color_image.image,
-            color_image.sampler,
-            gi_image.image,
-            gi_image.sampler,
-            depth_image.image,
-            depth_image.sampler,
-            albedo_image.image,
-            albedo_image.sampler,
-            normal_image.image,
-            normal_image.sampler,
-            ubo_address,
+        composite.write_color(ColorAttachment { output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
+        RETURN_IF_ERROR(composite.attach_pipeline(
+          this->config_.composite_shader_path,
+          GraphicsPipelineState { .cull_mode = CullMode::eNone }
+        ));
+        composite.on_execute(
+          [world_ptr, input, denoised, depth, albedo, normal](
+            RenderContext& ctx
+          ) -> hierro::Status {
+            const auto& camera = world_ptr->resource<FrameCamera>();
+            const auto& settings = world_ptr->resource<SsgiSettings>();
+            const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+            ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
+            ASSIGN_OR_RETURN(auto gi_image, ctx.sampled(denoised));
+            ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
+            SampledImage albedo_image {};
+            SampledImage normal_image {};
+            if (albedo) {
+              ASSIGN_OR_RETURN(albedo_image, ctx.sampled(*albedo));
+            }
+            if (normal) {
+              ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+            }
+            SsgiCompositeUbo ubo;
+            ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
+            ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
+            ubo.params0 = glm::vec4(settings.intensity, settings.debug_only ? 1.f : 0.f, 0.f, 0.f);
+            ubo.params1 =
+              glm::vec4(normal ? 1.f : 0.f, albedo ? 1.f : 0.f, settings.enabled ? 1.f : 0.f, 0.f);
+            ubo.screen = glm::vec4(
+              1.f / float(std::max(extent.width, 1u)),
+              1.f / float(std::max(extent.height, 1u)),
+              0.f,
+              0.f
+            );
+            ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+            ctx.push_data(
+              SsgiCompositePush {
+                color_image.image,
+                color_image.sampler,
+                gi_image.image,
+                gi_image.sampler,
+                depth_image.image,
+                depth_image.sampler,
+                albedo_image.image,
+                albedo_image.sampler,
+                normal_image.image,
+                normal_image.sampler,
+                ubo_address,
+              }
+            );
+            ctx.draw(3);
+            return hierro::Ok();
           }
         );
-        ctx.draw(3);
         return hierro::Ok();
       }
-    );
-    return hierro::Ok();
-  });
+    )
+    .in_set<SsgiResolveSet>()
+    .after<SsgiTraceSet>()
+    .after<SsgiFallbackSet>();
   return hierro::Ok();
 }
 

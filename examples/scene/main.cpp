@@ -212,6 +212,7 @@ void print_usage() {
     "  --shadow-cascades 1..4  --debug-cascades\n"
     "  --culling none|frustum|occlusion|both  --log-culling\n"
     "  --sync-load                    block on glTF loading instead of using the background loader\n"
+    "  --no-ssr-rt-fallback  --no-ssgi-rt-fallback  --no-rt-fallback\n"
     "  --no-debug-ui  --no-ssr  --no-ssgi\n"
     "  --no-shadows  --no-skybox  --no-post-process  --no-bloom\n"
   );
@@ -224,6 +225,8 @@ int main(int argc, char** argv) {
   config.aa = hierro::AntiAliasingMode::Taa;
   config.enable_ssr = true;
   config.enable_ssgi = true;
+  config.enable_ssr_rt_fallback = true;
+  config.enable_ssgi_rt_fallback = true;
   bool log_culling = false;
   bool no_debug_ui = false;
   bool sync_load = false;
@@ -288,6 +291,13 @@ int main(int argc, char** argv) {
       config.enable_ssr = false;
     } else if (argument == "--no-ssgi") {
       config.enable_ssgi = false;
+    } else if (argument == "--no-ssr-rt-fallback") {
+      config.enable_ssr_rt_fallback = false;
+    } else if (argument == "--no-ssgi-rt-fallback") {
+      config.enable_ssgi_rt_fallback = false;
+    } else if (argument == "--no-rt-fallback") {
+      config.enable_ssr_rt_fallback = false;
+      config.enable_ssgi_rt_fallback = false;
     } else if (argument == "--culling" && i + 1 < argc) {
       const std::string_view value(argv[++i]);
       if (value == "none") {

@@ -89,6 +89,7 @@ struct RenderGraph::Impl {
   ImageId add_depth_target(Format format, SampleCount samples);
   ImageId add_color_target_scaled(Format format, uint32_t divisor);
   ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
+  ImageId add_storage_target_scaled(Format format, uint32_t divisor);
   ImageId add_storage_target(Format format, hierro::Extent2D extent);
   ImageId add_depth_target(Format format = Format::eD32Sfloat);
   ImageId add_depth_target(Format format, hierro::Extent2D extent);
