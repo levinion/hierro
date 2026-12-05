@@ -8,116 +8,72 @@
 #include <utility>
 #include <vector>
 #include <hierro/scene.hpp>
-#include <hierro/ui/font.hpp>
-#include <hierro/ui/ui_builder.hpp>
-#include <hierro/ui/ui_hit_test.hpp>
-#include <hierro/ui/ui_layout.hpp>
+#include <hierro/ui/ui_components.hpp>
 
 namespace {
 
-struct HudState {
-  hierro::FontAtlas font;
+struct HudEntities {
   hierro::MainRendererMode renderer = hierro::MainRendererMode::Deferred;
-  bool pip_enabled = true;
+  entt::entity fps = entt::null;
+  entt::entity pip = entt::null;
   bool show_pip = true;
 };
 
 hierro::Status
 setup_native_hud(hierro::World& world, hierro::MainRendererMode renderer, bool pip_enabled) {
-  auto* render = world.try_resource<hierro::RenderDevice>();
-  if (!render) {
-    return hierro::FailedPrecondition("native HUD requires RenderPlugin");
+  auto& hud = world.ensure_resource<HudEntities>();
+  hud.renderer = renderer;
+  hud.fps = world.spawn(
+    hierro::UiNode::anchored(hierro::UiAnchor::TopRight, { 20.f, 18.f })
+      .row()
+      .center()
+      .pad(hierro::UiEdges::symmetric(14.f, 13.f)),
+    hierro::UiStyle::glass_pill(16.f),
+    hierro::UiText { "FPS ---    DEFERRED" },
+    hierro::UiInteraction {}
+  );
+  if (pip_enabled) {
+    const auto card = world.spawn(
+      hierro::UiNode::anchored(hierro::UiAnchor::BottomRight, { 20.f, 20.f })
+        .size(320.f, 180.f)
+        .pad(hierro::UiEdges::all(8.f))
+        .clip(),
+      hierro::UiStyle::card(12.f),
+      hierro::UiGraphImage { "camera.pip" }
+    );
+    const auto label = world.spawn(
+      hierro::UiNode {}.pad(hierro::UiEdges::all(5.f)),
+      hierro::UiStyle::solid(0x101820aau, 6.f),
+      hierro::UiText { "PIP" }
+    );
+    world.set_parent(label, card);
+    hud.pip = card;
   }
-  ASSIGN_OR_RETURN(auto font, hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2));
-  world.insert_resource<HudState>(HudState { std::move(font), renderer, pip_enabled, true });
   return hierro::Ok();
 }
 
-void draw_native_hud(hierro::World& world) {
-  auto* hud = world.try_resource<HudState>();
-  auto* render = world.try_resource<hierro::RenderDevice>();
+void update_native_hud(hierro::World& world) {
+  auto* hud = world.try_resource<HudEntities>();
   auto* time = world.try_resource<hierro::Time>();
-  if (!hud || !render || !time) {
+  if (!hud || !time) {
     return;
   }
   const float fps = time->delta_seconds > 0.00001f ? 1.f / time->delta_seconds : 0.f;
   const char* renderer = hud->renderer == hierro::MainRendererMode::Deferred
     ? "DEFERRED"
     : (hud->renderer == hierro::MainRendererMode::Forward ? "FORWARD" : "RAYTRACE");
+  char label[64];
+  std::snprintf(label, sizeof(label), "FPS %3.0f    %s", fps, renderer);
+  if (auto* text = world.registry().try_get<hierro::UiText>(hud->fps); text) {
+    text->text = label;
+  }
   if (
     auto* input = world.try_resource<hierro::Input>(); input && input->just_pressed(hierro::Key::F2)
   ) {
     hud->show_pip = !hud->show_pip;
-  }
-  char label[64];
-  std::snprintf(label, sizeof(label), "FPS %3.0f    %s", fps, renderer);
-  const glm::vec2 text_size = hud->font.measure_text(label);
-  const auto extent = render->get_renderer().get_extent();
-  const int32_t width = std::max(180, int32_t(text_size.x) + 28);
-  const int32_t x = std::max(12, int32_t(extent.width) - width - 20);
-  const int32_t y = 18;
-  const float capsule_height = std::max(44.f, text_size.y + 20.f);
-  hierro::UiLayoutNode root {
-    .id = 1,
-    .dir = hierro::UiLayoutDir::Row,
-    .align = hierro::UiAlign::Center,
-    .padding = hierro::UiEdges { 14.f, 0.f, 14.f, 0.f },
-    .width = hierro::UiSize::fixed(float(width)),
-    .height = hierro::UiSize::fixed(capsule_height),
-  };
-  root.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 2,
-      .width = hierro::UiSize::fixed(text_size.x),
-      .height = hierro::UiSize::fixed(text_size.y),
+    if (auto* node = world.registry().try_get<hierro::UiNode>(hud->pip); node) {
+      node->visible = hud->show_pip;
     }
-  );
-  const auto layout = hierro::solve_ui_layout(
-    root,
-    hierro::UiRect {
-      x,
-      y,
-      static_cast<uint32_t>(width),
-      static_cast<uint32_t>(capsule_height),
-    }
-  );
-  const auto bounds = layout.at(1);
-  const auto text_bounds = layout.at(2);
-  hierro::UiBuilder builder(hierro::ui_layer::kOverlay);
-  builder.add_backdrop_blur(bounds, glm::vec4(16.f), 8.f, 0x55141820u, 1.f, 0xffffff33u);
-  builder.add_shadow(bounds, glm::vec4(16.f), glm::vec2(0.f, 4.f), 8.f, 0x00000080u);
-  builder.add_rounded_rect(bounds, glm::vec4(16.f), 0x101820aau, 1.f, 0xffffff33u);
-  builder
-    .add_text(hud->font, glm::vec2(float(text_bounds.x), float(text_bounds.y)), label, 0xffffffffu);
-  if (hud->pip_enabled && hud->show_pip) {
-    const auto pip_image = render->graph().find_image("camera.pip");
-    if (pip_image) {
-      const int32_t pip_width = 320;
-      const int32_t pip_height = 180;
-      const int32_t pip_x = std::max(12, int32_t(extent.width) - pip_width - 20);
-      const int32_t pip_y = std::max(12, int32_t(extent.height) - pip_height - 20);
-      const hierro::UiRect pip_bounds { pip_x, pip_y, pip_width, pip_height };
-      builder.add_shadow(pip_bounds, glm::vec4(12.f), glm::vec2(0.f, 5.f), 10.f, 0x00000099u);
-      builder.add_rounded_rect(pip_bounds, glm::vec4(12.f), 0x101820ccu, 1.f, 0xffffff44u);
-      builder.add_graph_image(pip_bounds, *pip_image, glm::vec4(12.f), 0xffffffffu);
-      builder
-        .add_text(hud->font, glm::vec2(float(pip_x) + 8.f, float(pip_y) + 4.f), "PIP", 0xffffffffu);
-    }
-  }
-  if (auto* queue = world.try_resource<hierro::UiDrawQueue>(); queue) {
-    builder.submit(*queue);
-  }
-  if (auto* hits = world.try_resource<hierro::UiHitTestQueue>(); hits) {
-    hits->submit(
-      hierro::UiHitRegion {
-        .id = 0x48445231u,
-        .z_layer = hierro::ui_layer::kOverlay,
-        .bounds = bounds,
-        .corner_radii = glm::vec4(16.f),
-        .clip = {},
-        .opaque_to_pointer = true,
-      }
-    );
   }
 }
 

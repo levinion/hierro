@@ -1,11 +1,14 @@
 #include "hierro/ui/ui_render_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/input.hpp"
+#include "hierro/core/surface_provider.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/ui/ui_components.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_hit_test.hpp"
+#include "hierro/ui/ui_tree.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -85,16 +88,35 @@ hierro::Status UiRenderPlugin::build(App& app) {
   app.world().ensure_resource<UiDrawQueue>();
   app.world().ensure_resource<UiInputCapture>();
   app.world().ensure_resource<UiHitTestQueue>();
+  app.add_system(Stage::Startup, [](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render || world.has_resource<UiDefaultFont>()) {
+      return hierro::Ok();
+    }
+    ASSIGN_OR_RETURN(auto font, FontAtlas::create_builtin_bitmap(render->resources(), 2));
+    world.insert_resource<UiDefaultFont>(UiDefaultFont { std::move(font) });
+    return hierro::Ok();
+  });
   app.add_system(Stage::First, [](World& world) {
     world.resource<UiDrawQueue>().clear();
     world.resource<UiHitTestQueue>().clear();
     world.resource<UiInputCapture>() = {};
   });
+  app.add_system(Stage::PostUpdate, [](World& world) { update_ui_tree(world); });
   app.add_system(Stage::PostUpdate, [](World& world) {
     auto* input = world.try_resource<Input>();
     auto* hits = world.try_resource<UiHitTestQueue>();
     auto* capture = world.try_resource<UiInputCapture>();
-    if (input && hits && capture && hits->hit_test(input->mouse_position()).has_value()) {
+    float content_scale = 1.f;
+    if (
+      auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>(); surface && *surface
+    ) {
+      content_scale = std::max((*surface)->content_scale(), 0.0001f);
+    }
+    if (
+      input && hits && capture
+      && hits->hit_test(input->mouse_position() * content_scale).has_value()
+    ) {
       capture->want_mouse = true;
     }
   });

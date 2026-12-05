@@ -1,22 +1,87 @@
 #include "hierro/hierro.hpp"
+#include "hierro/core/surface_provider.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/ui/font.hpp"
 #include "hierro/ui/ui_builder.hpp"
+#include "hierro/ui/ui_components.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_hit_test.hpp"
 #include "hierro/ui/ui_layout.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
+#include "hierro/ui/ui_tree.hpp"
 #include <array>
 #include <filesystem>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <string_view>
+#include <memory>
 #include <utility>
 #include <vector>
 
 #include "check.hpp"
 
 namespace {
+
+class TestSurfaceProvider final: public hierro::SurfaceProvider {
+public:
+  explicit TestSurfaceProvider(float content_scale) : content_scale_(content_scale) {}
+
+  hierro::Extent2D extent() const override {
+    return { 800, 600 };
+  }
+
+  bool consume_resized() override {
+    return false;
+  }
+
+  bool is_minimized() const override {
+    return false;
+  }
+
+  hierro::StatusOr<std::vector<const char*>> vulkan_instance_extensions() const override {
+    return std::vector<const char*> {};
+  }
+
+  hierro::Status create_vulkan_surface(void*, uint64_t*) const override {
+    return hierro::Unsupported("test surface is headless");
+  }
+
+  float content_scale() const override {
+    return this->content_scale_;
+  }
+
+private:
+  float content_scale_ = 1.f;
+};
+
+hierro::Status setup_ui_world(
+  hierro::World& world,
+  hierro::Extent2D extent = { 800, 600 },
+  float content_scale = 1.f
+) {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless(extent));
+  world.insert_resource<hierro::RenderDevice>(hierro::RenderDevice { std::move(renderer) });
+  world.ensure_resource<hierro::UiDrawQueue>();
+  world.ensure_resource<hierro::UiHitTestQueue>();
+  world.ensure_resource<hierro::UiInputCapture>();
+  world.ensure_resource<hierro::Input>();
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto font, hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2));
+  world.insert_resource<hierro::UiDefaultFont>(hierro::UiDefaultFont { std::move(font) });
+  if (content_scale != 1.f) {
+    auto provider = std::make_shared<TestSurfaceProvider>(content_scale);
+    world.insert_resource<std::shared_ptr<hierro::SurfaceProvider>>(
+      std::shared_ptr<hierro::SurfaceProvider>(std::move(provider))
+    );
+  }
+  return hierro::Ok();
+}
+
+void clear_ui_frame(hierro::World& world) {
+  world.resource<hierro::UiDrawQueue>().clear();
+  world.resource<hierro::UiHitTestQueue>().clear();
+  world.resource<hierro::UiInputCapture>() = {};
+}
 
 hierro::UiDrawList make_list(uint32_t marker) {
   hierro::UiDrawList list;
@@ -508,6 +573,236 @@ hierro::Status run_headless_blur() {
   return hierro::Ok();
 }
 
+hierro::Status run_declarative_anchors() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 800, 600 }, 2.f));
+  world.spawn(
+    hierro::UiNode::anchored(hierro::UiAnchor::TopRight, { 20.f, 18.f }).size(100.f, 40.f)
+  );
+  world.spawn(
+    hierro::UiNode::anchored(hierro::UiAnchor::BottomRight, { 20.f, 20.f }).size(160.f, 90.f)
+  );
+  world.spawn(hierro::UiNode::anchored(hierro::UiAnchor::Center).size(100.f, 50.f));
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto& rects = world.registry().view<hierro::UiComputedRect>();
+  hierro::UiRect top_right {};
+  hierro::UiRect bottom_right {};
+  hierro::UiRect center {};
+  for (const auto entity : rects) {
+    const auto& rect = rects.get<hierro::UiComputedRect>(entity).physical;
+    if (rect.width == 200 && rect.height == 80) {
+      top_right = rect;
+    } else if (rect.width == 320 && rect.height == 180) {
+      bottom_right = rect;
+    } else if (rect.width == 200 && rect.height == 100) {
+      center = rect;
+    }
+  }
+  test::check(
+    top_right == hierro::UiRect { 560, 36, 200, 80 },
+    "TopRight anchor uses physical viewport bounds and content scale"
+  );
+  test::check(
+    bottom_right == hierro::UiRect { 440, 380, 320, 180 },
+    "BottomRight anchor subtracts the logical right and bottom offsets"
+  );
+  test::check(
+    center == hierro::UiRect { 300, 250, 200, 100 },
+    "Center anchor centers the logical node before scaling"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_declarative_fit_and_text() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world));
+  const auto root = world.spawn(
+    hierro::UiNode {}.size(200.f, 80.f).row(10.f).center().pad(hierro::UiEdges::all(20.f))
+  );
+  const auto label = world.spawn(hierro::UiNode {}, hierro::UiText { "FPS 60" });
+  const auto box = world.spawn(hierro::UiNode {}.size(20.f, 20.f));
+  world.set_parent(label, root);
+  world.set_parent(box, root);
+
+  const auto fit = world.spawn(hierro::UiNode {}.column(4.f).pad(hierro::UiEdges::all(6.f)));
+  const auto fit_text = world.spawn(hierro::UiNode {}, hierro::UiText { "HELLO" });
+  const auto fit_box = world.spawn(hierro::UiNode {}.size(10.f, 8.f));
+  world.set_parent(fit_text, fit);
+  world.set_parent(fit_box, fit);
+
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto& registry = world.registry();
+  const auto& label_rect = registry.get<hierro::UiComputedRect>(label).physical;
+  const auto& box_rect = registry.get<hierro::UiComputedRect>(box).physical;
+  const auto& root_rect = registry.get<hierro::UiComputedRect>(root).physical;
+  const auto& fit_rect = registry.get<hierro::UiComputedRect>(fit).physical;
+  const auto& font = world.resource<hierro::UiDefaultFont>().font;
+  const auto text_extent = font.measure_text("HELLO");
+  const float expected_fit_width = std::max(text_extent.x, 10.f) + 12.f;
+  const float expected_fit_height = std::max(text_extent.y, font.line_height()) + 8.f + 4.f + 12.f;
+  test::check(
+    root_rect == hierro::UiRect { 0, 0, 200, 80 },
+    "fixed root layout uses the requested logical size"
+  );
+  test::check(
+    label_rect.x == 20 && label_rect.width == uint32_t(std::lround(font.measure_text("FPS 60").x))
+      && label_rect.y + int32_t(label_rect.height) <= 60,
+    "text nodes inherit row padding and stay vertically centered without clipping"
+  );
+  test::check(
+    box_rect.x == 20 + int32_t(label_rect.width) + 10 && box_rect.y == 30,
+    "row gap and centered cross-axis positioning are applied to children"
+  );
+  test::check(
+    fit_rect.width == uint32_t(std::lround(expected_fit_width))
+      && fit_rect.height == uint32_t(std::lround(expected_fit_height)),
+    "fit() column measures text and children to its intrinsic size"
+  );
+  test::check(
+    label_rect.height >= uint32_t(std::lround(font.line_height())),
+    "text layout keeps the complete line height"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_declarative_hidden_subtree() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world));
+  auto parent = hierro::UiNode {}.size(100.f, 100.f);
+  parent.visible = false;
+  const auto parent_entity = world.spawn(parent, hierro::UiStyle::solid(0xff0000ffu, 8.f));
+  const auto child_entity = world.spawn(
+    hierro::UiNode {}.size(40.f, 40.f),
+    hierro::UiStyle::solid(0x00ff00ffu, 4.f),
+    hierro::UiInteraction {}
+  );
+  world.set_parent(child_entity, parent_entity);
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(
+    world.resource<hierro::UiDrawQueue>().batches.empty(),
+    "hiding a parent suppresses its entire subtree's draw commands"
+  );
+  test::check(
+    world.resource<hierro::UiHitTestQueue>().regions.empty(),
+    "hiding a parent suppresses its entire subtree's hit regions"
+  );
+  test::check(
+    !world.registry().get<hierro::UiInteraction>(child_entity).hovered,
+    "hidden subtrees reset interaction state"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_declarative_interaction() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 200, 200 }));
+  const auto low = world.spawn(
+    hierro::UiNode {}.size(100.f, 100.f).layer(hierro::ui_layer::kContent),
+    hierro::UiStyle::solid(0xff000080u),
+    hierro::UiInteraction {}
+  );
+  const auto high = world.spawn(
+    hierro::UiNode {}.size(50.f, 50.f).layer(hierro::ui_layer::kOverlay),
+    hierro::UiStyle::solid(0x00ff0080u),
+    hierro::UiInteraction {}
+  );
+  auto& input = world.resource<hierro::Input>();
+  input.apply(hierro::MouseMotionEvent { .x = 10.f, .y = 10.f });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(
+    world.registry().get<hierro::UiInteraction>(high).hovered
+      && !world.registry().get<hierro::UiInteraction>(low).hovered,
+    "the highest z-layer interaction wins hovering"
+  );
+  test::check(
+    world.resource<hierro::UiInputCapture>().want_mouse,
+    "a hovered blocking UI node captures the pointer"
+  );
+
+  input.begin_frame();
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Pressed,
+    }
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto& pressed = world.registry().get<hierro::UiInteraction>(high);
+  test::check(
+    pressed.pressed && pressed.just_clicked,
+    "left press updates hovered interaction state"
+  );
+
+  input.begin_frame();
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Released,
+    }
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto& released = world.registry().get<hierro::UiInteraction>(high);
+  test::check(
+    !released.pressed && released.just_clicked,
+    "left release reports a click without leaving pressed set"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_declarative_headless_render() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(
+    hierro::RenderConfig { W, H, hierro::Format::eR8G8B8A8Unorm }
+  );
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("declarative UI test requires RenderPlugin");
+    }
+    (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    return hierro::Ok();
+  });
+  hierro::UiRenderConfig config;
+  config.target = hierro::ImageId { 1 };
+  app.add_plugin<hierro::UiRenderPlugin>(config);
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+    world.spawn(
+      hierro::UiNode::anchored(hierro::UiAnchor::TopLeft, { 8.f, 8.f }).size(48.f, 28.f),
+      hierro::UiStyle::solid(0x204060ffu, 6.f),
+      hierro::UiText { "OK" },
+      hierro::UiInteraction {}
+    );
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  uint32_t non_background = 0;
+  uint32_t bright_pixels = 0;
+  for (size_t i = 0; i + 3 < snapshot.pixels.size(); i += 4) {
+    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+      ++non_background;
+    }
+    if (snapshot.pixels[i] > 180 && snapshot.pixels[i + 1] > 180 && snapshot.pixels[i + 2] > 180) {
+      ++bright_pixels;
+    }
+  }
+  test::check(
+    app.world().has_resource<hierro::UiDefaultFont>(),
+    "UiRenderPlugin installs the builtin default font"
+  );
+  test::check(non_background > 100, "declarative UI nodes render through UiBuilder");
+  test::check(bright_pixels > 8, "declarative UI text renders through the default font");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -518,5 +813,10 @@ int main() {
   EXIT_IF_ERROR(run_hit_testing());
   EXIT_IF_ERROR(run_headless_overlay());
   EXIT_IF_ERROR(run_headless_blur());
+  EXIT_IF_ERROR(run_declarative_anchors());
+  EXIT_IF_ERROR(run_declarative_fit_and_text());
+  EXIT_IF_ERROR(run_declarative_hidden_subtree());
+  EXIT_IF_ERROR(run_declarative_interaction());
+  EXIT_IF_ERROR(run_declarative_headless_render());
   return test::report();
 }

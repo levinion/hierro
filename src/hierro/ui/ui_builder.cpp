@@ -285,20 +285,31 @@ void UiBuilder::add_text(
   uint32_t rgba,
   float max_width
 ) {
-  if (!font.valid() || utf8.empty()) {
+  this->add_text_scaled(font, pos, utf8, rgba, max_width, 1.f);
+}
+
+void UiBuilder::add_text_scaled(
+  const FontAtlas& font,
+  glm::vec2 pos,
+  std::string_view utf8,
+  uint32_t rgba,
+  float max_width,
+  float scale
+) {
+  if (!font.valid() || utf8.empty() || scale <= 0.f) {
     return;
   }
-  const auto layout = font.layout_text(utf8, max_width);
+  const auto layout = font.layout_text(utf8, max_width > 0.f ? max_width / scale : 0.f);
   const uint32_t color = pack_rgba(rgba);
   for (const auto& text_glyph : layout.glyphs) {
     if (text_glyph.glyph.size.x <= 0.f || text_glyph.glyph.size.y <= 0.f) {
       continue;
     }
     this->append_quad(
-      pos.x + text_glyph.position.x,
-      pos.y + text_glyph.position.y,
-      text_glyph.glyph.size.x,
-      text_glyph.glyph.size.y,
+      pos.x + text_glyph.position.x * scale,
+      pos.y + text_glyph.position.y * scale,
+      text_glyph.glyph.size.x * scale,
+      text_glyph.glyph.size.y * scale,
       glm::vec4(0.f),
       text_glyph.glyph.uv_min,
       text_glyph.glyph.uv_max,

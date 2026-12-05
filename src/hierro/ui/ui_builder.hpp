@@ -55,6 +55,14 @@ public:
     uint32_t rgba,
     float max_width = 0.f
   );
+  void add_text_scaled(
+    const FontAtlas& font,
+    glm::vec2 pos,
+    std::string_view utf8,
+    uint32_t rgba,
+    float max_width,
+    float scale
+  );
   void add_backdrop_blur(
     UiRect bounds,
     glm::vec4 radii = {},

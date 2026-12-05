@@ -166,7 +166,7 @@ int main(int argc, char** argv) {
         return setup_native_hud(world, renderer, pip_enabled);
       }
     )
-    .add_system(hierro::Stage::Update, [](hierro::World& world) { draw_native_hud(world); });
+    .add_system(hierro::Stage::Update, [](hierro::World& world) { update_native_hud(world); });
 
   if (pip_enabled) {
     hierro::SecondaryCameraConfig secondary;
