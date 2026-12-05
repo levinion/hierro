@@ -175,7 +175,7 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
     RtHit hit;
     bool found = false;
     for (uint attempt = 0u; attempt < 4u; ++attempt) {
-      hit = trace_closest(push.trace, ray_origin, ray_direction, 0.001, 1.0e30);
+      hit = trace_closest(push.trace, ray_origin, ray_direction, 0.001, 1.0e30, 0u);
       if (!hit.hit) {
         break;
       }
@@ -211,7 +211,7 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
     const float3 soft_sun = sun_direction_soft(rng, ubo.sun_direction.w);
     if (
       dot(surface.normal, soft_sun) > 0.0
-      && !trace_any_hit(push.trace, position, soft_sun, 0.02, 1.0e30)
+      && !trace_any_hit(push.trace, position, soft_sun, 0.02, 1.0e30, 0u)
     ) {
       radiance += throughput
         * eval_pbr(surface.albedo,
@@ -234,7 +234,7 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
       const float3 light_dir = to_light / distance;
       if (
         dot(surface.normal, light_dir) <= 0.0
-        || trace_any_hit(push.trace, position, light_dir, 0.02, distance - 0.02)
+        || trace_any_hit(push.trace, position, light_dir, 0.02, distance - 0.02, 0u)
       ) {
         continue;
       }

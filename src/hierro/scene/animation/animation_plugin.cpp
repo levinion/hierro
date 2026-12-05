@@ -1,5 +1,6 @@
 #include "hierro/scene/animation/animation_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/core/parallel.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/core/world.hpp"
@@ -370,6 +371,58 @@ std::vector<PluginId> AnimationPlugin::requires_plugins() const {
 hierro::Status AnimationPlugin::build(App& app) {
   app.world().ensure_resource<Assets<AnimationClip>>();
   TaskPool* pool = &app.task_pool();
+
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(world, "Animation", 195, false, [](World& w, DebugUi& ui) {
+      auto& registry = w.registry();
+      auto view = registry.view<AnimationPlayer>();
+      if (view.empty()) {
+        return;
+      }
+      const auto entity = *view.begin();
+      if (!registry.valid(entity)) {
+        return;
+      }
+      auto& player = view.get<AnimationPlayer>(entity);
+      const auto* clips = w.try_resource<Assets<AnimationClip>>();
+      if (!clips || player.clips.empty()) {
+        ui.text_muted("No animation clips");
+        return;
+      }
+
+      int current = player.active_clip_index < player.clips.size()
+        ? static_cast<int>(player.active_clip_index)
+        : 0;
+      std::vector<std::string_view> names;
+      names.reserve(player.clips.size());
+      for (size_t i = 0; i < player.clips.size(); ++i) {
+        if (const auto* clip = clips->get(player.clips[i]); clip) {
+          names.push_back(clip->name);
+        } else {
+          names.push_back("<missing>");
+        }
+      }
+      if (ui.combo("Clip", current, names)) {
+        player.play(static_cast<uint32_t>(current));
+      }
+      ui.checkbox("Playing", player.playing);
+      ui.slider_float("Speed", player.speed, 0.f, 3.f);
+      ui.checkbox("Loop", player.looping);
+      if (const auto* clip = clips->get(player.active_clip); clip) {
+        ui.text("Time: " + std::to_string(player.time) + " / " + std::to_string(clip->duration));
+      }
+      if (player.clips.size() > 1 && ui.button("Crossfade Next")) {
+        const size_t next = (size_t(current) + 1u) % player.clips.size();
+        player.crossfade(player.clips[next], 0.3f, player.looping);
+      }
+      if (ui.button("Restart")) {
+        player.time = 0.f;
+        player.previous_clip = {};
+        player.crossfade_duration = 0.f;
+        player.playing = true;
+      }
+    });
+  });
 
   app
     .add_system(

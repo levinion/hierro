@@ -1,6 +1,7 @@
 #include "hierro/scene/post/taa_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
@@ -71,6 +72,30 @@ std::vector<std::string_view> TaaPlugin::after_slots() const {
 hierro::Status TaaPlugin::build(App& app) {
   app.world().ensure_resource<TaaSettings>();
   app.world().ensure_resource<TaaState>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Anti-Aliasing (TAA)",
+      150,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<TaaSettings>();
+        if (!settings) {
+          return;
+        }
+        std::array<std::string_view, 3> presets { "Off", "Balanced", "Sharp" };
+        int preset = static_cast<int>(settings->preset);
+        if (ui.combo("Preset", preset, presets)) {
+          apply_preset(*settings, static_cast<TaaPreset>(preset));
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        if (ui.slider_float("History weight", settings->history_weight, 0.5f, 0.99f)) {
+          settings->blend_factor = 1.f - settings->history_weight;
+        }
+        ui.text_muted("Higher history weight is softer; lower is sharper.");
+      }
+    );
+  });
   app.world().ensure_resource<FrameTemporalCamera>();
   app
     .add_system(
@@ -105,7 +130,28 @@ hierro::Status TaaPlugin::build(App& app) {
     if (!state.active) {
       return hierro::Ok();
     }
+    const auto& settings = world.resource<TaaSettings>();
     auto& temporal = world.resource<FrameTemporalCamera>();
+    if (!settings.enabled) {
+      temporal.history_valid = false;
+      if (auto* render = world.try_resource<RenderDevice>(); render) {
+        if (auto* resolve = render->graph().find_pass("taa_resolve"); resolve) {
+          resolve->set_enabled(true);
+        }
+        if (auto* history = render->graph().find_pass("taa_copy_history"); history) {
+          history->set_enabled(false);
+        }
+      }
+      return hierro::Ok();
+    }
+    if (auto* render = world.try_resource<RenderDevice>(); render) {
+      if (auto* resolve = render->graph().find_pass("taa_resolve"); resolve) {
+        resolve->set_enabled(true);
+      }
+      if (auto* history = render->graph().find_pass("taa_copy_history"); history) {
+        history->set_enabled(true);
+      }
+    }
     if (temporal.frame_index == 0) {
       temporal.prev_view_proj_unjittered = camera->view_proj_unjittered;
     }
@@ -208,13 +254,18 @@ hierro::Status TaaPlugin::build(App& app) {
           }
         );
         ctx.draw(3);
-        temporal.history_valid = true;
-        temporal.prev_view_proj_unjittered = camera.view_proj_unjittered;
+        temporal.history_valid = settings.enabled;
+        if (settings.enabled) {
+          temporal.prev_view_proj_unjittered = camera.view_proj_unjittered;
+        }
         return hierro::Ok();
       }
     );
 
     graph.add_copy_pass("taa_copy_history", taa_output, taa_history);
+    if (auto* history = graph.find_pass("taa_copy_history"); history) {
+      history->set_enabled(world.resource<TaaSettings>().enabled);
+    }
 
     world.resource<TaaState>().active = true;
     return hierro::Ok();

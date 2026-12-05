@@ -15,6 +15,7 @@ struct RtFallbackUbo {
   float4 sky_horizon;
   float4 ground_color;
   float4 screen; // inv_half_width, inv_half_height, near_plane, far_plane
+  float4 params2; // x=max trace steps
 };
 
 struct RtFallbackPush {
@@ -51,9 +52,16 @@ float3 shade_fallback_hit(RtFallbackUbo ubo, RtHit hit, float3 view_dir, float m
   const float ndotl = saturate(dot(normal, sun_dir));
   float visibility = 1.0;
   if (ubo.params1.x > 0.5 && ndotl > 0.0) {
-    visibility =
-      trace_any_hit(push.trace, hit.position + normal * 0.02, sun_dir, 0.02, max_distance) ? 0.0
-                                                                                           : 1.0;
+    visibility = trace_any_hit(
+                   push.trace,
+                   hit.position + normal * 0.02,
+                   sun_dir,
+                   0.02,
+                   max_distance,
+                   uint(ubo.params2.x)
+                 )
+      ? 0.0
+      : 1.0;
   }
   const float3 sun = albedo * (1.0 / 3.14159265359) * ubo.sun_color.rgb * ndotl * visibility;
   const float3 sky = sample_sky_radiance(
@@ -154,7 +162,14 @@ float3 ssgi_direction(float2 pixel, float frame, float3 normal) {
     direction = reflect(-view_dir, normal);
   }
 
-  const RtHit hit = trace_closest(push.trace, world + normal * 0.02, direction, 0.0, ubo.params0.x);
+  const RtHit hit = trace_closest(
+    push.trace,
+    world + normal * 0.02,
+    direction,
+    0.0,
+    ubo.params0.x,
+    uint(ubo.params2.x)
+  );
   float3 result = float3(0.0);
   if (hit.hit) {
     result = shade_fallback_hit(ubo, hit, view_dir, ubo.params0.x);

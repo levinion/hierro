@@ -440,7 +440,36 @@ hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<FrameDraws>();
   app.world().ensure_resource<VisibleDraws>();
   app.world().ensure_resource<FrameSecondaryCameras>();
-  app.add_system(Stage::Startup, [](World& world) { register_scene_debug_panels(world); });
+
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Camera & Environment",
+      100,
+      false,
+      [](World& w, DebugUi& ui) {
+        if (const auto* camera = w.try_resource<FrameCamera>(); camera) {
+          ui.text(
+            "Position: " + std::to_string(camera->camera_pos.x) + ", "
+            + std::to_string(camera->camera_pos.y) + ", " + std::to_string(camera->camera_pos.z)
+          );
+          ui.text("FOV: " + std::to_string(camera->fov_y_deg));
+        }
+        if (auto* environment = w.try_resource<Environment>(); environment) {
+          ui.slider_float("IBL intensity", environment->ibl_intensity, 0.f, 2.f);
+        }
+        auto sun_view = w.registry().view<DirectionalLight>();
+        if (!sun_view.empty()) {
+          auto& sun = sun_view.get<DirectionalLight>(*sun_view.begin());
+          ui.slider_float("Sun intensity", sun.intensity, 0.f, 10.f);
+          ui.slider_float("Sun red", sun.color.x, 0.f, 1.f);
+          ui.slider_float("Sun green", sun.color.y, 0.f, 1.f);
+          ui.slider_float("Sun blue", sun.color.z, 0.f, 1.f);
+          ui.checkbox("Sun casts shadows", sun.cast_shadows);
+        }
+      }
+    );
+  });
 
   app
     .add_system(

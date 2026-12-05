@@ -1,7 +1,14 @@
 #include "bindless_rt.slang"
 #include "hierro_scene_rt_types.slang"
 
-RtHit trace_closest(RtTraceScene scene, float3 origin, float3 direction, float t_min, float t_max) {
+RtHit trace_closest(
+  RtTraceScene scene,
+  float3 origin,
+  float3 direction,
+  float t_min,
+  float t_max,
+  uint max_steps
+) {
   RtHit result;
   result.t = t_max;
   result.position = float3(0.0);
@@ -54,7 +61,14 @@ RtHit trace_closest(RtTraceScene scene, float3 origin, float3 direction, float t
   return result;
 }
 
-bool trace_any_hit(RtTraceScene scene, float3 origin, float3 direction, float t_min, float t_max) {
+bool trace_any_hit(
+  RtTraceScene scene,
+  float3 origin,
+  float3 direction,
+  float t_min,
+  float t_max,
+  uint max_steps
+) {
   if (scene.instance_count == 0u) {
     return false;
   }

@@ -4,6 +4,7 @@ using hierro::test_support::DefaultPluginsOptions;
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/scene.hpp"
 
 namespace {
@@ -334,7 +335,156 @@ hierro::Status run_custom_material() {
   return hierro::Ok();
 }
 
+hierro::Status run_debug_registration_and_presets() {
+  {
+    hierro::App app;
+    auto builder = hierro::DefaultPlugins::configure()
+                     .headless(32, 32)
+                     .renderer(hierro::MainRendererMode::Forward)
+                     .debug_ui(false)
+                     .ui(false)
+                     .build();
+    app.add_plugins(std::move(builder));
+    RETURN_IF_ERROR(app.finish());
+    RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+    test::check(
+      !app.world().has_resource<hierro::DebugPanelRegistry>(),
+      "plugins do not create DebugPanelRegistry without DebugOverlayPlugin"
+    );
+  }
+
+  {
+    hierro::App occlusion_app;
+    auto builder = hierro::DefaultPlugins::configure()
+                     .headless(32, 32)
+                     .renderer(hierro::MainRendererMode::Forward)
+                     .occlusion(hierro::OcclusionCullingMode::HardwareQuery)
+                     .debug_ui(true)
+                     .build();
+    occlusion_app.add_plugins(std::move(builder));
+    RETURN_IF_ERROR(occlusion_app.finish());
+    RETURN_IF_ERROR(
+      occlusion_app.schedule().run_stage(hierro::Stage::Startup, occlusion_app.world())
+    );
+    auto* occlusion_registry = occlusion_app.world().try_resource<hierro::DebugPanelRegistry>();
+    const bool has_occlusion_panel = occlusion_registry
+      && std::any_of(occlusion_registry->panels().begin(),
+                     occlusion_registry->panels().end(),
+                     [](const hierro::DebugPanelEntry& entry) {
+                       return entry.title == "Occlusion Culling";
+                     });
+    test::check(has_occlusion_panel, "OcclusionCullingPlugin registers its debug panel");
+  }
+
+  hierro::App app;
+  auto builder = hierro::DefaultPlugins::configure()
+                   .headless(32, 32)
+                   .renderer(hierro::MainRendererMode::Deferred)
+                   .aa(hierro::AntiAliasingMode::Taa)
+                   .occlusion(hierro::OcclusionCullingMode::HiZ)
+                   .ssr(true)
+                   .ssgi(true)
+                   .debug_ui(true)
+                   .build();
+  app.add_plugins(std::move(builder));
+  RETURN_IF_ERROR(app.finish());
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  auto* registry = app.world().try_resource<hierro::DebugPanelRegistry>();
+  test::check(registry != nullptr, "DebugOverlayPlugin creates DebugPanelRegistry");
+  if (registry) {
+    const auto has_panel = [registry](std::string_view title) {
+      return std::any_of(
+        registry->panels().begin(),
+        registry->panels().end(),
+        [title](const hierro::DebugPanelEntry& entry) { return entry.title == title; }
+      );
+    };
+    test::check(has_panel("Camera & Environment"), "ScenePlugin registers its debug panel");
+    test::check(has_panel("Asset Server"), "AssetPlugin registers its debug panel");
+    test::check(has_panel("Frustum Culling"), "FrustumCullingPlugin registers its debug panel");
+    test::check(has_panel("Hi-Z Culling"), "HiZCullingPlugin registers its debug panel");
+    test::check(has_panel("Cascaded Shadows"), "CascadedShadowPlugin registers its debug panel");
+    test::check(has_panel("Clustered Lights"), "ClusteredLightPlugin registers its debug panel");
+    test::check(has_panel("Skybox"), "SkyboxPlugin registers its debug panel");
+    test::check(has_panel("Transparent Objects"), "TransparentPbrPlugin registers its debug panel");
+    test::check(has_panel("Post-Processing"), "PostProcessPlugin registers its debug panel");
+    test::check(has_panel("Anti-Aliasing (TAA)"), "TaaPlugin registers its debug panel");
+    test::check(has_panel("SSR"), "SsrPlugin registers its debug panel");
+    test::check(has_panel("SSGI"), "SsgiPlugin registers its debug panel");
+    test::check(has_panel("Animation"), "AnimationPlugin registers its debug panel");
+  }
+
+  hierro::CascadedShadowSettings shadows;
+  hierro::apply_preset(shadows, hierro::ShadowPreset::Off);
+  test::check(!shadows.enabled, "ShadowPreset::Off disables shadows");
+  hierro::apply_preset(shadows, hierro::ShadowPreset::High);
+  test::check(
+    shadows.enabled && shadows.cascade_count == 4,
+    "ShadowPreset::High restores four cascades"
+  );
+
+  hierro::PostProcessSettings post;
+  hierro::apply_preset(post, hierro::PostProcessPreset::Off);
+  test::check(!post.enabled && !post.bloom_enabled, "PostProcessPreset::Off disables effects");
+  hierro::apply_preset(post, hierro::PostProcessPreset::Cinematic);
+  test::check(post.enabled && post.bloom_enabled, "Cinematic preset enables bloom");
+
+  hierro::TaaSettings taa;
+  hierro::apply_preset(taa, hierro::TaaPreset::Sharp);
+  test::check(
+    taa.enabled && taa.history_weight < 0.9f && taa.blend_factor > 0.1f,
+    "TaaPreset::Sharp favors current-frame detail"
+  );
+  hierro::apply_preset(taa, hierro::TaaPreset::Off);
+  test::check(!taa.enabled, "TaaPreset::Off disables TAA");
+
+  hierro::SsrSettings ssr;
+  hierro::apply_preset(ssr, hierro::SsrPreset::Performance);
+  test::check(ssr.enabled && ssr.max_steps == 8, "SSR performance preset lowers ray steps");
+  hierro::apply_preset(ssr, hierro::SsrPreset::Off);
+  test::check(!ssr.enabled, "SSR Off preset disables reflections");
+
+  hierro::SsgiSettings ssgi;
+  hierro::apply_preset(ssgi, hierro::SsgiPreset::Quality);
+  test::check(ssgi.enabled && ssgi.max_steps == 24, "SSGI quality preset raises ray steps");
+  hierro::apply_preset(ssgi, hierro::SsgiPreset::Off);
+  test::check(!ssgi.enabled, "SSGI Off preset disables GI");
+
+  hierro::RayTraceSettings ray;
+  hierro::apply_preset(ray, hierro::RayTracePreset::Draft);
+  test::check(ray.max_bounces == 1 && ray.samples_per_pixel == 1, "RT draft preset is cheap");
+  hierro::apply_preset(ray, hierro::RayTracePreset::Quality);
+  test::check(
+    ray.max_bounces == 4 && ray.samples_per_pixel == 2,
+    "RT quality preset raises bounces and samples"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_configured_plugins() {
+  {
+    hierro::App occlusion_app;
+    auto builder = hierro::DefaultPlugins::configure()
+                     .headless(32, 32)
+                     .renderer(hierro::MainRendererMode::Forward)
+                     .occlusion(hierro::OcclusionCullingMode::HardwareQuery)
+                     .debug_ui(true)
+                     .build();
+    occlusion_app.add_plugins(std::move(builder));
+    RETURN_IF_ERROR(occlusion_app.finish());
+    RETURN_IF_ERROR(
+      occlusion_app.schedule().run_stage(hierro::Stage::Startup, occlusion_app.world())
+    );
+    auto* occlusion_registry = occlusion_app.world().try_resource<hierro::DebugPanelRegistry>();
+    const bool has_occlusion_panel = occlusion_registry
+      && std::any_of(occlusion_registry->panels().begin(),
+                     occlusion_registry->panels().end(),
+                     [](const hierro::DebugPanelEntry& entry) {
+                       return entry.title == "Occlusion Culling";
+                     });
+    test::check(has_occlusion_panel, "OcclusionCullingPlugin registers its debug panel");
+  }
+
   hierro::App app;
   auto builder = hierro::DefaultPlugins::configure()
                    .headless(32, 32)
@@ -477,6 +627,36 @@ hierro::Status run_forward_pbr_plugin() {
   const bool right_green = pixel(46, 32, 1) > 140 && pixel(46, 32, 0) < 80;
   test::check(left_red, "Forward PBR renders the left scene draw");
   test::check(right_green, "Forward PBR renders the right scene draw");
+  return hierro::Ok();
+}
+
+hierro::Status run_runtime_toggles() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color, true);
+  app.add_plugin<hierro::FrustumCullingPlugin>();
+  app.add_plugin<hierro::ClusteredLightPlugin>();
+  app.add_plugin<hierro::SkyboxPlugin>();
+  app.add_plugin<hierro::TransparentPbrPlugin>();
+  app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  RETURN_IF_ERROR(app.update());
+  app.world().resource<hierro::FrustumCullingSettings>().enabled = false;
+  app.world().resource<hierro::CascadedShadowSettings>().enabled = false;
+  app.world().resource<hierro::ClusteredLightSettings>().enabled = false;
+  app.world().resource<hierro::SkyboxSettings>().enabled = false;
+  app.world().resource<hierro::TransparentPbrSettings>().enabled = false;
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  bool non_black = false;
+  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+    non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
+      || snapshot.pixels[i + 2] != 0;
+  }
+  test::check(non_black, "disabled runtime toggles leave the render path functional");
   return hierro::Ok();
 }
 
@@ -1026,6 +1206,14 @@ hierro::Status run_taa_jitter() {
   test::check(
     matrix_near(first_view_proj, second_temporal.prev_view_proj_unjittered),
     "TAA retains the previous unjittered matrix"
+  );
+
+  const glm::vec2 disabled_jitter = second_temporal.jitter_ndc;
+  app.world().resource<hierro::TaaSettings>().enabled = false;
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    second_temporal.jitter_ndc == disabled_jitter && !second_temporal.history_valid,
+    "disabled TAA skips jitter and invalidates history"
   );
   return hierro::Ok();
 }
@@ -1740,11 +1928,13 @@ hierro::Status run_scene_resource_gc() {
 } // namespace
 
 int main() {
+  EXIT_IF_ERROR(run_debug_registration_and_presets());
   EXIT_IF_ERROR(run_configured_plugins());
   EXIT_IF_ERROR(run_pbr_materials());
   EXIT_IF_ERROR(run_custom_material());
   EXIT_IF_ERROR(run_shadow_map());
   EXIT_IF_ERROR(run_forward_pbr_plugin());
+  EXIT_IF_ERROR(run_runtime_toggles());
   EXIT_IF_ERROR(run_ibl_metal());
   EXIT_IF_ERROR(run_point_light());
   EXIT_IF_ERROR(run_skybox());

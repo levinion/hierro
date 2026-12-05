@@ -7,6 +7,10 @@
 
 namespace hierro {
 
+struct SkyboxSettings {
+  bool enabled = true;
+};
+
 struct SkyboxConfig {
   std::filesystem::path shader_path = "shaders/hierro_scene_skybox.spv";
   std::string color_target_name = std::string(graph_slots::kHdrColor);

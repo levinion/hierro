@@ -24,9 +24,10 @@ struct alignas(16) RtFallbackUbo {
   glm::vec4 sky_horizon { 0.f };
   glm::vec4 ground_color { 0.f };
   glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.1f, 100.f };
+  glm::vec4 params2 { 32.f, 0.f, 0.f, 0.f }; // max trace steps, reserved
 };
 
-static_assert(sizeof(RtFallbackUbo) == 272);
+static_assert(sizeof(RtFallbackUbo) == 288);
 
 struct RtFallbackPush {
   GpuAddress instances = 0;
@@ -54,7 +55,8 @@ inline RtFallbackUbo make_rt_fallback_ubo(
   const Environment& environment,
   uint32_t frame,
   const glm::vec4& params0,
-  const glm::vec4& params1
+  const glm::vec4& params1,
+  uint32_t max_steps = 32
 ) {
   RtFallbackUbo ubo;
   ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
@@ -75,6 +77,7 @@ inline RtFallbackUbo make_rt_fallback_ubo(
     camera.near_plane,
     camera.far_plane
   );
+  ubo.params2 = glm::vec4(float(std::max(max_steps, 1u)), 0.f, 0.f, 0.f);
   return ubo;
 }
 

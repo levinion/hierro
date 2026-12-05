@@ -1,5 +1,6 @@
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
@@ -123,7 +124,30 @@ std::vector<std::string_view> OcclusionCullingPlugin::after_slots() const {
 
 hierro::Status OcclusionCullingPlugin::build(App& app) {
   app.world().ensure_resource<CullingStats>();
+  app.world().ensure_resource<OcclusionCullingSettings>();
   app.world().ensure_resource<OcclusionCullingInfo>().hardware_query = true;
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Occlusion Culling",
+      124,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<OcclusionCullingSettings>();
+        if (!settings) {
+          return;
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        if (const auto* stats = w.try_resource<CullingStats>(); stats) {
+          ui.text(
+            "Total: " + std::to_string(stats->total_draws)
+            + "  Visible: " + std::to_string(stats->visible_draws)
+          );
+          ui.text("Occlusion culled: " + std::to_string(stats->occlusion_culled));
+        }
+      }
+    );
+  });
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -167,6 +191,10 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
       }
     ));
     pass.on_execute([this, world_ptr](RenderContext& ctx) -> hierro::Status {
+      const auto* settings = world_ptr->try_resource<OcclusionCullingSettings>();
+      if (settings && !settings->enabled) {
+        return hierro::Ok();
+      }
       const auto& camera = world_ptr->resource<FrameCamera>();
       const auto& draws = world_ptr->resource<FrameDraws>();
       const auto& visible_draws = world_ptr->resource<VisibleDraws>();
@@ -217,6 +245,14 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
   app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
+      return hierro::Ok();
+    }
+    const auto* settings = world.try_resource<OcclusionCullingSettings>();
+    if (settings && !settings->enabled) {
+      if (auto* stats = world.try_resource<CullingStats>(); stats) {
+        stats->occlusion_culled = 0;
+        stats->visible_draws = static_cast<uint32_t>(world.resource<VisibleDraws>().visible.size());
+      }
       return hierro::Ok();
     }
     const auto& camera = world.resource<FrameCamera>();

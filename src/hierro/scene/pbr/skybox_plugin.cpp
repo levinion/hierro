@@ -1,6 +1,7 @@
 #include "hierro/scene/pbr/skybox_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
@@ -52,6 +53,17 @@ std::vector<std::string_view> SkyboxPlugin::after_slots() const {
 }
 
 hierro::Status SkyboxPlugin::build(App& app) {
+  app.world().ensure_resource<SkyboxSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(world, "Skybox", 128, false, [](World& w, DebugUi& ui) {
+      auto* settings = w.try_resource<SkyboxSettings>();
+      if (!settings) {
+        return;
+      }
+      ui.checkbox("Enabled", settings->enabled);
+      ui.text_muted("Disable for a faster sky-free comparison.");
+    });
+  });
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -88,7 +100,8 @@ hierro::Status SkyboxPlugin::build(App& app) {
       const auto& camera = world_ptr->resource<FrameCamera>();
       const auto& lights = world_ptr->resource<FrameLights>();
       const auto& environment = world_ptr->resource<Environment>();
-      if (!environment.draw_skybox) {
+      const auto* settings = world_ptr->try_resource<SkyboxSettings>();
+      if (!environment.draw_skybox || (settings && !settings->enabled)) {
         return hierro::Ok();
       }
       SceneSkyUbo ubo;

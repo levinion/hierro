@@ -30,7 +30,14 @@ bool aabb_hit_inv(
 static const uint kTopStackSize = 20u;
 static const uint kLocalStackSize = 24u;
 
-RtHit trace_closest(RtTraceScene scene, float3 origin, float3 direction, float t_min, float t_max) {
+RtHit trace_closest(
+  RtTraceScene scene,
+  float3 origin,
+  float3 direction,
+  float t_min,
+  float t_max,
+  uint max_steps
+) {
   RtHit result;
   result.t = t_max;
   result.position = float3(0.0);
@@ -52,8 +59,10 @@ RtHit trace_closest(RtTraceScene scene, float3 origin, float3 direction, float t
   uint stack_size = 1u;
   stack[0] = 0u;
   float closest = t_max;
+  uint remaining = max_steps == 0u ? 0xffffffffu : max_steps;
 
-  while (stack_size > 0u) {
+  while (stack_size > 0u && remaining > 0u) {
+    --remaining;
     const uint node_index = stack[--stack_size];
     const BvhNode node = top_nodes[node_index];
     float node_t = 0.0;
@@ -80,7 +89,8 @@ RtHit trace_closest(RtTraceScene scene, float3 origin, float3 direction, float t
         uint local_stack[kLocalStackSize];
         uint local_stack_size = 1u;
         local_stack[0] = 0u;
-        while (local_stack_size > 0u) {
+        while (local_stack_size > 0u && remaining > 0u) {
+          --remaining;
           const uint local_index = local_stack[--local_stack_size];
           const BvhNode local_node = local_nodes[local_index];
           float local_t = 0.0;
@@ -226,7 +236,14 @@ RtHit trace_closest(RtTraceScene scene, float3 origin, float3 direction, float t
   return result;
 }
 
-bool trace_any_hit(RtTraceScene scene, float3 origin, float3 direction, float t_min, float t_max) {
+bool trace_any_hit(
+  RtTraceScene scene,
+  float3 origin,
+  float3 direction,
+  float t_min,
+  float t_max,
+  uint max_steps
+) {
   if (scene.instance_count == 0u) {
     return false;
   }
@@ -236,7 +253,9 @@ bool trace_any_hit(RtTraceScene scene, float3 origin, float3 direction, float t_
   uint stack[kTopStackSize];
   uint stack_size = 1u;
   stack[0] = 0u;
-  while (stack_size > 0u) {
+  uint remaining = max_steps == 0u ? 0xffffffffu : max_steps;
+  while (stack_size > 0u && remaining > 0u) {
+    --remaining;
     const uint node_index = stack[--stack_size];
     const BvhNode node = top_nodes[node_index];
     float node_t = 0.0;
@@ -263,7 +282,8 @@ bool trace_any_hit(RtTraceScene scene, float3 origin, float3 direction, float t_
         uint local_stack[kLocalStackSize];
         uint local_stack_size = 1u;
         local_stack[0] = 0u;
-        while (local_stack_size > 0u) {
+        while (local_stack_size > 0u && remaining > 0u) {
+          --remaining;
           const uint local_index = local_stack[--local_stack_size];
           const BvhNode local_node = local_nodes[local_index];
           float local_t = 0.0;

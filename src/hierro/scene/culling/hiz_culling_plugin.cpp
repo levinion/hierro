@@ -1,6 +1,7 @@
 #include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/render/buffer.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -113,7 +114,24 @@ std::vector<PluginId> HiZCullingPlugin::after_plugins() const {
 
 hierro::Status HiZCullingPlugin::build(App& app) {
   app.world().ensure_resource<CullingStats>();
+  app.world().ensure_resource<HiZCullingSettings>();
   app.world().ensure_resource<OcclusionCullingInfo>().two_phase_hiz = true;
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(world, "Hi-Z Culling", 122, false, [](World& w, DebugUi& ui) {
+      auto* settings = w.try_resource<HiZCullingSettings>();
+      if (!settings) {
+        return;
+      }
+      ui.checkbox("Enabled", settings->enabled);
+      if (const auto* stats = w.try_resource<CullingStats>(); stats) {
+        ui.text(
+          "Total: " + std::to_string(stats->total_draws)
+          + "  Visible: " + std::to_string(stats->visible_draws)
+        );
+        ui.text("Occlusion culled: " + std::to_string(stats->occlusion_culled));
+      }
+    });
+  });
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
@@ -350,10 +368,17 @@ void HiZCullingPlugin::wire_main_renderer(RenderGraph& graph) {
 }
 
 hierro::Status HiZCullingPlugin::update_objects(World& world) {
+  auto* settings = world.try_resource<HiZCullingSettings>();
+  auto* indirect = world.try_resource<GpuIndirectDraws>();
+  if (settings && !settings->enabled) {
+    if (indirect) {
+      indirect->active = false;
+    }
+    return hierro::Ok();
+  }
   if (!this->state_->available) {
     return hierro::Ok();
   }
-  auto* indirect = world.try_resource<GpuIndirectDraws>();
   auto* draws = world.try_resource<FrameDraws>();
   auto* visible = world.try_resource<VisibleDraws>();
   auto* camera = world.try_resource<FrameCamera>();
@@ -413,6 +438,10 @@ hierro::Status HiZCullingPlugin::update_objects(World& world) {
 }
 
 hierro::Status HiZCullingPlugin::execute_cull(RenderContext& ctx, World& world, bool phase1) {
+  const auto* settings = world.try_resource<HiZCullingSettings>();
+  if (settings && !settings->enabled) {
+    return hierro::Ok();
+  }
   auto* indirect = world.try_resource<GpuIndirectDraws>();
   auto* camera = world.try_resource<FrameCamera>();
   if (
@@ -468,6 +497,13 @@ hierro::Status HiZCullingPlugin::execute_cull(RenderContext& ctx, World& world, 
 }
 
 hierro::Status HiZCullingPlugin::publish_stats(World& world) {
+  const auto* settings = world.try_resource<HiZCullingSettings>();
+  if (settings && !settings->enabled) {
+    if (auto* stats = world.try_resource<CullingStats>(); stats) {
+      stats->occlusion_culled = 0;
+    }
+    return hierro::Ok();
+  }
   if (!this->state_->available || !this->state_->stats) {
     return hierro::Ok();
   }

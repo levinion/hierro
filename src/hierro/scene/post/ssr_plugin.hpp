@@ -23,7 +23,10 @@ struct ScreenSpaceReflections {
   bool operator==(const ScreenSpaceReflections&) const = default;
 };
 
+enum class SsrPreset : uint8_t { Off = 0, Performance = 1, Quality = 2 };
+
 struct SsrSettings {
+  SsrPreset preset = SsrPreset::Quality;
   bool enabled = true;
   float intensity = 1.0f;
   float max_roughness = 0.65f;
@@ -33,6 +36,31 @@ struct SsrSettings {
   float temporal_blend = 0.12f;
   bool debug_only = false;
 };
+
+inline void apply_preset(SsrSettings& settings, SsrPreset preset) {
+  settings.preset = preset;
+  switch (preset) {
+    case SsrPreset::Off:
+      settings.enabled = false;
+      break;
+    case SsrPreset::Performance:
+      settings.enabled = true;
+      settings.max_steps = 8;
+      settings.max_distance = 15.f;
+      settings.intensity = 0.75f;
+      settings.max_roughness = 0.45f;
+      settings.temporal_blend = 0.2f;
+      break;
+    case SsrPreset::Quality:
+      settings.enabled = true;
+      settings.max_steps = 32;
+      settings.max_distance = 40.f;
+      settings.intensity = 1.2f;
+      settings.max_roughness = 0.75f;
+      settings.temporal_blend = 0.08f;
+      break;
+  }
+}
 
 struct SsrConfig {
   std::string input_color_name = std::string(graph_slots::kHdrColor);

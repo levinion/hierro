@@ -17,10 +17,35 @@ struct TemporalAntiAliasing {
   bool operator==(const TemporalAntiAliasing&) const = default;
 };
 
+enum class TaaPreset : uint8_t { Off = 0, Balanced = 1, Sharp = 2 };
+
 struct TaaSettings {
+  TaaPreset preset = TaaPreset::Balanced;
   bool enabled = true;
+  float history_weight = 0.9f;
   float blend_factor = 0.1f;
 };
+
+inline void apply_preset(TaaSettings& settings, TaaPreset preset) {
+  settings.preset = preset;
+  switch (preset) {
+    case TaaPreset::Off:
+      settings.enabled = false;
+      settings.history_weight = 0.9f;
+      settings.blend_factor = 0.1f;
+      break;
+    case TaaPreset::Balanced:
+      settings.enabled = true;
+      settings.history_weight = 0.9f;
+      settings.blend_factor = 0.1f;
+      break;
+    case TaaPreset::Sharp:
+      settings.enabled = true;
+      settings.history_weight = 0.75f;
+      settings.blend_factor = 0.25f;
+      break;
+  }
+}
 
 struct TaaConfig {
   std::string input_color_name = std::string(graph_slots::kHdrColor);

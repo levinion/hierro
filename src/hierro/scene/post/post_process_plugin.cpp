@@ -1,5 +1,6 @@
 #include "hierro/scene/post/post_process_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
@@ -68,6 +69,34 @@ std::vector<std::string_view> PostProcessPlugin::after_slots() const {
 
 hierro::Status PostProcessPlugin::build(App& app) {
   app.world().ensure_resource<PostProcessSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Post-Processing",
+      160,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<PostProcessSettings>();
+        if (!settings) {
+          return;
+        }
+        std::array<std::string_view, 3> presets { "Off", "Neutral", "Cinematic" };
+        int preset = static_cast<int>(settings->preset);
+        if (ui.combo("Preset", preset, presets)) {
+          apply_preset(*settings, static_cast<PostProcessPreset>(preset));
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        ui.slider_float("Exposure", settings->exposure, 0.1f, 4.f);
+        bool bloom = settings->bloom_enabled && settings->enable_bloom;
+        if (ui.checkbox("Bloom enabled", bloom)) {
+          settings->bloom_enabled = bloom;
+          settings->enable_bloom = bloom;
+        }
+        ui.slider_float("Bloom threshold", settings->bloom_threshold, 0.f, 4.f);
+        ui.slider_float("Bloom intensity", settings->bloom_intensity, 0.f, 1.f);
+      }
+    );
+  });
   app
     .add_system(
       Stage::RenderExtract,
@@ -86,11 +115,13 @@ hierro::Status PostProcessPlugin::build(App& app) {
         const auto found = this->synced_bloom_.find(key);
         if (found == this->synced_bloom_.end()) {
           settings.bloom_enabled = bloom->enabled;
+          settings.enable_bloom = bloom->enabled;
           settings.bloom_intensity = bloom->intensity;
           settings.bloom_threshold = bloom->threshold;
         } else if (!(found->second == *bloom)) {
           if (found->second.enabled != bloom->enabled) {
             settings.bloom_enabled = bloom->enabled;
+            settings.enable_bloom = bloom->enabled;
           }
           if (found->second.intensity != bloom->intensity) {
             settings.bloom_intensity = bloom->intensity;
@@ -101,6 +132,32 @@ hierro::Status PostProcessPlugin::build(App& app) {
         }
         this->synced_bloom_.insert_or_assign(key, *bloom);
         return hierro::Ok();
+      }
+    )
+    .after<ExtractCoreSet>();
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [](World& world) {
+        const auto* settings = world.try_resource<PostProcessSettings>();
+        auto* render = world.try_resource<RenderDevice>();
+        if (!settings || !render) {
+          return;
+        }
+        const bool bloom_enabled =
+          settings->enabled && settings->bloom_enabled && settings->enable_bloom;
+        auto& graph = render->graph();
+        for (const std::string_view name : { "bloom_prefilter",
+                                             "bloom_down_1",
+                                             "bloom_down_2",
+                                             "bloom_down_3",
+                                             "bloom_up_0",
+                                             "bloom_up_1",
+                                             "bloom_up_2" }) {
+          if (auto* pass = graph.find_pass(name); pass) {
+            pass->set_enabled(bloom_enabled);
+          }
+        }
       }
     )
     .after<ExtractCoreSet>();
@@ -226,9 +283,11 @@ hierro::Status PostProcessPlugin::build(App& app) {
         push.scene_samp = scene.sampler;
         push.bloom_tex = bloom.image;
         push.bloom_samp = bloom.sampler;
-        push.exposure = settings.exposure;
+        push.exposure = settings.enabled ? settings.exposure : 1.f;
         push.bloom_intensity = settings.bloom_intensity;
-        push.has_bloom = has_bloom && settings.bloom_enabled ? 1.f : 0.f;
+        push.has_bloom =
+          has_bloom && settings.enabled && settings.bloom_enabled && settings.enable_bloom ? 1.f
+                                                                                           : 0.f;
         ctx.push_data(push);
         ctx.draw(3);
         return hierro::Ok();

@@ -12,6 +12,10 @@
 
 namespace hierro {
 
+struct HiZCullingSettings {
+  bool enabled = true;
+};
+
 class Buffer;
 class World;
 class RenderGraph;

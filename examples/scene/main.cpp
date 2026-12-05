@@ -74,7 +74,9 @@ hierro::Status setup_scene(hierro::World& world, const std::filesystem::path& fo
   if (!fox_path.empty()) {
     // Khronos Fox is authored in centimetres; scale it onto the marble table.
     world.spawn(
-      hierro::Transform::from_xyz(-4.f, 0.05f, 0.f).with_scale(0.02f),
+      hierro::Transform::from_xyz(-2.1f, 0.04f, 0.75f)
+        .with_rotation(glm::angleAxis(glm::radians(35.f), glm::vec3(0.f, 1.f, 0.f)))
+        .with_scale(0.011f),
       hierro::SceneRoot { fox_path }
     );
   }

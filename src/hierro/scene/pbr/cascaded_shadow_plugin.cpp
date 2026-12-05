@@ -1,5 +1,6 @@
 #include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
@@ -60,7 +61,7 @@ FrameShadowCascades compute_shadow_cascades(
   FrameShadowCascades result;
   result.blend = std::clamp(settings.cascade_blend, 0.f, 0.3f);
   result.debug = settings.debug_cascades;
-  if (!camera.valid || !lights.cast_shadows) {
+  if (!settings.enabled || !camera.valid || !lights.cast_shadows) {
     return result;
   }
 
@@ -132,13 +133,50 @@ FrameShadowCascades compute_shadow_cascades(
 
 hierro::Status CascadedShadowPlugin::build(App& app) {
   CascadedShadowSettings settings;
+  settings.enabled = this->config_.enabled;
   settings.cascade_count = std::clamp(this->config_.cascade_count, 1u, 4u);
   settings.split_lambda = std::clamp(this->config_.split_lambda, 0.f, 1.f);
   settings.max_distance = std::max(this->config_.max_distance, 0.1f);
   settings.cascade_blend = std::clamp(this->config_.cascade_blend, 0.f, 0.3f);
+  settings.bias = std::max(this->config_.bias, 0.f);
   settings.debug_cascades = this->config_.debug_cascades;
   app.world().ensure_resource<CascadedShadowSettings>(settings);
   app.world().ensure_resource<FrameShadowCascades>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Cascaded Shadows",
+      140,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<CascadedShadowSettings>();
+        if (!settings) {
+          return;
+        }
+        std::array<std::string_view, 4> presets { "Off", "Low", "Medium", "High" };
+        int preset = static_cast<int>(
+          settings->enabled
+            ? (settings->cascade_count <= 1
+                 ? ShadowPreset::Low
+                 : (settings->cascade_count <= 2 ? ShadowPreset::Medium : ShadowPreset::High))
+            : ShadowPreset::Off
+        );
+        if (ui.combo("Preset", preset, presets)) {
+          apply_preset(*settings, static_cast<ShadowPreset>(preset));
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        int cascades = static_cast<int>(settings->cascade_count);
+        if (ui.slider_int("Cascades", cascades, 1, 4)) {
+          settings->cascade_count = static_cast<uint32_t>(cascades);
+        }
+        ui.slider_float("Split lambda", settings->split_lambda, 0.f, 1.f);
+        ui.slider_float("Max distance", settings->max_distance, 5.f, 150.f);
+        ui.slider_float("Blend", settings->cascade_blend, 0.f, 0.3f);
+        ui.slider_float("Bias", settings->bias, 0.f, 0.01f, "%.5f");
+        ui.checkbox("Debug cascades", settings->debug_cascades);
+      }
+    );
+  });
 
   app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
     auto* camera = world.try_resource<FrameCamera>();
@@ -147,6 +185,9 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       return hierro::Ok();
     }
     const auto& shadow_settings = world.resource<CascadedShadowSettings>();
+    if (auto* frame_lights = world.try_resource<FrameLights>(); frame_lights) {
+      frame_lights->shadow_bias = shadow_settings.bias;
+    }
     const uint32_t count = std::clamp(shadow_settings.cascade_count, 1u, 4u);
     const uint32_t base_resolution = std::max(1u, this->config_.resolution);
     std::array<float, FrameShadowCascades::kMaxCascades> resolutions {};
@@ -158,6 +199,11 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       resolutions[i] = static_cast<float>(resolution);
     }
     if (auto* render = world.try_resource<RenderDevice>(); render) {
+      for (uint32_t i = 0; i < FrameShadowCascades::kMaxCascades; ++i) {
+        if (auto* pass = render->graph().find_pass("mesh_shadow_" + std::to_string(i)); pass) {
+          pass->set_enabled(shadow_settings.enabled && i < count);
+        }
+      }
       for (uint32_t i = 0; i < count; ++i) {
         const auto shadow_map =
           render->graph().find_image(this->config_.output_prefix + "." + std::to_string(i));

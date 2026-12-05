@@ -18,13 +18,49 @@ struct Bloom {
   bool operator==(const Bloom&) const = default;
 };
 
+enum class PostProcessPreset : uint8_t { Off = 0, Neutral = 1, Cinematic = 2 };
+
 struct PostProcessSettings {
+  PostProcessPreset preset = PostProcessPreset::Neutral;
+  bool enabled = true;
   float exposure = 1.0f;
   bool bloom_enabled = true;
+  bool enable_bloom = true;
   float bloom_threshold = 1.0f;
   float bloom_soft_knee = 0.5f;
   float bloom_intensity = 0.12f;
 };
+
+inline void apply_preset(PostProcessSettings& settings, PostProcessPreset preset) {
+  settings.preset = preset;
+  switch (preset) {
+    case PostProcessPreset::Off:
+      settings.enabled = false;
+      settings.bloom_enabled = false;
+      settings.enable_bloom = false;
+      settings.exposure = 1.f;
+      settings.bloom_intensity = 0.f;
+      break;
+    case PostProcessPreset::Neutral:
+      settings.enabled = true;
+      settings.bloom_enabled = true;
+      settings.enable_bloom = true;
+      settings.exposure = 1.f;
+      settings.bloom_threshold = 1.f;
+      settings.bloom_soft_knee = 0.5f;
+      settings.bloom_intensity = 0.08f;
+      break;
+    case PostProcessPreset::Cinematic:
+      settings.enabled = true;
+      settings.bloom_enabled = true;
+      settings.enable_bloom = true;
+      settings.exposure = 1.15f;
+      settings.bloom_threshold = 0.8f;
+      settings.bloom_soft_knee = 0.65f;
+      settings.bloom_intensity = 0.22f;
+      break;
+  }
+}
 
 struct PostProcessConfig {
   bool enable_bloom = true;

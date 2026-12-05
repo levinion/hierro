@@ -1,11 +1,13 @@
 #pragma once
 
 #include "hierro/core/function.hpp"
+#include "hierro/core/world.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -112,5 +114,36 @@ private:
 
   std::vector<DebugPanelEntry> panels_;
 };
+
+// Plugins call this from Stage::Startup. When DebugOverlayPlugin is absent the
+// registry resource does not exist, so no panel state or draw closure is kept.
+inline void register_debug_panel_if_present(
+  World& world,
+  std::string title,
+  int order,
+  bool default_open,
+  DebugPanelDraw draw
+) {
+  if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
+    registry->add_panel(std::move(title), order, default_open, std::move(draw));
+  }
+}
+
+// Lambda overload: when the registry is absent the callable is never converted
+// into a heap-backed panel closure.
+template<typename Fn>
+  requires(!std::is_same_v<std::remove_cvref_t<Fn>, DebugPanelDraw>)
+inline void register_debug_panel_if_present(
+  World& world,
+  std::string title,
+  int order,
+  bool default_open,
+  Fn&& draw
+) {
+  if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
+    registry
+      ->add_panel(std::move(title), order, default_open, DebugPanelDraw(std::forward<Fn>(draw)));
+  }
+}
 
 } // namespace hierro

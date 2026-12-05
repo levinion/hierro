@@ -17,8 +17,6 @@ hierro::StatusOr<MeshHandle> add_mesh(World& world, const MeshData& data);
 entt::entity
 spawn_mesh(World& world, Transform transform, MeshHandle mesh, MaterialHandle material);
 
-void register_scene_debug_panels(World& world);
-
 class ScenePlugin final: public Plugin {
 public:
   ScenePlugin();

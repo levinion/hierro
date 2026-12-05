@@ -1,5 +1,6 @@
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include <algorithm>
@@ -105,6 +106,27 @@ std::vector<std::string_view> SsgiPlugin::after_slots() const {
 
 hierro::Status SsgiPlugin::build(App& app) {
   app.world().ensure_resource<SsgiSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(world, "SSGI", 190, false, [](World& w, DebugUi& ui) {
+      auto* settings = w.try_resource<SsgiSettings>();
+      if (!settings) {
+        return;
+      }
+      std::array<std::string_view, 3> presets { "Off", "Performance", "Quality" };
+      int preset = static_cast<int>(settings->preset);
+      if (ui.combo("Preset", preset, presets)) {
+        apply_preset(*settings, static_cast<SsgiPreset>(preset));
+      }
+      ui.checkbox("Enabled", settings->enabled);
+      ui.slider_float("Intensity", settings->intensity, 0.f, 2.f);
+      ui.slider_float("Max distance", settings->max_distance, 1.f, 100.f);
+      int steps = static_cast<int>(settings->max_steps);
+      if (ui.slider_int("Max steps", steps, 1, 48)) {
+        settings->max_steps = static_cast<uint32_t>(steps);
+      }
+      ui.checkbox("Debug mask", settings->debug_only);
+    });
+  });
   app
     .add_system(
       Stage::RenderExtract,

@@ -8,6 +8,10 @@
 
 namespace hierro {
 
+struct ClusteredLightSettings {
+  bool enabled = true;
+};
+
 class ClusteredLightPlugin final: public Plugin {
 public:
   ClusteredLightPlugin();

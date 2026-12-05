@@ -115,6 +115,9 @@ std::vector<PluginId> DebugOverlayPlugin::requires_plugins() const {
 }
 
 hierro::Status DebugOverlayPlugin::build(App& app) {
+  // Ensure plugin-owned Startup registration sees the registry even though the
+  // overlay itself is typically built last.
+  app.world().ensure_resource<DebugPanelRegistry>();
   app.add_system(Stage::Update, [this](World& world) -> hierro::Status {
     if (auto* input = world.try_resource<Input>(); input && input->just_pressed(Key::F1)) {
       auto& state = world.ensure_resource<DebugOverlayState>();

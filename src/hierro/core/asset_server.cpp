@@ -1,5 +1,6 @@
 #include "hierro/core/asset_server.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include <algorithm>
 #include <cctype>
 #include <system_error>
@@ -218,6 +219,10 @@ AssetServerStats AssetServer::Impl::stats() const {
   return result;
 }
 
+bool AssetServer::hot_reload_enabled() const {
+  return this->impl_->hot_reload_;
+}
+
 void AssetServer::poll(World& world) {
   this->impl_->poll(world);
 }
@@ -248,6 +253,26 @@ hierro::Status AssetPlugin::build(App& app) {
       server->poll(world);
     }
     return hierro::Ok();
+  });
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(world, "Asset Server", 130, false, [](World& w, DebugUi& ui) {
+      auto* server = w.try_resource<AssetServer>();
+      if (!server) {
+        return;
+      }
+      const auto stats = server->stats();
+      ui.text(
+        "Total: " + std::to_string(stats.total) + "  Loading: " + std::to_string(stats.loading)
+        + "  Loaded: " + std::to_string(stats.loaded) + "  Failed: " + std::to_string(stats.failed)
+      );
+      if (!stats.last_error.empty()) {
+        ui.text("Last error: " + stats.last_error);
+      }
+      bool hot_reload = server->hot_reload_enabled();
+      if (ui.checkbox("Hot Reload", hot_reload)) {
+        server->set_hot_reload(hot_reload);
+      }
+    });
   });
   return hierro::Ok();
 }

@@ -8,6 +8,10 @@
 
 namespace hierro {
 
+struct TransparentPbrSettings {
+  bool enabled = true;
+};
+
 struct TransparentPbrConfig {
   std::filesystem::path shader_path = "shaders/hierro_scene_mesh.spv";
   std::string color_input_name = std::string(graph_slots::kHdrColor);

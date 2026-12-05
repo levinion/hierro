@@ -11,6 +11,10 @@
 
 namespace hierro {
 
+struct OcclusionCullingSettings {
+  bool enabled = true;
+};
+
 struct OcclusionCullingConfig {
   uint32_t max_queries = 1024;
   std::string depth_input_name = std::string(graph_slots::kMainDepth);

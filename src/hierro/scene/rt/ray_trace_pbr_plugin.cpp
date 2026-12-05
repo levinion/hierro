@@ -1,5 +1,6 @@
 #include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -130,6 +131,46 @@ std::vector<PluginId> RayTracePbrPlugin::requires_plugins() const {
 hierro::Status RayTracePbrPlugin::build(App& app) {
   app.world().ensure_resource<RayTraceSettings>();
   app.world().ensure_resource<RayTraceStats>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(world, "Ray Tracing", 170, false, [](World& w, DebugUi& ui) {
+      auto* settings = w.try_resource<RayTraceSettings>();
+      if (!settings) {
+        return;
+      }
+      std::array<std::string_view, 3> presets { "Draft", "Balanced", "Quality" };
+      int preset = static_cast<int>(settings->preset);
+      if (ui.combo("Preset", preset, presets)) {
+        apply_preset(*settings, static_cast<RayTracePreset>(preset));
+      }
+      std::array<std::string_view, 3> backends { "Auto", "Hardware", "Software" };
+      int backend = static_cast<int>(settings->requested_backend);
+      if (ui.combo("Backend", backend, backends)) {
+        settings->requested_backend = static_cast<RayTraceBackend>(backend);
+      }
+      int bounces = static_cast<int>(settings->max_bounces);
+      if (ui.slider_int("Max bounces", bounces, 1, 4)) {
+        settings->max_bounces = static_cast<uint32_t>(bounces);
+      }
+      int samples = static_cast<int>(settings->samples_per_pixel);
+      if (ui.slider_int("Samples / pixel", samples, 1, 4)) {
+        settings->samples_per_pixel = static_cast<uint32_t>(samples);
+      }
+      ui.checkbox("Accumulation", settings->enable_accumulation);
+      if (ui.button("Reset accumulation")) {
+        settings->reset_accumulation = true;
+      }
+      if (const auto* stats = w.try_resource<RayTraceStats>(); stats) {
+        ui.text(
+          stats->active_backend == RayTraceBackend::Hardware ? "Backend: Hardware"
+                                                             : "Backend: Software"
+        );
+        ui.text(
+          "Instances: " + std::to_string(stats->instance_count)
+          + "  Accum: " + std::to_string(stats->accum_frames)
+        );
+      }
+    });
+  });
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
@@ -138,7 +179,6 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
     }
     auto& graph = render->graph();
     auto& renderer = render->get_renderer();
-    const auto& settings = world.resource<RayTraceSettings>();
 
     const auto accum = graph.add_storage_target(this->config_.hdr_format);
     const auto output = graph.add_storage_target(this->config_.hdr_format);
@@ -147,8 +187,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
     this->state_->accum = accum;
     this->state_->output = output;
 
-    const bool hardware =
-      renderer.ray_query_enabled() && settings.requested_backend != RayTraceBackend::Software;
+    const bool hardware = renderer.ray_query_enabled();
     const bool hardware_shader = hardware && std::filesystem::exists(this->config_.hw_shader_path);
 
     auto* world_ptr = &world;
@@ -176,10 +215,13 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
         const uint32_t height = std::max(extent.height, 1u);
         const uint64_t next_camera = camera_signature(camera, width, height);
         const uint64_t next_lighting = lighting_signature(lights, environment);
-        const uint64_t next_scene = hash_value(
+        uint64_t next_scene = hash_value(
           hash_value(1469598103934665603ull, data.instances_buffer),
           data.instance_count
         );
+        next_scene = hash_value(next_scene, data.active_backend);
+        next_scene = hash_value(next_scene, settings.samples_per_pixel);
+        next_scene = hash_value(next_scene, settings.max_bounces);
 
         const bool reset = settings.reset_accumulation || !settings.enable_accumulation
           || !this->state_->accumulation_valid || next_camera != this->state_->camera_signature

@@ -77,5 +77,19 @@ float4 load_vertex_tangent(RtInstanceGpuData instance, uint vertex_index) {
   return float4(values[11], values[12], values[13], values[14]);
 }
 
-RtHit trace_closest(RtTraceScene scene, float3 origin, float3 direction, float t_min, float t_max);
-bool trace_any_hit(RtTraceScene scene, float3 origin, float3 direction, float t_min, float t_max);
+RtHit trace_closest(
+  RtTraceScene scene,
+  float3 origin,
+  float3 direction,
+  float t_min,
+  float t_max,
+  uint max_steps
+);
+bool trace_any_hit(
+  RtTraceScene scene,
+  float3 origin,
+  float3 direction,
+  float t_min,
+  float t_max,
+  uint max_steps
+);

@@ -70,6 +70,7 @@ public:
   std::string last_error(Handle<T> handle) const;
 
   void set_hot_reload(bool enabled, float poll_interval_seconds = 0.5f);
+  bool hot_reload_enabled() const;
   void poll(World& world);
   AssetServerStats stats() const;
 

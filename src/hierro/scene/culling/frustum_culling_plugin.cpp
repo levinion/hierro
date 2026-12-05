@@ -1,6 +1,7 @@
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/task_pool.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
@@ -27,6 +28,29 @@ std::vector<PluginId> FrustumCullingPlugin::after_plugins() const {
 
 hierro::Status FrustumCullingPlugin::build(App& app) {
   app.world().ensure_resource<CullingStats>();
+  app.world().ensure_resource<FrustumCullingSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Frustum Culling",
+      120,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<FrustumCullingSettings>();
+        if (!settings) {
+          return;
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        if (const auto* stats = w.try_resource<CullingStats>(); stats) {
+          ui.text(
+            "Total: " + std::to_string(stats->total_draws)
+            + "  Visible: " + std::to_string(stats->visible_draws)
+          );
+          ui.text("Frustum culled: " + std::to_string(stats->frustum_culled));
+        }
+      }
+    );
+  });
   auto* pool = &app.task_pool();
   app
     .add_system(
@@ -36,6 +60,15 @@ hierro::Status FrustumCullingPlugin::build(App& app) {
         const auto& draws = world.resource<FrameDraws>();
         auto& visible_draws = world.resource<VisibleDraws>();
         auto& stats = world.resource<CullingStats>();
+        const auto& settings = world.resource<FrustumCullingSettings>();
+        if (!settings.enabled) {
+          visible_draws.visible = visible_draws.occlusion_candidates;
+          stats.total_draws = static_cast<uint32_t>(draws.items.size());
+          stats.frustum_culled = 0;
+          stats.occlusion_culled = 0;
+          stats.visible_draws = static_cast<uint32_t>(visible_draws.visible.size());
+          return hierro::Ok();
+        }
         const auto planes = scene_internal::extract_frustum_planes(camera.view_proj_unjittered);
 
         const auto& candidates = visible_draws.visible;
@@ -88,7 +121,7 @@ hierro::Status FrustumCullingPlugin::build(App& app) {
         return hierro::Ok();
       }
     )
-    .reads<FrameCamera, FrameDraws>()
+    .reads<FrameCamera, FrameDraws, FrustumCullingSettings>()
     .writes<VisibleDraws, CullingStats>()
     .in_set<ExtractCullingSet>()
     .after<ExtractCoreSet>();

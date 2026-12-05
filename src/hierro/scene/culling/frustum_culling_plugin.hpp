@@ -6,6 +6,10 @@
 
 namespace hierro {
 
+struct FrustumCullingSettings {
+  bool enabled = true;
+};
+
 class FrustumCullingPlugin final: public Plugin {
 public:
   std::string_view name() const override;

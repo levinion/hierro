@@ -1,5 +1,6 @@
 #include "hierro/scene/pbr/transparent_pbr_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
@@ -35,6 +36,22 @@ std::vector<std::string_view> TransparentPbrPlugin::after_slots() const {
 }
 
 hierro::Status TransparentPbrPlugin::build(App& app) {
+  app.world().ensure_resource<TransparentPbrSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Transparent Objects",
+      129,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<TransparentPbrSettings>();
+        if (!settings) {
+          return;
+        }
+        ui.checkbox("Enabled", settings->enabled);
+      }
+    );
+  });
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -109,6 +126,10 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
         const auto& visible_draws = world_ptr->resource<VisibleDraws>();
         const auto& environment = world_ptr->resource<Environment>();
         const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
+        const auto* settings = world_ptr->try_resource<TransparentPbrSettings>();
+        if (settings && !settings->enabled) {
+          return hierro::Ok();
+        }
 
         std::vector<uint32_t> transparent;
         transparent.reserve(visible_draws.visible.size());

@@ -1,6 +1,7 @@
 #include "hierro/scene/rt/ssr_rt_fallback_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -40,6 +41,28 @@ std::vector<PluginId> SsrRtFallbackPlugin::requires_plugins() const {
 
 hierro::Status SsrRtFallbackPlugin::build(App& app) {
   app.world().ensure_resource<SsrRtFallbackSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "SSR RT Fallback",
+      181,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<SsrRtFallbackSettings>();
+        if (!settings) {
+          return;
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        ui.checkbox("Trace shadows", settings->trace_shadows);
+        ui.slider_float("Max distance", settings->max_distance, 1.f, 150.f);
+        int steps = static_cast<int>(settings->max_steps);
+        if (ui.slider_int("Max steps", steps, 4, 128)) {
+          settings->max_steps = static_cast<uint32_t>(steps);
+        }
+        ui.checkbox("Debug mask", settings->debug_mask);
+      }
+    );
+  });
   if (
     auto* render = app.world().try_resource<RenderDevice>();
     render && !render->get_renderer().ray_query_enabled()
@@ -130,7 +153,8 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
                 normal ? 1.f : 0.f,
                 ssr_settings.max_roughness,
                 0.f
-              )
+              ),
+              settings->max_steps
             );
             return scene_internal::dispatch_rt_fallback(ctx, ubo, *data, raw, hiz, normal, merged);
           }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include <cstdint>
 #include <filesystem>
 #include <string_view>
 
@@ -10,6 +11,7 @@ struct SsrRtFallbackSettings {
   bool enabled = true;
   bool trace_shadows = true;
   float max_distance = 50.f;
+  uint32_t max_steps = 32;
   bool debug_mask = false;
 };
 

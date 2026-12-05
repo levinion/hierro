@@ -1,6 +1,7 @@
 #include "hierro/scene/rt/ssgi_rt_fallback_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -41,6 +42,28 @@ std::vector<PluginId> SsgiRtFallbackPlugin::requires_plugins() const {
 
 hierro::Status SsgiRtFallbackPlugin::build(App& app) {
   app.world().ensure_resource<SsgiRtFallbackSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "SSGI RT Fallback",
+      191,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<SsgiRtFallbackSettings>();
+        if (!settings) {
+          return;
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        ui.checkbox("Trace shadows", settings->trace_shadows);
+        ui.slider_float("Max distance", settings->max_distance, 1.f, 150.f);
+        int steps = static_cast<int>(settings->max_steps);
+        if (ui.slider_int("Max steps", steps, 4, 128)) {
+          settings->max_steps = static_cast<uint32_t>(steps);
+        }
+        ui.checkbox("Debug mask", settings->debug_mask);
+      }
+    );
+  });
   if (
     auto* render = app.world().try_resource<RenderDevice>();
     render && !render->get_renderer().ray_query_enabled()
@@ -128,7 +151,8 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
                 settings->enabled ? 1.f : 0.f,
                 settings->debug_mask ? 1.f : 0.f
               ),
-              glm::vec4(settings->trace_shadows ? 1.f : 0.f, normal ? 1.f : 0.f, 0.f, 1.f)
+              glm::vec4(settings->trace_shadows ? 1.f : 0.f, normal ? 1.f : 0.f, 0.f, 1.f),
+              settings->max_steps
             );
             return scene_internal::dispatch_rt_fallback(ctx, ubo, *data, raw, hiz, normal, merged);
           }

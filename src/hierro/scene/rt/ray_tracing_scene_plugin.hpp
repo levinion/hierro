@@ -10,7 +10,10 @@ namespace hierro {
 
 enum class RayTraceBackend : uint8_t { Auto = 0, Hardware = 1, Software = 2 };
 
+enum class RayTracePreset : uint8_t { Draft = 0, Balanced = 1, Quality = 2 };
+
 struct RayTraceSettings {
+  RayTracePreset preset = RayTracePreset::Balanced;
   RayTraceBackend requested_backend = RayTraceBackend::Auto;
   uint32_t max_bounces = 2; // 1..4
   uint32_t samples_per_pixel = 1; // 1..4
@@ -18,6 +21,28 @@ struct RayTraceSettings {
   bool enable_accumulation = true;
   bool reset_accumulation = false;
 };
+
+inline void apply_preset(RayTraceSettings& settings, RayTracePreset preset) {
+  settings.preset = preset;
+  settings.requested_backend = RayTraceBackend::Auto;
+  switch (preset) {
+    case RayTracePreset::Draft:
+      settings.samples_per_pixel = 1;
+      settings.max_bounces = 1;
+      settings.enable_accumulation = false;
+      break;
+    case RayTracePreset::Balanced:
+      settings.samples_per_pixel = 1;
+      settings.max_bounces = 2;
+      settings.enable_accumulation = true;
+      break;
+    case RayTracePreset::Quality:
+      settings.samples_per_pixel = 2;
+      settings.max_bounces = 4;
+      settings.enable_accumulation = true;
+      break;
+  }
+}
 
 // Software BVH2 node. Internal nodes keep their two children adjacent; leaves
 // store a range in the corresponding triangle/instance index array.

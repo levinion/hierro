@@ -1,6 +1,7 @@
 #include "hierro/scene/pbr/cluster_light.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/time.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/render/buffer.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -73,6 +74,28 @@ std::vector<PluginId> ClusteredLightPlugin::requires_plugins() const {
 }
 
 hierro::Status ClusteredLightPlugin::build(App& app) {
+  app.world().ensure_resource<ClusteredLightSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Clustered Lights",
+      126,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<ClusteredLightSettings>();
+        if (!settings) {
+          return;
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        if (const auto* lights = w.try_resource<FrameLights>(); lights) {
+          ui.text("Local lights: " + std::to_string(lights->local_lights.size()));
+        }
+        if (const auto* clustered = w.try_resource<FrameClusteredLights>(); clustered) {
+          ui.text(clustered->valid ? "Clustered culling: enabled" : "Clustered culling: disabled");
+        }
+      }
+    );
+  });
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -141,7 +164,12 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
     auto* world_ptr = &world;
     pass.on_execute([this, world_ptr](RenderContext& ctx) -> hierro::Status {
       auto* cluster_data = world_ptr->try_resource<FrameClusteredLights>();
+      const auto* settings = world_ptr->try_resource<ClusteredLightSettings>();
       if (!cluster_data) {
+        return hierro::Ok();
+      }
+      if (settings && !settings->enabled) {
+        cluster_data->valid = false;
         return hierro::Ok();
       }
       auto* camera = world_ptr->try_resource<FrameCamera>();
