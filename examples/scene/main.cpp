@@ -11,6 +11,9 @@
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
 #include <hierro/scene/culling/culling_stats.hpp>
+#include <hierro/ui/font.hpp>
+#include <hierro/ui/ui_builder.hpp>
+#include <hierro/ui/ui_hit_test.hpp>
 #include <hierro/ui/ui_render_plugin.hpp>
 #ifdef HIERRO_DEBUG_UI
   #include <hierro/debug/debug_overlay_plugin.hpp>
@@ -18,6 +21,61 @@
 #endif
 
 namespace {
+
+struct HudState {
+  hierro::FontAtlas font;
+  hierro::MainRendererMode renderer = hierro::MainRendererMode::Deferred;
+};
+
+hierro::Status setup_native_hud(hierro::World& world, hierro::MainRendererMode renderer) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("native HUD requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(auto font, hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2));
+  world.insert_resource<HudState>(HudState { std::move(font), renderer });
+  return hierro::Ok();
+}
+
+void draw_native_hud(hierro::World& world) {
+  auto* hud = world.try_resource<HudState>();
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  auto* time = world.try_resource<hierro::Time>();
+  if (!hud || !render || !time) {
+    return;
+  }
+  const float fps = time->delta_seconds > 0.00001f ? 1.f / time->delta_seconds : 0.f;
+  const char* renderer = hud->renderer == hierro::MainRendererMode::Deferred
+    ? "DEFERRED"
+    : (hud->renderer == hierro::MainRendererMode::Forward ? "FORWARD" : "RAYTRACE");
+  char label[64];
+  std::snprintf(label, sizeof(label), "FPS %3.0f    %s", fps, renderer);
+  const glm::vec2 text_size = hud->font.measure_text(label);
+  const auto extent = render->get_renderer().get_extent();
+  const int32_t width = std::max(180, int32_t(text_size.x) + 28);
+  const int32_t x = std::max(12, int32_t(extent.width) - width - 20);
+  const int32_t y = 18;
+  const auto bounds = hierro::UiRect { x, y, static_cast<uint32_t>(width), 44 };
+  hierro::UiBuilder builder(hierro::ui_layer::kOverlay);
+  builder.add_shadow(bounds, glm::vec4(16.f), glm::vec2(0.f, 4.f), 8.f, 0x00000080u);
+  builder.add_rounded_rect(bounds, glm::vec4(16.f), 0x101820ccu, 1.f, 0xffffff33u);
+  builder.add_text(hud->font, glm::vec2(float(x) + 14.f, float(y) + 28.f), label, 0xffffffffu);
+  if (auto* queue = world.try_resource<hierro::UiDrawQueue>(); queue) {
+    builder.submit(*queue);
+  }
+  if (auto* hits = world.try_resource<hierro::UiHitTestQueue>(); hits) {
+    hits->submit(
+      hierro::UiHitRegion {
+        .id = 0x48445231u,
+        .z_layer = hierro::ui_layer::kOverlay,
+        .bounds = bounds,
+        .corner_radii = glm::vec4(16.f),
+        .clip = {},
+        .opaque_to_pointer = true,
+      }
+    );
+  }
+}
 
 std::filesystem::path source_root() {
   const auto file = std::filesystem::path(__FILE__);
@@ -397,6 +455,13 @@ int main(int argc, char** argv) {
         return setup_sponza(world, scene_path, sync_load);
       }
     )
+    .add_system(
+      hierro::Stage::Startup,
+      [renderer = config.renderer](hierro::World& world) -> hierro::Status {
+        return setup_native_hud(world, renderer);
+      }
+    )
+    .add_system(hierro::Stage::Update, [](hierro::World& world) { draw_native_hud(world); })
     .add_system(hierro::Stage::Last, [log_culling, next_log = 0.0](hierro::World& world) mutable {
       if (!log_culling) {
         return;

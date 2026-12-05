@@ -29,6 +29,12 @@ find_package(glm REQUIRED)
 include(${HIERRO_ROOT_DIR}/cmake/CPM.cmake)
 CPMAddPackage("gh:skypjack/entt#v3.14.0")
 CPMAddPackage("gh:levinion/stb_image#main")
+CPMAddPackage(
+  NAME stb_truetype
+  GITHUB_REPOSITORY nothings/stb
+  GIT_TAG master
+  DOWNLOAD_ONLY YES
+)
 CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
 CPMAddPackage(
   NAME cgltf

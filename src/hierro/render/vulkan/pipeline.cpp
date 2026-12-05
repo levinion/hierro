@@ -86,6 +86,16 @@ namespace {
           .setDstAlphaBlendFactor(vk::BlendFactor::eOne)
           .setAlphaBlendOp(vk::BlendOp::eAdd)
           .setColorWriteMask(color_write_mask);
+      case BlendMode::ePremultipliedAlpha:
+        return vk::PipelineColorBlendAttachmentState()
+          .setBlendEnable(vk::True)
+          .setSrcColorBlendFactor(vk::BlendFactor::eOne)
+          .setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
+          .setColorBlendOp(vk::BlendOp::eAdd)
+          .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)
+          .setDstAlphaBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
+          .setAlphaBlendOp(vk::BlendOp::eAdd)
+          .setColorWriteMask(color_write_mask);
     }
     return vk::PipelineColorBlendAttachmentState().setColorWriteMask(color_write_mask);
   }

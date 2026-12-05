@@ -38,6 +38,7 @@ enum class BlendMode : uint8_t {
   eNone,
   eAlpha,
   eAdditive,
+  ePremultipliedAlpha,
 };
 
 // Engine-facing graphics state. Defaults mirror the historical hardcoded pipeline.

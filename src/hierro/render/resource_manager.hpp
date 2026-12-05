@@ -16,6 +16,7 @@ namespace hierro {
 class Renderer;
 class Texture;
 struct MeshData;
+struct TextureDesc;
 
 // Lightweight CPU copy retained for ray-tracing BLAS construction. Positions
 // and indices are enough to build a local BVH without reading GPU buffers.
@@ -35,6 +36,9 @@ public:
 
   hierro::StatusOr<TextureHandle>
   load_texture(std::string_view name, const std::filesystem::path& path, bool srgb = true);
+  // Creates and uploads a raw CPU texture owned by the manager.
+  hierro::StatusOr<TextureHandle>
+  create_texture(std::string_view name, const TextureDesc& desc, bool mipmapped = false);
   hierro::StatusOr<TextureHandle> load_texture_memory(
     std::string_view name,
     std::span<const uint8_t> encoded_bytes,

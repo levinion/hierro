@@ -1,9 +1,15 @@
 #include "hierro/hierro.hpp"
+#include "hierro/render/resource_manager.hpp"
+#include "hierro/ui/font.hpp"
+#include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
+#include "hierro/ui/ui_hit_test.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
 #include <array>
+#include <filesystem>
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -52,10 +58,199 @@ hierro::Status run_queue_order() {
   return hierro::Ok();
 }
 
+hierro::Status run_sdf_builder() {
+  hierro::UiBuilder builder(hierro::ui_layer::kOverlay);
+  builder.push_clip(hierro::UiRect { 0, 0, 100, 100 });
+  builder.add_rounded_rect(
+    hierro::UiRect { 8, 8, 40, 24 },
+    glm::vec4(8.f, 6.f, 4.f, 2.f),
+    0x336699ccu,
+    2.f,
+    0xffffffffu
+  );
+  builder.add_shadow(
+    hierro::UiRect { 8, 8, 40, 24 },
+    glm::vec4(8.f),
+    glm::vec2(0.f, 3.f),
+    6.f,
+    0x00000080u
+  );
+  builder.add_image(
+    hierro::UiRect { 60, 8, 20, 20 },
+    hierro::SampledImage { 7, 9 },
+    glm::vec4(4.f),
+    0xffffffffu,
+    true
+  );
+  builder.add_rect(hierro::UiRect { 8, 50, 10, 10 }, 0xff0000ffu);
+  builder.pop_clip();
+  builder.add_rect(hierro::UiRect { 8, 70, 10, 10 }, 0x00ff00ffu);
+
+  const auto& list = builder.list();
+  test::check(list.commands.size() == 5, "UiBuilder emits one command per primitive");
+  bool flags_ok = list.commands.size() == 5;
+  if (flags_ok) {
+    const auto rounded_flags = static_cast<uint32_t>(hierro::UiDrawFlags::SdfRoundedRect);
+    const auto shadow_flags = static_cast<uint32_t>(hierro::UiDrawFlags::SdfShadow);
+    const auto premult_flags = static_cast<uint32_t>(hierro::UiDrawFlags::PremultipliedAlpha);
+    flags_ok = (list.commands[0].flags & rounded_flags) != 0u
+      && list.commands[0].border_width == 2.f && (list.commands[1].flags & shadow_flags) != 0u
+      && list.commands[1].shadow_softness == 6.f && (list.commands[2].flags & rounded_flags) != 0u
+      && (list.commands[2].flags & premult_flags) != 0u && list.commands[0].scissor.width == 100u
+      && list.commands[4].scissor.width == 0u;
+  }
+  test::check(flags_ok, "UiBuilder records SDF, shadow, premultiplied flags and clip scopes");
+  test::check(
+    list.vertices.size() == 20 && list.indices.size() == 30,
+    "UiBuilder emits four vertices and six indices per primitive"
+  );
+  hierro::UiDrawQueue queue;
+  builder.submit(queue);
+  test::check(
+    queue.batches.size() == 1 && queue.batches[0].z_layer == hierro::ui_layer::kOverlay,
+    "UiBuilder submits into the requested z layer"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_utf8_and_font() {
+  const auto decoded = hierro::decode_utf8("A\xE4\xB8\xAD\xF0\x9F\x98\x80");
+  test::check(
+    decoded.size() == 3 && decoded[0] == 'A' && decoded[1] == 0x4E2Du && decoded[2] == 0x1F600u,
+    "UTF-8 decoder handles ASCII and multi-byte scalars"
+  );
+  const auto invalid = hierro::decode_utf8(std::string_view("\xE2\x28\xA1", 3));
+  test::check(
+    invalid.size() == 3 && invalid[0] == 0xFFFDu && invalid[1] == '(',
+    "UTF-8 decoder replaces malformed sequences without stalling"
+  );
+
+  constexpr uint32_t W = 8, H = 8;
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  ASSIGN_OR_RETURN(auto atlas, hierro::FontAtlas::create_builtin_bitmap(renderer->resources(), 2));
+  test::check(atlas.valid() && atlas.texture().image != UINT32_MAX, "builtin font atlas uploads");
+  const auto measured = atlas.measure_text("FPS 60");
+  test::check(measured.x > 0.f && measured.y > 0.f, "measure_text returns a non-empty extent");
+  const auto wrapped = atlas.measure_text("ABCD", 20.f);
+  test::check(wrapped.y > atlas.line_height(), "measure_text wraps at max_width");
+  const auto fallback_layout = atlas.layout_text("\xE4\xB8\xAD");
+  test::check(
+    !fallback_layout.glyphs.empty(),
+    "missing Unicode glyphs fall back to the placeholder glyph"
+  );
+  const std::array<std::filesystem::path, 3> font_paths {
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+  };
+  for (const auto& font_path : font_paths) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(font_path, error)) {
+      continue;
+    }
+    const std::array<uint32_t, 1> extra { 0x4E2Du };
+    auto loaded = hierro::FontAtlas::load_from_file(renderer->resources(), font_path, 20.f, extra);
+    test::check(loaded.has_value(), "FontAtlas loads a TrueType file");
+    if (loaded) {
+      test::check(loaded->measure_text("Hello").x > 0.f, "TrueType atlas measures Latin text");
+    }
+    break;
+  }
+  const auto layout = atlas.layout_text("A\nB");
+  test::check(layout.glyphs.size() >= 2, "layout_text produces glyphs");
+  test::check(
+    layout.size.y >= atlas.line_height() * 1.5f,
+    "layout_text accounts for explicit newlines"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_hit_testing() {
+  hierro::UiHitTestQueue queue;
+  queue.submit(
+    hierro::UiHitRegion {
+      .id = 1,
+      .z_layer = hierro::ui_layer::kContent,
+      .bounds = { 50, 50, 40, 40 },
+      .corner_radii = {},
+      .clip = {},
+      .opaque_to_pointer = true,
+    }
+  );
+  queue.submit(
+    hierro::UiHitRegion {
+      .id = 2,
+      .z_layer = hierro::ui_layer::kFloating,
+      .bounds = { 10, 10, 40, 40 },
+      .corner_radii = { 10.f, 10.f, 10.f, 10.f },
+      .clip = {},
+      .opaque_to_pointer = true,
+    }
+  );
+  queue.submit(
+    hierro::UiHitRegion {
+      .id = 3,
+      .z_layer = hierro::ui_layer::kFloating,
+      .bounds = { 20, 20, 20, 20 },
+      .corner_radii = {},
+      .clip = {},
+      .opaque_to_pointer = true,
+    }
+  );
+  queue.submit(
+    hierro::UiHitRegion {
+      .id = 4,
+      .z_layer = hierro::ui_layer::kOverlay,
+      .bounds = { 0, 0, 100, 100 },
+      .corner_radii = {},
+      .clip = { 0, 0, 5, 5 },
+      .opaque_to_pointer = true,
+    }
+  );
+  queue.submit(
+    hierro::UiHitRegion {
+      .id = 5,
+      .z_layer = hierro::ui_layer::kCursor,
+      .bounds = { 0, 0, 100, 100 },
+      .corner_radii = {},
+      .clip = {},
+      .opaque_to_pointer = false,
+    }
+  );
+
+  test::check(
+    queue.hit_test(glm::vec2(25.f, 25.f)) == 3,
+    "same-layer hit testing prefers the newest submission"
+  );
+  test::check(queue.hit_test(glm::vec2(15.f, 15.f)) == 2, "higher z layer wins over lower layer");
+  test::check(
+    queue.hit_test(glm::vec2(60.f, 60.f)) == 1,
+    "lower layer remains hit outside higher-layer bounds"
+  );
+  test::check(
+    !queue.hit_test(glm::vec2(10.5f, 10.5f)).has_value(),
+    "rounded corner outside the SDF does not hit"
+  );
+  test::check(
+    queue.hit_test(glm::vec2(2.f, 2.f)) == 4,
+    "clip rectangle allows points inside the region"
+  );
+  test::check(
+    !queue.hit_test(glm::vec2(5.f, 45.f)).has_value(),
+    "clip rectangle excludes points outside the region"
+  );
+  test::check(
+    !queue.hit_test(glm::vec2(95.f, 95.f)).has_value(),
+    "non-opaque regions do not capture the pointer"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_headless_overlay() {
-  constexpr uint32_t W = 32, H = 32;
+  constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::InputPlugin>();
   app.add_plugin<hierro::RenderPlugin>(
     hierro::RenderConfig { W, H, hierro::Format::eR8G8B8A8Unorm }
   );
@@ -65,24 +260,80 @@ hierro::Status run_headless_overlay() {
       return hierro::FailedPrecondition("UI test requires RenderPlugin");
     }
     (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    ASSIGN_OR_RETURN(auto atlas, hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2));
+    world.insert_resource<hierro::FontAtlas>(std::move(atlas));
     return hierro::Ok();
-  });
-  app.add_system(hierro::Stage::Update, [](hierro::World& world) {
-    auto& queue = world.resource<hierro::UiDrawQueue>();
-    queue.submit(hierro::ui_layer::kOverlay, make_list(3));
   });
   hierro::UiRenderConfig config;
   config.target = hierro::ImageId { 1 };
   app.add_plugin<hierro::UiRenderPlugin>(config);
+  app.add_system(hierro::Stage::Update, [](hierro::World& world) {
+    const auto* font = world.try_resource<hierro::FontAtlas>();
+    if (!font) {
+      return;
+    }
+    hierro::UiBuilder builder(hierro::ui_layer::kOverlay);
+    builder.add_shadow(
+      hierro::UiRect { 10, 10, 44, 26 },
+      glm::vec4(8.f),
+      glm::vec2(0.f, 3.f),
+      6.f,
+      0xff0000ffu
+    );
+    builder.add_rounded_rect(
+      hierro::UiRect { 10, 10, 44, 26 },
+      glm::vec4(8.f),
+      0x204060ccu,
+      1.f,
+      0xffffff66u
+    );
+    builder.add_text(*font, glm::vec2(15.f, 27.f), "FPS 60", 0xffffffffu);
+    builder.add_image(
+      hierro::UiRect { 42, 8, 16, 16 },
+      font->texture(),
+      glm::vec4(4.f),
+      0xffffffffu,
+      true
+    );
+    builder.submit(world.resource<hierro::UiDrawQueue>());
+    world.resource<hierro::UiHitTestQueue>().submit(
+      hierro::UiHitRegion {
+        .id = 7,
+        .z_layer = hierro::ui_layer::kOverlay,
+        .bounds = { 4, 4, 48, 32 },
+        .corner_radii = glm::vec4(8.f),
+        .clip = {},
+        .opaque_to_pointer = true,
+      }
+    );
+    world.resource<hierro::Input>().apply(
+      hierro::MouseMotionEvent { .dx = 0.f, .dy = 0.f, .x = 20.f, .y = 20.f }
+    );
+  });
   RETURN_IF_ERROR(app.update());
+  test::check(
+    app.world().resource<hierro::UiInputCapture>().want_mouse,
+    "UiRenderPlugin captures the pointer over opaque hit regions"
+  );
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
-  bool non_black = false;
+  uint32_t non_background = 0;
+  uint32_t bright_pixels = 0;
   for (size_t i = 0; i + 3 < snapshot.pixels.size(); i += 4) {
-    non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-      || snapshot.pixels[i + 2] != 0;
+    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+      ++non_background;
+    }
+    if (snapshot.pixels[i] > 180 && snapshot.pixels[i + 1] > 180 && snapshot.pixels[i + 2] > 180) {
+      ++bright_pixels;
+    }
   }
-  test::check(non_black, "UiRenderPlugin executes its headless overlay pass");
+  test::check(non_background > 20, "UiRenderPlugin renders SDF pixels headlessly");
+  test::check(bright_pixels > 8, "UiRenderPlugin renders native text pixels headlessly");
+  const size_t shadow_index = (size_t(41) * W + 32) * 4;
+  test::check(
+    snapshot.pixels[shadow_index] > 5 && snapshot.pixels[shadow_index + 1] < 20,
+    "UiRenderPlugin renders the analytic SDF shadow"
+  );
   return hierro::Ok();
 }
 
@@ -90,6 +341,9 @@ hierro::Status run_headless_overlay() {
 
 int main() {
   EXIT_IF_ERROR(run_queue_order());
+  EXIT_IF_ERROR(run_sdf_builder());
+  EXIT_IF_ERROR(run_utf8_and_font());
+  EXIT_IF_ERROR(run_hit_testing());
   EXIT_IF_ERROR(run_headless_overlay());
   return test::report();
 }

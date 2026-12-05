@@ -24,6 +24,9 @@ enum class UiDrawFlags : uint32_t {
   None = 0,
   SdfText = 1u << 0,
   PremultipliedAlpha = 1u << 1,
+  SdfRoundedRect = 1u << 2,
+  SdfShadow = 1u << 3,
+  TextAlphaMask = 1u << 4,
 };
 
 struct UiRect {
@@ -46,6 +49,12 @@ struct UiDrawCmd {
   UiRect scissor {};
   SampledImage texture {}; // { UINT32_MAX, UINT32_MAX } denotes solid color.
   uint32_t flags = 0;
+  // Pixel-space SDF parameters. Kept zero for legacy textured/UI commands.
+  glm::vec4 rect_bounds { 0.f }; // x, y, width, height
+  glm::vec4 corner_radii { 0.f }; // top-left, top-right, bottom-right, bottom-left
+  glm::vec4 border_color { 0.f }; // RGBA [0, 1], sRGB
+  float border_width = 0.f;
+  float shadow_softness = 0.f;
 };
 
 struct UiDrawList {

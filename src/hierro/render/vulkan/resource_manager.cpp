@@ -1,4 +1,5 @@
 #include "hierro/render/resource_manager.hpp"
+#include "hierro/render/texture.hpp"
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/vulkan/descriptor_backend.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
@@ -62,6 +63,19 @@ ResourceManager::Impl& ResourceManagerInternal::get(ResourceManager& manager) {
 
 const ResourceManager::Impl& ResourceManagerInternal::get(const ResourceManager& manager) {
   return *manager.impl_;
+}
+
+hierro::StatusOr<TextureHandle>
+ResourceManager::create_texture(std::string_view name, const TextureDesc& desc, bool mipmapped) {
+  if (this->find_texture(name)) {
+    return hierro::InvalidArgument("texture '" + std::string(name) + "' already registered");
+  }
+  auto& impl = *this->impl_;
+  ASSIGN_OR_RETURN(
+    auto texture,
+    TextureInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors, desc, mipmapped)
+  );
+  return this->add_texture(name, std::move(texture));
 }
 
 hierro::StatusOr<TextureHandle>
