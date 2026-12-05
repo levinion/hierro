@@ -77,8 +77,9 @@ bool aabb_occluded(uint id) {
       return false;
     }
     min_z = min(min_z, ndc.z);
-    rect_min = min(rect_min, ndc.xy);
-    rect_max = max(rect_max, ndc.xy);
+    const float2 uv = ndc.xy * 0.5 + 0.5;
+    rect_min = min(rect_min, uv);
+    rect_max = max(rect_max, uv);
   }
   if (rect_max.x < 0.0 || rect_min.x > 1.0 || rect_max.y < 0.0 || rect_min.y > 1.0) {
     return false;
@@ -91,6 +92,9 @@ bool aabb_occluded(uint id) {
   while (mip + 1u < kHiZLevels && footprint > 4.0) {
     footprint *= 0.5;
     ++mip;
+  }
+  if (footprint > 4.0) {
+    return false;
   }
 
   const float2 hiz_size =

@@ -282,11 +282,11 @@ hierro::Status setup_hiz_scene(hierro::World& world) {
 
   auto& state = world.insert_resource<HiZSceneState>();
   state.wall = world.spawn(
-    hierro::Transform { .position = { 0.f, 0.f, 1.f }, .scale = { 20.f, 20.f, 20.f } },
+    hierro::Transform { .position = { -0.8f, 0.5f, 1.f }, .scale = { 20.f, 20.f, 20.f } },
     hierro::MeshRenderer { wall_mesh, {}, {}, true, wall_material_handle }
   );
   state.hidden = world.spawn(
-    hierro::Transform { .position = { 0.f, 0.f, -2.f } },
+    hierro::Transform { .position = { -0.8f, 0.5f, -2.f } },
     hierro::MeshRenderer { hidden_mesh, {}, {}, true, hidden_material_handle }
   );
   state.camera = world.spawn(
@@ -335,10 +335,19 @@ hierro::Status run_hiz_culling_two_phase() {
   RETURN_IF_ERROR(app.update());
   auto* render = world.try_resource<hierro::RenderDevice>();
   ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
-  const size_t center = (size_t(H / 2) * W + W / 2) * 4;
-  const bool recovered = snapshot.pixels[center + 0] > 60
-    && snapshot.pixels[center + 0] > snapshot.pixels[center + 2] + 20;
-  test::check(recovered, "phase 2 repaints the newly exposed object in the same frame");
+  uint32_t red_pixels = 0;
+  for (size_t i = 0; i + 3 < snapshot.pixels.size(); i += 4) {
+    if (
+      snapshot.pixels[i] > 60 && snapshot.pixels[i] > snapshot.pixels[i + 1] + 20
+      && snapshot.pixels[i] > snapshot.pixels[i + 2] + 20
+    ) {
+      ++red_pixels;
+    }
+  }
+  test::check(
+    red_pixels > 8,
+    "phase 2 repaints the newly exposed off-center object in the same frame"
+  );
   test::check(
     world.resource<hierro::CullingStats>().occlusion_culled == 0,
     "phase 2 clears the stale occlusion count after the wall moves"
