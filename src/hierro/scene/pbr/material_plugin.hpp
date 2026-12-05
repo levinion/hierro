@@ -196,7 +196,8 @@ public:
               continue;
             }
             const auto* layers = registry.try_get<RenderLayers>(entity);
-            if (layers && !layers->intersects(camera->layers)) {
+            const RenderLayers entity_layers = layers ? *layers : RenderLayers::layer(0);
+            if (!entity_layers.intersects(camera->layers)) {
               continue;
             }
             const auto* material = assets->get(mesh.material);
@@ -243,6 +244,9 @@ public:
       auto& graph = render->graph();
       const auto hdr = graph.find_image(graph_slots::kHdrColor);
       if (!hdr) {
+        graph.add_diagnostic(
+          "custom_material skipped: missing " + std::string(graph_slots::kHdrColor)
+        );
         return hierro::Ok();
       }
       const auto depth = graph.find_image(graph_slots::kMainDepth);

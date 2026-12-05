@@ -1,4 +1,5 @@
 #include "scene_test_support.hpp"
+#include "hierro/core/asset_server.hpp"
 #include <thread>
 #include "hierro/scene.hpp"
 
@@ -195,14 +196,8 @@ hierro::Status run_visibility() {
   const auto child = create_entity(scene, "inherited_child");
   scene.set_parent(child, parent);
   scene.registry().emplace<hierro::Visibility>(parent, hierro::Visibility::Hidden);
-  scene.registry().emplace<hierro::MeshRenderer>(
-    parent,
-    hierro::MeshRenderer { mesh, {}, { 1.f, 0.f, 0.f, 1.f }, true }
-  );
-  scene.registry().emplace<hierro::MeshRenderer>(
-    child,
-    hierro::MeshRenderer { mesh, {}, { 0.f, 1.f, 0.f, 1.f }, true }
-  );
+  scene.registry().emplace<hierro::MeshRenderer>(parent, hierro::MeshRenderer { mesh, {}, true });
+  scene.registry().emplace<hierro::MeshRenderer>(child, hierro::MeshRenderer { mesh, {}, true });
 
   hierro::update_visibility(scene.registry());
   test::check(
@@ -278,16 +273,10 @@ hierro::Status run_render_layers() {
 
   const auto layer0 = create_entity(scene, "layer0");
   scene.registry().emplace<hierro::RenderLayers>(layer0, hierro::RenderLayers::layer(0));
-  scene.registry().emplace<hierro::MeshRenderer>(
-    layer0,
-    hierro::MeshRenderer { mesh, {}, { 1.f, 0.f, 0.f, 1.f }, true }
-  );
+  scene.registry().emplace<hierro::MeshRenderer>(layer0, hierro::MeshRenderer { mesh, {}, true });
   const auto layer1 = create_entity(scene, "layer1");
   scene.registry().emplace<hierro::RenderLayers>(layer1, hierro::RenderLayers::layer(1));
-  scene.registry().emplace<hierro::MeshRenderer>(
-    layer1,
-    hierro::MeshRenderer { mesh, {}, { 0.f, 1.f, 0.f, 1.f }, true }
-  );
+  scene.registry().emplace<hierro::MeshRenderer>(layer1, hierro::MeshRenderer { mesh, {}, true });
 
   RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
@@ -321,21 +310,15 @@ hierro::Status run_extract_filtering() {
   scene.registry().emplace<hierro::Camera>(camera_entity);
 
   const auto visible = create_entity(scene, "visible");
-  scene.registry().emplace<hierro::MeshRenderer>(
-    visible,
-    hierro::MeshRenderer { mesh, {}, { 1.f, 0.f, 0.f, 1.f }, true }
-  );
+  scene.registry().emplace<hierro::MeshRenderer>(visible, hierro::MeshRenderer { mesh, {}, true });
 
   const auto hidden = create_entity(scene, "hidden");
-  scene.registry().emplace<hierro::MeshRenderer>(
-    hidden,
-    hierro::MeshRenderer { mesh, {}, { 0.f, 1.f, 0.f, 1.f }, false }
-  );
+  scene.registry().emplace<hierro::MeshRenderer>(hidden, hierro::MeshRenderer { mesh, {}, false });
 
   const auto stale = create_entity(scene, "stale");
   scene.registry().emplace<hierro::MeshRenderer>(
     stale,
-    hierro::MeshRenderer { stale_mesh, {}, { 0.f, 0.f, 1.f, 1.f }, true }
+    hierro::MeshRenderer { stale_mesh, {}, true }
   );
 
   RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
@@ -355,6 +338,13 @@ hierro::Status run_end_to_end() {
   auto& resources = renderer->resources();
 
   ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("triangle", make_triangle()));
+  auto& materials = scene.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial red;
+  red.base_color = { 1.f, 0.f, 0.f, 1.f };
+  hierro::StandardMaterial green;
+  green.base_color = { 0.f, 1.f, 0.f, 1.f };
+  const auto red_material = materials.add(red);
+  const auto green_material = materials.add(green);
   const auto camera = create_entity(scene, "camera");
   scene.registry().emplace<hierro::Camera>(camera);
   scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
@@ -363,12 +353,7 @@ hierro::Status run_end_to_end() {
     scene.registry().get<hierro::Transform>(entity).position = { x, 0.f, 0.f };
     scene.registry().emplace<hierro::MeshRenderer>(
       entity,
-      hierro::MeshRenderer {
-        mesh,
-        {},
-        x < 0.f ? glm::vec4(1.f, 0.f, 0.f, 1.f) : glm::vec4(0.f, 1.f, 0.f, 1.f),
-        true,
-      }
+      hierro::MeshRenderer { mesh, x < 0.f ? red_material : green_material, true }
     );
   }
   const auto light_entity = create_entity(scene, "light");
@@ -866,30 +851,43 @@ hierro::Status run_async_gltf_loading() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 16, 16 });
+  app.add_plugin<hierro::AssetPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::TransformPlugin>();
-  app.add_plugin<hierro::AsyncAssetPlugin>();
   app.world().spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }),
     hierro::Camera {}
   );
   RETURN_IF_ERROR(app.finish());
-  auto& loader = app.world().resource<hierro::AsyncAssetLoader>();
-  RETURN_IF_ERROR(loader.request_gltf(gltf_path));
-  for (uint32_t frame = 0; frame < 2000 && loader.state() == hierro::AssetLoadState::Loading;
+  auto& server = app.world().resource<hierro::AssetServer>();
+  const auto handle = server.load<hierro::GltfScene>(app.world(), gltf_path);
+  test::check(handle.valid(), "AssetServer returns a GltfScene handle");
+  test::check(
+    server.load_state(handle) == hierro::LoadState::Loading,
+    "GltfScene begins in Loading"
+  );
+  for (uint32_t frame = 0; frame < 2000 && server.load_state(handle) == hierro::LoadState::Loading;
        ++frame) {
     RETURN_IF_ERROR(app.update());
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  test::check(loader.state() == hierro::AssetLoadState::Ready, "async glTF loading completes");
-  const auto& events = app.world().resource<hierro::Events<hierro::GltfLoadedEvent>>();
+  test::check(
+    server.load_state(handle) == hierro::LoadState::Loaded,
+    "AssetServer completes async glTF loading"
+  );
+  auto* scenes = app.world().try_resource<hierro::Assets<hierro::GltfScene>>();
+  test::check(scenes != nullptr && scenes->contains(handle), "GltfScene is committed");
+  const auto* scene_asset = scenes ? scenes->get(handle) : nullptr;
+  test::check(
+    scene_asset && scene_asset->path == gltf_path && scene_asset->entity_count == 2
+      && scene_asset->mesh_count == 1,
+    "GltfScene carries path and counts"
+  );
+  const auto& events =
+    app.world().resource<hierro::Events<hierro::AssetEvent<hierro::GltfScene>>>();
   bool found = false;
-  hierro::GltfLoadedEvent event {};
-  const auto consume = [&](const hierro::GltfLoadedEvent& value) {
-    if (value.path == gltf_path) {
-      found = true;
-      event = value;
-    }
+  const auto consume = [&](const hierro::AssetEvent<hierro::GltfScene>& value) {
+    found = found || (value.handle == handle && value.kind == hierro::AssetEventKind::Added);
   };
   for (const auto& value : events.previous()) {
     consume(value);
@@ -897,28 +895,29 @@ hierro::Status run_async_gltf_loading() {
   for (const auto& value : events.current()) {
     consume(value);
   }
-  test::check(found && event.entity_count == 2 && event.mesh_count == 1, "async glTF event counts");
+  test::check(found, "AssetServer emits Added for the glTF scene");
 
   auto loaded = hierro::load_gltf(app.world(), gltf_path, "sync");
   test::check(static_cast<bool>(loaded), "sync glTF wrapper still works");
-  if (loaded) {
+  if (loaded && scene_asset) {
     test::check(
-      loaded->entities.size() == event.entity_count && loaded->meshes.size() == event.mesh_count,
+      loaded->entities.size() == scene_asset->entity_count
+        && loaded->meshes.size() == scene_asset->mesh_count,
       "async and sync glTF entity/mesh counts agree"
     );
   }
 
-  RETURN_IF_ERROR(loader.request_gltf(directory / "missing.gltf"));
-  for (uint32_t frame = 0; frame < 2000 && loader.state() == hierro::AssetLoadState::Loading;
+  const auto missing = server.load<hierro::GltfScene>(app.world(), directory / "missing.gltf");
+  for (uint32_t frame = 0; frame < 2000 && server.load_state(missing) == hierro::LoadState::Loading;
        ++frame) {
     RETURN_IF_ERROR(app.update());
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   test::check(
-    loader.state() == hierro::AssetLoadState::Failed,
+    server.load_state(missing) == hierro::LoadState::Failed,
     "missing async glTF reports Failed"
   );
-  test::check(!loader.last_error().empty(), "async glTF failure stores an error message");
+  test::check(!server.last_error(missing).empty(), "missing async glTF stores an error message");
 
   std::filesystem::remove_all(directory, fs_error);
   return hierro::Ok();
@@ -1002,7 +1001,7 @@ hierro::Status run_local_lights_and_alpha_modes() {
   const auto panel = create_entity(scene, "glass");
   scene.registry().emplace<hierro::MeshRenderer>(
     panel,
-    hierro::MeshRenderer { mesh, {}, {}, true, material }
+    hierro::MeshRenderer { mesh, material, true }
   );
 
   RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
@@ -1051,7 +1050,7 @@ hierro::Status run_alpha_cutoff_extract() {
   const auto entity = create_entity(scene, "masked");
   scene.registry().emplace<hierro::MeshRenderer>(
     entity,
-    hierro::MeshRenderer { mesh, {}, {}, true, material_handle }
+    hierro::MeshRenderer { mesh, material_handle, true }
   );
   RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();

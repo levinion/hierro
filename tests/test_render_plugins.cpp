@@ -31,7 +31,7 @@ hierro::Status setup_pbr_scene(hierro::World& world) {
        { std::pair { -0.75f, red_handle }, std::pair { 0.75f, blue_handle } }) {
     world.spawn(
       hierro::Transform { .position = { x, 0.f, 0.f } },
-      hierro::MeshRenderer { mesh, {}, {}, true, material }
+      hierro::MeshRenderer { mesh, material, true }
     );
   }
   world.spawn(
@@ -65,10 +65,10 @@ hierro::Status setup_shadow_scene(hierro::World& world) {
   floor.position = { 0.f, -1.f, 0.f };
   floor.rotation = glm::angleAxis(glm::radians(-90.f), glm::vec3(1.f, 0.f, 0.f));
   floor.scale = { 8.f, 8.f, 8.f };
-  world.spawn(floor, hierro::MeshRenderer { plane, {}, {}, true, material });
+  world.spawn(floor, hierro::MeshRenderer { plane, material, true });
   world.spawn(
     hierro::Transform { .position = { 0.f, 1.f, 0.f }, .scale = { 0.8f, 0.8f, 0.8f } },
-    hierro::MeshRenderer { cube, {}, {}, true, material }
+    hierro::MeshRenderer { cube, material, true }
   );
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 3.f, 5.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
@@ -96,10 +96,7 @@ hierro::Status setup_ibl_metal(hierro::World& world) {
   metal.base_color = { 1.f, 1.f, 1.f, 1.f };
   metal.metallic = 1.f;
   metal.roughness = 0.1f;
-  world.spawn(
-    hierro::Transform {},
-    hierro::MeshRenderer { sphere, {}, {}, true, materials.add(metal) }
-  );
+  world.spawn(hierro::Transform {}, hierro::MeshRenderer { sphere, materials.add(metal), true });
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera {}
@@ -127,10 +124,7 @@ hierro::Status setup_point_light_scene(hierro::World& world) {
   hierro::StandardMaterial material;
   material.base_color = { 0.8f, 0.8f, 0.8f, 1.f };
   material.roughness = 0.55f;
-  world.spawn(
-    hierro::Transform {},
-    hierro::MeshRenderer { sphere, {}, {}, true, materials.add(material) }
-  );
+  world.spawn(hierro::Transform {}, hierro::MeshRenderer { sphere, materials.add(material), true });
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera {}
@@ -176,11 +170,11 @@ hierro::Status setup_transparent_scene(hierro::World& world) {
 
   world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, -1.5f }, .scale = { 5.f, 5.f, 0.1f } },
-    hierro::MeshRenderer { cube, {}, {}, true, background_material }
+    hierro::MeshRenderer { cube, background_material, true }
   );
   world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, 0.1f }, .scale = { 1.8f, 1.8f, 0.08f } },
-    hierro::MeshRenderer { cube, {}, {}, true, glass_material }
+    hierro::MeshRenderer { cube, glass_material, true }
   );
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 3.2f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
@@ -321,6 +315,21 @@ hierro::Status run_custom_material() {
     }
   }
   test::check(red_pixels > 10, "MaterialPlugin renders its custom material pass");
+
+  auto& registry = app.world().registry();
+  const auto cameras = registry.view<hierro::Camera>();
+  test::check(!cameras.empty(), "custom material scene has a camera");
+  if (!cameras.empty()) {
+    const auto camera_entity = *cameras.begin();
+    registry.get<hierro::Camera>(camera_entity).layers = hierro::RenderLayers::layer(1);
+    RETURN_IF_ERROR(app.update());
+    const auto& filtered =
+      app.world().resource<hierro::ExtractedMaterialDraws<hierro::UnlitMaterial>>();
+    test::check(
+      filtered.items.size() == 1,
+      "an entity without RenderLayers defaults to layer 0 and is filtered by a layer-1 camera"
+    );
+  }
   return hierro::Ok();
 }
 
@@ -532,7 +541,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
     world.spawn(
       hierro::Transform { .position = { 8.f, 0.f, 0.f }, .scale = { 2.f, 2.f, 2.f } },
       hierro::RenderLayers::layer(1),
-      hierro::MeshRenderer { mesh, {}, {}, true, material_handle }
+      hierro::MeshRenderer { mesh, material_handle, true }
     );
     world.spawn(
       hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
@@ -663,10 +672,6 @@ hierro::Status run_default_plugins_headless() {
     app.has_plugin<hierro::ShaderHotReloadPlugin>(),
     "DefaultPlugins group expands ShaderHotReloadPlugin"
   );
-  test::check(
-    app.has_plugin<hierro::AsyncAssetPlugin>(),
-    "DefaultPlugins group expands AsyncAssetPlugin"
-  );
   test::check(app.has_plugin<hierro::SkyboxPlugin>(), "DefaultPlugins group expands SkyboxPlugin");
   test::check(
     app.has_plugin<hierro::PostProcessPlugin>(),
@@ -711,7 +716,6 @@ hierro::Status run_default_plugins_headless() {
   disabled_config.enable_clustered_lights = false;
   disabled_config.enable_transparent_pbr = false;
   disabled_config.enable_shader_hot_reload = false;
-  disabled_config.enable_async_assets = false;
   ASSIGN_OR_RETURN(
     auto disabled_builder,
     hierro::test_support::build_default_plugins(disabled_config)
@@ -721,8 +725,7 @@ hierro::Status run_default_plugins_headless() {
   test::check(
     !disabled_app.has_plugin<hierro::ClusteredLightPlugin>()
       && !disabled_app.has_plugin<hierro::TransparentPbrPlugin>()
-      && !disabled_app.has_plugin<hierro::ShaderHotReloadPlugin>()
-      && !disabled_app.has_plugin<hierro::AsyncAssetPlugin>(),
+      && !disabled_app.has_plugin<hierro::ShaderHotReloadPlugin>(),
     "DefaultPlugins honors the feature disable switches"
   );
 

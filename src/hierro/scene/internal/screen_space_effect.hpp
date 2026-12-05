@@ -164,6 +164,27 @@ namespace detail {
     return input && depth && (!require_hiz || hiz) && *input != SWAPCHAIN_ID
       && !blocked_by_msaa(graph);
   }
+
+  inline std::string unsupported_reason(
+    const ScreenSpaceEffectConfig& config,
+    std::optional<ImageId> input,
+    std::optional<ImageId> depth,
+    std::optional<ImageId> hiz
+  ) {
+    if (!input) {
+      return config.pass_prefix + " skipped: missing " + config.input_color_name;
+    }
+    if (!depth) {
+      return config.pass_prefix + " skipped: missing " + config.depth_input_name;
+    }
+    if (!hiz) {
+      return config.pass_prefix + " skipped: missing " + config.hiz_input_name;
+    }
+    if (*input == SWAPCHAIN_ID) {
+      return config.pass_prefix + " skipped: color target is the swapchain";
+    }
+    return config.pass_prefix + " skipped: MSAA is enabled";
+  }
 } // namespace detail
 
 inline SystemBuilder build_screen_space_trace(
@@ -187,6 +208,7 @@ inline SystemBuilder build_screen_space_trace(
       const auto depth = graph.find_image(config.depth_input_name);
       const auto hiz = detail::resolve_hiz(graph, config);
       if (!detail::supported(graph, input, depth, hiz)) {
+        graph.add_diagnostic(detail::unsupported_reason(config, input, depth, hiz));
         return hierro::Ok();
       }
       const auto normal = graph.find_image(config.normal_input_name);
@@ -278,7 +300,12 @@ inline SystemBuilder build_screen_space_resolve(
       const auto depth = graph.find_image(config.depth_input_name);
       const auto hiz = detail::resolve_hiz(graph, config);
       const auto raw_found = graph.find_image(config.raw_image_name);
-      if (!detail::supported(graph, input, depth, hiz) || !raw_found) {
+      if (!detail::supported(graph, input, depth, hiz)) {
+        graph.add_diagnostic(detail::unsupported_reason(config, input, depth, hiz));
+        return hierro::Ok();
+      }
+      if (!raw_found) {
+        graph.add_diagnostic(config.pass_prefix + " skipped: missing " + config.raw_image_name);
         return hierro::Ok();
       }
       const auto normal = graph.find_image(config.normal_input_name);

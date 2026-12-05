@@ -114,6 +114,20 @@ hierro::Status TaaPlugin::build(App& app) {
       !input_color || !depth || *input_color == SWAPCHAIN_ID
       || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()
     ) {
+      std::string reason = "taa skipped:";
+      if (!input_color) {
+        reason += " missing " + this->config_.input_color_name;
+      }
+      if (!depth) {
+        reason += " missing " + this->config_.depth_input_name;
+      }
+      if (input_color && *input_color == SWAPCHAIN_ID) {
+        reason += " color target is the swapchain";
+      }
+      if (graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()) {
+        reason += " MSAA is enabled";
+      }
+      graph.add_diagnostic(std::move(reason));
       return hierro::Ok();
     }
     auto* world_ptr = &world;

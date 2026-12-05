@@ -93,6 +93,18 @@ ImageId RenderGraph::Impl::register_owned(vk::ImageCreateInfo info) {
   return id;
 }
 
+void RenderGraph::add_diagnostic(std::string message) {
+  this->impl_->diagnostics_.push_back(std::move(message));
+}
+
+const std::vector<std::string>& RenderGraph::diagnostics() const {
+  return this->impl_->diagnostics_;
+}
+
+std::vector<RenderGraph::PassInfo> RenderGraph::pass_infos() const {
+  return this->impl_->pass_infos_;
+}
+
 std::vector<RenderGraph::NamedImageEntry> RenderGraph::Impl::named_images() const {
   std::vector<RenderGraph::NamedImageEntry> result;
   result.reserve(this->named_images_.size());

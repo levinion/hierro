@@ -60,6 +60,15 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
         const auto hiz = graph.find_image(std::string(graph_slots::kHiZ1));
         const auto hiz_fallback = graph.find_image(std::string(graph_slots::kHiZ0));
         if (!raw || (!hiz && !hiz_fallback)) {
+          std::string reason = "ssgi_rt_fallback skipped:";
+          if (!raw) {
+            reason += std::string(" missing ") + std::string(graph_slots::kSsgiRaw);
+          }
+          if (!hiz && !hiz_fallback) {
+            reason += std::string(" missing ") + std::string(graph_slots::kHiZ1) + " and "
+              + std::string(graph_slots::kHiZ0);
+          }
+          graph.add_diagnostic(std::move(reason));
           return hierro::Ok();
         }
         const ImageId hiz_input = hiz ? *hiz : *hiz_fallback;

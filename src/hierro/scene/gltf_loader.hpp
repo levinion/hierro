@@ -22,6 +22,14 @@ struct LoadedGltf {
   std::vector<MaterialHandle> materials;
 };
 
+struct GltfScene {
+  std::filesystem::path path;
+  uint32_t entity_count = 0;
+  uint32_t mesh_count = 0;
+  uint32_t texture_count = 0;
+  float elapsed_ms = 0.f;
+};
+
 // CPU-only decoded image. `rgba` is tightly packed 8-bit RGBA, top-left origin.
 struct ParsedImage {
   uint32_t width = 0;

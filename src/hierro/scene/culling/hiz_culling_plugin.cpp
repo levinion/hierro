@@ -125,6 +125,10 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     auto& renderer = render->get_renderer();
     const auto depth = graph.find_image(this->config_.depth_input_name);
     if (!depth || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()) {
+      graph.add_diagnostic(
+        !depth ? "hiz_culling skipped: missing " + std::string(graph_slots::kMainDepth)
+               : "hiz_culling skipped: MSAA is enabled"
+      );
       this->state_->available = false;
       world.ensure_resource<GpuIndirectDraws>().active = false;
       return hierro::Ok();
@@ -132,6 +136,9 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
       const auto hiz = graph.find_image(std::string(graph_slots::kHiZPrefix) + std::to_string(i));
       if (!hiz) {
+        graph.add_diagnostic(
+          "hiz_culling skipped: missing " + std::string(graph_slots::kHiZPrefix) + std::to_string(i)
+        );
         this->state_->available = false;
         world.ensure_resource<GpuIndirectDraws>().active = false;
         return hierro::Ok();

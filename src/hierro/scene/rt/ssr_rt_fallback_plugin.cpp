@@ -58,6 +58,14 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
         const auto raw = graph.find_image(std::string(graph_slots::kSsrRaw));
         const auto hiz = graph.find_image(std::string(graph_slots::kHiZ0));
         if (!raw || !hiz) {
+          std::string reason = "ssr_rt_fallback skipped:";
+          if (!raw) {
+            reason += std::string(" missing ") + std::string(graph_slots::kSsrRaw);
+          }
+          if (!hiz) {
+            reason += std::string(" missing ") + std::string(graph_slots::kHiZ0);
+          }
+          graph.add_diagnostic(std::move(reason));
           return hierro::Ok();
         }
         const auto normal = graph.find_image(std::string(graph_slots::kGBufferNormal));

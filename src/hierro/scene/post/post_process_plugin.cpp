@@ -76,6 +76,10 @@ hierro::Status PostProcessPlugin::build(App& app) {
     auto& graph = render->graph();
     const auto input_color = graph.find_image(this->config_.input_color_name);
     if (!input_color || *input_color == this->config_.output_target) {
+      graph.add_diagnostic(
+        !input_color ? "post_process skipped: missing " + this->config_.input_color_name
+                     : "post_process skipped: input and output targets are the same"
+      );
       return hierro::Ok();
     }
     if (this->config_.output_target != SWAPCHAIN_ID) {

@@ -142,6 +142,22 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         } else if (preview_pass) {
           preview_pass->set_dynamic_read(INVALID_IMAGE_ID);
         }
+
+        if (ImGui::CollapsingHeader("Passes")) {
+          for (const auto& pass : graph.pass_infos()) {
+            const char* state = pass.culled ? " [culled]" : (!pass.enabled ? " [disabled]" : "");
+            ImGui::Text("%s%s", pass.name.c_str(), state);
+          }
+        }
+        if (ImGui::CollapsingHeader("Diagnostics")) {
+          if (graph.diagnostics().empty()) {
+            ImGui::TextUnformatted("No skipped optional passes");
+          } else {
+            for (const auto& message : graph.diagnostics()) {
+              ImGui::TextColored(ImVec4(1.f, 0.75f, 0.25f, 1.f), "%s", message.c_str());
+            }
+          }
+        }
       }
     });
     return hierro::Ok();

@@ -1,7 +1,7 @@
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/core/world.hpp"
 #include "hierro/core/time.hpp"
-#include "hierro/scene/async_asset_plugin.hpp"
+#include "hierro/core/asset_server.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
@@ -68,22 +68,20 @@ void register_scene_debug_panels(World& world) {
       );
     });
   }
-  if (world.try_resource<AsyncAssetLoader>()) {
-    add_panel(registry, "Async Assets", 130, [](World& w, DebugUi& ui) {
-      const auto* loader = w.try_resource<AsyncAssetLoader>();
-      if (!loader) {
+  if (world.try_resource<AssetServer>()) {
+    add_panel(registry, "Asset Server", 130, [](World& w, DebugUi& ui) {
+      const auto* server = w.try_resource<AssetServer>();
+      if (!server) {
         return;
       }
-      const auto state = loader->state();
-      const char* label = state == AssetLoadState::Loading ? "Loading"
-        : state == AssetLoadState::Ready                   ? "Ready"
-        : state == AssetLoadState::Failed                  ? "Failed"
-                                                           : "Idle";
-      ui.text(label);
-      if (!loader->active_path().empty()) {
-        ui.text(loader->active_path().filename().string());
+      const auto stats = server->stats();
+      ui.text(
+        "Total: " + std::to_string(stats.total) + "  Loading: " + std::to_string(stats.loading)
+        + "  Loaded: " + std::to_string(stats.loaded) + "  Failed: " + std::to_string(stats.failed)
+      );
+      if (!stats.last_error.empty()) {
+        ui.text("Last error: " + stats.last_error);
       }
-      ui.text("Last load: " + std::to_string(loader->last_load_ms()) + " ms");
     });
   }
   if (auto* shadows = world.try_resource<CascadedShadowSettings>(); shadows) {

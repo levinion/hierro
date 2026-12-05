@@ -555,7 +555,7 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
       if (bindings.size() == 1) {
         world.registry().emplace<MeshRenderer>(
           entity,
-          MeshRenderer { bindings[0].mesh, {}, {}, true, bindings[0].material }
+          MeshRenderer { bindings[0].mesh, bindings[0].material, true }
         );
       } else {
         for (size_t i = 0; i < bindings.size(); ++i) {
@@ -566,7 +566,7 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
           world.set_parent(child, entity);
           world.registry().emplace<MeshRenderer>(
             child,
-            MeshRenderer { bindings[i].mesh, {}, {}, true, bindings[i].material }
+            MeshRenderer { bindings[i].mesh, bindings[i].material, true }
           );
           loaded.entities.push_back(child);
         }

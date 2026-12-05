@@ -297,6 +297,22 @@ hierro::Status run_dead_pass_culling() {
     order == std::vector<std::string>({ "used" }),
     "dead passes without a root path are culled"
   );
+  bool dead_culled = false;
+  bool used_culled = true;
+  for (const auto& info : graph.pass_infos()) {
+    if (info.name == "dead") {
+      dead_culled = info.culled;
+    }
+    if (info.name == "used") {
+      used_culled = info.culled;
+    }
+  }
+  test::check(dead_culled && !used_culled, "pass_infos reports dead-pass culling");
+  graph.add_diagnostic("test diagnostic");
+  test::check(
+    graph.diagnostics().size() == 1 && graph.diagnostics().front() == "test diagnostic",
+    "render graph diagnostics are observable"
+  );
 
   used.set_enabled(false);
   test::check(!used.enabled(), "set_enabled(false) is observable");

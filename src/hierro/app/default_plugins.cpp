@@ -1,6 +1,5 @@
-#include "hierro/scene/default_plugins.hpp"
+#include "hierro/app/default_plugins.hpp"
 #include "hierro/core/asset_server.hpp"
-#include "hierro/scene/async_asset_plugin.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
 #include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
@@ -27,7 +26,6 @@ PluginGroupBuilder DefaultPlugins::build_default() {
     .add<ShaderHotReloadPlugin>()
     .add<ScenePlugin>()
     .add<TransformPlugin>()
-    .add<AsyncAssetPlugin>()
     .add<CascadedShadowPlugin>()
     .add<FrustumCullingPlugin>()
     .add<OcclusionCullingPlugin>()

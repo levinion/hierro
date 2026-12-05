@@ -112,6 +112,13 @@ struct IntegrationState {
   ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("triangle", make_triangle()));
 
   auto& registry = world.registry();
+  auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial red;
+  red.base_color = { 1.f, 0.f, 0.f, 1.f };
+  hierro::StandardMaterial green;
+  green.base_color = { 0.f, 1.f, 0.f, 1.f };
+  const auto red_material = materials.add(red);
+  const auto green_material = materials.add(green);
   const auto camera = world.spawn();
   registry.emplace<hierro::Transform>(camera);
   registry.emplace<hierro::WorldTransform>(camera);
@@ -125,12 +132,7 @@ struct IntegrationState {
     registry.get<hierro::Transform>(entity).position = { x, 0.f, 0.f };
     registry.emplace<hierro::MeshRenderer>(
       entity,
-      hierro::MeshRenderer {
-        mesh,
-        {},
-        x < 0.f ? glm::vec4(1.f, 0.f, 0.f, 1.f) : glm::vec4(0.f, 1.f, 0.f, 1.f),
-        true,
-      }
+      hierro::MeshRenderer { mesh, x < 0.f ? red_material : green_material, true }
     );
   }
 
@@ -164,6 +166,13 @@ struct MeshPluginState {
     return hierro::FailedPrecondition("mesh plugin test requires RenderPlugin");
   }
   ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("triangle", make_triangle()));
+  auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial red;
+  red.base_color = { 1.f, 0.f, 0.f, 1.f };
+  hierro::StandardMaterial green;
+  green.base_color = { 0.f, 1.f, 0.f, 1.f };
+  const auto red_material = materials.add(red);
+  const auto green_material = materials.add(green);
 
   world.spawn(hierro::Transform { .position = { 0.f, 0.f, 2.f } }, hierro::Camera {});
 
@@ -171,12 +180,7 @@ struct MeshPluginState {
   for (float x : { -0.35f, 0.35f }) {
     const auto entity = world.spawn(
       hierro::Transform { .position = { x, 0.f, 0.f } },
-      hierro::MeshRenderer {
-        mesh,
-        {},
-        x < 0.f ? glm::vec4(1.f, 0.f, 0.f, 1.f) : glm::vec4(0.f, 1.f, 0.f, 1.f),
-        true,
-      }
+      hierro::MeshRenderer { mesh, x < 0.f ? red_material : green_material, true }
     );
     if (first == entt::null) {
       first = entity;

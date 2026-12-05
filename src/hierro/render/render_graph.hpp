@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hierro {
 
@@ -82,6 +83,16 @@ public:
   bool is_initialized(ImageId id) const;
 
   std::string describe(ImageId id) const;
+
+  struct PassInfo {
+    std::string name;
+    bool enabled = true;
+    bool culled = false;
+  };
+
+  void add_diagnostic(std::string message);
+  const std::vector<std::string>& diagnostics() const;
+  std::vector<PassInfo> pass_infos() const;
 
   struct Impl;
 

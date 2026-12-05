@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/scene.hpp"
+#include "hierro/default_plugins.hpp"
 #include "hierro/core/function.hpp"
 
 namespace hierro::test_support {
@@ -19,7 +20,6 @@ struct DefaultPluginsOptions {
   bool enable_clustered_lights = true;
   bool enable_transparent_pbr = true;
   bool enable_shader_hot_reload = true;
-  bool enable_async_assets = true;
   bool enable_frustum_culling = true;
   bool enable_occlusion_culling = true;
   OcclusionCullingMode occlusion_mode = OcclusionCullingMode::HardwareQuery;
@@ -53,9 +53,6 @@ build_default_plugins(const DefaultPluginsOptions& options) {
   }
   if (!options.enable_shader_hot_reload) {
     builder.disable<ShaderHotReloadPlugin>();
-  }
-  if (!options.enable_async_assets) {
-    builder.disable<AsyncAssetPlugin>();
   }
   if (!options.enable_frustum_culling) {
     builder.disable<FrustumCullingPlugin>();

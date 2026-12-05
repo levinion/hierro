@@ -30,15 +30,15 @@ hierro::Status setup_frustum_scene(hierro::World& world) {
   auto& state = world.insert_resource<FrustumSceneState>();
   state.front = world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, -2.f } },
-    hierro::MeshRenderer { mesh, {}, {}, true, {} }
+    hierro::MeshRenderer { mesh, {}, true }
   );
   world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, 8.f } },
-    hierro::MeshRenderer { mesh, {}, {}, true, {} }
+    hierro::MeshRenderer { mesh, {}, true }
   );
   world.spawn(
     hierro::Transform { .position = { 20.f, 0.f, 0.f } },
-    hierro::MeshRenderer { mesh, {}, {}, true, {} }
+    hierro::MeshRenderer { mesh, {}, true }
   );
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
@@ -64,11 +64,11 @@ hierro::Status setup_occlusion_scene(hierro::World& world) {
   auto& state = world.insert_resource<OcclusionSceneState>();
   state.plate = world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, 1.f }, .scale = { 20.f, 20.f, 20.f } },
-    hierro::MeshRenderer { plate_mesh, {}, {}, true, {} }
+    hierro::MeshRenderer { plate_mesh, {}, true }
   );
   state.hidden = world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, -2.f } },
-    hierro::MeshRenderer { hidden_mesh, {}, {}, true, {} }
+    hierro::MeshRenderer { hidden_mesh, {}, true }
   );
   state.camera = world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
@@ -89,7 +89,7 @@ hierro::Status setup_wall_self_occlusion_scene(hierro::World& world) {
   auto& state = world.insert_resource<WallSelfOcclusionState>();
   state.wall = world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, 0.f }, .scale = { 6.f, 6.f, 0.4f } },
-    hierro::MeshRenderer { wall_mesh, {}, {}, true, {} }
+    hierro::MeshRenderer { wall_mesh, {}, true }
   );
   state.camera = world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
@@ -283,11 +283,11 @@ hierro::Status setup_hiz_scene(hierro::World& world) {
   auto& state = world.insert_resource<HiZSceneState>();
   state.wall = world.spawn(
     hierro::Transform { .position = { -0.8f, 0.5f, 1.f }, .scale = { 20.f, 20.f, 20.f } },
-    hierro::MeshRenderer { wall_mesh, {}, {}, true, wall_material_handle }
+    hierro::MeshRenderer { wall_mesh, wall_material_handle, true }
   );
   state.hidden = world.spawn(
     hierro::Transform { .position = { -0.8f, 0.5f, -2.f } },
-    hierro::MeshRenderer { hidden_mesh, {}, {}, true, hidden_material_handle }
+    hierro::MeshRenderer { hidden_mesh, hidden_material_handle, true }
   );
   state.camera = world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),

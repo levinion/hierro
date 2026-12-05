@@ -96,10 +96,8 @@ using MaterialHandle = Handle<StandardMaterial>;
 
 struct MeshRenderer {
   MeshHandle mesh;
-  TextureHandle albedo;
-  glm::vec4 base_color { 1.f };
-  bool visible = true;
   MaterialHandle material {};
+  bool visible = true;
 };
 
 enum class Visibility : uint8_t {

@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 #include <hierro/hierro.hpp>
+#include <hierro/default_plugins.hpp>
+#include <hierro/core/asset_server.hpp>
 #include <hierro/scene.hpp>
 #include <hierro/scene/culling/culling_stats.hpp>
 #include <hierro/ui/font.hpp>
@@ -260,7 +262,7 @@ hierro::Status setup_sponza_environment(hierro::World& world) {
     marble.roughness = 0.06f;
     world.spawn(
       hierro::Transform { .position = { -4.f, 0.02f, 0.f }, .scale = { 6.f, 0.04f, 3.f } },
-      hierro::MeshRenderer { platform_mesh, {}, {}, true, materials.add(marble) }
+      hierro::MeshRenderer { platform_mesh, materials.add(marble), true }
     );
 
     hierro::StandardMaterial chrome;
@@ -269,7 +271,7 @@ hierro::Status setup_sponza_environment(hierro::World& world) {
     chrome.roughness = 0.08f;
     world.spawn(
       hierro::Transform { .position = { -4.f, 0.69f, 0.f }, .scale = { 0.65f, 0.65f, 0.65f } },
-      hierro::MeshRenderer { sphere_mesh, {}, {}, true, materials.add(chrome) }
+      hierro::MeshRenderer { sphere_mesh, materials.add(chrome), true }
     );
 
     hierro::StandardMaterial warm_glass;
@@ -292,7 +294,7 @@ hierro::Status setup_sponza_environment(hierro::World& world) {
          { std::pair { warm_glass_material, -2.2f }, std::pair { cool_glass_material, 2.2f } }) {
       world.spawn(
         hierro::Transform { .position = { -3.6f, 1.45f, z }, .scale = { 0.05f, 1.5f, 1.25f } },
-        hierro::MeshRenderer { platform_mesh, {}, {}, true, material }
+        hierro::MeshRenderer { platform_mesh, material, true }
       );
     }
 
@@ -303,7 +305,7 @@ hierro::Status setup_sponza_environment(hierro::World& world) {
     glass_sphere.emissive = { 0.04f, 0.08f, 0.12f };
     world.spawn(
       hierro::Transform { .position = { -6.2f, 1.0f, 0.f }, .scale = { 0.8f, 0.8f, 0.8f } },
-      hierro::MeshRenderer { sphere_mesh, {}, {}, true, materials.add(glass_sphere) }
+      hierro::MeshRenderer { sphere_mesh, materials.add(glass_sphere), true }
     );
   }
 
@@ -343,17 +345,25 @@ hierro::Status setup_sponza_environment(hierro::World& world) {
   return hierro::Ok();
 }
 
+struct SponzaLoadState {
+  hierro::Handle<hierro::GltfScene> handle;
+};
+
 hierro::Status
 setup_sponza(hierro::World& world, const std::filesystem::path& scene_path, bool sync_load) {
   if (sync_load) {
     ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(world, scene_path));
     (void)loaded;
   } else {
-    auto* loader = world.try_resource<hierro::AsyncAssetLoader>();
-    if (!loader) {
-      return hierro::FailedPrecondition("async Sponza loading requires AsyncAssetPlugin");
+    auto* server = world.try_resource<hierro::AssetServer>();
+    if (!server) {
+      return hierro::FailedPrecondition("async Sponza loading requires AssetPlugin");
     }
-    RETURN_IF_ERROR(loader->request_gltf(scene_path));
+    auto& state = world.ensure_resource<SponzaLoadState>();
+    state.handle = server->load<hierro::GltfScene>(world, scene_path);
+    if (!state.handle.valid()) {
+      return hierro::FailedPrecondition("no glTF loader registered for async Sponza loading");
+    }
   }
   return setup_sponza_environment(world);
 }
@@ -655,6 +665,54 @@ int main(int argc, char** argv) {
       }
     )
     .add_system(hierro::Stage::Update, [](hierro::World& world) { draw_native_hud(world); })
+    .add_system(
+      hierro::Stage::Update,
+      [](
+        hierro::EventReader<hierro::AssetEvent<hierro::GltfScene>> events,
+        hierro::Res<hierro::Assets<hierro::GltfScene>> scenes
+      ) {
+        events.for_each([&](const hierro::AssetEvent<hierro::GltfScene>& event) {
+          if (
+            event.kind != hierro::AssetEventKind::Added
+            && event.kind != hierro::AssetEventKind::Modified
+          ) {
+            return;
+          }
+          const auto* scene = scenes->get(event.handle);
+          if (!scene) {
+            return;
+          }
+          std::fprintf(
+            stderr,
+            "[asset] glTF %s: entities=%u meshes=%u textures=%u load=%.1f ms\n",
+            scene->path.filename().string().c_str(),
+            scene->entity_count,
+            scene->mesh_count,
+            scene->texture_count,
+            scene->elapsed_ms
+          );
+        });
+      }
+    )
+    .add_system(
+      hierro::Stage::Update,
+      [](hierro::World& world) {
+        auto* state = world.try_resource<SponzaLoadState>();
+        auto* server = world.try_resource<hierro::AssetServer>();
+        if (!state || !server || !state->handle.valid()) {
+          return;
+        }
+        const auto load_state = server->load_state(state->handle);
+        if (load_state == hierro::LoadState::Failed) {
+          std::fprintf(
+            stderr,
+            "[asset] glTF load failed: %s\n",
+            server->last_error(state->handle).c_str()
+          );
+          state->handle = {};
+        }
+      }
+    )
     .add_system(hierro::Stage::Last, [log_culling, next_log = 0.0](hierro::World& world) mutable {
       if (!log_culling) {
         return;

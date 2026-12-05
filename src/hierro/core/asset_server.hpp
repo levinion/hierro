@@ -28,6 +28,14 @@ enum class LoadState : uint8_t {
   Failed = 3,
 };
 
+struct AssetServerStats {
+  uint32_t total = 0;
+  uint32_t loading = 0;
+  uint32_t loaded = 0;
+  uint32_t failed = 0;
+  std::string last_error;
+};
+
 class AssetServer {
 public:
   using CpuResultData = std::shared_ptr<void>;
@@ -61,6 +69,7 @@ public:
 
   void set_hot_reload(bool enabled, float poll_interval_seconds = 0.5f);
   void poll(World& world);
+  AssetServerStats stats() const;
 
   struct Impl;
 
@@ -116,6 +125,7 @@ struct AssetServer::Impl {
   void submit(Record& record);
   void poll(World& world);
   void set_hot_reload(bool enabled, float poll_interval_seconds);
+  AssetServerStats stats() const;
 
   TaskPool* pool_ = nullptr;
   std::unordered_map<size_t, std::unordered_map<std::string, Loader>> loaders_;

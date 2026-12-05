@@ -48,7 +48,7 @@ hierro::Status run_raytrace_software() {
     material.emissive = { 4.f, 2.5f, 0.5f };
     world.spawn(
       hierro::Transform { .position = { 0.f, 0.f, 0.f } },
-      hierro::MeshRenderer { mesh, {}, {}, true, materials.add(material) }
+      hierro::MeshRenderer { mesh, materials.add(material), true }
     );
     world.spawn(
       hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),

@@ -219,30 +219,21 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     );
     item.world_sphere_radius = item.local_bounds.sphere_radius * max_scale;
 
-    const StandardMaterial* material = nullptr;
-    if (materials && renderer.material.valid()) {
-      material = materials->get(renderer.material);
-    }
-    if (material) {
-      item.base_color = material->base_color;
-      item.metallic = material->metallic;
-      item.roughness = material->roughness;
-      item.emissive = material->emissive;
-      ASSIGN_OR_RETURN(item.albedo, resolve_texture(material->albedo_texture));
-      ASSIGN_OR_RETURN(
-        item.metallic_roughness,
-        resolve_texture(material->metallic_roughness_texture)
-      );
-      ASSIGN_OR_RETURN(item.normal_map, resolve_texture(material->normal_texture));
-      item.normal_scale = material->normal_scale;
-      item.alpha_cutoff = material->alpha_cutoff;
-      item.alpha_mode = material->alpha_mode;
-      if (item.alpha_mode == AlphaMode::Opaque && item.alpha_cutoff > 0.f) {
-        item.alpha_mode = AlphaMode::Mask;
-      }
-    } else {
-      item.base_color = renderer.base_color;
-      ASSIGN_OR_RETURN(item.albedo, resolve_texture(renderer.albedo));
+    const StandardMaterial fallback {};
+    const StandardMaterial* material = materials ? materials->get(renderer.material) : nullptr;
+    const auto& resolved = material ? *material : fallback;
+    item.base_color = resolved.base_color;
+    item.metallic = resolved.metallic;
+    item.roughness = resolved.roughness;
+    item.emissive = resolved.emissive;
+    ASSIGN_OR_RETURN(item.albedo, resolve_texture(resolved.albedo_texture));
+    ASSIGN_OR_RETURN(item.metallic_roughness, resolve_texture(resolved.metallic_roughness_texture));
+    ASSIGN_OR_RETURN(item.normal_map, resolve_texture(resolved.normal_texture));
+    item.normal_scale = resolved.normal_scale;
+    item.alpha_cutoff = resolved.alpha_cutoff;
+    item.alpha_mode = resolved.alpha_mode;
+    if (item.alpha_mode == AlphaMode::Opaque && item.alpha_cutoff > 0.f) {
+      item.alpha_mode = AlphaMode::Mask;
     }
     if (const auto* layers = registry.try_get<RenderLayers>(entity); layers) {
       item.layers = *layers;

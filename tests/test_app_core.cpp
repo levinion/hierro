@@ -554,6 +554,11 @@ hierro::Status run_asset_server() {
   }
   test::check(failed, "AssetServer enters Failed for a missing file");
   test::check(!server.last_error(missing).empty(), "AssetServer records the load error");
+  const auto stats = server.stats();
+  test::check(
+    stats.total >= 2 && stats.loaded >= 1 && stats.failed >= 1 && !stats.last_error.empty(),
+    "AssetServer stats summarize loaded and failed assets"
+  );
 
   std::filesystem::remove_all(directory, error);
   return hierro::Ok();

@@ -415,6 +415,18 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     }
   }
   this->scheduled_passes_ = std::move(ordered);
+  this->pass_infos_.clear();
+  this->pass_infos_.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    const auto& impl = PassInternal::get(*this->passes_[i]);
+    this->pass_infos_.push_back(
+      RenderGraph::PassInfo {
+        this->passes_[i]->name,
+        impl.enabled,
+        impl.enabled && !keep[i],
+      }
+    );
+  }
   this->schedule_dirty_ = false;
   return hierro::Ok();
 }

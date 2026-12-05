@@ -146,7 +146,7 @@ if(HIERRO_BUILD_SCENE)
 
   function(hierro_add_scene_test name source)
     add_executable(hierro_test_${name} ${source})
-    target_link_libraries(hierro_test_${name} PRIVATE hierro::scene)
+    target_link_libraries(hierro_test_${name} PRIVATE hierro::app)
     target_compile_options(hierro_test_${name} PRIVATE ${HIERRO_WARNINGS})
     add_test(NAME hierro_test_${name} COMMAND hierro_test_${name})
     set_tests_properties(hierro_test_${name} PROPERTIES

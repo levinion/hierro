@@ -149,6 +149,8 @@ struct RenderGraph::Impl {
   std::unordered_set<BufferId> exported_buffers_;
   std::unordered_map<std::string, ImageId> named_images_;
   std::unordered_map<std::string, BufferId> named_buffers_;
+  std::vector<std::string> diagnostics_;
+  std::vector<RenderGraph::PassInfo> pass_infos_;
 
   ImageId register_owned(vk::ImageCreateInfo image_info);
 };

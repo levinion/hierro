@@ -188,8 +188,36 @@ void AssetServer::Impl::poll(World& world) {
   }
 }
 
+AssetServerStats AssetServer::Impl::stats() const {
+  AssetServerStats result;
+  result.total = static_cast<uint32_t>(this->records_.size());
+  for (const auto& [key, record] : this->records_) {
+    switch (record.state) {
+      case LoadState::Loading:
+        ++result.loading;
+        break;
+      case LoadState::Loaded:
+        ++result.loaded;
+        break;
+      case LoadState::Failed:
+        ++result.failed;
+        if (result.last_error.empty()) {
+          result.last_error = record.error;
+        }
+        break;
+      case LoadState::NotLoaded:
+        break;
+    }
+  }
+  return result;
+}
+
 void AssetServer::poll(World& world) {
   this->impl_->poll(world);
+}
+
+AssetServerStats AssetServer::stats() const {
+  return this->impl_->stats();
 }
 
 void AssetServer::set_hot_reload(bool enabled, float poll_interval_seconds) {
