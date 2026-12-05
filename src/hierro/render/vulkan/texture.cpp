@@ -230,10 +230,12 @@ hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::create(
   RETURN_IF_ERROR(initialize_image(*texture, desc, mip_levels));
 
   auto properties = gpu.device->physical_device.getProperties();
+  const vk::Filter filter =
+    desc.filter == TextureFilter::eNearest ? vk::Filter::eNearest : vk::Filter::eLinear;
   texture->impl_->sampler_info =
     vk::SamplerCreateInfo()
-      .setMagFilter(vk::Filter::eLinear)
-      .setMinFilter(vk::Filter::eLinear)
+      .setMagFilter(filter)
+      .setMinFilter(filter)
       .setMipmapMode(mipmapped ? vk::SamplerMipmapMode::eLinear : vk::SamplerMipmapMode::eNearest)
       .setAddressModeU(
         mipmapped ? vk::SamplerAddressMode::eRepeat : vk::SamplerAddressMode::eClampToEdge
@@ -303,6 +305,26 @@ hierro::StatusOr<TextureHandles> Texture::handles() {
   impl.cached_texture_handle = handles.texture;
   impl.cached_sampler_handle = handles.sampler;
   return handles;
+}
+
+hierro::Status Texture::update_texture(std::span<const uint8_t> pixels) {
+  auto& impl = *this->impl_;
+  if (!impl.image || pixels.empty()) {
+    return hierro::InvalidArgument("Texture::update_texture: empty image or pixel data");
+  }
+  ASSIGN_OR_RETURN(
+    auto expected_size,
+    texture_data::data_size(impl.info.width, impl.info.height, impl.info.texel_bytes)
+  );
+  if (pixels.size() != expected_size) {
+    return hierro::InvalidArgument("Texture::update_texture: pixel size does not match texture");
+  }
+  ASSIGN_OR_RETURN(
+    auto staging,
+    impl.transfer->staging_buffer(expected_size, TransferManager::StagingPurpose::eUpload)
+  );
+  RETURN_IF_ERROR(staging.buffer->write(pixels.data(), pixels.size()));
+  return impl.transfer->update_texture(*this, staging.buffer->buffer);
 }
 
 } // namespace hierro

@@ -13,6 +13,11 @@ class Renderer;
 
 class Texture;
 
+enum class TextureFilter : uint8_t {
+  eLinear = 0,
+  eNearest = 1,
+};
+
 struct TextureUpload {
   Texture* texture = nullptr;
   const void* data = nullptr;
@@ -29,6 +34,7 @@ struct TextureDesc {
   uint32_t height = 0;
   hierro::Format format = hierro::Format::eR8G8B8A8Srgb;
   const void* data = nullptr;
+  TextureFilter filter = TextureFilter::eLinear;
 };
 
 struct TextureInfo {
@@ -57,6 +63,8 @@ public:
 
   const TextureInfo& info() const;
   hierro::StatusOr<TextureHandles> handles();
+  // Replaces mip 0 in place; the VkImage and descriptor slot stay unchanged.
+  hierro::Status update_texture(std::span<const uint8_t> pixels);
 
   struct Impl;
 

@@ -1,0 +1,322 @@
+#include "hierro/scene2d/sprite_2d_plugin.hpp"
+#include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
+#include "hierro/core/time.hpp"
+#include "hierro/render/context.hpp"
+#include "hierro/render/pass.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/render/resource_manager.hpp"
+#include <algorithm>
+#include <iterator>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace hierro {
+namespace {
+  struct alignas(16) Sprite2dFrameUbo {
+    glm::mat4 view_proj { 1.f };
+    glm::vec4 viewport_time { 0.f };
+  };
+
+  static_assert(sizeof(Sprite2dFrameUbo) == 80);
+
+  struct Sprite2dPush {
+    GpuAddress instances = 0;
+    GpuAddress frame = 0;
+  };
+
+  static_assert(sizeof(Sprite2dPush) == 16);
+
+  struct SpriteBatch {
+    BlendMode blend = BlendMode::eAlpha;
+    uint32_t first_instance = 0;
+    uint32_t count = 0;
+  };
+
+  SampledImage resolve_texture(ResourceManager& resources, TextureHandle handle) {
+    if (!handle.valid()) {
+      return {};
+    }
+    auto* texture = resources.get(handle);
+    if (!texture) {
+      return {};
+    }
+    auto handles = texture->handles();
+    return handles ? SampledImage { handles->texture, handles->sampler } : SampledImage {};
+  }
+
+  Sprite2dSubmission make_submission(
+    World& world,
+    ResourceManager& resources,
+    const Transform2d& transform,
+    const Sprite& sprite
+  ) {
+    (void)world;
+    Sprite2dSubmission submission;
+    auto& instance = submission.instance;
+    const glm::vec2 scale = glm::abs(transform.scale);
+    instance.pos_size = glm::vec4(
+      transform.position.x,
+      transform.position.y,
+      std::max(0.f, sprite.size.x * scale.x),
+      std::max(0.f, sprite.size.y * scale.y)
+    );
+    instance.uv_rect = sprite.uv_rect;
+    if (sprite.flip_x) {
+      std::swap(instance.uv_rect.x, instance.uv_rect.z);
+    }
+    if (sprite.flip_y) {
+      std::swap(instance.uv_rect.y, instance.uv_rect.w);
+    }
+    instance.color = sprite.color;
+    instance.params = glm::vec4(
+      transform.rotation,
+      sprite.anchor.x,
+      sprite.anchor.y,
+      sprite.soft_circle ? 1.f : 0.f
+    );
+    const auto texture = resolve_texture(resources, sprite.texture);
+    instance.tex_index = texture.image;
+    instance.samp_index = texture.sampler;
+    submission.blend = sprite.blend;
+    submission.z_order = sprite.z_order;
+    submission.particle = false;
+    return submission;
+  }
+
+  bool active_camera(World& world, Camera2d& camera) {
+    auto view = world.registry().view<const Camera2d>();
+    for (const auto entity : view) {
+      const auto& candidate = view.get<Camera2d>(entity);
+      if (candidate.active) {
+        camera = candidate;
+        return true;
+      }
+    }
+    return false;
+  }
+} // namespace
+
+struct Sprite2dPlugin::State {
+  std::vector<Sprite2dSubmission> sprites;
+  std::vector<SpriteInstanceGpu> instances;
+  std::vector<SpriteBatch> batches;
+  glm::mat4 view_proj { 1.f };
+  glm::vec2 viewport { 800.f, 600.f };
+  bool has_camera = false;
+};
+
+Sprite2dPlugin::Sprite2dPlugin(Sprite2dConfig config) :
+  config_(std::move(config)),
+  state_(std::make_unique<State>()) {}
+
+Sprite2dPlugin::~Sprite2dPlugin() = default;
+
+std::string_view Sprite2dPlugin::name() const {
+  return "sprite_2d";
+}
+
+std::vector<PluginId> Sprite2dPlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>() };
+}
+
+hierro::Status Sprite2dPlugin::build(App& app) {
+  app.world().ensure_resource<SpriteBatchStats>();
+  app.world().ensure_resource<Sprite2dParticleQueue>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(world, "Scene 2D", 210, false, [](World& w, DebugUi& ui) {
+      const auto* stats = w.try_resource<SpriteBatchStats>();
+      if (!stats) {
+        return;
+      }
+      ui.text("Sprites: " + std::to_string(stats->sprite_count));
+      ui.text("Particles: " + std::to_string(stats->particle_count));
+      ui.text(
+        "Batches: " + std::to_string(stats->batch_count)
+        + "  Draw calls: " + std::to_string(stats->draw_calls)
+      );
+    });
+  });
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [this](World& world) -> hierro::Status {
+        auto& state = *this->state_;
+        auto& registry = world.registry();
+        auto& queue = world.ensure_resource<Sprite2dParticleQueue>();
+        queue.submissions.clear();
+        state.sprites.clear();
+        state.has_camera = false;
+        Camera2d camera;
+        if (!active_camera(world, camera)) {
+          state.sprites.clear();
+          return hierro::Ok();
+        }
+        auto* render = world.try_resource<RenderDevice>();
+        if (!render) {
+          return hierro::Ok();
+        }
+        const auto extent = render->get_renderer().get_extent();
+        state.viewport =
+          glm::vec2(float(std::max(extent.width, 1u)), float(std::max(extent.height, 1u)));
+        state.view_proj = view_proj_2d(camera, extent);
+        state.has_camera = true;
+        if (auto* pass = render->graph().find_pass("sprite_2d"); pass) {
+          pass->clear_color(
+            camera.clear_color.r,
+            camera.clear_color.g,
+            camera.clear_color.b,
+            camera.clear_color.a
+          );
+          pass->set_preserve(!camera.clear);
+        }
+        for (auto [entity, transform, sprite] : registry.view<Transform2d, Sprite>().each()) {
+          (void)entity;
+          if (!sprite.visible) {
+            continue;
+          }
+          state.sprites.push_back(make_submission(world, render->resources(), transform, sprite));
+        }
+        return hierro::Ok();
+      }
+    )
+    .in_set<Sprite2dCollectSet>();
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [this](World& world) -> hierro::Status {
+        auto& state = *this->state_;
+        auto& queue = world.ensure_resource<Sprite2dParticleQueue>();
+        std::vector<Sprite2dSubmission> all = std::move(state.sprites);
+        all.insert(
+          all.end(),
+          std::make_move_iterator(queue.submissions.begin()),
+          std::make_move_iterator(queue.submissions.end())
+        );
+        queue.submissions.clear();
+        std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) {
+          return a.z_order < b.z_order;
+        });
+
+        state.instances.clear();
+        state.batches.clear();
+        state.instances.reserve(all.size());
+        const auto* stats = world.try_resource<SpriteBatchStats>();
+        (void)stats;
+        auto& mutable_stats = world.resource<SpriteBatchStats>();
+        mutable_stats.sprite_count = 0;
+        mutable_stats.particle_count = 0;
+        mutable_stats.batch_count = 0;
+        mutable_stats.draw_calls = 0;
+        for (const auto& submission : all) {
+          if (submission.blend == BlendMode::eAdditive) {
+            ++mutable_stats.particle_count;
+          } else {
+            ++mutable_stats.sprite_count;
+          }
+          if (state.batches.empty() || state.batches.back().blend != submission.blend) {
+            state.batches.push_back(
+              SpriteBatch { submission.blend, static_cast<uint32_t>(state.instances.size()), 0u }
+            );
+          }
+          state.batches.back().count++;
+          state.instances.push_back(submission.instance);
+        }
+        mutable_stats.batch_count = static_cast<uint32_t>(state.batches.size());
+        mutable_stats.draw_calls = mutable_stats.batch_count;
+        return hierro::Ok();
+      }
+    )
+    .in_set<Sprite2dFinalizeSet>()
+    .after<Sprite2dCollectSet>()
+    .after<Particle2dExtractSet>();
+
+  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return hierro::Ok();
+    }
+    auto& graph = render->graph();
+    auto& pass = graph.add_pass("sprite_2d");
+    if (this->config_.target == SWAPCHAIN_ID) {
+      pass.write_swapchain();
+      pass.clear_color(
+        this->config_.clear_color.r,
+        this->config_.clear_color.g,
+        this->config_.clear_color.b,
+        this->config_.clear_color.a
+      );
+    } else {
+      pass.write(this->config_.target);
+      pass.clear_color(
+        this->config_.clear_color.r,
+        this->config_.clear_color.g,
+        this->config_.clear_color.b,
+        this->config_.clear_color.a
+      );
+    }
+    const GraphicsPipelineState alpha_state {
+      .cull_mode = CullMode::eNone,
+      .depth_test = false,
+      .depth_write = false,
+      .blend = BlendMode::eAlpha,
+    };
+    RETURN_IF_ERROR(pass.attach_pipeline(this->config_.shader_path, alpha_state));
+    Pipeline* alpha_pipeline = pass.pipeline;
+    ASSIGN_OR_RETURN(
+      auto* additive_pipeline,
+      pass.create_pipeline(
+        this->config_.shader_path,
+        GraphicsPipelineState {
+          .cull_mode = CullMode::eNone,
+          .depth_test = false,
+          .depth_write = false,
+          .blend = BlendMode::eAdditive,
+        }
+      )
+    );
+    auto* world_ptr = &world;
+    pass.on_execute(
+      [this, world_ptr, alpha_pipeline, additive_pipeline](RenderContext& ctx) -> hierro::Status {
+        auto& state = *this->state_;
+        if (!state.has_camera || state.instances.empty() || state.batches.empty()) {
+          return hierro::Ok();
+        }
+        const auto extent = ctx.extent();
+        Sprite2dFrameUbo frame;
+        frame.view_proj = state.view_proj;
+        frame.viewport_time = glm::vec4(
+          float(std::max(extent.width, 1u)),
+          float(std::max(extent.height, 1u)),
+          world_ptr->try_resource<Time>() ? world_ptr->resource<Time>().elapsed_seconds : 0.f,
+          0.f
+        );
+        ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+        ASSIGN_OR_RETURN(
+          auto instances_address,
+          ctx.upload_transient(
+            state.instances.data(),
+            state.instances.size() * sizeof(SpriteInstanceGpu),
+            16
+          )
+        );
+        for (const auto& batch : state.batches) {
+          if (batch.count == 0) {
+            continue;
+          }
+          RETURN_IF_ERROR(ctx.bind_pipeline(
+            batch.blend == BlendMode::eAdditive ? additive_pipeline : alpha_pipeline
+          ));
+          ctx.push_data(Sprite2dPush { instances_address, frame_address });
+          ctx.draw(6, batch.count, 0, batch.first_instance);
+        }
+        return hierro::Ok();
+      }
+    );
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro

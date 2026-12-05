@@ -1,0 +1,107 @@
+#pragma once
+
+#include "hierro/core/handle.hpp"
+#include "hierro/core/types.hpp"
+#include "hierro/render/pipeline.hpp"
+#include "hierro/render/texture.hpp"
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <cstdint>
+
+namespace hierro {
+
+struct Transform2d {
+  glm::vec2 position { 0.f };
+  float rotation = 0.f;
+  glm::vec2 scale { 1.f };
+};
+
+struct Camera2d;
+
+inline glm::mat4 view_proj_2d(const Camera2d& camera, Extent2D viewport);
+
+struct Camera2d {
+  glm::vec2 position { 0.f };
+  float zoom = 1.f;
+  float rotation = 0.f;
+  bool active = true;
+  glm::vec4 clear_color { 0.05f, 0.06f, 0.09f, 1.f };
+  bool clear = true;
+
+  glm::mat4 view_projection(Extent2D viewport) const {
+    return view_proj_2d(*this, viewport);
+  }
+};
+
+inline glm::mat4 view_proj_2d(const Camera2d& camera, Extent2D viewport) {
+  const float width = viewport.width > 0 ? float(viewport.width) : 1.f;
+  const float height = viewport.height > 0 ? float(viewport.height) : 1.f;
+  const float zoom = camera.zoom > 0.0001f ? camera.zoom : 0.0001f;
+  const float half_width = width / (2.f * zoom);
+  const float half_height = height / (2.f * zoom);
+  const glm::mat4 projection =
+    glm::ortho(-half_width, half_width, -half_height, half_height, -1000.f, 1000.f);
+  const glm::mat4 view = glm::rotate(glm::mat4(1.f), -camera.rotation, glm::vec3(0.f, 0.f, 1.f))
+    * glm::translate(glm::mat4(1.f), glm::vec3(-camera.position, 0.f));
+  return projection * view;
+}
+
+inline glm::vec2
+screen_to_world_2d(const Camera2d& camera, glm::vec2 screen_pos, Extent2D viewport) {
+  if (viewport.width == 0 || viewport.height == 0) {
+    return camera.position;
+  }
+  const glm::vec2 ndc(
+    screen_pos.x / float(viewport.width) * 2.f - 1.f,
+    screen_pos.y / float(viewport.height) * 2.f - 1.f
+  );
+  const auto inverse = glm::inverse(view_proj_2d(camera, viewport));
+  const glm::vec4 world = inverse * glm::vec4(ndc, 0.f, 1.f);
+  return world.w != 0.f ? glm::vec2(world) / world.w : camera.position;
+}
+
+struct Sprite {
+  TextureHandle texture {};
+  glm::vec2 size { 32.f, 32.f };
+  glm::vec4 color { 1.f };
+  glm::vec4 uv_rect { 0.f, 0.f, 1.f, 1.f };
+  glm::vec2 anchor { 0.5f, 0.5f };
+  float z_order = 0.f;
+  bool flip_x = false;
+  bool flip_y = false;
+  bool visible = true;
+  BlendMode blend = BlendMode::eAlpha;
+  bool soft_circle = false;
+
+  static Sprite sheet_cell(
+    TextureHandle tex,
+    glm::vec2 size,
+    uint32_t col,
+    uint32_t row,
+    uint32_t cols,
+    uint32_t rows
+  ) {
+    Sprite sprite;
+    sprite.texture = tex;
+    sprite.size = size;
+    const float columns = float(cols == 0 ? 1u : cols);
+    const float row_count = float(rows == 0 ? 1u : rows);
+    sprite.uv_rect = glm::vec4(
+      float(col) / columns,
+      float(row) / row_count,
+      float(col + 1u) / columns,
+      float(row + 1u) / row_count
+    );
+    return sprite;
+  }
+};
+
+struct SpriteBatchStats {
+  uint32_t sprite_count = 0;
+  uint32_t particle_count = 0;
+  uint32_t batch_count = 0;
+  uint32_t draw_calls = 0;
+};
+
+} // namespace hierro

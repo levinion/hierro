@@ -35,6 +35,28 @@ hierro_compile_slang(ray_query
   NO_DESCRIPTOR_HEAP
   EXTRA_FLAGS -capability spvRayQueryKHR)
 
+hierro_compile_slang(test_material_2d
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_material_2d.slang
+  ENTRIES vertMain fragMain)
+
+add_executable(hierro_test_scene2d test_scene2d.cpp)
+target_link_libraries(hierro_test_scene2d PRIVATE hierro::scene2d)
+target_compile_options(hierro_test_scene2d PRIVATE ${HIERRO_WARNINGS})
+add_test(NAME hierro_test_scene2d COMMAND hierro_test_scene2d)
+set_tests_properties(hierro_test_scene2d PROPERTIES
+  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
+add_dependencies(hierro_test_scene2d
+  hierro_shader_hierro_sprite_2d
+  hierro_shader_test_material_2d)
+add_custom_command(TARGET hierro_test_scene2d POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/test_material_2d.spv
+    ${CMAKE_BINARY_DIR}/shaders/test_material_2d.bindless.spv
+    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
+
 add_executable(hierro_test_ui test_ui.cpp)
 target_link_libraries(hierro_test_ui PRIVATE hierro::ui)
 target_compile_options(hierro_test_ui PRIVATE ${HIERRO_WARNINGS})
@@ -205,6 +227,7 @@ foreach(test_target
   hierro_test_app_loop
   hierro_test_app_core
   hierro_test_schedule
+  hierro_test_scene2d
 )
   add_dependencies(hierro_tests ${test_target})
 endforeach()

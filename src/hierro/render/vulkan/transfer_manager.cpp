@@ -271,6 +271,65 @@ hierro::Status TransferManager::upload_buffer_to_image(
   );
 }
 
+hierro::Status TransferManager::update_texture(Texture& texture, vk::Buffer staging_buffer) {
+  auto& impl = TextureInternal::get(texture);
+  if (!impl.image || impl.image->image == nullptr) {
+    return hierro::InvalidArgument("update_texture: texture has no image");
+  }
+  if (impl.image->image_view_info.subresourceRange.levelCount != 1) {
+    return hierro::InvalidArgument("update_texture: only single-mip textures can be updated");
+  }
+  const auto& info = texture.info();
+  if (info.width == 0 || info.height == 0) {
+    return hierro::InvalidArgument("update_texture: texture has no recorded shape");
+  }
+  return this->gpu_->submit_immediate(
+    [&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      const auto range = vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
+      const auto acquire = vk::ImageMemoryBarrier2()
+                             .setImage(impl.image->image)
+                             .setOldLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                             .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+                             .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+                             .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                             .setSrcAccessMask(vk::AccessFlagBits2::eShaderRead)
+                             .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                             .setSubresourceRange(range);
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(acquire));
+      const auto region = vk::BufferImageCopy()
+                            .setBufferOffset(0)
+                            .setBufferRowLength(0)
+                            .setBufferImageHeight(0)
+                            .setImageSubresource(
+                              vk::ImageSubresourceLayers()
+                                .setAspectMask(vk::ImageAspectFlagBits::eColor)
+                                .setMipLevel(0)
+                                .setBaseArrayLayer(0)
+                                .setLayerCount(1)
+                            )
+                            .setImageOffset({ 0, 0, 0 })
+                            .setImageExtent({ info.width, info.height, 1 });
+      command_buffer.copyBufferToImage(
+        staging_buffer,
+        impl.image->image,
+        vk::ImageLayout::eTransferDstOptimal,
+        region
+      );
+      const auto release = vk::ImageMemoryBarrier2()
+                             .setImage(impl.image->image)
+                             .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
+                             .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                             .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                             .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+                             .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                             .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
+                             .setSubresourceRange(range);
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(release));
+      return hierro::Ok();
+    }
+  );
+}
+
 hierro::Status
 TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderGraph& graph) {
   if (uploads.empty()) {

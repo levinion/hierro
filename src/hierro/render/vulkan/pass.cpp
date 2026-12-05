@@ -200,6 +200,11 @@ Pass& Pass::preserve() {
   return *this;
 }
 
+Pass& Pass::set_preserve(bool enabled) {
+  this->impl_->preserve = enabled;
+  return *this;
+}
+
 Pass& Pass::compute() {
   this->impl_->is_compute = true;
   return *this;

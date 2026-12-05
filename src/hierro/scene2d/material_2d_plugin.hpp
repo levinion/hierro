@@ -1,0 +1,207 @@
+#pragma once
+
+#include "hierro/core/app.hpp"
+#include "hierro/core/assets.hpp"
+#include "hierro/core/handle.hpp"
+#include "hierro/core/plugin.hpp"
+#include "hierro/core/time.hpp"
+#include "hierro/core/types.hpp"
+#include "hierro/core/world.hpp"
+#include "hierro/render/context.hpp"
+#include "hierro/render/pass.hpp"
+#include "hierro/render/pipeline.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/render/resource_manager.hpp"
+#include "hierro/scene2d/components_2d.hpp"
+#include <algorithm>
+#include <concepts>
+#include <filesystem>
+#include <glm/glm.hpp>
+#include <string>
+#include <typeinfo>
+#include <type_traits>
+#include <utility>
+
+namespace hierro {
+
+struct Material2dFrameUbo {
+  glm::mat4 view_proj { 1.f };
+  glm::vec4 viewport_time { 0.f };
+};
+
+static_assert(sizeof(Material2dFrameUbo) == 80);
+
+struct Material2dPush {
+  GpuAddress frame = 0;
+  GpuAddress material = 0;
+  glm::vec4 params { 0.f }; // xy=position, z=rotation, w=fullscreen
+  glm::vec2 size { 0.f };
+  glm::vec2 pad { 0.f };
+};
+
+static_assert(sizeof(Material2dPush) == 48);
+
+template<typename M>
+concept CustomMaterial2d = requires(const M& material, ResourceManager& resources) {
+  typename M::UniformData;
+  requires std::is_trivially_copyable_v<typename M::UniformData>;
+  requires std::is_default_constructible_v<M>;
+  { material.shader_path() } -> std::convertible_to<std::filesystem::path>;
+  { material.uniform_data(resources) } -> std::same_as<typename M::UniformData>;
+};
+
+template<typename M>
+struct Quad2d {
+  Handle<M> material {};
+  glm::vec2 size { 0.f };
+  float z_order = 0.f;
+  bool fullscreen = false;
+  bool visible = true;
+};
+
+template<CustomMaterial2d M>
+class Material2dPlugin final: public Plugin {
+public:
+  explicit Material2dPlugin(
+    ImageId target = SWAPCHAIN_ID,
+    glm::vec4 clear_color = { 0.f, 0.f, 0.f, 1.f }
+  ) :
+    target_(target),
+    clear_color_(clear_color) {}
+
+  std::string_view name() const override {
+    return "material_2d";
+  }
+
+  std::vector<PluginId> requires_plugins() const override {
+    return { plugin_id<RenderPlugin>() };
+  }
+
+  hierro::Status build(App& app) override {
+    app.world().ensure_resource<Assets<M>>();
+    app.world().ensure_resource<Events<AssetEvent<M>>>();
+    app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+      auto* render = world.try_resource<RenderDevice>();
+      if (!render) {
+        return hierro::Ok();
+      }
+      auto& graph = render->graph();
+      M prototype {};
+      BlendMode blend = BlendMode::eAlpha;
+      if constexpr (requires { prototype.blend_mode(); }) {
+        blend = prototype.blend_mode();
+      }
+      auto& pass = graph.add_pass("material_2d_" + std::to_string(typeid(M).hash_code()));
+      if (this->target_ == SWAPCHAIN_ID) {
+        pass.write_swapchain();
+        pass.clear_color(
+          this->clear_color_.r,
+          this->clear_color_.g,
+          this->clear_color_.b,
+          this->clear_color_.a
+        );
+      } else {
+        pass.write_color(
+          ColorAttachment {
+            this->target_,
+            LoadOp::eClear,
+            {
+              this->clear_color_.r,
+              this->clear_color_.g,
+              this->clear_color_.b,
+              this->clear_color_.a,
+            },
+          }
+        );
+      }
+      RETURN_IF_ERROR(pass.attach_pipeline(
+        prototype.shader_path(),
+        GraphicsPipelineState {
+          .cull_mode = CullMode::eNone,
+          .depth_test = false,
+          .depth_write = false,
+          .blend = blend,
+        }
+      ));
+
+      auto* world_ptr = &world;
+      pass.on_execute([world_ptr](RenderContext& ctx) -> hierro::Status {
+        auto& registry = world_ptr->registry();
+        Camera2d camera;
+        bool camera_found = false;
+        auto camera_view = registry.view<const Camera2d>();
+        for (const auto entity : camera_view) {
+          const auto& candidate = camera_view.get<Camera2d>(entity);
+          if (candidate.active) {
+            camera = candidate;
+            camera_found = true;
+            break;
+          }
+        }
+        if (!camera_found) {
+          return hierro::Ok();
+        }
+        auto* material_assets = world_ptr->try_resource<Assets<M>>();
+        auto* render = world_ptr->try_resource<RenderDevice>();
+        if (!material_assets || !render) {
+          return hierro::Ok();
+        }
+        const auto extent = ctx.extent();
+        Material2dFrameUbo frame;
+        frame.view_proj = view_proj_2d(camera, extent);
+        frame.viewport_time = glm::vec4(
+          float(std::max(extent.width, 1u)),
+          float(std::max(extent.height, 1u)),
+          world_ptr->try_resource<Time>() ? world_ptr->resource<Time>().elapsed_seconds : 0.f,
+          0.f
+        );
+        ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+
+        std::vector<entt::entity> entities;
+        for (const auto entity : registry.view<const Transform2d, const Quad2d<M>>()) {
+          const auto& quad = registry.get<Quad2d<M>>(entity);
+          if (quad.visible) {
+            entities.push_back(entity);
+          }
+        }
+        std::stable_sort(entities.begin(), entities.end(), [&registry](auto a, auto b) {
+          return registry.get<Quad2d<M>>(a).z_order < registry.get<Quad2d<M>>(b).z_order;
+        });
+        for (const auto entity : entities) {
+          const auto& quad = registry.get<Quad2d<M>>(entity);
+          const auto& transform = registry.get<Transform2d>(entity);
+          const auto* material = material_assets->get(quad.material);
+          if (!material) {
+            continue;
+          }
+          const auto uniform = material->uniform_data(render->resources());
+          ASSIGN_OR_RETURN(auto material_address, ctx.upload_transient(uniform));
+          ctx.push_data(
+            Material2dPush {
+              frame_address,
+              material_address,
+              glm::vec4(
+                transform.position.x,
+                transform.position.y,
+                transform.rotation,
+                quad.fullscreen ? 1.f : 0.f
+              ),
+              quad.size,
+              glm::vec2(0.f),
+            }
+          );
+          ctx.draw(6);
+        }
+        return hierro::Ok();
+      });
+      return hierro::Ok();
+    });
+    return hierro::Ok();
+  }
+
+private:
+  ImageId target_ = SWAPCHAIN_ID;
+  glm::vec4 clear_color_ { 0.f, 0.f, 0.f, 1.f };
+};
+
+} // namespace hierro

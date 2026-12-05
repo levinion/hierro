@@ -45,6 +45,8 @@ public:
   // Creates and uploads a raw CPU texture owned by the manager.
   hierro::StatusOr<TextureHandle>
   create_texture(std::string_view name, const TextureDesc& desc, bool mipmapped = false);
+  // Updates mip 0 in place while preserving the handle and descriptor index.
+  hierro::Status update_texture(TextureHandle handle, std::span<const uint8_t> pixels);
   hierro::StatusOr<TextureHandle> load_texture_memory(
     std::string_view name,
     std::span<const uint8_t> encoded_bytes,

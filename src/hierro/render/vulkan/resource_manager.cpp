@@ -133,6 +133,15 @@ ResourceManager::add_texture(std::string_view name, std::unique_ptr<Texture> tex
   return handle;
 }
 
+hierro::Status
+ResourceManager::update_texture(TextureHandle handle, std::span<const uint8_t> pixels) {
+  auto* texture = this->get(handle);
+  if (!texture) {
+    return hierro::NotFound("texture handle is invalid");
+  }
+  return texture->update_texture(pixels);
+}
+
 TextureHandle ResourceManager::find_texture(std::string_view name) const {
   auto it = this->impl_->texture_names.find(std::string(name));
   return it == this->impl_->texture_names.end() ? TextureHandle {} : it->second;

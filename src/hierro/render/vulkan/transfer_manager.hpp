@@ -45,6 +45,8 @@ public:
     uint32_t mip_levels,
     vk::Format format
   );
+  // Replaces mip 0 of an already sampled image without recreating it.
+  hierro::Status update_texture(Texture& texture, vk::Buffer staging_buffer);
 
   hierro::Status upload_textures(std::span<const TextureUpload> uploads, RenderGraph& graph);
 

@@ -81,6 +81,7 @@ public:
 
   // Load initialized targets; first use and swapchain still clear.
   Pass& preserve();
+  Pass& set_preserve(bool enabled);
 
   Pass& on_execute(std::function<hierro::Status(RenderContext&)> cb);
 
