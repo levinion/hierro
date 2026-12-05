@@ -328,6 +328,12 @@ hierro::Status run_hiz_culling_two_phase() {
   }
   const auto* indirect = world.try_resource<hierro::GpuIndirectDraws>();
   test::check(indirect && indirect->active, "Hi-Z culling publishes active indirect draws");
+  auto* hiz_render = world.try_resource<hierro::RenderDevice>();
+  test::check(
+    hiz_render && hiz_render->graph().find_image("scene.hiz.5").has_value()
+      && hiz_render->graph().find_image("scene.hiz.prev.5").has_value(),
+    "Hi-Z builds all six pyramid levels"
+  );
   const auto& stats = world.resource<hierro::CullingStats>();
   test::check(stats.occlusion_culled >= 1, "two-phase Hi-Z culls the object behind the wall");
 
@@ -351,6 +357,81 @@ hierro::Status run_hiz_culling_two_phase() {
   test::check(
     world.resource<hierro::CullingStats>().occlusion_culled == 0,
     "phase 2 clears the stale occlusion count after the wall moves"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status setup_hiz_large_projection_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("large Hi-Z projection test requires RenderPlugin");
+  }
+  auto& resources = render->resources();
+  ASSIGN_OR_RETURN(auto wall_mesh, resources.add_mesh("hiz_large_wall", hierro::MeshData::quad()));
+  ASSIGN_OR_RETURN(
+    auto hidden_mesh,
+    resources.add_mesh("hiz_large_hidden", hierro::MeshData::cube())
+  );
+  auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial wall_material;
+  wall_material.base_color = { 0.15f, 0.15f, 0.15f, 1.f };
+  hierro::StandardMaterial hidden_material;
+  hidden_material.base_color = { 0.9f, 0.02f, 0.02f, 1.f };
+  hidden_material.emissive = { 1.f, 0.f, 0.f };
+  const auto wall_material_handle = materials.add(wall_material);
+  const auto hidden_material_handle = materials.add(hidden_material);
+
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 1.f }, .scale = { 20.f, 20.f, 20.f } },
+    hierro::MeshRenderer { wall_mesh, wall_material_handle, true }
+  );
+  // At 1080p and a 45 degree vertical FOV this projects to about 200x200 px.
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, -2.f }, .scale = { 1.1f, 1.1f, 1.1f } },
+    hierro::MeshRenderer { hidden_mesh, hidden_material_handle, true }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
+    hierro::Camera {}
+  );
+  world.resource<hierro::Environment>().ibl_intensity = 0.f;
+  world.resource<hierro::Environment>().draw_skybox = false;
+  world.spawn(
+    hierro::DirectionalLight {
+      .direction = { 0.f, 0.f, -1.f },
+      .intensity = 0.f,
+      .cast_shadows = false,
+    }
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_hiz_large_projection_culling() {
+  constexpr uint32_t W = 1920;
+  constexpr uint32_t H = 1080;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::DeferredPbrConfig deferred;
+  deferred.target = color;
+  deferred.hdr_target = false;
+  app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
+  app.add_plugin<hierro::FrustumCullingPlugin>();
+  app.add_plugin<hierro::HiZPlugin>();
+  app.add_plugin<hierro::HiZCullingPlugin>();
+  app.add_system(hierro::Stage::Startup, setup_hiz_large_projection_scene);
+
+  for (uint32_t frame = 0; frame < 3; ++frame) {
+    RETURN_IF_ERROR(app.update());
+  }
+  const auto* indirect = app.world().try_resource<hierro::GpuIndirectDraws>();
+  test::check(indirect && indirect->active, "large-projection Hi-Z publishes indirect draws");
+  test::check(
+    app.world().resource<hierro::CullingStats>().occlusion_culled >= 1,
+    "Hi-Z culls a 200px occluded object at 1080p instead of abandoning large projections"
   );
   return hierro::Ok();
 }
@@ -457,6 +538,7 @@ int main() {
   EXIT_IF_ERROR(run_stale_occlusion_cleanup());
   EXIT_IF_ERROR(run_culling_topology());
   EXIT_IF_ERROR(run_hiz_culling_two_phase());
+  EXIT_IF_ERROR(run_hiz_large_projection_culling());
   EXIT_IF_ERROR(run_wall_self_occlusion());
   return test::report();
 }

@@ -29,14 +29,15 @@ struct Push {
   uint* phase1_visible;
   uint* stats;
   HiZCullUbo* ubo;
-  uint hiz_tex[4];
-  uint hiz_samp[4];
+  uint hiz_tex[6];
+  uint hiz_samp[6];
 };
 
 [[vk::push_constant]]
 Push push;
 
-static const uint kHiZLevels = 4u;
+static const uint kHiZLevels = 6u;
+static const int kHiZMaxCoverageTexels = 12;
 
 bool camera_inside_aabb(HiZObjectGpu object, float3 camera_pos) {
   const float3 minimum = object.aabb_min.xyz;
@@ -85,34 +86,37 @@ bool aabb_occluded(uint id) {
     return false;
   }
 
-  // Pick the coarsest level that keeps the projected rectangle at most 2x2 texels.
-  const float2 rect_pixels = (rect_max - rect_min) * ubo.screen.xy;
+  // hiz.0 is half resolution, so footprint starts in hiz.0 pixels. Walk to
+  // the first level where the projected rectangle is at most 2x2 texels.
+  const float2 rect_pixels = (rect_max - rect_min) * ubo.screen.xy * 0.5;
   float footprint = max(rect_pixels.x, rect_pixels.y);
   uint mip = 0u;
-  while (mip + 1u < kHiZLevels && footprint > 4.0) {
+  while (mip + 1u < kHiZLevels && footprint > 2.0) {
     footprint *= 0.5;
     ++mip;
   }
-  if (footprint > 4.0) {
+
+  const uint divisor = 2u << mip;
+  const float2 hiz_size =
+    float2(max(1u, uint(ubo.screen.x) / divisor), max(1u, uint(ubo.screen.y) / divisor));
+  const float2 uv_min = clamp(rect_min, 0.0, 1.0);
+  const float2 uv_max = clamp(rect_max, 0.0, 1.0);
+  const int2 max_coord = int2(hiz_size) - 1;
+  const int2 coord_min = clamp(int2(floor(uv_min * hiz_size)), int2(0), max_coord);
+  const int2 coord_max = clamp(int2(ceil(uv_max * hiz_size) - 1.0), coord_min, max_coord);
+  if (
+    coord_max.x - coord_min.x + 1 > kHiZMaxCoverageTexels
+    || coord_max.y - coord_min.y + 1 > kHiZMaxCoverageTexels
+  ) {
     return false;
   }
 
-  const float2 hiz_size =
-    float2(max(1u, uint(ubo.screen.x) / (2u << mip)), max(1u, uint(ubo.screen.y) / (2u << mip)));
-  const float2 uv_min = clamp(rect_min, 0.0, 1.0);
-  const float2 uv_max = clamp(rect_max, 0.0, 1.0);
-  const float2 corners[4] = {
-    uv_min,
-    float2(uv_max.x, uv_min.y),
-    float2(uv_min.x, uv_max.y),
-    uv_max,
-  };
   Texture2D<float4> hiz = hierro_texture(push.hiz_tex[mip]);
   float occluder_z = 0.0;
-  for (uint i = 0u; i < 4u; ++i) {
-    const float2 texel = clamp(corners[i] * hiz_size, float2(0.0), hiz_size - 1.0);
-    const uint2 coord = uint2(texel);
-    occluder_z = max(occluder_z, hiz.Load(int3(coord, 0)).g);
+  for (int y = coord_min.y; y <= coord_max.y; ++y) {
+    for (int x = coord_min.x; x <= coord_max.x; ++x) {
+      occluder_z = max(occluder_z, hiz.Load(int3(x, y, 0)).g);
+    }
   }
   return min_z > occluder_z + 0.0001;
 }

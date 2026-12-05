@@ -22,7 +22,7 @@
 
 namespace hierro {
 namespace {
-  constexpr uint32_t kHiZLevels = 4;
+  constexpr uint32_t kHiZLevels = 6;
   constexpr uint32_t kCullLocalSize = 64;
   constexpr uint32_t kDrawCommandBytes = sizeof(DrawIndirectCommand);
 
@@ -52,11 +52,11 @@ namespace {
     GpuAddress visible = 0;
     GpuAddress stats = 0;
     GpuAddress ubo = 0;
-    uint32_t hiz_tex[kHiZLevels] { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
-    uint32_t hiz_samp[kHiZLevels] { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    uint32_t hiz_tex[kHiZLevels] {};
+    uint32_t hiz_samp[kHiZLevels] {};
   };
 
-  static_assert(sizeof(HiZCullPush) == 72);
+  static_assert(sizeof(HiZCullPush) == 88);
 
 } // namespace
 
@@ -71,14 +71,14 @@ struct HiZCullingPlugin::State {
   BufferId phase2_id = INVALID_BUFFER_ID;
   BufferId visible_id = INVALID_BUFFER_ID;
   BufferId stats_id = INVALID_BUFFER_ID;
-  std::array<ImageId, kHiZLevels> hiz { INVALID_IMAGE_ID,
-                                        INVALID_IMAGE_ID,
-                                        INVALID_IMAGE_ID,
-                                        INVALID_IMAGE_ID };
-  std::array<ImageId, kHiZLevels> hiz_prev { INVALID_IMAGE_ID,
-                                             INVALID_IMAGE_ID,
-                                             INVALID_IMAGE_ID,
-                                             INVALID_IMAGE_ID };
+  std::array<ImageId, kHiZLevels> hiz {
+    INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID,
+    INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID,
+  };
+  std::array<ImageId, kHiZLevels> hiz_prev {
+    INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID,
+    INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID,
+  };
   std::vector<HiZObjectGpu> packed_objects;
   std::vector<uint8_t> visible_mask;
   glm::mat4 prev_view_proj { 1.f };

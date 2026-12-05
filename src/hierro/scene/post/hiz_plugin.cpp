@@ -53,8 +53,9 @@ hierro::Status HiZPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto* world_ptr = &world;
-    std::array<ImageId, 4> hiz {};
-    const std::array<uint32_t, 4> divisors { 2, 4, 8, 16 };
+    constexpr uint32_t kHiZLevels = 6;
+    std::array<ImageId, kHiZLevels> hiz {};
+    const std::array<uint32_t, kHiZLevels> divisors { 2, 4, 8, 16, 32, 64 };
     for (uint32_t i = 0; i < hiz.size(); ++i) {
       hiz[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, divisors[i]);
       graph.bind_image(std::string(graph_slots::kHiZPrefix) + std::to_string(i), hiz[i]);
@@ -100,9 +101,11 @@ hierro::Status HiZPlugin::build(App& app) {
     };
 
     RETURN_IF_ERROR(add_hiz_pass("hiz_0", *depth, hiz[0], 1, true));
-    RETURN_IF_ERROR(add_hiz_pass("hiz_1", hiz[0], hiz[1], 2, false));
-    RETURN_IF_ERROR(add_hiz_pass("hiz_2", hiz[1], hiz[2], 4, false));
-    RETURN_IF_ERROR(add_hiz_pass("hiz_3", hiz[2], hiz[3], 8, false));
+    for (uint32_t i = 1; i < hiz.size(); ++i) {
+      RETURN_IF_ERROR(
+        add_hiz_pass("hiz_" + std::to_string(i), hiz[i - 1], hiz[i], divisors[i - 1], false)
+      );
+    }
     return hierro::Ok();
   });
   return hierro::Ok();
