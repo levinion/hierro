@@ -10,6 +10,7 @@
 #include "hierro/ui/ui_render_plugin.hpp"
 #include "hierro/ui/ui_tree.hpp"
 #include "hierro/ui/ui_widgets.hpp"
+#include "hierro_default_font.hpp"
 #include <array>
 #include <filesystem>
 #include <cstdint>
@@ -198,6 +199,68 @@ hierro::Status run_utf8_and_font() {
   test::check(atlas.valid() && atlas.texture().image != UINT32_MAX, "builtin font atlas uploads");
   const auto measured = atlas.measure_text("FPS 60");
   test::check(measured.x > 0.f && measured.y > 0.f, "measure_text returns a non-empty extent");
+  bool ascii_complete = true;
+  for (uint32_t codepoint = 0x20; codepoint <= 0x7E; ++codepoint) {
+    ascii_complete = ascii_complete && atlas.glyph(codepoint) != nullptr;
+  }
+  test::check(ascii_complete, "builtin font contains every printable ASCII glyph");
+  test::check(
+    atlas.glyph(':') != atlas.glyph('?') && atlas.glyph('.') != atlas.glyph('?')
+      && atlas.glyph('_') != atlas.glyph('?') && atlas.glyph('a') != atlas.glyph('A'),
+    "builtin font renders punctuation and lowercase without question-mark fallback"
+  );
+  const auto builtin_extent = atlas.atlas_extent();
+  bool builtin_padding_ok = builtin_extent.width > 0 && builtin_extent.height > 0;
+  for (uint32_t codepoint = 0x20; codepoint <= 0x7E; ++codepoint) {
+    const auto* glyph = atlas.glyph(codepoint);
+    if (!glyph) {
+      builtin_padding_ok = false;
+      continue;
+    }
+    const float left = glyph->uv_min.x * float(builtin_extent.width);
+    const float top = glyph->uv_min.y * float(builtin_extent.height);
+    const uint32_t cell_width = 14;
+    const uint32_t cell_height = 18;
+    builtin_padding_ok = builtin_padding_ok
+      && std::abs(left - (float((codepoint - 0x20u) % 16u) * float(cell_width) + 4.f)) < 0.01f
+      && std::abs(top - (float((codepoint - 0x20u) / 16u) * float(cell_height) + 4.f)) < 0.01f;
+  }
+  test::check(builtin_padding_ok, "builtin glyph UVs stop at the 2px transparent padding");
+  if (hierro::ui::kEmbeddedDefaultFontSize > 0u) {
+    const auto embedded = std::span<const uint8_t>(
+      hierro::ui::kEmbeddedDefaultFont,
+      hierro::ui::kEmbeddedDefaultFontSize
+    );
+    auto ttf = hierro::FontAtlas::load_ttf_memory(renderer->resources(), embedded, 28.f, {}, 0.5f);
+    test::check(static_cast<bool>(ttf), "embedded FiraMono TTF loads from memory");
+    if (ttf) {
+      const std::array<uint32_t, 5> required { 'A', 'g', ':', '.', '_' };
+      bool required_ok = true;
+      for (const auto codepoint : required) {
+        const auto* glyph = ttf->glyph(codepoint);
+        required_ok = required_ok && glyph != nullptr && glyph->uv_min.x >= 0.f
+          && glyph->uv_min.y >= 0.f && glyph->uv_max.x <= 1.f && glyph->uv_max.y <= 1.f;
+      }
+      bool no_overlap = true;
+      for (uint32_t a = 0x20; a <= 0x7E; ++a) {
+        const auto* ga = ttf->glyph(a);
+        if (!ga) {
+          continue;
+        }
+        for (uint32_t b = a + 1; b <= 0x7E; ++b) {
+          const auto* gb = ttf->glyph(b);
+          if (!gb) {
+            continue;
+          }
+          const bool overlap = ga->uv_min.x < gb->uv_max.x && ga->uv_max.x > gb->uv_min.x
+            && ga->uv_min.y < gb->uv_max.y && ga->uv_max.y > gb->uv_min.y;
+          no_overlap = no_overlap && !overlap;
+        }
+      }
+      test::check(required_ok, "embedded TTF exposes A, g, colon, dot and underscore");
+      test::check(no_overlap, "embedded TTF glyph UVs remain inside [0, 1] without overlap");
+    }
+  }
   const auto wrapped = atlas.measure_text("ABCD", 20.f);
   test::check(wrapped.y > atlas.line_height(), "measure_text wraps at max_width");
   const auto fallback_layout = atlas.layout_text("\xE4\xB8\xAD");
@@ -797,8 +860,15 @@ hierro::Status run_declarative_headless_render() {
   }
   test::check(
     app.world().has_resource<hierro::UiDefaultFont>(),
-    "UiRenderPlugin installs the builtin default font"
+    "UiRenderPlugin installs a default font"
   );
+  if (hierro::ui::kEmbeddedDefaultFontSize > 0u) {
+    const auto extent = app.world().resource<hierro::UiDefaultFont>().font.atlas_extent();
+    test::check(
+      extent.width == 512 && extent.height == 512,
+      "UiRenderPlugin prefers the embedded FiraMono TTF atlas"
+    );
+  }
   test::check(non_background > 100, "declarative UI nodes render through UiBuilder");
   test::check(bright_pixels > 8, "declarative UI text renders through the default font");
   return hierro::Ok();
@@ -964,6 +1034,21 @@ hierro::Status run_ui_widgets() {
   const bool open = header_panel.collapsing_header(5, "Section", false);
   header_panel.end_panel();
   test::check(open, "UiPanelContext collapsing header opens on click");
+
+  state = {};
+  hierro::UiPanelContext text_panel(world, state);
+  const auto& font = world.resource<hierro::UiDefaultFont>().font;
+  const std::string long_text =
+    "The debug panel should wrap this deliberately long line without overlapping the next widget.";
+  const float text_height = font.measure_text(long_text, 276.f).y;
+  test::check(text_height > font.line_height() * 1.5f, "test text wraps onto multiple lines");
+  click_at(world, { 30.f, 44.f + text_height + 20.f });
+  clear_ui_frame(world);
+  text_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  text_panel.text(long_text);
+  const bool text_followup = text_panel.button(6, "After text");
+  text_panel.end_panel();
+  test::check(text_followup, "wrapped panel text advances by its full measured height");
   return hierro::Ok();
 }
 

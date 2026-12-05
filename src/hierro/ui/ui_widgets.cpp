@@ -59,7 +59,7 @@ struct UiPanelContext::Impl {
       && this->world.try_resource<RenderDevice>() != nullptr
     ) {
       auto* render = this->world.try_resource<RenderDevice>();
-      if (auto font = FontAtlas::create_builtin_bitmap(render->resources(), 2); font) {
+      if (auto font = FontAtlas::create_builtin_bitmap(render->resources(), 1); font) {
         this->world.insert_resource<UiDefaultFont>(UiDefaultFont { std::move(*font) });
       }
     }
@@ -112,16 +112,17 @@ struct UiPanelContext::Impl {
     this->content_used += height + kRowGap;
   }
 
-  void draw_text(std::string_view text, float x, float y, uint32_t color) {
+  void draw_text(std::string_view text, float x, float y, uint32_t color, float max_width = -1.f) {
     if (!this->builder || !this->font || !this->font->valid() || text.empty()) {
       return;
     }
+    const float width = max_width < 0.f ? this->content_width : max_width;
     this->builder->add_text_scaled(
       *this->font,
       glm::vec2(x * this->scale, y * this->scale),
       text,
       color,
-      this->content_width * this->scale,
+      width * this->scale,
       this->scale
     );
   }
@@ -275,27 +276,40 @@ void UiPanelContext::begin_panel(
   impl.builder = std::make_unique<UiBuilder>(ui_layer::kDebug);
   impl.builder->add_backdrop_blur(
     panel_rect,
-    glm::vec4(14.f * impl.scale),
-    10.f * impl.scale,
-    0x55141820u,
+    glm::vec4(12.f * impl.scale),
+    12.f * impl.scale,
+    0x55101820u,
     1.f,
-    0xffffff33u
+    0xffffff24u
   );
   impl.builder->add_shadow(
     panel_rect,
-    glm::vec4(14.f * impl.scale),
-    glm::vec2(0.f, 5.f * impl.scale),
-    12.f * impl.scale,
+    glm::vec4(12.f * impl.scale),
+    glm::vec2(0.f, 6.f * impl.scale),
+    16.f * impl.scale,
     0x00000099u
   );
   impl.builder->add_rounded_rect(
     panel_rect,
-    glm::vec4(14.f * impl.scale),
-    0x101820eeu,
+    glm::vec4(12.f * impl.scale),
+    0x0f141cc8u,
     1.f * impl.scale,
-    0xffffff44u
+    0xffffff24u
   );
-  impl.draw_text(title, panel_pos.x + 14.f, panel_pos.y + 7.f, 0xffffffffu);
+  impl.draw_text(
+    title,
+    panel_pos.x + 14.f,
+    panel_pos.y + (kPanelHeader - impl.font_height()) * 0.5f,
+    0xffffffffu
+  );
+  impl.draw_rect(
+    panel_pos.x + kPanelPadding,
+    panel_pos.y + kPanelHeader - 1.f,
+    size.x - kPanelPadding * 2.f,
+    1.f,
+    0.f,
+    0xffffff12u
+  );
 
   const auto close_rect =
     physical_rect(panel_pos.x + size.x - 32.f, panel_pos.y + 5.f, 24.f, 24.f, impl.scale);
@@ -445,8 +459,12 @@ void UiPanelContext::text(std::string_view str) {
   if (!impl.panel_open) {
     return;
   }
+  const auto measured = impl.font && impl.font->valid()
+    ? impl.font->measure_text(str, impl.content_width)
+    : glm::vec2 {};
+  const float height = std::max(impl.font_height(), measured.y);
   impl.draw_text(str, impl.content_x, impl.row_top(), 0xffffffffu);
-  impl.advance(impl.font_height() + 4.f);
+  impl.advance(height + 4.f);
 }
 
 void UiPanelContext::text_muted(std::string_view str) {
@@ -454,8 +472,12 @@ void UiPanelContext::text_muted(std::string_view str) {
   if (!impl.panel_open) {
     return;
   }
+  const auto measured = impl.font && impl.font->valid()
+    ? impl.font->measure_text(str, impl.content_width)
+    : glm::vec2 {};
+  const float height = std::max(impl.font_height(), measured.y);
   impl.draw_text(str, impl.content_x, impl.row_top(), 0x9aa7b8ffu);
-  impl.advance(impl.font_height() + 4.f);
+  impl.advance(height + 4.f);
 }
 
 void UiPanelContext::separator() {
@@ -481,7 +503,7 @@ bool UiPanelContext::checkbox(uint64_t checkbox_id, std::string_view label, bool
     18.f,
     18.f,
     4.f,
-    value ? 0x3d8bfdffu : 0x24303fccu,
+    value ? 0x4c8bf5ffu : 0x24303fccu,
     1.f,
     0xffffff44u
   );
@@ -513,7 +535,7 @@ bool UiPanelContext::button(uint64_t button_id, std::string_view label) {
     impl.content_width,
     kRowHeight,
     6.f,
-    hover ? 0x3d8bfdffu : 0x2a3b50eeu,
+    hover ? 0x4c8bf5ffu : 0x2a3b50eeu,
     1.f,
     0xffffff44u
   );
@@ -565,7 +587,7 @@ bool UiPanelContext::slider_float(
   impl.draw_text(label, impl.content_x, y, 0xdce7f5ffu);
   impl.draw_text(number, impl.content_x + impl.content_width - 70.f, y, 0xffffffffu);
   impl.draw_rect(impl.content_x, track_y, impl.content_width, 8.f, 4.f, 0xffffff20u);
-  impl.draw_rect(impl.content_x, track_y, impl.content_width * fraction, 8.f, 4.f, 0x3d8bfdffu);
+  impl.draw_rect(impl.content_x, track_y, impl.content_width * fraction, 8.f, 4.f, 0x4c8bf5ffu);
   impl.hit(slider_id, impl.content_x, track_y, impl.content_width, 12.f, 4.f);
   impl.advance(36.f);
   return changed;
@@ -625,7 +647,7 @@ bool UiPanelContext::drag_float(
   const float fraction =
     max_v > min_v ? std::clamp((value - min_v) / (max_v - min_v), 0.f, 1.f) : 0.f;
   impl.draw_rect(impl.content_x, y + 21.f, impl.content_width, 8.f, 4.f, 0xffffff20u);
-  impl.draw_rect(impl.content_x, y + 21.f, impl.content_width * fraction, 8.f, 4.f, 0x3d8bfdffu);
+  impl.draw_rect(impl.content_x, y + 21.f, impl.content_width * fraction, 8.f, 4.f, 0x4c8bf5ffu);
   impl.hit(drag_id, impl.content_x, y, impl.content_width, 32.f, 4.f);
   impl.advance(36.f);
   return changed;
@@ -684,7 +706,7 @@ bool UiPanelContext::combo(
         impl.content_width,
         24.f,
         4.f,
-        option_hover ? 0x3d8bfdffu : 0x15202feeu
+        option_hover ? 0x4c8bf5ffu : 0x15202feeu
       );
       impl.draw_text(items[i], impl.content_x + 10.f, option_y + 2.f, 0xffffffffu);
       const uint64_t option_id = combo_id ^ (0x9e3779b97f4a7c15ull * (i + 1));
@@ -717,12 +739,14 @@ void UiPanelContext::progress_bar(float fraction, std::string_view label) {
   }
   const float y = impl.row_top();
   const float clamped = std::clamp(fraction, 0.f, 1.f);
-  impl.draw_rect(impl.content_x, y, impl.content_width, 12.f, 6.f, 0xffffff20u);
-  impl.draw_rect(impl.content_x, y, impl.content_width * clamped, 12.f, 6.f, 0x3d8bfdffu);
+  const float label_height = label.empty() ? 0.f : impl.font_height();
   if (!label.empty()) {
-    impl.draw_text(label, impl.content_x + 6.f, y - 2.f, 0xffffffffu);
+    impl.draw_text(label, impl.content_x, y, 0xffffffffu, 0.f);
   }
-  impl.advance(18.f);
+  const float bar_y = y + label_height + (label.empty() ? 0.f : 3.f);
+  impl.draw_rect(impl.content_x, bar_y, impl.content_width, 7.f, 3.5f, 0xffffff20u);
+  impl.draw_rect(impl.content_x, bar_y, impl.content_width * clamped, 7.f, 3.5f, 0x4c8bf5ffu);
+  impl.advance(label_height + 12.f);
 }
 
 void UiPanelContext::graph_image(ImageId image, uint32_t width, uint32_t height) {

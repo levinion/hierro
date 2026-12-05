@@ -125,7 +125,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
       return hierro::Ok();
     }
     UiPanelContext ui(world, this->ui_state_);
-    ui.begin_panel("Hierro Debug", { 16.f, 16.f }, { 380.f, 540.f }, &state.visible);
+    ui.begin_panel("Hierro Debug", { 16.f, 16.f }, { 400.f, 540.f }, &state.visible);
     if (state.visible) {
       if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
         for (const auto& panel : registry->panels()) {

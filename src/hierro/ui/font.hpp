@@ -50,20 +50,37 @@ public:
     ResourceManager& resources,
     const std::filesystem::path& ttf_path,
     float pixel_height,
-    std::span<const uint32_t> extra_codepoints = {}
+    std::span<const uint32_t> extra_codepoints = {},
+    float logical_scale = 1.f
   );
   static hierro::StatusOr<FontAtlas> load_from_memory(
     ResourceManager& resources,
     std::span<const uint8_t> ttf_bytes,
     float pixel_height,
-    std::span<const uint32_t> extra_codepoints = {}
+    std::span<const uint32_t> extra_codepoints = {},
+    float logical_scale = 1.f
+  );
+  static hierro::StatusOr<FontAtlas> load_ttf(
+    ResourceManager& resources,
+    const std::filesystem::path& ttf_path,
+    float pixel_height,
+    std::span<const uint32_t> extra_codepoints = {},
+    float logical_scale = 1.f
+  );
+  static hierro::StatusOr<FontAtlas> load_ttf_memory(
+    ResourceManager& resources,
+    std::span<const uint8_t> ttf_bytes,
+    float pixel_height,
+    std::span<const uint32_t> extra_codepoints = {},
+    float logical_scale = 1.f
   );
   // Self-contained 5x7 bitmap font, scaled by `scale`; no external file needed.
   static hierro::StatusOr<FontAtlas>
-  create_builtin_bitmap(ResourceManager& resources, uint32_t scale = 2);
+  create_builtin_bitmap(ResourceManager& resources, uint32_t scale = 1);
 
   bool valid() const;
   SampledImage texture() const;
+  Extent2D atlas_extent() const;
   const FontGlyph* glyph(uint32_t codepoint) const;
   const FontGlyph* fallback_glyph() const;
   float ascent() const;

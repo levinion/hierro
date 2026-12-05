@@ -305,11 +305,15 @@ void UiBuilder::add_text_scaled(
     if (text_glyph.glyph.size.x <= 0.f || text_glyph.glyph.size.y <= 0.f) {
       continue;
     }
+    const float x = std::round(pos.x + text_glyph.position.x * scale);
+    const float y = std::round(pos.y + text_glyph.position.y * scale);
+    const float width = std::max(1.f, std::round(text_glyph.glyph.size.x * scale));
+    const float height = std::max(1.f, std::round(text_glyph.glyph.size.y * scale));
     this->append_quad(
-      pos.x + text_glyph.position.x * scale,
-      pos.y + text_glyph.position.y * scale,
-      text_glyph.glyph.size.x * scale,
-      text_glyph.glyph.size.y * scale,
+      x,
+      y,
+      width,
+      height,
       glm::vec4(0.f),
       text_glyph.glyph.uv_min,
       text_glyph.glyph.uv_max,

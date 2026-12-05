@@ -80,7 +80,7 @@ hierro::Status setup_hud(hierro::World& world) {
     hierro::UiNode::anchored(hierro::UiAnchor::TopRight, { 20.f, 18.f })
       .row()
       .center()
-      .pad(hierro::UiEdges::symmetric(14.f, 13.f)),
+      .pad(hierro::UiEdges::symmetric(14.f, 10.f)),
     hierro::UiStyle::glass_pill(16.f),
     hierro::UiText { "FPS ---" },
     hierro::UiInteraction {}

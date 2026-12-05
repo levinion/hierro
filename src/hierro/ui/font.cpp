@@ -17,19 +17,8 @@
 namespace hierro {
 namespace {
   constexpr uint32_t kReplacementCodepoint = 0xFFFDu;
-  constexpr uint32_t kBuiltinCell = 8;
 
-  struct RasterGlyph {
-    uint32_t codepoint = 0;
-    uint32_t width = 0;
-    uint32_t height = 0;
-    float bearing_x = 0.f;
-    float bearing_y = 0.f;
-    float advance = 0.f;
-    std::vector<uint8_t> bitmap;
-  };
-
-  constexpr std::array<std::array<uint8_t, 7>, 36> kBuiltinPatterns { {
+  constexpr std::array<std::array<uint8_t, 7>, 36> kBuiltinAlphanumeric { {
     { 0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110 },
     { 0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110 },
     { 0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111 },
@@ -68,18 +57,110 @@ namespace {
     { 0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111 },
   } };
 
+  // Printable ASCII 0x20..0x40: space, punctuation, digits and '@'.
+  constexpr std::array<std::array<uint8_t, 7>, 33> kBuiltinPunctuation { {
+    { 0, 0, 0, 0, 0, 0, 0 },
+    { 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100 },
+    { 0b01010, 0b01010, 0b01010, 0, 0, 0, 0 },
+    { 0b01010, 0b11111, 0b01010, 0b01010, 0b11111, 0b01010, 0 },
+    { 0b00100, 0b01111, 0b10100, 0b01110, 0b00101, 0b11110, 0b00100 },
+    { 0b11001, 0b11010, 0b00100, 0b01000, 0b10110, 0b00110, 0 },
+    { 0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101 },
+    { 0b00100, 0b00100, 0, 0, 0, 0, 0 },
+    { 0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010 },
+    { 0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000 },
+    { 0b00000, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0 },
+    { 0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0 },
+    { 0, 0, 0, 0, 0b00100, 0b00100, 0b01000 },
+    { 0, 0, 0, 0b11111, 0, 0, 0 },
+    { 0, 0, 0, 0, 0, 0b00100, 0b00100 },
+    { 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0, 0 },
+    { 0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110 },
+    { 0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110 },
+    { 0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111 },
+    { 0b11111, 0b00010, 0b00100, 0b00010, 0b00001, 0b10001, 0b01110 },
+    { 0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010 },
+    { 0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110 },
+    { 0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110 },
+    { 0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000 },
+    { 0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110 },
+    { 0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100 },
+    { 0, 0b00100, 0, 0, 0b00100, 0, 0 },
+    { 0, 0b00100, 0, 0, 0b00100, 0b00100, 0b01000 },
+    { 0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010 },
+    { 0, 0, 0b11111, 0, 0b11111, 0, 0 },
+    { 0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000 },
+    { 0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100 },
+    { 0b01110, 0b10001, 0b10111, 0b10101, 0b10111, 0b10000, 0b01110 },
+  } };
+
+  constexpr std::array<std::array<uint8_t, 7>, 26> kBuiltinLowercase { {
+    { 0, 0, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111 },
+    { 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b11110 },
+    { 0, 0, 0b01110, 0b10001, 0b10000, 0b10001, 0b01110 },
+    { 0b00001, 0b00001, 0b01111, 0b10001, 0b10001, 0b10001, 0b01111 },
+    { 0, 0, 0b01110, 0b10001, 0b11111, 0b10000, 0b01111 },
+    { 0b00110, 0b01001, 0b01000, 0b11110, 0b01000, 0b01000, 0b01000 },
+    { 0, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110 },
+    { 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001 },
+    { 0b00100, 0, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110 },
+    { 0b00010, 0, 0b00110, 0b00010, 0b00010, 0b10010, 0b01100 },
+    { 0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010 },
+    { 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110 },
+    { 0, 0, 0b11010, 0b10101, 0b10101, 0b10001, 0b10001 },
+    { 0, 0, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001 },
+    { 0, 0, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110 },
+    { 0, 0, 0b11110, 0b10001, 0b11110, 0b10000, 0b10000 },
+    { 0, 0, 0b01111, 0b10001, 0b01111, 0b00001, 0b00001 },
+    { 0, 0, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000 },
+    { 0, 0, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110 },
+    { 0b01000, 0b01000, 0b11100, 0b01000, 0b01000, 0b01001, 0b00110 },
+    { 0, 0, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101 },
+    { 0, 0, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100 },
+    { 0, 0, 0b10001, 0b10001, 0b10101, 0b10101, 0b01010 },
+    { 0, 0, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001 },
+    { 0, 0, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110 },
+    { 0, 0, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111 },
+  } };
+
+  // 0x5B..0x60 and 0x7B..0x7E.
+  constexpr std::array<std::array<uint8_t, 7>, 10> kBuiltinSymbols { {
+    { 0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110 },
+    { 0b10000, 0b01000, 0b00100, 0b00010, 0b00001, 0, 0 },
+    { 0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110 },
+    { 0b00100, 0b01010, 0b10001, 0, 0, 0, 0 },
+    { 0, 0, 0, 0, 0, 0, 0b11111 },
+    { 0b01000, 0b00100, 0, 0, 0, 0, 0 },
+    { 0b00010, 0b00100, 0b00100, 0b01000, 0b00100, 0b00100, 0b00010 },
+    { 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100 },
+    { 0b01000, 0b00100, 0b00100, 0b00010, 0b00100, 0b00100, 0b01000 },
+    { 0b00000, 0b01000, 0b10101, 0b00010, 0, 0, 0 },
+  } };
+
+  constexpr std::array<uint8_t, 7> kBuiltinFallback {
+    0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100,
+  };
+
   std::array<uint8_t, 7> builtin_pattern(uint32_t codepoint) {
     if (codepoint >= '0' && codepoint <= '9') {
-      return kBuiltinPatterns[codepoint - '0'];
+      return kBuiltinAlphanumeric[codepoint - '0'];
     }
     if (codepoint >= 'A' && codepoint <= 'Z') {
-      return kBuiltinPatterns[10 + codepoint - 'A'];
+      return kBuiltinAlphanumeric[10 + codepoint - 'A'];
     }
     if (codepoint >= 'a' && codepoint <= 'z') {
-      return kBuiltinPatterns[10 + codepoint - 'a'];
+      return kBuiltinLowercase[codepoint - 'a'];
     }
-    // Question-mark fallback for punctuation and unknown glyphs.
-    return { 0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100 };
+    if (codepoint >= 0x20u && codepoint <= 0x40u) {
+      return kBuiltinPunctuation[codepoint - 0x20u];
+    }
+    if (codepoint >= 0x5Bu && codepoint <= 0x60u) {
+      return kBuiltinSymbols[codepoint - 0x5Bu];
+    }
+    if (codepoint >= 0x7Bu && codepoint <= 0x7Eu) {
+      return kBuiltinSymbols[6u + codepoint - 0x7Bu];
+    }
+    return kBuiltinFallback;
   }
 
   uint32_t next_atlas_id() {
@@ -121,6 +202,7 @@ struct FontAtlas::Impl {
   float ascent = 0.f;
   float descent = 0.f;
   float line_height = 0.f;
+  Extent2D atlas_extent {};
   bool valid = false;
 };
 
@@ -192,6 +274,10 @@ bool FontAtlas::valid() const {
 
 SampledImage FontAtlas::texture() const {
   return this->impl_ ? this->impl_->sampled : SampledImage {};
+}
+
+Extent2D FontAtlas::atlas_extent() const {
+  return this->impl_ ? this->impl_->atlas_extent : Extent2D {};
 }
 
 const FontGlyph* FontAtlas::glyph(uint32_t codepoint) const {
@@ -273,22 +359,52 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_from_file(
   ResourceManager& resources,
   const std::filesystem::path& ttf_path,
   float pixel_height,
-  std::span<const uint32_t> extra_codepoints
+  std::span<const uint32_t> extra_codepoints,
+  float logical_scale
 ) {
   ASSIGN_OR_RETURN(auto bytes, hierro::read_to_bytes(ttf_path));
   return load_from_memory(
     resources,
     std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()),
     pixel_height,
-    extra_codepoints
+    extra_codepoints,
+    logical_scale
   );
+}
+
+hierro::StatusOr<FontAtlas> FontAtlas::load_ttf(
+  ResourceManager& resources,
+  const std::filesystem::path& ttf_path,
+  float pixel_height,
+  std::span<const uint32_t> extra_codepoints,
+  float logical_scale
+) {
+  ASSIGN_OR_RETURN(auto bytes, hierro::read_to_bytes(ttf_path));
+  return load_ttf_memory(
+    resources,
+    std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()),
+    pixel_height,
+    extra_codepoints,
+    logical_scale
+  );
+}
+
+hierro::StatusOr<FontAtlas> FontAtlas::load_ttf_memory(
+  ResourceManager& resources,
+  std::span<const uint8_t> ttf_bytes,
+  float pixel_height,
+  std::span<const uint32_t> extra_codepoints,
+  float logical_scale
+) {
+  return load_from_memory(resources, ttf_bytes, pixel_height, extra_codepoints, logical_scale);
 }
 
 hierro::StatusOr<FontAtlas> FontAtlas::load_from_memory(
   ResourceManager& resources,
   std::span<const uint8_t> ttf_bytes,
   float pixel_height,
-  std::span<const uint32_t> extra_codepoints
+  std::span<const uint32_t> extra_codepoints,
+  float logical_scale
 ) {
   if (ttf_bytes.empty() || pixel_height < 1.f) {
     return hierro::InvalidArgument("font atlas requires non-empty bytes and positive pixel height");
@@ -316,107 +432,82 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_from_memory(
     }
   }
 
-  std::vector<RasterGlyph> raster;
-  raster.reserve(codepoints.size());
-  for (const uint32_t codepoint : codepoints) {
-    int advance_raw = 0;
-    int bearing_raw = 0;
-    stbtt_GetCodepointHMetrics(&info, codepoint, &advance_raw, &bearing_raw);
-    RasterGlyph glyph;
-    glyph.codepoint = codepoint;
-    glyph.advance = float(advance_raw) * scale;
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    stbtt_GetCodepointBitmapBox(&info, codepoint, scale, scale, &x0, &y0, &x1, &y1);
-    glyph.width = static_cast<uint32_t>(std::max(x1 - x0, 0));
-    glyph.height = static_cast<uint32_t>(std::max(y1 - y0, 0));
-    glyph.bearing_x = float(x0);
-    glyph.bearing_y = float(y0);
-    if (glyph.width > 0 && glyph.height > 0) {
-      glyph.bitmap.resize(size_t(glyph.width) * glyph.height);
-      stbtt_MakeCodepointBitmap(
-        &info,
-        glyph.bitmap.data(),
-        static_cast<int>(glyph.width),
-        static_cast<int>(glyph.height),
-        static_cast<int>(glyph.width),
-        scale,
-        scale,
-        codepoint
-      );
-    }
-    raster.push_back(std::move(glyph));
+  constexpr uint32_t atlas_width = 512;
+  constexpr uint32_t atlas_height = 512;
+  std::vector<uint8_t> alpha_bitmap(size_t(atlas_width) * atlas_height, 0);
+  std::array<stbtt_packedchar, 95> packed {};
+  stbtt_pack_context pack {};
+  if (!stbtt_PackBegin(
+        &pack,
+        alpha_bitmap.data(),
+        int(atlas_width),
+        int(atlas_height),
+        0,
+        3,
+        nullptr
+      )) {
+    return hierro::Unsupported("font atlas could not be initialized");
   }
+  stbtt_PackSetOversampling(&pack, 2, 2);
+  stbtt_pack_range ascii_range {};
+  ascii_range.font_size = pixel_height;
+  ascii_range.first_unicode_codepoint_in_range = 32;
+  ascii_range.num_chars = 95;
+  ascii_range.chardata_for_range = packed.data();
+  const bool ascii_packed = stbtt_PackFontRanges(&pack, bytes.data(), 0, &ascii_range, 1) != 0;
 
-  uint32_t atlas_width = 512;
-  for (const auto& glyph : raster) {
-    if (glyph.width + 2 > atlas_width) {
-      atlas_width = 1024;
-      break;
+  std::vector<std::pair<uint32_t, stbtt_packedchar>> extra_packed;
+  extra_packed.reserve(extra_codepoints.size());
+  for (const uint32_t codepoint : extra_codepoints) {
+    if (codepoint < 32u || codepoint > 126u) {
+      int value = int(codepoint);
+      stbtt_packedchar glyph {};
+      stbtt_pack_range range {};
+      range.font_size = pixel_height;
+      range.array_of_unicode_codepoints = &value;
+      range.num_chars = 1;
+      range.chardata_for_range = &glyph;
+      if (stbtt_PackFontRanges(&pack, bytes.data(), 0, &range, 1) != 0) {
+        extra_packed.emplace_back(codepoint, glyph);
+      }
     }
   }
-  uint32_t x = 0;
-  uint32_t y = 0;
-  uint32_t row_height = 0;
-  for (auto& glyph : raster) {
-    if (glyph.width == 0 || glyph.height == 0) {
-      continue;
-    }
-    if (glyph.width + 2 > atlas_width) {
-      return hierro::Unsupported("font glyph is wider than the font atlas");
-    }
-    if (x + glyph.width + 2 > atlas_width) {
-      x = 0;
-      y += row_height + 1;
-      row_height = 0;
-    }
-    glyph.bitmap.shrink_to_fit();
-    x += glyph.width + 2;
-    row_height = std::max(row_height, glyph.height);
-  }
-  const uint32_t atlas_height = y + row_height + 1;
-  if (atlas_height == 0) {
-    return hierro::InvalidArgument("font atlas contains no rasterizable glyphs");
+  stbtt_PackEnd(&pack);
+  if (!ascii_packed) {
+    return hierro::Unsupported("printable ASCII did not fit into the font atlas");
   }
 
   std::vector<uint8_t> pixels(size_t(atlas_width) * atlas_height * 4, 0);
+  for (size_t i = 0; i < alpha_bitmap.size(); ++i) {
+    pixels[i * 4 + 0] = 255;
+    pixels[i * 4 + 1] = 255;
+    pixels[i * 4 + 2] = 255;
+    pixels[i * 4 + 3] = alpha_bitmap[i];
+  }
   std::unordered_map<uint32_t, FontGlyph> glyphs;
-  x = 0;
-  y = 0;
-  row_height = 0;
-  for (auto& raster_glyph : raster) {
-    if (raster_glyph.width > 0 && raster_glyph.height > 0) {
-      if (x + raster_glyph.width + 2 > atlas_width) {
-        x = 0;
-        y += row_height + 1;
-        row_height = 0;
-      }
-      for (uint32_t row = 0; row < raster_glyph.height; ++row) {
-        for (uint32_t column = 0; column < raster_glyph.width; ++column) {
-          const uint8_t coverage = raster_glyph.bitmap[size_t(row) * raster_glyph.width + column];
-          const size_t pixel = (size_t(y + row) * atlas_width + x + column) * 4;
-          pixels[pixel + 0] = 255;
-          pixels[pixel + 1] = 255;
-          pixels[pixel + 2] = 255;
-          pixels[pixel + 3] = coverage;
-        }
-      }
-      FontGlyph glyph;
-      glyph.uv_min = glm::vec2(float(x) / float(atlas_width), float(y) / float(atlas_height));
-      glyph.uv_max = glm::vec2(
-        float(x + raster_glyph.width) / float(atlas_width),
-        float(y + raster_glyph.height) / float(atlas_height)
+  const auto add_glyph = [&](uint32_t codepoint, const stbtt_packedchar& packed_glyph) {
+    FontGlyph glyph;
+    if (packed_glyph.x1 > packed_glyph.x0 && packed_glyph.y1 > packed_glyph.y0) {
+      glyph.uv_min = glm::vec2(
+        float(packed_glyph.x0) / float(atlas_width),
+        float(packed_glyph.y0) / float(atlas_height)
       );
-      glyph.size = glm::vec2(float(raster_glyph.width), float(raster_glyph.height));
-      glyph.bearing = glm::vec2(raster_glyph.bearing_x, raster_glyph.bearing_y);
-      glyph.advance = raster_glyph.advance;
-      glyphs.emplace(raster_glyph.codepoint, glyph);
-      x += raster_glyph.width + 2;
-      row_height = std::max(row_height, raster_glyph.height);
-    } else if (raster_glyph.codepoint == ' ' || raster_glyph.codepoint == '\t') {
-      FontGlyph glyph;
-      glyph.advance = raster_glyph.advance;
-      glyphs.emplace(raster_glyph.codepoint, glyph);
+      glyph.uv_max = glm::vec2(
+        float(packed_glyph.x1) / float(atlas_width),
+        float(packed_glyph.y1) / float(atlas_height)
+      );
+      glyph.size =
+        glm::vec2(packed_glyph.xoff2 - packed_glyph.xoff, packed_glyph.yoff2 - packed_glyph.yoff);
+      glyph.bearing = glm::vec2(packed_glyph.xoff, packed_glyph.yoff);
     }
+    glyph.advance = packed_glyph.xadvance;
+    glyphs.emplace(codepoint, glyph);
+  };
+  for (uint32_t i = 0; i < packed.size(); ++i) {
+    add_glyph(32u + i, packed[i]);
+  }
+  for (const auto& [codepoint, packed_glyph] : extra_packed) {
+    add_glyph(codepoint, packed_glyph);
   }
 
   ASSIGN_OR_RETURN(
@@ -426,9 +517,21 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_from_memory(
   auto impl = std::make_shared<Impl>();
   impl->sampled = sampled;
   impl->glyphs = std::move(glyphs);
+  impl->atlas_extent = { atlas_width, atlas_height };
   impl->ascent = float(ascent_raw) * scale;
   impl->descent = float(descent_raw) * scale;
   impl->line_height = float(ascent_raw - descent_raw + line_gap_raw) * scale;
+  if (logical_scale != 1.f && logical_scale > 0.f) {
+    for (auto& [codepoint, glyph] : impl->glyphs) {
+      (void)codepoint;
+      glyph.size *= logical_scale;
+      glyph.bearing *= logical_scale;
+      glyph.advance *= logical_scale;
+    }
+    impl->ascent *= logical_scale;
+    impl->descent *= logical_scale;
+    impl->line_height *= logical_scale;
+  }
   impl->valid = true;
   const auto fallback = impl->glyphs.find('?');
   if (fallback != impl->glyphs.end()) {
@@ -440,17 +543,21 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_from_memory(
 hierro::StatusOr<FontAtlas>
 FontAtlas::create_builtin_bitmap(ResourceManager& resources, uint32_t scale) {
   scale = std::max(scale, 1u);
-  const uint32_t cell = kBuiltinCell * scale;
+  constexpr uint32_t padding = 2;
+  const uint32_t glyph_width = 5 * scale;
+  const uint32_t glyph_height = 7 * scale;
+  const uint32_t cell_width = glyph_width + padding * 2;
+  const uint32_t cell_height = glyph_height + padding * 2;
   constexpr uint32_t columns = 16;
   constexpr uint32_t rows = 6;
-  const uint32_t atlas_width = columns * cell;
-  const uint32_t atlas_height = rows * cell;
+  const uint32_t atlas_width = columns * cell_width;
+  const uint32_t atlas_height = rows * cell_height;
   std::vector<uint8_t> pixels(size_t(atlas_width) * atlas_height * 4, 0);
   std::unordered_map<uint32_t, FontGlyph> glyphs;
   for (uint32_t codepoint = 32; codepoint <= 126; ++codepoint) {
     const uint32_t index = codepoint - 32;
-    const uint32_t cell_x = (index % columns) * cell;
-    const uint32_t cell_y = (index / columns) * cell;
+    const uint32_t cell_x = (index % columns) * cell_width;
+    const uint32_t cell_y = (index / columns) * cell_height;
     const auto pattern = codepoint == ' ' ? std::array<uint8_t, 7> {} : builtin_pattern(codepoint);
     for (uint32_t py = 0; py < 7; ++py) {
       for (uint32_t px = 0; px < 5; ++px) {
@@ -459,8 +566,9 @@ FontAtlas::create_builtin_bitmap(ResourceManager& resources, uint32_t scale) {
         }
         for (uint32_t sy = 0; sy < scale; ++sy) {
           for (uint32_t sx = 0; sx < scale; ++sx) {
-            const size_t pixel =
-              (size_t(cell_y + py * scale + sy) * atlas_width + cell_x + px * scale + sx) * 4;
+            const size_t pixel = (size_t(cell_y + (padding + py) * scale + sy) * atlas_width
+                                  + cell_x + (padding + px) * scale + sx)
+              * 4;
             pixels[pixel + 0] = 255;
             pixels[pixel + 1] = 255;
             pixels[pixel + 2] = 255;
@@ -470,15 +578,18 @@ FontAtlas::create_builtin_bitmap(ResourceManager& resources, uint32_t scale) {
       }
     }
     FontGlyph glyph;
-    glyph.uv_min =
-      glm::vec2(float(cell_x) / float(atlas_width), float(cell_y) / float(atlas_height));
-    glyph.uv_max = glm::vec2(
-      float(cell_x + cell) / float(atlas_width),
-      float(cell_y + cell) / float(atlas_height)
+    glyph.uv_min = glm::vec2(
+      float(cell_x + padding * scale) / float(atlas_width),
+      float(cell_y + padding * scale) / float(atlas_height)
     );
-    glyph.size = glm::vec2(float(cell), float(cell));
-    glyph.bearing = glm::vec2(0.f, -float(7 * scale));
-    glyph.advance = float(cell);
+    glyph.uv_max = glm::vec2(
+      float(cell_x + (padding + 5) * scale) / float(atlas_width),
+      float(cell_y + (padding + 7) * scale) / float(atlas_height)
+    );
+    glyph.size =
+      codepoint == ' ' ? glm::vec2 {} : glm::vec2(float(glyph_width), float(glyph_height));
+    glyph.bearing = glm::vec2(0.f, -float(glyph_height));
+    glyph.advance = float(8 * scale);
     glyphs.emplace(codepoint, glyph);
   }
   ASSIGN_OR_RETURN(
@@ -488,6 +599,7 @@ FontAtlas::create_builtin_bitmap(ResourceManager& resources, uint32_t scale) {
   auto impl = std::make_shared<Impl>();
   impl->sampled = sampled;
   impl->glyphs = std::move(glyphs);
+  impl->atlas_extent = { atlas_width, atlas_height };
   impl->ascent = float(7 * scale);
   impl->descent = float(scale);
   impl->line_height = float(9 * scale);

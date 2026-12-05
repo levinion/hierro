@@ -9,8 +9,12 @@
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_hit_test.hpp"
 #include "hierro/ui/ui_tree.hpp"
+#include "hierro_default_font.hpp"
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <optional>
+#include <system_error>
 #include <cstddef>
 #include <glm/glm.hpp>
 #include <utility>
@@ -88,13 +92,55 @@ hierro::Status UiRenderPlugin::build(App& app) {
   app.world().ensure_resource<UiDrawQueue>();
   app.world().ensure_resource<UiInputCapture>();
   app.world().ensure_resource<UiHitTestQueue>();
-  app.add_system(Stage::Startup, [](World& world) -> hierro::Status {
+  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render || world.has_resource<UiDefaultFont>()) {
       return hierro::Ok();
     }
-    ASSIGN_OR_RETURN(auto font, FontAtlas::create_builtin_bitmap(render->resources(), 2));
-    world.insert_resource<UiDefaultFont>(UiDefaultFont { std::move(font) });
+    auto content_scale = 1.f;
+    if (
+      auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>(); surface && *surface
+    ) {
+      content_scale = std::max((*surface)->content_scale(), 0.0001f);
+    }
+    std::optional<FontAtlas> selected;
+    if (!this->config_.font_path.empty()) {
+      std::error_code error;
+      if (std::filesystem::is_regular_file(this->config_.font_path, error) && !error) {
+        auto ttf = FontAtlas::load_ttf(
+          render->resources(),
+          this->config_.font_path,
+          std::max(this->config_.font_size, 1.f) * content_scale,
+          {},
+          1.f / content_scale
+        );
+        if (ttf) {
+          selected.emplace(std::move(*ttf));
+        }
+      }
+    }
+    if (!selected && ui::kEmbeddedDefaultFontSize > 0u) {
+      const auto embedded =
+        std::span<const uint8_t>(ui::kEmbeddedDefaultFont, ui::kEmbeddedDefaultFontSize);
+      auto ttf = FontAtlas::load_ttf_memory(
+        render->resources(),
+        embedded,
+        std::max(this->config_.font_size, 1.f) * content_scale,
+        {},
+        1.f / content_scale
+      );
+      if (ttf) {
+        selected.emplace(std::move(*ttf));
+      }
+    }
+    if (!selected) {
+      auto builtin = FontAtlas::create_builtin_bitmap(render->resources(), 1);
+      if (!builtin) {
+        return std::unexpected(builtin.error());
+      }
+      selected.emplace(std::move(*builtin));
+    }
+    world.insert_resource<UiDefaultFont>(UiDefaultFont { std::move(*selected) });
     return hierro::Ok();
   });
   app.add_system(Stage::First, [](World& world) {

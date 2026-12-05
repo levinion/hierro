@@ -703,7 +703,7 @@ void update_ui_tree(World& world) {
   }
   if (!world.has_resource<UiDefaultFont>()) {
     if (auto* render = world.try_resource<RenderDevice>(); render) {
-      if (auto font = FontAtlas::create_builtin_bitmap(render->resources(), 2); font) {
+      if (auto font = FontAtlas::create_builtin_bitmap(render->resources(), 1); font) {
         world.insert_resource<UiDefaultFont>(UiDefaultFont { std::move(*font) });
       }
     }

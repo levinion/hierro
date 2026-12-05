@@ -13,6 +13,8 @@ struct UiRenderConfig {
   ImageId target = SWAPCHAIN_ID;
   std::filesystem::path shader_path = "shaders/hierro_ui.spv";
   std::filesystem::path blur_shader_path = "shaders/hierro_ui_blur.spv";
+  std::filesystem::path font_path;
+  float font_size = 14.f;
   std::string blur_input_name = "scene.final_color";
   std::string blur_fallback_input_name = "scene.main_color";
   std::vector<std::string> extra_read_image_names;

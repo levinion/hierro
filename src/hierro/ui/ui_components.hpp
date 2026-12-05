@@ -116,10 +116,10 @@ struct UiStyle {
 
   static UiStyle glass_pill(float radius = 16.f) {
     UiStyle style;
-    style.fill = 0x101820aau;
+    style.fill = 0x0f141cc8u;
     style.corner_radii = glm::vec4(radius);
     style.border_width = 1.f;
-    style.border_color = 0xffffff33u;
+    style.border_color = 0xffffff24u;
     style.shadow = UiShadowStyle {};
     style.backdrop_blur = UiBlurStyle {};
     return style;
@@ -127,10 +127,10 @@ struct UiStyle {
 
   static UiStyle card(float radius = 12.f) {
     UiStyle style;
-    style.fill = 0x101820ccu;
+    style.fill = 0x0f141cccu;
     style.corner_radii = glm::vec4(radius);
     style.border_width = 1.f;
-    style.border_color = 0xffffff44u;
+    style.border_color = 0xffffff24u;
     style.shadow = UiShadowStyle {};
     return style;
   }
