@@ -148,6 +148,32 @@ void RenderContext::draw(
   this->impl_->cmd->draw(vertex_count, instance_count, first_vertex, first_instance);
 }
 
+void RenderContext::draw_indirect(
+  const Buffer& buffer,
+  uint64_t offset,
+  uint32_t draw_count,
+  uint32_t stride
+) {
+  if (draw_count == 0) {
+    return;
+  }
+  const auto& internal = BufferInternalAccess::get(buffer).buffer;
+  if (!internal) {
+    return;
+  }
+  const uint64_t command_bytes = uint64_t(sizeof(DrawIndirectCommand));
+  if (stride < command_bytes || (stride % 4u) != 0u) {
+    return;
+  }
+  const uint64_t capacity = internal->size();
+  const uint64_t stride_bytes = stride;
+  const uint64_t command_span = command_bytes + stride_bytes * uint64_t(draw_count - 1);
+  if (offset > capacity || command_span > capacity - offset) {
+    return;
+  }
+  this->impl_->cmd->drawIndirect(internal->buffer, offset, draw_count, stride);
+}
+
 void RenderContext::dispatch(uint32_t x, uint32_t y, uint32_t z) {
   this->impl_->cmd->dispatch(x, y, z);
 }

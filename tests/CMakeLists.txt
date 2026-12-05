@@ -106,6 +106,8 @@ if(HIERRO_BUILD_SCENE)
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz_cull.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz_cull.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_trace.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_trace.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_denoise.spv
@@ -147,6 +149,7 @@ if(HIERRO_BUILD_SCENE)
       hierro_shader_scene_mesh
       hierro_shader_hierro_scene_occlusion
       hierro_shader_hierro_scene_hiz
+      hierro_shader_hierro_scene_hiz_cull
       hierro_shader_hierro_scene_ssr_trace
       hierro_shader_hierro_scene_ssr_denoise
       hierro_shader_hierro_scene_ssr_composite

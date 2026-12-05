@@ -20,6 +20,15 @@ bool RenderGraph::Impl::is_initialized(ImageId id) const {
   return this->initialized_images_.contains(id);
 }
 
+Pass* RenderGraph::Impl::find_pass(std::string_view name) {
+  for (auto& pass : this->passes_) {
+    if (pass->name == name) {
+      return pass.get();
+    }
+  }
+  return nullptr;
+}
+
 Pass& RenderGraph::Impl::add_pass(std::string name) {
   auto pass = std::make_unique<Pass>(std::move(name));
   PassInternal::get(*pass).renderer = this->renderer_;

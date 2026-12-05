@@ -82,6 +82,7 @@ struct RenderGraph::Impl {
   }
 
   Pass& add_pass(std::string name);
+  Pass* find_pass(std::string_view name);
   ImageId add_target(vk::Format format, vk::ImageUsageFlags usage);
   ImageId add_color_target(Format format = Format::eUndefined);
   ImageId add_color_target(Format format, hierro::Extent2D extent);

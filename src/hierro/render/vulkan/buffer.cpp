@@ -184,6 +184,9 @@ hierro::StatusOr<std::unique_ptr<Buffer>> create_buffer(GpuContext& gpu, BufferD
   if (has_flag(desc.usage, BufferUsage::eDeviceAddress)) {
     usage |= vk::BufferUsageFlagBits::eShaderDeviceAddress;
   }
+  if (has_flag(desc.usage, BufferUsage::eIndirect)) {
+    usage |= vk::BufferUsageFlagBits::eIndirectBuffer;
+  }
   if (usage == vk::BufferUsageFlags {}) {
     return hierro::InvalidArgument("Buffer::create: no usage flags selected");
   }

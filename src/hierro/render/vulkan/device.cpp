@@ -35,6 +35,8 @@ struct DeviceSupport {
   bool synchronization2 = false;
   bool buffer_device_address = false;
   bool shader_draw_parameters = false;
+  bool multi_draw_indirect = false;
+  bool draw_indirect_first_instance = false;
   bool extended_dynamic_state = false;
   bool runtime_descriptor_array = false;
 
@@ -174,6 +176,8 @@ query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceK
   support.buffer_device_address = v12.bufferDeviceAddress == vk::True;
   support.runtime_descriptor_array = v12.runtimeDescriptorArray == vk::True;
   support.shader_draw_parameters = v11.shaderDrawParameters == vk::True;
+  support.multi_draw_indirect = features2.features.multiDrawIndirect == vk::True;
+  support.draw_indirect_first_instance = features2.features.drawIndirectFirstInstance == vk::True;
   support.descriptor_binding_sampled_image_update_after_bind =
     v12.descriptorBindingSampledImageUpdateAfterBind == vk::True;
   support.descriptor_binding_storage_image_update_after_bind =
@@ -409,6 +413,12 @@ hierro::Status Device::create_logical_device() {
     vk::PhysicalDeviceFeatures().setSamplerAnisotropy(vk::True).setSampleRateShading(vk::True);
   if (support.fill_mode_non_solid) {
     base_features.setFillModeNonSolid(vk::True);
+  }
+  if (support.multi_draw_indirect) {
+    base_features.setMultiDrawIndirect(vk::True);
+  }
+  if (support.draw_indirect_first_instance) {
+    base_features.setDrawIndirectFirstInstance(vk::True);
   }
   auto features2 = vk::PhysicalDeviceFeatures2().setFeatures(base_features);
   auto v14 = vk::PhysicalDeviceVulkan14Features().setMaintenance5(vk::True);

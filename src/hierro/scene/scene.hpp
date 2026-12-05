@@ -11,6 +11,7 @@
 #include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
+#include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/pbr/clustered_light_plugin.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/pbr/forward_pbr_plugin.hpp"

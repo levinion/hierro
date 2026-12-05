@@ -12,6 +12,7 @@
 #include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
+#include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/post/post_process_plugin.hpp"
 #include "hierro/scene/post/taa_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
@@ -182,8 +183,21 @@ hierro::Status DefaultPlugins::build(App& app) {
   ) {
     app.add_plugin<FrustumCullingPlugin>();
   }
-  if (
-    this->config_.enable_occlusion_culling && this->config_.renderer != MainRendererMode::RayTrace
+  const bool hiz_culling_eligible = this->config_.enable_occlusion_culling
+    && this->config_.occlusion_mode == OcclusionCullingMode::HiZ
+    && this->config_.renderer != MainRendererMode::RayTrace
+    && this->config_.aa != AntiAliasingMode::Msaa4x;
+  if (hiz_culling_eligible) {
+    if (!app.has_plugin<HiZPlugin>()) {
+      app.add_plugin<HiZPlugin>();
+    }
+    if (!app.has_plugin<HiZCullingPlugin>()) {
+      app.add_plugin<HiZCullingPlugin>();
+    }
+  } else if (
+    this->config_.enable_occlusion_culling
+    && this->config_.occlusion_mode == OcclusionCullingMode::HardwareQuery
+    && this->config_.renderer != MainRendererMode::RayTrace
     && !app.has_plugin<OcclusionCullingPlugin>()
   ) {
     app.add_plugin<OcclusionCullingPlugin>();

@@ -207,6 +207,10 @@ const RenderGraph::Impl& RenderGraphInternal::get(const RenderGraph& graph) {
   return *graph.impl_;
 }
 
+Pass* RenderGraph::find_pass(std::string_view name) {
+  return this->impl_->find_pass(name);
+}
+
 Pass& RenderGraph::add_pass(std::string name) {
   return this->impl_->add_pass(std::move(name));
 }

@@ -29,6 +29,8 @@ public:
   // RAW/WAR/WAW hazards retain declaration order unless after() overrides it;
   // an unpaired first read refers to initial or previous-frame contents.
   Pass& add_pass(std::string name);
+  // Finds a pass by name; returns nullptr when absent.
+  Pass* find_pass(std::string_view name);
   // Hardware vkCmdCopyImage pass. Source and destination must have matching
   // format and extent; both must support transfer usage.
   Pass& add_copy_pass(std::string name, ImageId src, ImageId dst);

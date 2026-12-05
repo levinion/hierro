@@ -4,6 +4,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
@@ -137,86 +138,139 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       )
     );
 
-    pass.on_execute(
+    auto& phase2 = graph.add_pass("mesh_render_phase2");
+    phase2.write_color(
+      ColorAttachment {
+        pass_color,
+        LoadOp::eLoad,
+        this->config_.clear_color,
+        actual_samples != SampleCount::e1 ? color_target : INVALID_IMAGE_ID,
+      }
+    );
+    if (depth != INVALID_IMAGE_ID) {
+      phase2.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
+    }
+    RETURN_IF_ERROR(phase2.attach_pipeline(
+      this->config_.shader_path,
+      GraphicsPipelineState {
+        .cull_mode = CullMode::eBack,
+        .samples = actual_samples,
+        .fragment_entry = "fragMain",
+      }
+    ));
+    ASSIGN_OR_RETURN(
+      auto* phase2_mask_pipeline,
+      phase2.create_pipeline(
+        this->config_.shader_path,
+        GraphicsPipelineState {
+          .cull_mode = CullMode::eBack,
+          .samples = actual_samples,
+          .fragment_entry = "fragMaskMain",
+        }
+      )
+    );
+    phase2.set_enabled(false);
+
+    const auto draw_mesh =
       [world_ptr,
        shadow_maps,
        shadow_cascade_count,
        shadow_resolutions,
        apply_tonemap,
-       mask_pipeline](RenderContext& ctx) -> hierro::Status {
-        const auto& camera = world_ptr->resource<FrameCamera>();
-        const auto& lights = world_ptr->resource<FrameLights>();
-        const auto& draws = world_ptr->resource<FrameDraws>();
-        const auto& visible_draws = world_ptr->resource<VisibleDraws>();
-        const auto& environment = world_ptr->resource<Environment>();
-        const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
-        std::array<SampledImage, 4> shadows {};
-        for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
-          ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
-        }
-        const uint32_t active_cascades =
-          cascades && lights.cast_shadows ? std::min(shadow_cascade_count, cascades->count) : 0u;
-
-        const auto* clustered = world_ptr->try_resource<FrameClusteredLights>();
-        const auto cluster = scene_internal::make_cluster_push(clustered);
-        scene_internal::SceneFrameUbo frame;
-        scene_internal::fill_scene_frame_ubo(
-          frame,
-          camera,
-          lights,
-          environment,
-          cascades,
-          active_cascades,
-          shadow_resolutions,
-          shadows,
-          apply_tonemap
-        );
-        ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
-
-        const auto draw_batch = [&](bool masked) -> hierro::Status {
-          for (const uint32_t draw_index : visible_draws.visible) {
-            if (draw_index >= draws.items.size()) {
-              continue;
-            }
-            const auto& draw = draws.items[draw_index];
-            if (
-              draw.alpha_mode == AlphaMode::Blend || (draw.alpha_mode == AlphaMode::Mask) != masked
-            ) {
-              continue;
-            }
-            const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
-            ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
-            ctx.push_data(
-              scene_internal::SceneMeshPush {
-                draw.mesh.verts,
-                draw.mesh.indices,
-                frame_address,
-                draw_address,
-                cluster,
-              }
-            );
-            ctx.draw(draw.mesh.index_count);
-          }
-          return hierro::Ok();
-        };
-
-        RETURN_IF_ERROR(draw_batch(false));
-        bool has_masked = false;
-        for (const uint32_t draw_index : visible_draws.visible) {
-          if (
-            draw_index < draws.items.size() && draws.items[draw_index].alpha_mode == AlphaMode::Mask
-          ) {
-            has_masked = true;
-            break;
-          }
-        }
-        if (has_masked) {
-          RETURN_IF_ERROR(ctx.bind_pipeline(mask_pipeline));
-          RETURN_IF_ERROR(draw_batch(true));
-        }
+       mask_pipeline,
+       phase2_mask_pipeline](RenderContext& ctx, bool phase2) -> hierro::Status {
+      const auto& camera = world_ptr->resource<FrameCamera>();
+      const auto& lights = world_ptr->resource<FrameLights>();
+      const auto& draws = world_ptr->resource<FrameDraws>();
+      const auto& visible_draws = world_ptr->resource<VisibleDraws>();
+      const auto& environment = world_ptr->resource<Environment>();
+      const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
+      const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
+      const bool use_indirect = indirect && indirect->active && indirect->max_draws > 0;
+      const Buffer* commands = nullptr;
+      if (use_indirect) {
+        commands = phase2 ? indirect->phase2_commands : indirect->phase1_commands;
+      }
+      if (phase2 && !commands) {
         return hierro::Ok();
       }
-    );
+      std::array<SampledImage, 4> shadows {};
+      for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
+        ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
+      }
+      const uint32_t active_cascades =
+        cascades && lights.cast_shadows ? std::min(shadow_cascade_count, cascades->count) : 0u;
+
+      const auto* clustered = world_ptr->try_resource<FrameClusteredLights>();
+      const auto cluster = scene_internal::make_cluster_push(clustered);
+      scene_internal::SceneFrameUbo frame;
+      scene_internal::fill_scene_frame_ubo(
+        frame,
+        camera,
+        lights,
+        environment,
+        cascades,
+        active_cascades,
+        shadow_resolutions,
+        shadows,
+        apply_tonemap
+      );
+      ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+
+      const auto draw_batch = [&](bool masked) -> hierro::Status {
+        for (const uint32_t draw_index : visible_draws.visible) {
+          if (draw_index >= draws.items.size()) {
+            continue;
+          }
+          const auto& draw = draws.items[draw_index];
+          if (
+            draw.alpha_mode == AlphaMode::Blend || (draw.alpha_mode == AlphaMode::Mask) != masked
+          ) {
+            continue;
+          }
+          const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
+          ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
+          ctx.push_data(
+            scene_internal::SceneMeshPush {
+              draw.mesh.verts,
+              draw.mesh.indices,
+              frame_address,
+              draw_address,
+              cluster,
+            }
+          );
+          if (commands && draw_index < indirect->max_draws) {
+            ctx.draw_indirect(*commands, uint64_t(draw_index) * sizeof(DrawIndirectCommand), 1);
+          } else if (!phase2) {
+            ctx.draw(draw.mesh.index_count);
+          }
+        }
+        return hierro::Ok();
+      };
+
+      RETURN_IF_ERROR(draw_batch(false));
+      bool has_masked = false;
+      for (const uint32_t draw_index : visible_draws.visible) {
+        if (
+          draw_index < draws.items.size() && draws.items[draw_index].alpha_mode == AlphaMode::Mask
+        ) {
+          has_masked = true;
+          break;
+        }
+      }
+      if (has_masked) {
+        RETURN_IF_ERROR(ctx.bind_pipeline(phase2 ? phase2_mask_pipeline : mask_pipeline));
+        RETURN_IF_ERROR(draw_batch(true));
+      }
+      return hierro::Ok();
+    };
+
+    pass.on_execute([draw_mesh](RenderContext& ctx) -> hierro::Status {
+      return draw_mesh(ctx, false);
+    });
+    phase2.on_execute([draw_mesh](RenderContext& ctx) -> hierro::Status {
+      return draw_mesh(ctx, true);
+    });
     return hierro::Ok();
   });
   return hierro::Ok();

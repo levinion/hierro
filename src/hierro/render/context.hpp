@@ -11,6 +11,15 @@ namespace hierro {
 class Buffer;
 class Pipeline;
 
+struct DrawIndirectCommand {
+  uint32_t vertex_count = 0;
+  uint32_t instance_count = 0;
+  uint32_t first_vertex = 0;
+  uint32_t first_instance = 0;
+};
+
+static_assert(sizeof(DrawIndirectCommand) == 16);
+
 // Per-pass recording facade. Backend command objects stay private.
 class RenderContext {
 public:
@@ -59,6 +68,14 @@ public:
     uint32_t instance_count = 1,
     uint32_t first_vertex = 0,
     uint32_t first_instance = 0
+  );
+  // Records vkCmdDrawIndirect. draw_count > 1 requires device multiDrawIndirect
+  // support, which the engine enables when available.
+  void draw_indirect(
+    const Buffer& buffer,
+    uint64_t offset,
+    uint32_t draw_count = 1,
+    uint32_t stride = sizeof(DrawIndirectCommand)
   );
 
   // Ceil-divides groups; rejects zero local size.

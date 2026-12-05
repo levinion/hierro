@@ -78,6 +78,9 @@ hierro::Status PostProcessPlugin::build(App& app) {
     if (!input_color || *input_color == this->config_.output_target) {
       return hierro::Ok();
     }
+    if (this->config_.output_target != SWAPCHAIN_ID) {
+      graph.export_image(this->config_.output_target);
+    }
     auto* world_ptr = &world;
 
     std::array<ImageId, 4> down {};

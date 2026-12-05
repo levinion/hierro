@@ -29,7 +29,7 @@ namespace {
   bool is_read_access(vk::AccessFlags2 a) {
     return (
              a
-             & (vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eHostRead)
+             & (vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eIndirectCommandRead | vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eHostRead)
            )
       != vk::AccessFlagBits2::eNone;
   }
@@ -700,7 +700,13 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
 
     vk::PipelineStageFlags2 buffer_stage = pass_impl.is_compute
       ? vk::PipelineStageFlagBits2::eComputeShader
-      : vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader;
+      : vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader
+        | vk::PipelineStageFlagBits2::eDrawIndirect;
+    const vk::AccessFlags2 buffer_read_access = pass_impl.is_compute
+      ? vk::AccessFlags2(vk::AccessFlagBits2::eShaderRead)
+      : vk::AccessFlags2(
+          vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eIndirectCommandRead
+        );
     std::vector<std::pair<BufferId, BufferTracingState>> expected_buffers;
     std::unordered_map<BufferId, size_t> expected_buffer_indices;
     auto merge_expected_buffer = [&](BufferId id, const BufferTracingState& state) {
@@ -719,10 +725,7 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
           "pass '" + pass->name + "' reads " + this->describe(id) + " which was not registered"
         );
       }
-      merge_expected_buffer(
-        id,
-        BufferTracingState { buffer_stage, vk::AccessFlagBits2::eShaderRead }
-      );
+      merge_expected_buffer(id, BufferTracingState { buffer_stage, buffer_read_access });
     }
     for (auto id : pass_impl.buffer_writes) {
       if (!this->find_buffer(id)) {

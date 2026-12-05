@@ -17,6 +17,7 @@ enum class BufferUsage : uint32_t {
   eTransferSrc = 1u << 2,
   eTransferDst = 1u << 3,
   eDeviceAddress = 1u << 4,
+  eIndirect = 1u << 5,
 };
 
 constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) {

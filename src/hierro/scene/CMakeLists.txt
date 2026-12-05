@@ -61,6 +61,11 @@ hierro_compile_slang(hierro_scene_hiz
   ENTRIES vertMain fragMain
   TARGET hierro_scene
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
+hierro_compile_slang(hierro_scene_hiz_cull
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_hiz_cull.slang
+  ENTRIES compMain resetMain
+  TARGET hierro_scene
+  DEPENDS ${HIERRO_ROOT_DIR}/src/hierro/render/shaders/bindless.slang)
 foreach(ss_pass ssr ssgi)
   hierro_compile_slang(hierro_scene_${ss_pass}_trace
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_${ss_pass}_trace.slang

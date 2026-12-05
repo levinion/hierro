@@ -71,6 +71,14 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           ImGui::GetIO().DisplaySize.x,
           ImGui::GetIO().DisplaySize.y
         );
+        if (const auto* info = world.try_resource<OcclusionCullingInfo>(); info) {
+          const char* mode = info->two_phase_hiz ? "Two-Phase Hi-Z"
+            : info->hardware_query               ? "Hardware Query"
+                                                 : "Off";
+          ImGui::Text("Occlusion mode: %s", mode);
+        } else {
+          ImGui::TextUnformatted("Occlusion mode: Off");
+        }
         if (stats) {
           ImGui::Text(
             "Culling: %u total / %u frustum / %u occlusion / %u visible",
@@ -79,6 +87,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
             stats->occlusion_culled,
             stats->visible_draws
           );
+          ImGui::Text("Occlusion Culled: %u", stats->occlusion_culled);
         }
       }
 

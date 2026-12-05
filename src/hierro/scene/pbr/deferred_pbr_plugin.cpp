@@ -10,6 +10,7 @@
 #include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -172,10 +173,46 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         }
       )
     );
-    gbuffer.on_execute([world_ptr, gbuffer_mask_pipeline](RenderContext& ctx) -> hierro::Status {
+    auto& gbuffer_phase2 = graph.add_pass("deferred_gbuffer_phase2");
+    gbuffer_phase2.write_color(ColorAttachment { g_albedo, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
+      .write_color(ColorAttachment { g_normal, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
+      .write_color(ColorAttachment { g_emissive, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
+      .write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
+    RETURN_IF_ERROR(gbuffer_phase2.attach_pipeline(
+      this->config_.gbuffer_shader_path,
+      GraphicsPipelineState {
+        .cull_mode = CullMode::eBack,
+        .fragment_entry = "fragMain",
+      }
+    ));
+    ASSIGN_OR_RETURN(
+      auto* gbuffer_phase2_mask_pipeline,
+      gbuffer_phase2.create_pipeline(
+        this->config_.gbuffer_shader_path,
+        GraphicsPipelineState {
+          .cull_mode = CullMode::eBack,
+          .fragment_entry = "fragMaskMain",
+        }
+      )
+    );
+    gbuffer_phase2.set_enabled(false);
+
+    const auto draw_gbuffer =
+      [world_ptr,
+       gbuffer_mask_pipeline,
+       gbuffer_phase2_mask_pipeline](RenderContext& ctx, bool phase2) -> hierro::Status {
       const auto& camera = world_ptr->resource<FrameCamera>();
       const auto& draws = world_ptr->resource<FrameDraws>();
       const auto& visible_draws = world_ptr->resource<VisibleDraws>();
+      const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
+      const bool use_indirect = indirect && indirect->active && indirect->max_draws > 0;
+      const Buffer* commands = nullptr;
+      if (use_indirect) {
+        commands = phase2 ? indirect->phase2_commands : indirect->phase1_commands;
+      }
+      if (phase2 && !commands) {
+        return hierro::Ok();
+      }
       const auto draw_batch = [&](bool masked) -> hierro::Status {
         for (const uint32_t draw_index : visible_draws.visible) {
           if (draw_index >= draws.items.size()) {
@@ -212,10 +249,15 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           ubo.alpha_cutoff = draw.alpha_cutoff;
           ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
-          ctx.draw(draw.mesh.index_count);
+          if (commands && draw_index < indirect->max_draws) {
+            ctx.draw_indirect(*commands, uint64_t(draw_index) * sizeof(DrawIndirectCommand), 1);
+          } else if (!phase2) {
+            ctx.draw(draw.mesh.index_count);
+          }
         }
         return hierro::Ok();
       };
+
       RETURN_IF_ERROR(draw_batch(false));
       bool has_masked = false;
       for (const uint32_t draw_index : visible_draws.visible) {
@@ -227,10 +269,19 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         }
       }
       if (has_masked) {
-        RETURN_IF_ERROR(ctx.bind_pipeline(gbuffer_mask_pipeline));
+        RETURN_IF_ERROR(
+          ctx.bind_pipeline(phase2 ? gbuffer_phase2_mask_pipeline : gbuffer_mask_pipeline)
+        );
         RETURN_IF_ERROR(draw_batch(true));
       }
       return hierro::Ok();
+    };
+
+    gbuffer.on_execute([draw_gbuffer](RenderContext& ctx) -> hierro::Status {
+      return draw_gbuffer(ctx, false);
+    });
+    gbuffer_phase2.on_execute([draw_gbuffer](RenderContext& ctx) -> hierro::Status {
+      return draw_gbuffer(ctx, true);
     });
 
     auto& lighting = graph.add_pass("deferred_lighting");

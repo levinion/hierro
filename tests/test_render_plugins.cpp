@@ -514,6 +514,25 @@ hierro::Status run_default_plugins_headless() {
     "DefaultPlugins registers HiZ/SSR/SSGI with deferred rendering and post-processing"
   );
 
+  hierro::App hiz_app;
+  hierro::DefaultPluginsConfig hiz_config;
+  hiz_config.windowed = false;
+  hiz_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
+  hiz_config.renderer = hierro::MainRendererMode::Deferred;
+  hiz_config.occlusion_mode = hierro::OcclusionCullingMode::HiZ;
+  hiz_config.enable_post_process = false;
+  hiz_app.add_plugin<hierro::DefaultPlugins>(hiz_config);
+  RETURN_IF_ERROR(hiz_app.finish());
+  test::check(
+    hiz_app.has_plugin<hierro::HiZPlugin>() && hiz_app.has_plugin<hierro::HiZCullingPlugin>()
+      && !hiz_app.has_plugin<hierro::OcclusionCullingPlugin>(),
+    "DefaultPlugins selects HiZ culling when requested"
+  );
+  test::check(
+    hiz_app.world().resource<hierro::OcclusionCullingInfo>().two_phase_hiz,
+    "HiZ mode publishes the two-phase occlusion marker"
+  );
+
   hierro::App msaa_app;
   hierro::DefaultPluginsConfig msaa_config;
   msaa_config.windowed = false;

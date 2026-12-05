@@ -210,7 +210,7 @@ void print_usage() {
     "  --rt-backend auto|hw|sw\n"
     "  --aa none|msaa|taa\n"
     "  --shadow-cascades 1..4  --debug-cascades\n"
-    "  --culling none|frustum|occlusion|both  --log-culling\n"
+    "  --culling none|frustum|occlusion|hiz|both  --log-culling\n"
     "  --sync-load                    block on glTF loading instead of using the background loader\n"
     "  --rt-fallback  --no-ssr-rt-fallback  --no-ssgi-rt-fallback  --no-rt-fallback\n"
     "  --no-debug-ui  --no-ssr  --no-ssgi\n"
@@ -311,15 +311,23 @@ int main(int argc, char** argv) {
       if (value == "none") {
         config.enable_frustum_culling = false;
         config.enable_occlusion_culling = false;
+        config.occlusion_mode = hierro::OcclusionCullingMode::None;
       } else if (value == "frustum") {
         config.enable_frustum_culling = true;
         config.enable_occlusion_culling = false;
+        config.occlusion_mode = hierro::OcclusionCullingMode::None;
       } else if (value == "occlusion") {
         config.enable_frustum_culling = false;
         config.enable_occlusion_culling = true;
+        config.occlusion_mode = hierro::OcclusionCullingMode::HardwareQuery;
+      } else if (value == "hiz") {
+        config.enable_frustum_culling = true;
+        config.enable_occlusion_culling = true;
+        config.occlusion_mode = hierro::OcclusionCullingMode::HiZ;
       } else if (value == "both") {
         config.enable_frustum_culling = true;
         config.enable_occlusion_culling = true;
+        config.occlusion_mode = hierro::OcclusionCullingMode::HardwareQuery;
       } else {
         print_usage();
         return 1;
