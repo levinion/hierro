@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hierro {
@@ -28,6 +29,33 @@ struct GltfScene {
   uint32_t mesh_count = 0;
   uint32_t texture_count = 0;
   float elapsed_ms = 0.f;
+  entt::entity root = entt::null;
+};
+
+enum class SceneRootState : uint8_t {
+  Pending = 0,
+  Loading = 1,
+  Ready = 2,
+  Failed = 3,
+};
+
+// Declarative scene entry point. Spawn this next to a Transform (and optional
+// Visibility) to load a glTF synchronously during PreUpdate or asynchronously
+// through AssetServer. The loaded hierarchy is attached as a child of this
+// entity, so transforms and visibility inherit naturally.
+struct SceneRoot {
+  SceneRoot() = default;
+
+  SceneRoot(std::filesystem::path scene_path, bool synchronous = false) :
+    path(std::move(scene_path)),
+    sync(synchronous) {}
+
+  std::filesystem::path path;
+  bool sync = false;
+  SceneRootState state = SceneRootState::Pending;
+  Handle<GltfScene> handle {};
+  entt::entity instance_root = entt::null;
+  std::string error;
 };
 
 // CPU-only decoded image. `rgba` is tightly packed 8-bit RGBA, top-left origin.

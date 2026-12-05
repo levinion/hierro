@@ -72,6 +72,30 @@ hierro::Status TaaPlugin::build(App& app) {
   app.world().ensure_resource<TaaSettings>();
   app.world().ensure_resource<TaaState>();
   app.world().ensure_resource<FrameTemporalCamera>();
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [this](World& world) -> hierro::Status {
+        auto* camera = world.try_resource<FrameCamera>();
+        if (!camera || camera->entity == entt::null) {
+          return hierro::Ok();
+        }
+        const auto key = static_cast<uint32_t>(entt::to_integral(camera->entity));
+        auto* taa = world.registry().try_get<TemporalAntiAliasing>(camera->entity);
+        auto& settings = world.resource<TaaSettings>();
+        if (!taa) {
+          this->synced_taa_.erase(key);
+          return hierro::Ok();
+        }
+        const auto found = this->synced_taa_.find(key);
+        if (found == this->synced_taa_.end() || !(found->second == *taa)) {
+          settings.enabled = taa->enabled;
+          this->synced_taa_.insert_or_assign(key, *taa);
+        }
+        return hierro::Ok();
+      }
+    )
+    .after<ExtractCoreSet>();
   app.add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
     auto* camera = world.try_resource<FrameCamera>();
     if (!camera) {

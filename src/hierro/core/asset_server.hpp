@@ -42,6 +42,8 @@ public:
   using CpuLoadFn = std::function<StatusOr<CpuResultData>(const std::filesystem::path&)>;
   using CommitFn =
     std::function<Status(World&, CpuResultData, uint64_t handle_index, uint32_t handle_generation)>;
+  using FailedFn = std::function<
+    void(World&, uint64_t handle_index, uint32_t handle_generation, const std::string&)>;
 
   explicit AssetServer(TaskPool* pool = nullptr);
   ~AssetServer();
@@ -87,6 +89,7 @@ struct AssetServer::Impl {
   struct Loader {
     CpuLoadFn cpu_load;
     CommitFn commit;
+    FailedFn failed;
   };
 
   struct Record {
@@ -167,6 +170,17 @@ void AssetServer::register_loader(
       return std::static_pointer_cast<void>(std::move(data));
     }
   };
+  loader.failed = [](World& world, uint64_t index, uint32_t generation, const std::string& error) {
+    if (auto* events = world.try_resource<Events<AssetEvent<T>>>()) {
+      events->send(
+        AssetEvent<T> {
+          Handle<T> { static_cast<uint32_t>(index), generation },
+          AssetEventKind::Failed,
+          error,
+        }
+      );
+    }
+  };
   loader.commit =
     [commit = std::forward<CommitFnType>(
        commit
@@ -193,6 +207,7 @@ void AssetServer::register_loader(
         AssetEvent<T> {
           handle,
           existed ? AssetEventKind::Modified : AssetEventKind::Added,
+          {},
         }
       );
     }

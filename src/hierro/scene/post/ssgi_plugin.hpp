@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 namespace hierro {
 
@@ -15,6 +16,12 @@ struct SsgiTraceSet {};
 struct SsgiFallbackSet {};
 
 struct SsgiResolveSet {};
+
+struct ScreenSpaceGi {
+  bool enabled = true;
+
+  bool operator==(const ScreenSpaceGi&) const = default;
+};
 
 struct SsgiSettings {
   bool enabled = true;
@@ -54,6 +61,7 @@ private:
   SsgiConfig config_;
   struct State;
   std::unique_ptr<State> state_;
+  std::unordered_map<uint32_t, ScreenSpaceGi> synced_gi_;
 };
 
 } // namespace hierro

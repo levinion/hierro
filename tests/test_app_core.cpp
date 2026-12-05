@@ -554,6 +554,13 @@ hierro::Status run_asset_server() {
   }
   test::check(failed, "AssetServer enters Failed for a missing file");
   test::check(!server.last_error(missing).empty(), "AssetServer records the load error");
+  bool failed_event = false;
+  for (const auto& event : events.current()) {
+    failed_event = failed_event
+      || (event.handle == missing && event.kind == hierro::AssetEventKind::Failed
+          && event.error == server.last_error(missing));
+  }
+  test::check(failed_event, "AssetServer emits a Failed asset event with the error");
   const auto stats = server.stats();
   test::check(
     stats.total >= 2 && stats.loaded >= 1 && stats.failed >= 1 && !stats.last_error.empty(),

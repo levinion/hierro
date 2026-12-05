@@ -357,6 +357,34 @@ hierro::Status run_configured_plugins() {
     !app.has_plugin<hierro::OcclusionCullingPlugin>(),
     "DefaultPlugins::configure honors the occlusion toggle"
   );
+  const auto camera = app.world().spawn(
+    hierro::Transform::from_xyz(0.f, 0.f, 3.f),
+    hierro::WorldTransform {},
+    hierro::Camera::perspective(),
+    hierro::Bloom { .enabled = true, .intensity = 0.2f, .threshold = 2.f },
+    hierro::ScreenSpaceReflections { .enabled = false },
+    hierro::ScreenSpaceGi { .enabled = false },
+    hierro::TemporalAntiAliasing { .enabled = false }
+  );
+  (void)camera;
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+  test::check(
+    app.world().resource<hierro::PostProcessSettings>().bloom_intensity == 0.2f
+      && app.world().resource<hierro::PostProcessSettings>().bloom_threshold == 2.f,
+    "Bloom component drives PostProcessSettings"
+  );
+  test::check(
+    !app.world().resource<hierro::SsrSettings>().enabled
+      && !app.world().resource<hierro::SsgiSettings>().enabled
+      && !app.world().resource<hierro::TaaSettings>().enabled,
+    "screen-space and TAA components drive their settings"
+  );
+  app.world().resource<hierro::PostProcessSettings>().bloom_intensity = 0.77f;
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+  test::check(
+    app.world().resource<hierro::PostProcessSettings>().bloom_intensity == 0.77f,
+    "camera component sync does not overwrite manual settings changes"
+  );
 
   auto msaa = hierro::DefaultPlugins::configure()
                 .headless(32, 32)

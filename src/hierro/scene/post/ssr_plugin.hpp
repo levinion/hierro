@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 namespace hierro {
 
@@ -15,6 +16,12 @@ struct SsrTraceSet {};
 struct SsrFallbackSet {};
 
 struct SsrResolveSet {};
+
+struct ScreenSpaceReflections {
+  bool enabled = true;
+
+  bool operator==(const ScreenSpaceReflections&) const = default;
+};
 
 struct SsrSettings {
   bool enabled = true;
@@ -55,6 +62,7 @@ private:
   SsrConfig config_;
   struct State;
   std::unique_ptr<State> state_;
+  std::unordered_map<uint32_t, ScreenSpaceReflections> synced_reflections_;
 };
 
 } // namespace hierro

@@ -880,8 +880,8 @@ hierro::Status run_async_gltf_loading() {
   const auto* scene_asset = scenes ? scenes->get(handle) : nullptr;
   test::check(
     scene_asset && scene_asset->path == gltf_path && scene_asset->entity_count == 2
-      && scene_asset->mesh_count == 1,
-    "GltfScene carries path and counts"
+      && scene_asset->mesh_count == 1 && scene_asset->root != entt::null,
+    "GltfScene carries path, counts and the instance root"
   );
   const auto& events =
     app.world().resource<hierro::Events<hierro::AssetEvent<hierro::GltfScene>>>();
@@ -918,6 +918,59 @@ hierro::Status run_async_gltf_loading() {
     "missing async glTF reports Failed"
   );
   test::check(!server.last_error(missing).empty(), "missing async glTF stores an error message");
+
+  const auto sync_root = app.world().spawn(
+    hierro::Transform {},
+    hierro::Visibility::Hidden,
+    hierro::SceneRoot(gltf_path, true)
+  );
+  RETURN_IF_ERROR(app.update());
+  const auto& root = app.world().registry().get<hierro::SceneRoot>(sync_root);
+  test::check(
+    root.state == hierro::SceneRootState::Ready && root.instance_root != entt::null,
+    "SceneRoot sync loading becomes Ready"
+  );
+  test::check(
+    app.world().registry().try_get<hierro::Parent>(root.instance_root) != nullptr
+      && app.world().registry().get<hierro::Parent>(root.instance_root).entity == sync_root,
+    "SceneRoot attaches the loaded hierarchy as a child"
+  );
+  const auto* inherited =
+    app.world().registry().try_get<hierro::InheritedVisibility>(root.instance_root);
+  test::check(
+    inherited != nullptr && !inherited->visible,
+    "SceneRoot hierarchy inherits Hidden visibility from its parent"
+  );
+
+  const auto async_root =
+    app.world().spawn(hierro::Transform {}, hierro::SceneRoot(gltf_path, false));
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    app.world().registry().get<hierro::SceneRoot>(async_root).state
+      == hierro::SceneRootState::Loading,
+    "SceneRoot async loading starts through AssetServer"
+  );
+  for (uint32_t frame = 0; frame < 2000
+       && app.world().registry().get<hierro::SceneRoot>(async_root).state
+         == hierro::SceneRootState::Loading;
+       ++frame) {
+    RETURN_IF_ERROR(app.update());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  test::check(
+    app.world().registry().get<hierro::SceneRoot>(async_root).state
+      == hierro::SceneRootState::Ready,
+    "SceneRoot async loading completes"
+  );
+
+  const auto missing_root =
+    app.world().spawn(hierro::Transform {}, hierro::SceneRoot(directory / "missing.gltf", true));
+  RETURN_IF_ERROR(app.update());
+  const auto& failed_root = app.world().registry().get<hierro::SceneRoot>(missing_root);
+  test::check(
+    failed_root.state == hierro::SceneRootState::Failed && !failed_root.error.empty(),
+    "SceneRoot records a failed sync load"
+  );
 
   std::filesystem::remove_all(directory, fs_error);
   return hierro::Ok();

@@ -68,6 +68,42 @@ std::vector<std::string_view> PostProcessPlugin::after_slots() const {
 
 hierro::Status PostProcessPlugin::build(App& app) {
   app.world().ensure_resource<PostProcessSettings>();
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [this](World& world) -> hierro::Status {
+        auto* camera = world.try_resource<FrameCamera>();
+        if (!camera || camera->entity == entt::null) {
+          return hierro::Ok();
+        }
+        const auto key = static_cast<uint32_t>(entt::to_integral(camera->entity));
+        auto* bloom = world.registry().try_get<Bloom>(camera->entity);
+        auto& settings = world.resource<PostProcessSettings>();
+        if (!bloom) {
+          this->synced_bloom_.erase(key);
+          return hierro::Ok();
+        }
+        const auto found = this->synced_bloom_.find(key);
+        if (found == this->synced_bloom_.end()) {
+          settings.bloom_enabled = bloom->enabled;
+          settings.bloom_intensity = bloom->intensity;
+          settings.bloom_threshold = bloom->threshold;
+        } else if (!(found->second == *bloom)) {
+          if (found->second.enabled != bloom->enabled) {
+            settings.bloom_enabled = bloom->enabled;
+          }
+          if (found->second.intensity != bloom->intensity) {
+            settings.bloom_intensity = bloom->intensity;
+          }
+          if (found->second.threshold != bloom->threshold) {
+            settings.bloom_threshold = bloom->threshold;
+          }
+        }
+        this->synced_bloom_.insert_or_assign(key, *bloom);
+        return hierro::Ok();
+      }
+    )
+    .after<ExtractCoreSet>();
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {

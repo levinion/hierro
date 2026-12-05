@@ -64,6 +64,7 @@ struct FrameCamera {
   float aspect_ratio = 1.f;
   bool valid = false;
   RenderLayers layers = RenderLayers::layer(0);
+  entt::entity entity = entt::null;
 };
 
 struct SecondaryCameraFrame {

@@ -6,8 +6,17 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 
 namespace hierro {
+
+struct Bloom {
+  bool enabled = true;
+  float intensity = 0.04f;
+  float threshold = 1.0f;
+
+  bool operator==(const Bloom&) const = default;
+};
 
 struct PostProcessSettings {
   float exposure = 1.0f;
@@ -38,6 +47,7 @@ public:
 
 private:
   PostProcessConfig config_;
+  std::unordered_map<uint32_t, Bloom> synced_bloom_;
 };
 
 } // namespace hierro

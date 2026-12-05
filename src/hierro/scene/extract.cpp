@@ -61,6 +61,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   frame_camera.proj = frame_camera.proj_unjittered;
   frame_camera.view_proj_unjittered = frame_camera.proj_unjittered * frame_camera.view;
   frame_camera.valid = true;
+  frame_camera.entity = camera_entity;
   frame_camera.layers = camera.layers;
   registry.ctx().insert_or_assign<FrameCamera>(std::move(frame_camera));
 

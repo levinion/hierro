@@ -105,6 +105,30 @@ std::vector<std::string_view> SsgiPlugin::after_slots() const {
 
 hierro::Status SsgiPlugin::build(App& app) {
   app.world().ensure_resource<SsgiSettings>();
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [this](World& world) -> hierro::Status {
+        auto* camera = world.try_resource<FrameCamera>();
+        if (!camera || camera->entity == entt::null) {
+          return hierro::Ok();
+        }
+        const auto key = static_cast<uint32_t>(entt::to_integral(camera->entity));
+        auto* gi = world.registry().try_get<ScreenSpaceGi>(camera->entity);
+        auto& settings = world.resource<SsgiSettings>();
+        if (!gi) {
+          this->synced_gi_.erase(key);
+          return hierro::Ok();
+        }
+        const auto found = this->synced_gi_.find(key);
+        if (found == this->synced_gi_.end() || !(found->second == *gi)) {
+          settings.enabled = gi->enabled;
+          this->synced_gi_.insert_or_assign(key, *gi);
+        }
+        return hierro::Ok();
+      }
+    )
+    .after<ExtractCoreSet>();
   scene_internal::build_screen_space_trace(
     app,
     make_config(this->config_),

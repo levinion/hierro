@@ -7,7 +7,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <hierro/core/asset_server.hpp>
 #include <hierro/scene.hpp>
 #include <hierro/ui/font.hpp>
 #include <hierro/ui/ui_builder.hpp>
@@ -169,29 +168,12 @@ resolve_scene_path(const std::filesystem::path& requested, bool explicit_path) {
 hierro::Status setup_sponza_environment(hierro::World& world) {
   auto camera_transform =
     hierro::Transform::looking_at({ 0.f, 2.f, 0.f }, { -8.f, 2.f, 0.f }, { 0.f, 1.f, 0.f });
-  const auto camera_entity = world.spawn(camera_transform, hierro::Camera {}, hierro::FlyCamera {});
-  auto& camera = world.registry().get<hierro::Camera>(camera_entity);
-  camera.fov_y_deg = 65.f;
-  camera.near_plane = 0.1f;
-  camera.far_plane = 120.f;
+  world
+    .spawn(camera_transform, hierro::Camera::perspective(65.f, 0.1f, 120.f), hierro::FlyCamera {});
 
   world.spawn(
     hierro::Transform::looking_at({ -2.f, 7.f, 1.f }, { -6.f, 1.f, 0.f }, { 0.f, 1.f, 0.f }),
-    hierro::Camera {
-      .fov_y_deg = 55.f,
-      .near_plane = 0.1f,
-      .far_plane = 120.f,
-      .active = true,
-      .order = 1,
-      .target =
-        hierro::CameraTarget {
-          .kind = hierro::CameraTargetKind::Image,
-          .image_name = "camera.pip",
-          .extent = { 384, 216 },
-          .format = hierro::Format::eR8G8B8A8Srgb,
-        },
-      .clear_color = { 0.04f, 0.05f, 0.08f, 1.f },
-    }
+    hierro::Camera::offscreen("camera.pip", { 384, 216 })
   );
 
   auto& environment = world.ensure_resource<hierro::Environment>();
@@ -208,69 +190,59 @@ hierro::Status setup_sponza_environment(hierro::World& world) {
     }
   );
 
-  if (auto* render = world.try_resource<hierro::RenderDevice>()) {
-    ASSIGN_OR_RETURN(
-      auto platform_mesh,
-      render->resources().add_mesh("screen_marble_platform", hierro::MeshData::cube())
-    );
-    ASSIGN_OR_RETURN(
-      auto sphere_mesh,
-      render->resources().add_mesh("screen_metal_sphere", hierro::MeshData::sphere())
-    );
-    auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+  ASSIGN_OR_RETURN(auto platform_mesh, hierro::add_mesh(world, hierro::MeshData::cube()));
+  ASSIGN_OR_RETURN(auto sphere_mesh, hierro::add_mesh(world, hierro::MeshData::sphere()));
 
-    hierro::StandardMaterial marble;
-    marble.base_color = { 0.045f, 0.038f, 0.032f, 1.f };
-    marble.metallic = 0.15f;
-    marble.roughness = 0.06f;
-    world.spawn(
-      hierro::Transform { .position = { -4.f, 0.02f, 0.f }, .scale = { 6.f, 0.04f, 3.f } },
-      hierro::MeshRenderer { platform_mesh, materials.add(marble), true }
-    );
+  const auto marble = hierro::add_material(
+    world,
+    hierro::StandardMaterial::pbr({ 0.045f, 0.038f, 0.032f, 1.f }, 0.15f, 0.06f)
+  );
+  hierro::spawn_mesh(
+    world,
+    hierro::Transform::from_xyz(-4.f, 0.02f, 0.f).with_scale({ 6.f, 0.04f, 3.f }),
+    platform_mesh,
+    marble
+  );
 
-    hierro::StandardMaterial chrome;
-    chrome.base_color = { 0.92f, 0.89f, 0.84f, 1.f };
-    chrome.metallic = 0.95f;
-    chrome.roughness = 0.08f;
-    world.spawn(
-      hierro::Transform { .position = { -4.f, 0.69f, 0.f }, .scale = { 0.65f, 0.65f, 0.65f } },
-      hierro::MeshRenderer { sphere_mesh, materials.add(chrome), true }
-    );
+  const auto chrome = hierro::add_material(
+    world,
+    hierro::StandardMaterial::metal({ 0.92f, 0.89f, 0.84f, 1.f }, 0.08f)
+  );
+  hierro::spawn_mesh(
+    world,
+    hierro::Transform::from_xyz(-4.f, 0.69f, 0.f).with_scale({ 0.65f, 0.65f, 0.65f }),
+    sphere_mesh,
+    chrome
+  );
 
-    hierro::StandardMaterial warm_glass;
-    warm_glass.base_color = { 0.95f, 0.45f, 0.18f, 0.35f };
-    warm_glass.metallic = 0.0f;
-    warm_glass.roughness = 0.08f;
-    warm_glass.alpha_mode = hierro::AlphaMode::Blend;
-    warm_glass.emissive = { 0.12f, 0.035f, 0.01f };
-    const auto warm_glass_material = materials.add(warm_glass);
-
-    hierro::StandardMaterial cool_glass;
-    cool_glass.base_color = { 0.16f, 0.48f, 0.92f, 0.35f };
-    cool_glass.metallic = 0.0f;
-    cool_glass.roughness = 0.08f;
-    cool_glass.alpha_mode = hierro::AlphaMode::Blend;
-    cool_glass.emissive = { 0.02f, 0.06f, 0.14f };
-    const auto cool_glass_material = materials.add(cool_glass);
-
-    for (const auto& [material, z] :
-         { std::pair { warm_glass_material, -2.2f }, std::pair { cool_glass_material, 2.2f } }) {
-      world.spawn(
-        hierro::Transform { .position = { -3.6f, 1.45f, z }, .scale = { 0.05f, 1.5f, 1.25f } },
-        hierro::MeshRenderer { platform_mesh, material, true }
-      );
-    }
-
-    hierro::StandardMaterial glass_sphere;
-    glass_sphere.base_color = { 0.55f, 0.82f, 0.95f, 0.35f };
-    glass_sphere.roughness = 0.08f;
-    glass_sphere.alpha_mode = hierro::AlphaMode::Blend;
-    glass_sphere.emissive = { 0.04f, 0.08f, 0.12f };
-    world.spawn(
-      hierro::Transform { .position = { -6.2f, 1.0f, 0.f }, .scale = { 0.8f, 0.8f, 0.8f } },
-      hierro::MeshRenderer { sphere_mesh, materials.add(glass_sphere), true }
+  const auto warm_glass = hierro::add_material(
+    world,
+    hierro::StandardMaterial::glass({ 0.95f, 0.45f, 0.18f, 0.35f }, 0.08f, { 0.12f, 0.035f, 0.01f })
+  );
+  const auto cool_glass = hierro::add_material(
+    world,
+    hierro::StandardMaterial::glass({ 0.16f, 0.48f, 0.92f, 0.35f }, 0.08f, { 0.02f, 0.06f, 0.14f })
+  );
+  for (const auto& [material, z] :
+       { std::pair { warm_glass, -2.2f }, std::pair { cool_glass, 2.2f } }) {
+    hierro::spawn_mesh(
+      world,
+      hierro::Transform::from_xyz(-3.6f, 1.45f, z).with_scale({ 0.05f, 1.5f, 1.25f }),
+      platform_mesh,
+      material
     );
   }
+
+  const auto glass_sphere = hierro::add_material(
+    world,
+    hierro::StandardMaterial::glass({ 0.55f, 0.82f, 0.95f, 0.35f }, 0.08f, { 0.04f, 0.08f, 0.12f })
+  );
+  hierro::spawn_mesh(
+    world,
+    hierro::Transform::from_xyz(-6.2f, 1.0f, 0.f).with_scale({ 0.8f, 0.8f, 0.8f }),
+    sphere_mesh,
+    glass_sphere
+  );
 
   for (uint32_t i = 0; i < 24; ++i) {
     const float x = -2.f - float(i / 2) * 2.f;
@@ -306,29 +278,6 @@ hierro::Status setup_sponza_environment(hierro::World& world) {
     }
   );
   return hierro::Ok();
-}
-
-struct SponzaLoadState {
-  hierro::Handle<hierro::GltfScene> handle;
-};
-
-hierro::Status
-setup_sponza(hierro::World& world, const std::filesystem::path& scene_path, bool sync_load) {
-  if (sync_load) {
-    ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(world, scene_path));
-    (void)loaded;
-  } else {
-    auto* server = world.try_resource<hierro::AssetServer>();
-    if (!server) {
-      return hierro::FailedPrecondition("async Sponza loading requires AssetPlugin");
-    }
-    auto& state = world.ensure_resource<SponzaLoadState>();
-    state.handle = server->load<hierro::GltfScene>(world, scene_path);
-    if (!state.handle.valid()) {
-      return hierro::FailedPrecondition("no glTF loader registered for async Sponza loading");
-    }
-  }
-  return setup_sponza_environment(world);
 }
 
 } // namespace

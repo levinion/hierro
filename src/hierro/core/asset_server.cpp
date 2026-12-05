@@ -146,6 +146,9 @@ void AssetServer::Impl::poll(World& world) {
     if (!result->ok) {
       record.state = LoadState::Failed;
       record.error = result->error.empty() ? "asset load failed" : result->error;
+      if (record.loader.failed) {
+        record.loader.failed(world, record.index, record.generation, record.error);
+      }
       continue;
     }
     auto status =
@@ -153,6 +156,9 @@ void AssetServer::Impl::poll(World& world) {
     if (!status) {
       record.state = LoadState::Failed;
       record.error = status.error().message;
+      if (record.loader.failed) {
+        record.loader.failed(world, record.index, record.generation, record.error);
+      }
       continue;
     }
     record.state = LoadState::Loaded;

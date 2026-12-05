@@ -4,17 +4,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
 namespace hierro {
 
-enum class AssetEventKind : uint8_t { Added = 0, Modified = 1, Removed = 2 };
+enum class AssetEventKind : uint8_t { Added = 0, Modified = 1, Removed = 2, Failed = 3 };
 
 template<typename T>
 struct AssetEvent {
   Handle<T> handle;
   AssetEventKind kind = AssetEventKind::Added;
+  std::string error;
 };
 
 // Generational asset pool. Handles remain stable across slot reuse and stale

@@ -1,11 +1,20 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/core/status.hpp"
+#include "hierro/render/vertex.hpp"
+#include "hierro/scene/components.hpp"
+#include <entt/entt.hpp>
 #include <string_view>
 
 namespace hierro {
 
 class World;
+
+MaterialHandle add_material(World& world, StandardMaterial material);
+hierro::StatusOr<MeshHandle> add_mesh(World& world, const MeshData& data);
+entt::entity
+spawn_mesh(World& world, Transform transform, MeshHandle mesh, MaterialHandle material);
 
 void register_scene_debug_panels(World& world);
 

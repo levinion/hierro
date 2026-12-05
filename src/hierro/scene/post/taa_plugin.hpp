@@ -7,8 +7,15 @@
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <string>
+#include <unordered_map>
 
 namespace hierro {
+
+struct TemporalAntiAliasing {
+  bool enabled = true;
+
+  bool operator==(const TemporalAntiAliasing&) const = default;
+};
 
 struct TaaSettings {
   bool enabled = true;
@@ -42,6 +49,7 @@ public:
 
 private:
   TaaConfig config_;
+  std::unordered_map<uint32_t, TemporalAntiAliasing> synced_taa_;
 };
 
 } // namespace hierro

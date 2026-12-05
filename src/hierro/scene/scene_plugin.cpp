@@ -6,12 +6,29 @@
 #include "hierro/scene/gltf_loader.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/scene.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include <chrono>
+#include <cstdio>
 #include <utility>
 
 namespace hierro {
+
+MaterialHandle add_material(World& world, StandardMaterial material) {
+  return world.ensure_resource<Assets<StandardMaterial>>().add(std::move(material));
+}
+
+hierro::StatusOr<MeshHandle> add_mesh(World& world, const MeshData& data) {
+  auto* render = world.try_resource<RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("add_mesh requires RenderDevice");
+  }
+  return render->resources().upload_mesh(data);
+}
+
+entt::entity
+spawn_mesh(World& world, Transform transform, MeshHandle mesh, MaterialHandle material) {
+  return world.spawn(std::move(transform), MeshRenderer { mesh, material, true });
+}
 
 std::string_view ScenePlugin::name() const {
   return "scene";
@@ -68,10 +85,147 @@ hierro::Status ScenePlugin::build(App& app) {
           static_cast<uint32_t>(loaded->meshes.size()),
           static_cast<uint32_t>(loaded->textures.size()),
           job.elapsed_ms,
+          loaded->root,
         };
       }
     );
   }
+  app.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
+    auto view = world.registry().view<SceneRoot>();
+    for (const auto entity : view) {
+      auto& root = view.get<SceneRoot>(entity);
+      if (root.state == SceneRootState::Pending) {
+        if (root.path.empty()) {
+          root.state = SceneRootState::Failed;
+          root.error = "SceneRoot path is empty";
+          std::fprintf(stderr, "[scene] failed to load scene root: %s\n", root.error.c_str());
+          continue;
+        }
+        if (root.sync) {
+          const auto prefix = "scene_root_" + std::to_string(static_cast<uint64_t>(entity));
+          auto loaded = load_gltf(world, root.path, prefix);
+          if (!loaded) {
+            root.state = SceneRootState::Failed;
+            root.error = loaded.error().message;
+            std::fprintf(
+              stderr,
+              "[scene] failed to load %s: %s\n",
+              root.path.string().c_str(),
+              root.error.c_str()
+            );
+            continue;
+          }
+          world.set_parent(loaded->root, entity);
+          root.instance_root = loaded->root;
+          root.state = SceneRootState::Ready;
+          std::fprintf(
+            stderr,
+            "[scene] %s: entities=%u meshes=%u textures=%u (sync)\n",
+            root.path.filename().string().c_str(),
+            static_cast<uint32_t>(loaded->entities.size()),
+            static_cast<uint32_t>(loaded->meshes.size()),
+            static_cast<uint32_t>(loaded->textures.size())
+          );
+          continue;
+        }
+        auto* server = world.try_resource<AssetServer>();
+        if (!server) {
+          const auto prefix = "scene_root_" + std::to_string(static_cast<uint64_t>(entity));
+          auto loaded = load_gltf(world, root.path, prefix);
+          if (!loaded) {
+            root.state = SceneRootState::Failed;
+            root.error = loaded.error().message;
+            std::fprintf(
+              stderr,
+              "[scene] failed to load %s: %s\n",
+              root.path.string().c_str(),
+              root.error.c_str()
+            );
+            continue;
+          }
+          world.set_parent(loaded->root, entity);
+          root.instance_root = loaded->root;
+          root.state = SceneRootState::Ready;
+          std::fprintf(
+            stderr,
+            "[scene] %s: entities=%u meshes=%u textures=%u (no AssetServer)\n",
+            root.path.filename().string().c_str(),
+            static_cast<uint32_t>(loaded->entities.size()),
+            static_cast<uint32_t>(loaded->meshes.size()),
+            static_cast<uint32_t>(loaded->textures.size())
+          );
+          continue;
+        }
+        root.handle = server->load<GltfScene>(world, root.path);
+        if (!root.handle.valid()) {
+          root.state = SceneRootState::Failed;
+          root.error = "AssetServer could not start loading " + root.path.string();
+          std::fprintf(
+            stderr,
+            "[scene] failed to load %s: %s\n",
+            root.path.string().c_str(),
+            root.error.c_str()
+          );
+          continue;
+        }
+        root.state = SceneRootState::Loading;
+        continue;
+      }
+      if (root.state != SceneRootState::Loading) {
+        continue;
+      }
+      auto* server = world.try_resource<AssetServer>();
+      if (!server) {
+        root.state = SceneRootState::Failed;
+        root.error = "AssetServer disappeared while loading " + root.path.string();
+        continue;
+      }
+      if (!root.handle.valid()) {
+        root.state = SceneRootState::Failed;
+        root.error = "SceneRoot has no valid asset handle";
+        continue;
+      }
+      switch (server->load_state(root.handle)) {
+        case LoadState::Loaded: {
+          auto* scenes = world.try_resource<Assets<GltfScene>>();
+          auto* scene = scenes ? scenes->get(root.handle) : nullptr;
+          if (!scene || scene->root == entt::null) {
+            root.state = SceneRootState::Failed;
+            root.error = "AssetServer committed an empty glTF scene";
+            break;
+          }
+          world.set_parent(scene->root, entity);
+          root.instance_root = scene->root;
+          root.state = SceneRootState::Ready;
+          std::fprintf(
+            stderr,
+            "[scene] %s: entities=%u meshes=%u textures=%u load=%.1f ms\n",
+            scene->path.filename().string().c_str(),
+            scene->entity_count,
+            scene->mesh_count,
+            scene->texture_count,
+            scene->elapsed_ms
+          );
+          break;
+        }
+        case LoadState::Failed:
+          root.state = SceneRootState::Failed;
+          root.error = server->last_error(root.handle);
+          std::fprintf(
+            stderr,
+            "[scene] failed to load %s: %s\n",
+            root.path.string().c_str(),
+            root.error.c_str()
+          );
+          break;
+        case LoadState::NotLoaded:
+        case LoadState::Loading:
+          break;
+      }
+    }
+    return hierro::Ok();
+  });
+
   app.world().ensure_resource<Environment>();
   app.world().ensure_resource<FrameCamera>();
   app.world().ensure_resource<FrameLights>();

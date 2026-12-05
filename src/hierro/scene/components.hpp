@@ -10,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <string>
+#include <utility>
 
 namespace hierro {
 
@@ -90,6 +91,26 @@ struct StandardMaterial {
   float normal_scale = 1.f;
   float alpha_cutoff = 0.f;
   AlphaMode alpha_mode = AlphaMode::Opaque;
+
+  static StandardMaterial pbr(glm::vec4 base_color, float metallic = 0.f, float roughness = 0.5f) {
+    StandardMaterial material;
+    material.base_color = base_color;
+    material.metallic = metallic;
+    material.roughness = roughness;
+    return material;
+  }
+
+  static StandardMaterial metal(glm::vec4 base_color, float roughness = 0.1f) {
+    return StandardMaterial::pbr(base_color, 1.f, roughness);
+  }
+
+  static StandardMaterial
+  glass(glm::vec4 base_color, float roughness = 0.08f, glm::vec3 emissive = glm::vec3(0.f)) {
+    auto material = StandardMaterial::pbr(base_color, 0.f, roughness);
+    material.emissive = emissive;
+    material.alpha_mode = AlphaMode::Blend;
+    return material;
+  }
 };
 
 using MaterialHandle = Handle<StandardMaterial>;
@@ -158,6 +179,26 @@ struct Camera {
     auto proj = glm::perspective(glm::radians(fov_y_deg), safe_aspect, near_plane, far_plane);
     proj[1][1] *= -1.f; // Vulkan clip-space Y points down.
     return proj;
+  }
+
+  static Camera
+  perspective(float fov_y_deg = 60.f, float near_plane = 0.1f, float far_plane = 200.f) {
+    Camera camera;
+    camera.fov_y_deg = fov_y_deg;
+    camera.near_plane = near_plane;
+    camera.far_plane = far_plane;
+    return camera;
+  }
+
+  static Camera
+  offscreen(std::string image_name, Extent2D extent, float fov_y_deg = 55.f, int32_t order = 1) {
+    Camera camera = Camera::perspective(fov_y_deg);
+    camera.order = order;
+    camera.target.kind = CameraTargetKind::Image;
+    camera.target.image_name = std::move(image_name);
+    camera.target.extent = extent;
+    camera.target.format = Format::eR8G8B8A8Srgb;
+    return camera;
   }
 };
 
