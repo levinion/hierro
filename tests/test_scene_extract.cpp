@@ -126,11 +126,21 @@ hierro::Status run_fly_camera() {
     "FlyCamera keeps cursor lock across consecutive mouse-delta frames"
   );
 
+  app.world().ensure_resource<hierro::UiInputCapture>().want_keyboard = true;
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::Escape, hierro::ButtonState::Pressed, false }
   );
   RETURN_IF_ERROR(app.update());
-  test::check(app.should_exit(), "FlyCamera Escape sends AppExit");
+  test::check(
+    !app.should_exit(),
+    "FlyCamera does not exit on Escape while a UI text field owns the keyboard"
+  );
+  app.world().resource<hierro::UiInputCapture>().want_keyboard = false;
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::Escape, hierro::ButtonState::Pressed, false }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(app.should_exit(), "FlyCamera Escape sends AppExit when keyboard is free");
   return hierro::Ok();
 }
 

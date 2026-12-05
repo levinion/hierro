@@ -2,6 +2,7 @@
 #include "hierro/ui/ui_widgets_internal.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/surface_provider.hpp"
+#include "hierro/core/time.hpp"
 #include "hierro/core/world.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/ui/ui_builder.hpp"
@@ -1044,6 +1045,146 @@ bool UiPanelContext::slider_int(
   const bool value_changed = next != value;
   value = next;
   return changed && value_changed;
+}
+
+bool UiPanelContext::text_input(
+  uint64_t text_input_id,
+  std::string_view label,
+  std::string& value,
+  std::string_view placeholder
+) {
+  auto& impl = *this->impl_;
+  if (!impl.panel_open || !impl.content_open) {
+    return false;
+  }
+  if (impl.popup_contains_pointer()) {
+    impl.capture_hover(true);
+    return false;
+  }
+  if (impl.font) {
+    if (auto* render = impl.world.try_resource<RenderDevice>(); render) {
+      auto* font = const_cast<FontAtlas*>(impl.font);
+      const auto ensure = [&](std::string_view text) {
+        if (!text.empty()) {
+          (void)font->ensure_codepoints(render->resources(), decode_utf8(text));
+        }
+      };
+      ensure(value);
+      ensure(placeholder);
+    }
+  }
+  const float y = impl.row_top();
+  const float left = impl.content_left();
+  const float available = impl.content_available_width();
+  const float label_width = impl.font && impl.font->valid()
+    ? std::min(available * 0.42f, impl.font->measure_text(label).x + 8.f)
+    : 0.f;
+  const float field_x = left + label_width;
+  const float field_width = std::max(0.f, available - label_width);
+  const bool hover = impl.hovered(field_x, y, field_width, 26.f, 6.f);
+  impl.capture_hover(hover);
+  impl.draw_text(truncate_to_width(impl.font, label, label_width), left, y + 4.f, 0x9aa7b8ffu);
+  const bool active = impl.state->active_text_input_id == text_input_id;
+  impl.draw_rect(
+    field_x,
+    y,
+    field_width,
+    26.f,
+    6.f,
+    0x111822e6u,
+    active ? 2.f : 1.f,
+    active ? 0x4c8bf5ddu : 0xffffff30u
+  );
+  const auto display = value.empty() ? placeholder : std::string_view(value);
+  const float text_x = field_x + 8.f;
+  const float text_width = std::max(0.f, field_width - 16.f);
+  impl.draw_text(
+    truncate_to_width(impl.font, display, text_width),
+    text_x,
+    y + 5.f,
+    value.empty() ? 0x6e7a8au : 0xffffffffu,
+    text_width
+  );
+  impl.hit(text_input_id, field_x, y, field_width, 26.f, 6.f);
+  if (impl.input && impl.input->just_pressed(MouseButton::Left) && !hover && active) {
+    impl.state->active_text_input_id = 0;
+  }
+  if (impl.clicked(hover)) {
+    impl.state->active_text_input_id = text_input_id;
+    impl.state->text_input_cursor = value.size();
+    if (impl.capture) {
+      impl.capture->want_keyboard = true;
+    }
+  }
+  bool submitted = false;
+  if (active && impl.input) {
+    if (impl.capture) {
+      impl.capture->want_keyboard = true;
+    }
+    auto& cursor = impl.state->text_input_cursor;
+    cursor = std::min(cursor, value.size());
+    if (impl.input->just_pressed(Key::Escape)) {
+      impl.state->active_text_input_id = 0;
+    } else {
+      if (impl.input->just_pressed(Key::Home)) {
+        cursor = 0;
+      }
+      if (impl.input->just_pressed(Key::End)) {
+        cursor = value.size();
+      }
+      if (impl.input->just_pressed(Key::Left) && cursor > 0) {
+        cursor = utf8_prev_boundary(value, cursor);
+      }
+      if (impl.input->just_pressed(Key::Right) && cursor < value.size()) {
+        cursor = utf8_next_boundary(value, cursor);
+      }
+      if (impl.input->just_pressed(Key::Backspace) && cursor > 0) {
+        const size_t previous = utf8_prev_boundary(value, cursor);
+        value.erase(previous, cursor - previous);
+        cursor = previous;
+      }
+      if (impl.input->just_pressed(Key::Delete) && cursor < value.size()) {
+        const size_t next = utf8_next_boundary(value, cursor);
+        value.erase(cursor, next - cursor);
+      }
+      if (impl.input->just_pressed(Key::Enter)) {
+        submitted = true;
+      }
+      for (const uint32_t codepoint : impl.input->text_inputs()) {
+        if (codepoint < 0x20u || codepoint == 0x7Fu) {
+          continue;
+        }
+        const auto encoded = encode_utf8(codepoint);
+        if (value.size() + encoded.size() > 256u) {
+          continue;
+        }
+        value.insert(cursor, encoded);
+        cursor += encoded.size();
+        if (impl.font) {
+          if (auto* render = impl.world.try_resource<RenderDevice>(); render) {
+            const std::array<uint32_t, 1> missing { codepoint };
+            (void)const_cast<FontAtlas*>(impl.font)->ensure_codepoints(
+              render->resources(),
+              missing
+            );
+          }
+        }
+      }
+    }
+    if (impl.state->active_text_input_id == text_input_id && impl.font && impl.font->valid()) {
+      const auto prefix = impl.font->measure_text(value.substr(0, std::min(cursor, value.size())));
+      const float cursor_x = std::min(text_x + prefix.x, text_x + text_width);
+      double seconds = 0.0;
+      if (const auto* time = impl.world.try_resource<Time>(); time) {
+        seconds = time->elapsed_seconds;
+      }
+      if (std::fmod(seconds, 1.0) < 0.55) {
+        impl.draw_rect(cursor_x, y + 5.f, 1.f, 16.f, 0.f, 0xffffffddu);
+      }
+    }
+  }
+  impl.advance(28.f);
+  return submitted;
 }
 
 bool UiPanelContext::drag_float(

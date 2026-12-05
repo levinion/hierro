@@ -3,9 +3,11 @@
 #include "hierro/core/handle.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
+#include "hierro/render/texture.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -26,6 +28,7 @@ struct FontGlyph {
 struct TextGlyph {
   FontGlyph glyph;
   glm::vec2 position { 0.f };
+  SampledImage texture {};
 };
 
 struct TextLayout {
@@ -36,6 +39,9 @@ struct TextLayout {
 // Decodes UTF-8 into Unicode scalar values. Invalid sequences are replaced by
 // U+FFFD and consume one byte, so malformed input never stalls or throws.
 std::vector<uint32_t> decode_utf8(std::string_view utf8);
+// UTF-8 byte-boundary navigation used by text editing widgets.
+size_t utf8_prev_boundary(std::string_view utf8, size_t offset);
+size_t utf8_next_boundary(std::string_view utf8, size_t offset);
 
 class FontAtlas {
 public:
@@ -78,11 +84,24 @@ public:
   static hierro::StatusOr<FontAtlas>
   create_builtin_bitmap(ResourceManager& resources, uint32_t scale = 1);
 
+  struct ResolvedGlyph {
+    FontGlyph glyph;
+    SampledImage texture {};
+  };
+
   bool valid() const;
   SampledImage texture() const;
   Extent2D atlas_extent() const;
+  // Appends a fallback font. Fallbacks are searched in append order after the
+  // primary atlas. Each fallback may own its own texture pages.
+  void add_fallback(FontAtlas fallback);
   const FontGlyph* glyph(uint32_t codepoint) const;
   const FontGlyph* fallback_glyph() const;
+  std::optional<ResolvedGlyph> resolve_glyph(uint32_t codepoint) const;
+  // Rasterizes additional codepoints on demand into a new atlas page. This is
+  // intended for large scripts such as CJK so startup only packs ASCII.
+  hierro::Status
+  ensure_codepoints(ResourceManager& resources, std::span<const uint32_t> codepoints);
   float ascent() const;
   float descent() const;
   float line_height() const;

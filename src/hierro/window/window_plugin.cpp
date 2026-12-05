@@ -64,6 +64,11 @@ hierro::Status WindowPlugin::build(App& app) {
         events->send(std::move(event));
       }
     }
+    if (auto* events = world.try_resource<Events<TextInputEvent>>()) {
+      for (const auto& event : batch.text_inputs) {
+        events->send(event);
+      }
+    }
     return hierro::Ok();
   });
   app.add_system(Stage::PostUpdate, [](World& world) {

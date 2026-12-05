@@ -12,6 +12,7 @@
 #include "hierro/scene/pbr/forward_pbr_plugin.hpp"
 #include "hierro/scene/pbr/skybox_plugin.hpp"
 #include "hierro/scene/pbr/transparent_pbr_plugin.hpp"
+#include "hierro/scene/picking/picking_plugin.hpp"
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/post/post_process_plugin.hpp"
 #include "hierro/scene/post/ssgi_plugin.hpp"
@@ -161,6 +162,7 @@ PluginGroupBuilder DefaultPlugins::build_default() {
     .add<ScenePlugin>()
     .add<TransformPlugin>()
     .add<AnimationPlugin>()
+    .add<PickingPlugin>()
     .add<CascadedShadowPlugin>()
     .add<FrustumCullingPlugin>()
     .add<OcclusionCullingPlugin>()

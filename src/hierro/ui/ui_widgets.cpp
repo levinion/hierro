@@ -69,6 +69,12 @@ bool UiScope::slider(std::string_view label, int& value, int min_v, int max_v) {
     : false;
 }
 
+bool UiScope::text_input(std::string_view label, std::string& value, std::string_view placeholder) {
+  return this->context_
+    ? this->context_->text_input(this->context_->id(label), label, value, placeholder)
+    : false;
+}
+
 bool UiScope::drag(std::string_view label, float& value, float speed, float min_v, float max_v) {
   return this->context_
     ? this->context_->drag_float(this->context_->id(label), label, value, speed, min_v, max_v)

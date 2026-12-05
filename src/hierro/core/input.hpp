@@ -4,6 +4,8 @@
 #include "hierro/core/status.hpp"
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <span>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
@@ -52,6 +54,10 @@ enum class Key : uint16_t {
   Escape,
   Enter,
   Tab,
+  Backspace,
+  Delete,
+  Home,
+  End,
   LeftShift,
   RightShift,
   LeftControl,
@@ -103,11 +109,20 @@ struct MouseScrollEvent {
   float dy = 0.f;
 };
 
+struct TextInputEvent {
+  uint32_t codepoint = 0;
+};
+
+// Encodes a valid Unicode scalar value as UTF-8. Invalid scalar values are
+// replaced with U+FFFD so callers never receive malformed text.
+std::string encode_utf8(uint32_t codepoint);
+
 struct InputBatch {
   std::vector<KeyEvent> keys;
   std::vector<MouseButtonEvent> mouse_buttons;
   std::vector<MouseMotionEvent> mouse_motions;
   std::vector<MouseScrollEvent> mouse_scrolls;
+  std::vector<TextInputEvent> text_inputs;
 };
 
 // Written by any UI frontend, read by gameplay/input plugins.
@@ -133,12 +148,14 @@ public:
   glm::vec2 mouse_position() const;
   glm::vec2 mouse_delta() const;
   glm::vec2 scroll_delta() const;
+  std::span<const uint32_t> text_inputs() const;
 
   void begin_frame();
   void apply(const KeyEvent& event);
   void apply(const MouseButtonEvent& event);
   void apply(const MouseMotionEvent& event);
   void apply(const MouseScrollEvent& event);
+  void apply(const TextInputEvent& event);
 
 private:
   std::unordered_set<Key> pressed_keys_;
@@ -150,6 +167,7 @@ private:
   glm::vec2 mouse_position_ { 0.f };
   glm::vec2 mouse_delta_ { 0.f };
   glm::vec2 scroll_delta_ { 0.f };
+  std::vector<uint32_t> text_inputs_;
 };
 
 class InputPlugin final: public Plugin {

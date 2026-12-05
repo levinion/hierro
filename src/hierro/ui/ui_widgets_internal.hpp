@@ -37,6 +37,8 @@ struct UiPanelContext {
     std::string_view fmt = "%.3f"
   );
   bool slider_int(uint64_t id, std::string_view label, int& value, int min_v, int max_v);
+  bool
+  text_input(uint64_t id, std::string_view label, std::string& value, std::string_view placeholder);
   bool drag_float(
     uint64_t id,
     std::string_view label,

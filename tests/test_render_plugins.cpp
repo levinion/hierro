@@ -412,6 +412,7 @@ hierro::Status run_debug_registration_and_presets() {
     test::check(has_panel("SSR"), "SsrPlugin registers its debug panel");
     test::check(has_panel("SSGI"), "SsgiPlugin registers its debug panel");
     test::check(has_panel("Animation"), "AnimationPlugin registers its debug panel");
+    test::check(has_panel("Picking & Entity"), "PickingPlugin registers its debug panel");
   }
 
   hierro::CascadedShadowSettings shadows;

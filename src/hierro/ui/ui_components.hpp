@@ -5,6 +5,8 @@
 #include "hierro/ui/font.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_layout.hpp"
+#include <cstddef>
+#include <entt/entt.hpp>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -176,6 +178,19 @@ struct UiScroll {
 
 struct UiComputedRect {
   UiRect physical {};
+};
+
+struct UiFocusState {
+  entt::entity focused = entt::null;
+};
+
+struct UiTextInput {
+  std::string value;
+  std::string placeholder;
+  size_t cursor = 0; // UTF-8 byte offset, always on a scalar boundary.
+  size_t max_length = 256; // Maximum byte length.
+  bool focused = false;
+  bool submitted = false; // True for the frame Enter was pressed.
 };
 
 struct UiDefaultFont {

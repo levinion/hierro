@@ -2,6 +2,7 @@
 #include "hierro/core/hierarchy.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/surface_provider.hpp"
+#include "hierro/core/time.hpp"
 #include "hierro/core/world.hpp"
 #include "hierro/render/render_graph.hpp"
 #include "hierro/render/render_plugin.hpp"
@@ -103,6 +104,25 @@ namespace {
     return glm::vec2(measured.x * scale, std::max(measured.y, font->line_height()) * scale);
   }
 
+  const FontAtlas* default_font(World& world) {
+    auto* fallback = world.try_resource<UiDefaultFont>();
+    return fallback ? &fallback->font : nullptr;
+  }
+
+  std::string_view text_input_display(const UiTextInput& input) {
+    return input.value.empty() ? std::string_view(input.placeholder)
+                               : std::string_view(input.value);
+  }
+
+  glm::vec2 measure_text_input(World& world, const UiTextInput& input, float max_width) {
+    const auto* font = default_font(world);
+    if (!font || !font->valid()) {
+      return {};
+    }
+    const auto measured = font->measure_text(text_input_display(input), max_width);
+    return glm::vec2(measured.x, std::max(measured.y, font->line_height()));
+  }
+
   glm::vec2 image_intrinsic(
     World& world,
     const entt::registry& registry,
@@ -188,6 +208,10 @@ namespace {
     glm::vec2 text_size { 0.f };
     if (const auto* text = registry.try_get<UiText>(entity); text) {
       text_size = measure_text(resolve_font(world, *text), *text, content_width_limit);
+    }
+    if (const auto* input = registry.try_get<UiTextInput>(entity); input) {
+      const auto input_size = measure_text_input(world, *input, content_width_limit);
+      text_size = glm::max(text_size, input_size);
     }
     const glm::vec2 image_size = image_intrinsic(world, registry, entity, content_scale);
     float own_width = std::max(text_size.x, image_size.x);
@@ -502,12 +526,68 @@ namespace {
         );
       }
     }
+    if (auto* input = context.registry.try_get<UiTextInput>(entity); input) {
+      const auto* focus = context.world.try_resource<UiFocusState>();
+      const bool focused = focus && focus->focused == entity;
+      input->focused = focused;
+      const auto* font = default_font(context.world);
+      const float inset = 8.f * context.content_scale;
+      const float left = float(rect.x) + inset;
+      const float top = float(rect.y) + 4.f * context.content_scale;
+      const float width = std::max(0.f, float(rect.width) - inset * 2.f);
+      const float height = std::max(0.f, float(rect.height) - 8.f * context.content_scale);
+      builder.add_rounded_rect(
+        rect,
+        glm::vec4(6.f * context.content_scale),
+        0x111822ccu,
+        (focused ? 2.f : 1.f) * context.content_scale,
+        focused ? 0x4c8bf5ddu : 0xffffff30u
+      );
+      if (font && font->valid()) {
+        const auto display = text_input_display(*input);
+        const float text_scale = context.content_scale;
+        const auto measured = font->measure_text(display, width / text_scale);
+        const float text_y = top + (height - std::max(measured.y, font->line_height())) * 0.5f;
+        builder.add_text_scaled(
+          *font,
+          glm::vec2(left, text_y),
+          display,
+          input->value.empty() ? 0x7f8a9au : 0xffffffffu,
+          width,
+          text_scale
+        );
+        if (focused) {
+          const size_t cursor = std::min(input->cursor, input->value.size());
+          const auto prefix =
+            font->measure_text(input->value.substr(0, cursor), width / text_scale);
+          const int32_t cursor_x =
+            int32_t(std::lround(left + std::min(prefix.x * text_scale, width)));
+          const int32_t cursor_top = int32_t(std::lround(text_y));
+          const int32_t cursor_height =
+            int32_t(std::lround(std::max(1.f, font->line_height() * text_scale)));
+          double seconds = 0.0;
+          if (const auto* time = context.world.try_resource<Time>(); time) {
+            seconds = time->elapsed_seconds;
+          }
+          if (std::fmod(seconds, 1.0) < 0.55) {
+            builder.add_rect(
+              UiRect {
+                cursor_x,
+                cursor_top,
+                std::max(1u, uint32_t(std::lround(context.content_scale))),
+                uint32_t(std::max(1, cursor_height)),
+              },
+              0xffffffddu
+            );
+          }
+        }
+      }
+    }
     builder.submit(context.queue);
 
-    if (
-      const auto* interaction = context.registry.try_get<UiInteraction>(entity);
-      interaction && rect.width > 0 && rect.height > 0
-    ) {
+    const auto* interaction = context.registry.try_get<UiInteraction>(entity);
+    const auto* text_input = context.registry.try_get<UiTextInput>(entity);
+    if ((interaction || text_input) && rect.width > 0 && rect.height > 0) {
       context.hits.submit(
         UiHitRegion {
           .id = static_cast<uint64_t>(entt::to_integral(entity)),
@@ -515,7 +595,7 @@ namespace {
           .bounds = rect,
           .corner_radii = radii,
           .clip = clip.value_or(UiRect {}),
-          .opaque_to_pointer = interaction->block_pointer,
+          .opaque_to_pointer = interaction ? interaction->block_pointer : true,
         }
       );
     }
@@ -650,6 +730,124 @@ namespace {
     return Extent2D { 800, 600 };
   }
 
+  void ensure_font_text(World& world, FontAtlas& font, std::string_view text) {
+    if (text.empty()) {
+      return;
+    }
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return;
+    }
+    const auto codepoints = decode_utf8(text);
+    (void)font.ensure_codepoints(render->resources(), codepoints);
+  }
+
+  void ensure_ui_text_codepoints(World& world, entt::registry& registry) {
+    auto* default_font = world.try_resource<UiDefaultFont>();
+    if (!default_font) {
+      return;
+    }
+    for (auto [entity, text] : registry.view<UiText>().each()) {
+      (void)entity;
+      if (!text.font) {
+        ensure_font_text(world, default_font->font, text.text);
+      }
+    }
+    for (auto [entity, input] : registry.view<UiTextInput>().each()) {
+      (void)entity;
+      ensure_font_text(world, default_font->font, input.value);
+      ensure_font_text(world, default_font->font, input.placeholder);
+    }
+  }
+
+  void process_text_input(
+    World& world,
+    entt::registry& registry,
+    UiHitTestQueue& hits,
+    float content_scale
+  ) {
+    auto* input = world.try_resource<Input>();
+    auto* focus = world.try_resource<UiFocusState>();
+    if (!input || !focus) {
+      return;
+    }
+    for (auto [entity, text_input] : registry.view<UiTextInput>().each()) {
+      (void)entity;
+      text_input.focused = false;
+      text_input.submitted = false;
+    }
+
+    const auto hit = hits.hit_test(input->mouse_position() * content_scale);
+    const auto hit_entity =
+      hit ? static_cast<entt::entity>(static_cast<uint32_t>(*hit)) : entt::null;
+    if (input->just_pressed(MouseButton::Left)) {
+      if (hit_entity != entt::null && registry.all_of<UiTextInput>(hit_entity)) {
+        focus->focused = hit_entity;
+        auto& text_input = registry.get<UiTextInput>(hit_entity);
+        text_input.cursor = text_input.value.size();
+      } else {
+        focus->focused = entt::null;
+      }
+    }
+    if (
+      focus->focused != entt::null
+      && (!registry.valid(focus->focused) || !node_is_visible(registry, focus->focused))
+    ) {
+      focus->focused = entt::null;
+    }
+    if (focus->focused == entt::null || !registry.all_of<UiTextInput>(focus->focused)) {
+      focus->focused = entt::null;
+      return;
+    }
+
+    auto& focused = registry.get<UiTextInput>(focus->focused);
+    focused.focused = true;
+    focused.cursor = std::min(focused.cursor, focused.value.size());
+    if (auto* capture = world.try_resource<UiInputCapture>(); capture) {
+      capture->want_keyboard = true;
+    }
+    if (input->just_pressed(Key::Escape)) {
+      focused.focused = false;
+      focus->focused = entt::null;
+      return;
+    }
+    if (input->just_pressed(Key::Home)) {
+      focused.cursor = 0;
+    }
+    if (input->just_pressed(Key::End)) {
+      focused.cursor = focused.value.size();
+    }
+    if (input->just_pressed(Key::Left) && focused.cursor > 0) {
+      focused.cursor = utf8_prev_boundary(focused.value, focused.cursor);
+    }
+    if (input->just_pressed(Key::Right) && focused.cursor < focused.value.size()) {
+      focused.cursor = utf8_next_boundary(focused.value, focused.cursor);
+    }
+    if (input->just_pressed(Key::Backspace) && focused.cursor > 0) {
+      const size_t previous = utf8_prev_boundary(focused.value, focused.cursor);
+      focused.value.erase(previous, focused.cursor - previous);
+      focused.cursor = previous;
+    }
+    if (input->just_pressed(Key::Delete) && focused.cursor < focused.value.size()) {
+      const size_t next = utf8_next_boundary(focused.value, focused.cursor);
+      focused.value.erase(focused.cursor, next - focused.cursor);
+    }
+    if (input->just_pressed(Key::Enter)) {
+      focused.submitted = true;
+    }
+    for (const uint32_t codepoint : input->text_inputs()) {
+      if (codepoint < 0x20u || codepoint == 0x7Fu) {
+        continue;
+      }
+      const auto encoded = encode_utf8(codepoint);
+      if (focused.value.size() + encoded.size() > focused.max_length) {
+        continue;
+      }
+      focused.value.insert(focused.cursor, encoded);
+      focused.cursor += encoded.size();
+    }
+  }
+
   void update_interactions(
     World& world,
     entt::registry& registry,
@@ -699,6 +897,7 @@ void update_ui_tree(World& world) {
       interaction.pressed = false;
       interaction.just_clicked = false;
     }
+    world.ensure_resource<UiFocusState>().focused = entt::null;
     return;
   }
   if (!world.has_resource<UiDefaultFont>()) {
@@ -708,6 +907,8 @@ void update_ui_tree(World& world) {
       }
     }
   }
+  world.ensure_resource<UiFocusState>();
+  ensure_ui_text_codepoints(world, registry);
   auto& queue = world.ensure_resource<UiDrawQueue>();
   auto& hits = world.ensure_resource<UiHitTestQueue>();
   auto& capture = world.ensure_resource<UiInputCapture>();
@@ -786,6 +987,7 @@ void update_ui_tree(World& world) {
   for (const auto root : tree.roots) {
     emit_node(root, std::nullopt, context);
   }
+  process_text_input(world, registry, hits, content_scale);
   update_interactions(world, registry, hits, content_scale);
 }
 

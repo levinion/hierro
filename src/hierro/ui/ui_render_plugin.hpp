@@ -14,6 +14,9 @@ struct UiRenderConfig {
   std::filesystem::path shader_path = "shaders/hierro_ui.spv";
   std::filesystem::path blur_shader_path = "shaders/hierro_ui_blur.spv";
   std::filesystem::path font_path;
+  // Optional fallback chain, in search order (e.g. CJK then emoji). Loaded
+  // without eagerly rasterizing their full character sets.
+  std::vector<std::filesystem::path> fallback_font_paths;
   float font_size = 14.f;
   std::string blur_input_name = "scene.final_color";
   std::string blur_fallback_input_name = "scene.main_color";

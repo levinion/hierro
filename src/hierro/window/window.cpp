@@ -59,6 +59,14 @@ namespace {
         return Key::Enter;
       case GLFW_KEY_TAB:
         return Key::Tab;
+      case GLFW_KEY_BACKSPACE:
+        return Key::Backspace;
+      case GLFW_KEY_DELETE:
+        return Key::Delete;
+      case GLFW_KEY_HOME:
+        return Key::Home;
+      case GLFW_KEY_END:
+        return Key::End;
       case GLFW_KEY_LEFT_SHIFT:
         return Key::LeftShift;
       case GLFW_KEY_RIGHT_SHIFT:
@@ -133,6 +141,7 @@ private:
   static void mouse_button_callback(::GLFWwindow* window, int button, int action, int mods);
   static void cursor_position_callback(::GLFWwindow* window, double x, double y);
   static void scroll_callback(::GLFWwindow* window, double dx, double dy);
+  static void char_callback(::GLFWwindow* window, unsigned int codepoint);
 
   ::GLFWwindow* window_ = nullptr;
   Extent2D last_extent_ { 0, 0 };
@@ -186,6 +195,7 @@ hierro::StatusOr<std::shared_ptr<WindowImpl>> WindowImpl::create(const WindowCon
   glfwSetMouseButtonCallback(window->window_, &WindowImpl::mouse_button_callback);
   glfwSetCursorPosCallback(window->window_, &WindowImpl::cursor_position_callback);
   glfwSetScrollCallback(window->window_, &WindowImpl::scroll_callback);
+  glfwSetCharCallback(window->window_, &WindowImpl::char_callback);
   window->last_extent_ = window->query_extent();
   return window;
 }
@@ -299,6 +309,11 @@ void WindowImpl::drain_input(InputBatch& out) {
     std::make_move_iterator(this->pending_input_.mouse_scrolls.begin()),
     std::make_move_iterator(this->pending_input_.mouse_scrolls.end())
   );
+  out.text_inputs.insert(
+    out.text_inputs.end(),
+    this->pending_input_.text_inputs.begin(),
+    this->pending_input_.text_inputs.end()
+  );
   this->pending_input_ = {};
 }
 
@@ -391,6 +406,14 @@ void WindowImpl::scroll_callback(::GLFWwindow* window, double dx, double dy) {
     return;
   }
   self->pending_input_.mouse_scrolls.push_back(MouseScrollEvent { float(dx), float(dy) });
+}
+
+void WindowImpl::char_callback(::GLFWwindow* window, unsigned int codepoint) {
+  auto* self = static_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
+  if (!self) {
+    return;
+  }
+  self->pending_input_.text_inputs.push_back(TextInputEvent { codepoint });
 }
 
 Window::Window(std::shared_ptr<WindowImpl> impl) : impl_(std::move(impl)) {}

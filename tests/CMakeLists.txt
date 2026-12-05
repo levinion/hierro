@@ -185,6 +185,7 @@ if(HIERRO_BUILD_SCENE)
   hierro_add_scene_test(animation test_animation.cpp)
   hierro_add_scene_test(culling test_culling.cpp)
   hierro_add_scene_test(render_plugins test_render_plugins.cpp)
+  hierro_add_scene_test(picking test_picking.cpp)
     hierro_add_scene_test(raytrace test_raytrace.cpp)
 endif()
 
@@ -213,5 +214,6 @@ if(HIERRO_BUILD_SCENE)
     hierro_test_animation
     hierro_test_culling
     hierro_test_render_plugins
+    hierro_test_picking
     hierro_test_raytrace)
 endif()

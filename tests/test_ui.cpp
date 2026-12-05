@@ -192,6 +192,10 @@ hierro::Status run_utf8_and_font() {
     invalid.size() == 3 && invalid[0] == 0xFFFDu && invalid[1] == '(',
     "UTF-8 decoder replaces malformed sequences without stalling"
   );
+  test::check(
+    hierro::encode_utf8(U'中') == "\xE4\xB8\xAD" && hierro::encode_utf8(U'文') == "\xE6\x96\x87",
+    "encode_utf8 emits canonical UTF-8 bytes"
+  );
 
   constexpr uint32_t W = 8, H = 8;
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
@@ -261,6 +265,83 @@ hierro::Status run_utf8_and_font() {
       test::check(no_overlap, "embedded TTF glyph UVs remain inside [0, 1] without overlap");
     }
   }
+  const std::array<std::filesystem::path, 8> cjk_font_paths {
+    "/System/Library/Fonts/STHeiti Medium.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+  };
+  bool tested_fallback_chain = false;
+  for (const auto& cjk_path : cjk_font_paths) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(cjk_path, error) || error) {
+      continue;
+    }
+    auto cjk = hierro::FontAtlas::load_ttf(
+      renderer->resources(),
+      cjk_path,
+      24.f,
+      std::array<uint32_t, 1> { 0x4E2Du }
+    );
+    if (!cjk || !cjk->resolve_glyph(0x4E2Du)) {
+      continue;
+    }
+    auto main = hierro::FontAtlas::load_ttf_memory(
+      renderer->resources(),
+      std::span<const uint8_t>(
+        hierro::ui::kEmbeddedDefaultFont,
+        hierro::ui::kEmbeddedDefaultFontSize
+      ),
+      24.f
+    );
+    if (!main) {
+      continue;
+    }
+    main->add_fallback(std::move(*cjk));
+    const auto mixed = main->layout_text("A中");
+    const auto ascii = main->resolve_glyph('A');
+    const auto cjk_glyph = main->resolve_glyph(0x4E2Du);
+    test::check(
+      mixed.glyphs.size() == 2 && ascii && cjk_glyph
+        && ascii->texture.image != cjk_glyph->texture.image,
+      "font fallback chain resolves mixed ASCII/CJK glyphs from different atlases"
+    );
+    test::check(
+      main->measure_text("A中").x > main->measure_text("A").x,
+      "fallback font metrics extend mixed text measurement"
+    );
+
+    auto dynamic_fallback = hierro::FontAtlas::load_ttf(renderer->resources(), cjk_path, 24.f);
+    if (dynamic_fallback) {
+      auto dynamic_main = hierro::FontAtlas::load_ttf_memory(
+        renderer->resources(),
+        std::span<const uint8_t>(
+          hierro::ui::kEmbeddedDefaultFont,
+          hierro::ui::kEmbeddedDefaultFontSize
+        ),
+        24.f
+      );
+      if (dynamic_main) {
+        dynamic_main->add_fallback(std::move(*dynamic_fallback));
+        const std::array<uint32_t, 1> requested { 0x6587u };
+        const auto ensured = dynamic_main->ensure_codepoints(renderer->resources(), requested);
+        test::check(
+          ensured && dynamic_main->resolve_glyph(0x6587u).has_value(),
+          "on-demand fallback rasterization adds a CJK glyph without startup packing"
+        );
+      }
+    }
+    tested_fallback_chain = true;
+    break;
+  }
+  if (!tested_fallback_chain) {
+    test::check(true, "no system CJK font available for fallback-chain test");
+  }
+
   const auto wrapped = atlas.measure_text("ABCD", 20.f);
   test::check(wrapped.y > atlas.line_height(), "measure_text wraps at max_width");
   const auto fallback_layout = atlas.layout_text("\xE4\xB8\xAD");
@@ -1136,6 +1217,88 @@ hierro::Status run_ui_guide_extent() {
   return hierro::Ok();
 }
 
+hierro::Status run_ui_text_input() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
+  const auto entity = world.spawn(
+    hierro::UiNode::anchored(hierro::UiAnchor::TopLeft, { 20.f, 20.f }).size(240.f, 30.f),
+    hierro::UiTextInput { .placeholder = "Type here", .max_length = 64 }
+  );
+  auto& input = world.resource<hierro::Input>();
+  input.begin_frame();
+  input.apply(hierro::MouseMotionEvent { .x = 30.f, .y = 30.f });
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Pressed,
+    }
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto& focus = world.resource<hierro::UiFocusState>();
+  test::check(
+    focus.focused == entity && world.registry().get<hierro::UiTextInput>(entity).focused,
+    "clicking UiTextInput focuses it"
+  );
+  test::check(
+    world.resource<hierro::UiInputCapture>().want_keyboard,
+    "focused UiTextInput requests keyboard capture"
+  );
+
+  input.begin_frame();
+  input.apply(hierro::TextInputEvent { .codepoint = U'中' });
+  input.apply(hierro::TextInputEvent { .codepoint = U'文' });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  auto& text_input = world.registry().get<hierro::UiTextInput>(entity);
+  const auto decoded = hierro::decode_utf8(text_input.value);
+  test::check(
+    decoded.size() == 2 && decoded[0] == 0x4E2Du && decoded[1] == 0x6587u,
+    "focused UiTextInput inserts UTF-8 text input codepoints"
+  );
+
+  input.begin_frame();
+  input.apply(
+    hierro::KeyEvent {
+      .key = hierro::Key::Backspace,
+      .state = hierro::ButtonState::Pressed,
+    }
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto after_backspace = hierro::decode_utf8(text_input.value);
+  test::check(
+    after_backspace.size() == 1 && after_backspace[0] == 0x4E2Du,
+    "UiTextInput backspace removes one complete UTF-8 scalar"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_ui_scope_text_input() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
+  hierro::UiWidgetState state;
+  hierro::UiPanel panel(world, state);
+  std::string value;
+  const auto frame = [&] {
+    panel.window("Test", { 10.f, 10.f }, { 300.f, 300.f }, nullptr, [&](hierro::UiScope& ui) {
+      ui.text_input("Name", value, "placeholder");
+    });
+  };
+  clear_ui_frame(world);
+  frame();
+  click_at(world, { 150.f, 53.f });
+  clear_ui_frame(world);
+  frame();
+  auto& input = world.resource<hierro::Input>();
+  input.begin_frame();
+  input.apply(hierro::TextInputEvent { .codepoint = U'A' });
+  clear_ui_frame(world);
+  frame();
+  test::check(value == "A", "UiScope::text_input accepts UTF-8 text input");
+  return hierro::Ok();
+}
+
 hierro::Status run_ui_temporary_combo_items() {
   hierro::World world;
   RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
@@ -1184,6 +1347,8 @@ int main() {
   EXIT_IF_ERROR(run_ui_panel_window());
   EXIT_IF_ERROR(run_ui_popup_z_order());
   EXIT_IF_ERROR(run_ui_scope_sections());
+  EXIT_IF_ERROR(run_ui_text_input());
+  EXIT_IF_ERROR(run_ui_scope_text_input());
   EXIT_IF_ERROR(run_ui_guide_extent());
   EXIT_IF_ERROR(run_ui_temporary_combo_items());
   return test::report();

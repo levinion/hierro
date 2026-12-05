@@ -318,7 +318,7 @@ void UiBuilder::add_text_scaled(
       text_glyph.glyph.uv_min,
       text_glyph.glyph.uv_max,
       color,
-      font.texture(),
+      text_glyph.texture,
       static_cast<uint32_t>(UiDrawFlags::TextAlphaMask),
       glm::vec4(0.f),
       glm::vec4(0.f),

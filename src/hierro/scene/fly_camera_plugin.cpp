@@ -49,7 +49,7 @@ hierro::Status FlyCameraPlugin::build(App& app) {
         auto* cursor_options = world.try_resource<CursorOptions>();
         const bool want_mouse = capture && capture->want_mouse;
         const bool want_keyboard = capture && capture->want_keyboard;
-        if (input->just_pressed(Key::Escape)) {
+        if (input->just_pressed(Key::Escape) && !want_keyboard) {
           world.send_event(AppExit { 0 });
         }
         const bool look = input->pressed(MouseButton::Right) && !want_mouse;

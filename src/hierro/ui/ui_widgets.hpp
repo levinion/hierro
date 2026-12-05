@@ -2,6 +2,7 @@
 
 #include "hierro/core/handle.hpp"
 #include "hierro/render/resource_id.hpp"
+#include <cstddef>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <memory>
@@ -27,6 +28,8 @@ struct UiWidgetState {
   float scroll_y = 0.f;
   uint64_t pending_combo_id = 0;
   int pending_combo_value = 0;
+  uint64_t active_text_input_id = 0;
+  size_t text_input_cursor = 0;
 };
 
 struct UiPanelContext;
@@ -60,6 +63,7 @@ public:
     std::string_view fmt = "%.3f"
   );
   bool slider(std::string_view label, int& value, int min_v, int max_v);
+  bool text_input(std::string_view label, std::string& value, std::string_view placeholder = {});
   bool drag(std::string_view label, float& value, float speed, float min_v, float max_v);
   bool combo(std::string_view label, int& current, std::span<const std::string_view> items);
   void progress_bar(float fraction, std::string_view label = {});

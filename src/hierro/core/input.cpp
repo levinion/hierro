@@ -5,6 +5,29 @@
 
 namespace hierro {
 
+std::string encode_utf8(uint32_t codepoint) {
+  if (codepoint > 0x10FFFFu || (codepoint >= 0xD800u && codepoint <= 0xDFFFu)) {
+    codepoint = 0xFFFDu;
+  }
+  std::string result;
+  if (codepoint <= 0x7Fu) {
+    result.push_back(static_cast<char>(codepoint));
+  } else if (codepoint <= 0x7FFu) {
+    result.push_back(static_cast<char>(0xC0u | (codepoint >> 6u)));
+    result.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+  } else if (codepoint <= 0xFFFFu) {
+    result.push_back(static_cast<char>(0xE0u | (codepoint >> 12u)));
+    result.push_back(static_cast<char>(0x80u | ((codepoint >> 6u) & 0x3Fu)));
+    result.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+  } else {
+    result.push_back(static_cast<char>(0xF0u | (codepoint >> 18u)));
+    result.push_back(static_cast<char>(0x80u | ((codepoint >> 12u) & 0x3Fu)));
+    result.push_back(static_cast<char>(0x80u | ((codepoint >> 6u) & 0x3Fu)));
+    result.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+  }
+  return result;
+}
+
 bool Input::pressed(Key key) const {
   return this->pressed_keys_.contains(key);
 }
@@ -41,6 +64,10 @@ glm::vec2 Input::scroll_delta() const {
   return this->scroll_delta_;
 }
 
+std::span<const uint32_t> Input::text_inputs() const {
+  return this->text_inputs_;
+}
+
 void Input::begin_frame() {
   this->just_pressed_keys_.clear();
   this->just_released_keys_.clear();
@@ -48,6 +75,7 @@ void Input::begin_frame() {
   this->just_released_buttons_.clear();
   this->mouse_delta_ = glm::vec2(0.f);
   this->scroll_delta_ = glm::vec2(0.f);
+  this->text_inputs_.clear();
 }
 
 void Input::apply(const KeyEvent& event) {
@@ -82,6 +110,10 @@ void Input::apply(const MouseScrollEvent& event) {
   this->scroll_delta_ += glm::vec2(event.dx, event.dy);
 }
 
+void Input::apply(const TextInputEvent& event) {
+  this->text_inputs_.push_back(event.codepoint);
+}
+
 std::string_view InputPlugin::name() const {
   return "input";
 }
@@ -94,6 +126,7 @@ hierro::Status InputPlugin::build(App& app) {
   world.ensure_resource<Events<MouseButtonEvent>>();
   world.ensure_resource<Events<MouseMotionEvent>>();
   world.ensure_resource<Events<MouseScrollEvent>>();
+  world.ensure_resource<Events<TextInputEvent>>();
 
   app.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
     auto& input = world.resource<Input>();
@@ -118,6 +151,11 @@ hierro::Status InputPlugin::build(App& app) {
       input.apply(event);
     }
     scrolls.update();
+    auto& text_inputs = world.resource<Events<TextInputEvent>>();
+    for (const auto& event : text_inputs.current()) {
+      input.apply(event);
+    }
+    text_inputs.update();
     return hierro::Ok();
   });
   return hierro::Ok();
