@@ -46,6 +46,13 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         return;
       }
       auto& renderer = render->get_renderer();
+      const auto resource_stats = render->resources().stats();
+      ImGui::Text(
+        "GPU Resources: %u meshes, %u textures, %u buffers",
+        resource_stats.meshes,
+        resource_stats.textures,
+        resource_stats.buffers
+      );
       if (ImGui::CollapsingHeader("GPU Timings", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (!renderer.gpu_timings_supported()) {
           ImGui::TextUnformatted("GPU timestamps unavailable");

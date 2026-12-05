@@ -7,7 +7,10 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/core/debug_panel.hpp"
+#include <array>
+#include <unordered_map>
 #include <chrono>
+#include <memory>
 #include <cstdio>
 #include <utility>
 
@@ -50,10 +53,164 @@ namespace {
   };
 } // namespace
 
+struct ScenePlugin::State {
+  struct Binding {
+    MeshHandle mesh {};
+    MaterialHandle material {};
+  };
+
+  struct MaterialRef {
+    uint32_t count = 0;
+    bool textures_retained = false;
+    std::array<TextureHandle, 3> textures {};
+  };
+
+  explicit State(entt::registry& registry) :
+    on_construct_(registry.on_construct<MeshRenderer>().connect<&State::on_construct>(*this)),
+    on_update_(registry.on_update<MeshRenderer>().connect<&State::on_update>(*this)),
+    on_destroy_(registry.on_destroy<MeshRenderer>().connect<&State::on_destroy>(*this)) {
+    for (auto [entity, renderer] : registry.view<MeshRenderer>().each()) {
+      this->bind(registry, entity, renderer);
+    }
+  }
+
+  ~State() {
+    this->disconnect();
+  }
+
+  State(const State&) = delete;
+  State& operator=(const State&) = delete;
+  State(State&&) = delete;
+  State& operator=(State&&) = delete;
+
+  void disconnect() {
+    if (!this->connected_) {
+      return;
+    }
+    this->on_construct_.release();
+    this->on_update_.release();
+    this->on_destroy_.release();
+    this->connected_ = false;
+  }
+
+  ResourceManager* resources(entt::registry& registry) {
+    auto* render = registry.ctx().find<RenderDevice>();
+    return render ? &render->resources() : nullptr;
+  }
+
+  Assets<StandardMaterial>* materials(entt::registry& registry) {
+    return registry.ctx().find<Assets<StandardMaterial>>();
+  }
+
+  void retain_material(entt::registry& registry, MaterialHandle handle) {
+    if (!handle.valid()) {
+      return;
+    }
+    auto [found, inserted] = this->material_refs.try_emplace(handle);
+    auto& material = found->second;
+    if (!material.textures_retained) {
+      if (auto* resources = this->resources(registry); resources) {
+        if (auto* assets = this->materials(registry); assets) {
+          if (auto* source = assets->get(handle); source) {
+            material.textures = {
+              source->albedo_texture,
+              source->metallic_roughness_texture,
+              source->normal_texture,
+            };
+            for (const auto texture : material.textures) {
+              resources->retain(texture);
+            }
+          }
+        }
+        material.textures_retained = true;
+      }
+    }
+    ++material.count;
+    (void)inserted;
+  }
+
+  void release_material(entt::registry& registry, MaterialHandle handle) {
+    if (!handle.valid()) {
+      return;
+    }
+    auto found = this->material_refs.find(handle);
+    if (found == this->material_refs.end() || found->second.count == 0) {
+      return;
+    }
+    if (--found->second.count > 0) {
+      return;
+    }
+    if (found->second.textures_retained) {
+      if (auto* resources = this->resources(registry); resources) {
+        for (const auto texture : found->second.textures) {
+          resources->release(texture);
+        }
+      }
+    }
+    this->material_refs.erase(found);
+    if (auto* assets = this->materials(registry); assets) {
+      assets->remove(handle);
+    }
+  }
+
+  void bind(entt::registry& registry, entt::entity entity, const MeshRenderer& renderer) {
+    auto& binding = this->bindings[entity];
+    if (binding.mesh == renderer.mesh && binding.material == renderer.material) {
+      return;
+    }
+    if (auto* resources = this->resources(registry); resources) {
+      resources->retain(renderer.mesh);
+      this->retain_material(registry, renderer.material);
+      resources->release(binding.mesh);
+      this->release_material(registry, binding.material);
+    }
+    binding = Binding { renderer.mesh, renderer.material };
+  }
+
+  void on_construct(entt::registry& registry, entt::entity entity) {
+    if (const auto* renderer = registry.try_get<MeshRenderer>(entity); renderer) {
+      this->bind(registry, entity, *renderer);
+    }
+  }
+
+  void on_update(entt::registry& registry, entt::entity entity) {
+    if (const auto* renderer = registry.try_get<MeshRenderer>(entity); renderer) {
+      this->bind(registry, entity, *renderer);
+    }
+  }
+
+  void on_destroy(entt::registry& registry, entt::entity entity) {
+    auto found = this->bindings.find(entity);
+    if (found == this->bindings.end()) {
+      return;
+    }
+    if (auto* resources = this->resources(registry); resources) {
+      resources->release(found->second.mesh);
+      this->release_material(registry, found->second.material);
+    }
+    this->bindings.erase(found);
+  }
+
+  std::unordered_map<entt::entity, Binding> bindings;
+  std::unordered_map<MaterialHandle, MaterialRef> material_refs;
+  std::unordered_map<entt::entity, Handle<GltfScene>> pending_loads;
+  entt::connection on_construct_;
+  entt::connection on_update_;
+  entt::connection on_destroy_;
+  bool connected_ = true;
+};
+
+ScenePlugin::ScenePlugin() = default;
+
+ScenePlugin::~ScenePlugin() = default;
+
 hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<Assets<StandardMaterial>>();
   app.world().ensure_resource<Assets<GltfScene>>();
   app.add_event<AssetEvent<GltfScene>>();
+  if (!this->state_) {
+    this->state_ = std::make_unique<State>(app.world().registry());
+  }
   if (auto* server = app.world().try_resource<AssetServer>(); server) {
     server->register_loader<GltfScene, GltfLoadJob>(
       { ".gltf", ".glb" },
@@ -90,8 +247,9 @@ hierro::Status ScenePlugin::build(App& app) {
       }
     );
   }
-  app.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
-    auto view = world.registry().view<SceneRoot>();
+  app.add_system(Stage::PreUpdate, [this](World& world) -> hierro::Status {
+    auto& registry = world.registry();
+    auto view = registry.view<SceneRoot>();
     for (const auto entity : view) {
       auto& root = view.get<SceneRoot>(entity);
       if (root.state == SceneRootState::Pending) {
@@ -169,6 +327,9 @@ hierro::Status ScenePlugin::build(App& app) {
           continue;
         }
         root.state = SceneRootState::Loading;
+        if (this->state_) {
+          this->state_->pending_loads[entity] = root.handle;
+        }
         continue;
       }
       if (root.state != SceneRootState::Loading) {
@@ -178,6 +339,9 @@ hierro::Status ScenePlugin::build(App& app) {
       if (!server) {
         root.state = SceneRootState::Failed;
         root.error = "AssetServer disappeared while loading " + root.path.string();
+        if (this->state_) {
+          this->state_->pending_loads.erase(entity);
+        }
         continue;
       }
       if (!root.handle.valid()) {
@@ -197,6 +361,9 @@ hierro::Status ScenePlugin::build(App& app) {
           world.set_parent(scene->root, entity);
           root.instance_root = scene->root;
           root.state = SceneRootState::Ready;
+          if (this->state_) {
+            this->state_->pending_loads.erase(entity);
+          }
           std::fprintf(
             stderr,
             "[scene] %s: entities=%u meshes=%u textures=%u load=%.1f ms\n",
@@ -211,6 +378,9 @@ hierro::Status ScenePlugin::build(App& app) {
         case LoadState::Failed:
           root.state = SceneRootState::Failed;
           root.error = server->last_error(root.handle);
+          if (this->state_) {
+            this->state_->pending_loads.erase(entity);
+          }
           std::fprintf(
             stderr,
             "[scene] failed to load %s: %s\n",
@@ -221,6 +391,44 @@ hierro::Status ScenePlugin::build(App& app) {
         case LoadState::NotLoaded:
         case LoadState::Loading:
           break;
+      }
+    }
+    if (this->state_ && !this->state_->pending_loads.empty()) {
+      auto* server = world.try_resource<AssetServer>();
+      auto* scenes = world.try_resource<Assets<GltfScene>>();
+      auto& pending = this->state_->pending_loads;
+      for (auto it = pending.begin(); it != pending.end();) {
+        const auto entity = it->first;
+        const auto* root = registry.valid(entity) ? registry.try_get<SceneRoot>(entity) : nullptr;
+        if (root && root->state != SceneRootState::Ready && root->state != SceneRootState::Failed) {
+          ++it;
+          continue;
+        }
+        if (root) {
+          it = pending.erase(it);
+          continue;
+        }
+        if (!server) {
+          it = pending.erase(it);
+          continue;
+        }
+        const auto state = server->load_state(it->second);
+        if (state == LoadState::Loaded) {
+          auto* scene = scenes ? scenes->get(it->second) : nullptr;
+          if (scene && scene->root != entt::null && registry.valid(scene->root)) {
+            const auto* parent = registry.try_get<Parent>(scene->root);
+            const bool owned_by_live_scene = parent && registry.valid(parent->entity)
+              && registry.all_of<SceneRoot>(parent->entity);
+            if (!owned_by_live_scene) {
+              world.despawn_recursive(scene->root);
+            }
+          }
+          it = pending.erase(it);
+        } else if (state == LoadState::Failed || state == LoadState::NotLoaded) {
+          it = pending.erase(it);
+        } else {
+          ++it;
+        }
       }
     }
     return hierro::Ok();

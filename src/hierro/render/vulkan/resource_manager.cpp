@@ -142,6 +142,7 @@ Texture* ResourceManager::get(TextureHandle handle) const {
 
 hierro::Status ResourceManager::destroy(TextureHandle handle) {
   auto& impl = *this->impl_;
+  impl.texture_refs.erase(handle);
   auto removed = impl.textures.remove(handle);
   if (!removed || !*removed) {
     return hierro::NotFound("texture handle is invalid");
@@ -158,6 +159,35 @@ hierro::Status ResourceManager::destroy(TextureHandle handle) {
     }
   );
   return hierro::Ok();
+}
+
+void ResourceManager::retain(TextureHandle handle) {
+  auto& impl = *this->impl_;
+  if (!impl.textures.get(handle)) {
+    return;
+  }
+  ++impl.texture_refs[handle];
+}
+
+void ResourceManager::release(TextureHandle handle) {
+  auto& impl = *this->impl_;
+  if (!impl.textures.get(handle)) {
+    impl.texture_refs.erase(handle);
+    return;
+  }
+  auto found = impl.texture_refs.find(handle);
+  if (found == impl.texture_refs.end() || found->second == 0) {
+    return;
+  }
+  if (--found->second == 0) {
+    impl.texture_refs.erase(found);
+    (void)this->destroy(handle);
+  }
+}
+
+uint32_t ResourceManager::ref_count(TextureHandle handle) const {
+  const auto found = this->impl_->texture_refs.find(handle);
+  return found == this->impl_->texture_refs.end() ? 0 : found->second;
 }
 
 hierro::StatusOr<MeshHandle> ResourceManager::add_mesh(std::string_view name, MeshData data) {
@@ -237,6 +267,7 @@ hierro::StatusOr<MeshHandle> ResourceManager::upload_mesh(const MeshData& data) 
 
 hierro::Status ResourceManager::destroy(MeshHandle handle) {
   auto& impl = *this->impl_;
+  impl.mesh_refs.erase(handle);
   auto removed = impl.meshes.remove(handle);
   if (!removed || !*removed) {
     return hierro::NotFound("mesh handle is invalid");
@@ -245,6 +276,35 @@ hierro::Status ResourceManager::destroy(MeshHandle handle) {
   impl.cpu_geometries.erase(handle);
   impl.scheduler->defer_release([mesh = std::move(removed)]() mutable { mesh.reset(); });
   return hierro::Ok();
+}
+
+void ResourceManager::retain(MeshHandle handle) {
+  auto& impl = *this->impl_;
+  if (!impl.meshes.get(handle)) {
+    return;
+  }
+  ++impl.mesh_refs[handle];
+}
+
+void ResourceManager::release(MeshHandle handle) {
+  auto& impl = *this->impl_;
+  if (!impl.meshes.get(handle)) {
+    impl.mesh_refs.erase(handle);
+    return;
+  }
+  auto found = impl.mesh_refs.find(handle);
+  if (found == impl.mesh_refs.end() || found->second == 0) {
+    return;
+  }
+  if (--found->second == 0) {
+    impl.mesh_refs.erase(found);
+    (void)this->destroy(handle);
+  }
+}
+
+uint32_t ResourceManager::ref_count(MeshHandle handle) const {
+  const auto found = this->impl_->mesh_refs.find(handle);
+  return found == this->impl_->mesh_refs.end() ? 0 : found->second;
 }
 
 hierro::StatusOr<BufferHandle>
@@ -271,6 +331,7 @@ Buffer* ResourceManager::get(BufferHandle handle) const {
 
 hierro::Status ResourceManager::destroy(BufferHandle handle) {
   auto& impl = *this->impl_;
+  impl.buffer_refs.erase(handle);
   auto removed = impl.buffers.remove(handle);
   if (!removed || !*removed) {
     return hierro::NotFound("buffer handle is invalid");
@@ -278,6 +339,43 @@ hierro::Status ResourceManager::destroy(BufferHandle handle) {
   erase_name_entry(impl.buffer_names, handle);
   impl.scheduler->defer_release([buffer = std::move(removed)]() mutable { buffer.reset(); });
   return hierro::Ok();
+}
+
+void ResourceManager::retain(BufferHandle handle) {
+  auto& impl = *this->impl_;
+  if (!impl.buffers.get(handle)) {
+    return;
+  }
+  ++impl.buffer_refs[handle];
+}
+
+void ResourceManager::release(BufferHandle handle) {
+  auto& impl = *this->impl_;
+  if (!impl.buffers.get(handle)) {
+    impl.buffer_refs.erase(handle);
+    return;
+  }
+  auto found = impl.buffer_refs.find(handle);
+  if (found == impl.buffer_refs.end() || found->second == 0) {
+    return;
+  }
+  if (--found->second == 0) {
+    impl.buffer_refs.erase(found);
+    (void)this->destroy(handle);
+  }
+}
+
+uint32_t ResourceManager::ref_count(BufferHandle handle) const {
+  const auto found = this->impl_->buffer_refs.find(handle);
+  return found == this->impl_->buffer_refs.end() ? 0 : found->second;
+}
+
+ResourceStats ResourceManager::stats() const {
+  return ResourceStats {
+    static_cast<uint32_t>(this->impl_->textures.size()),
+    static_cast<uint32_t>(this->impl_->meshes.size()),
+    static_cast<uint32_t>(this->impl_->buffers.size()),
+  };
 }
 
 } // namespace hierro

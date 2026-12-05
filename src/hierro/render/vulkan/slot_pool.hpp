@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -21,6 +22,7 @@ public:
     }
     auto& slot = this->slots_[index];
     slot.value.emplace(std::move(value));
+    ++this->count_;
     return HandleT { index, slot.generation };
   }
 
@@ -46,12 +48,18 @@ public:
       slot->generation = 1;
     }
     this->free_list_.push_back(handle.index);
+    --this->count_;
     return removed;
+  }
+
+  size_t size() const {
+    return this->count_;
   }
 
   void clear() {
     this->slots_.clear();
     this->free_list_.clear();
+    this->count_ = 0;
   }
 
 private:
@@ -78,6 +86,7 @@ private:
 
   std::vector<Slot> slots_;
   std::vector<uint32_t> free_list_;
+  size_t count_ = 0;
 };
 
 } // namespace hierro

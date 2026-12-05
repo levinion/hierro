@@ -204,6 +204,9 @@ struct ResourceManager::Impl {
   std::unordered_map<std::string, TextureHandle> texture_names;
   std::unordered_map<std::string, MeshHandle> mesh_names;
   std::unordered_map<std::string, BufferHandle> buffer_names;
+  std::unordered_map<TextureHandle, uint32_t> texture_refs;
+  std::unordered_map<MeshHandle, uint32_t> mesh_refs;
+  std::unordered_map<BufferHandle, uint32_t> buffer_refs;
   std::unordered_map<MeshHandle, CpuMeshGeometry> cpu_geometries;
   uint32_t next_uploaded_mesh_name = 0;
 };

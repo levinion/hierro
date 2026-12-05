@@ -3,6 +3,7 @@
 using hierro::test_support::DefaultPluginsOptions;
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
+#include "hierro/render/texture.hpp"
 #include "hierro/scene.hpp"
 
 namespace {
@@ -1563,6 +1564,179 @@ hierro::Status run_transparent_headless() {
   return hierro::Ok();
 }
 
+hierro::Status run_resource_ref_counts() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  auto& resources = renderer->resources();
+  const auto initial = resources.stats();
+
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("ref_mesh", hierro::MeshData::cube()));
+  test::check(
+    resources.stats().meshes == initial.meshes + 1,
+    "ResourceManager stats count live meshes"
+  );
+  resources.retain(mesh);
+  resources.retain(mesh);
+  test::check(resources.ref_count(mesh) == 2, "mesh retain increments its reference count");
+  resources.release(mesh);
+  test::check(
+    resources.get(mesh) != nullptr && resources.ref_count(mesh) == 1,
+    "the first mesh release keeps the resource alive"
+  );
+  resources.release(mesh);
+  test::check(
+    resources.get(mesh) == nullptr && resources.ref_count(mesh) == 0
+      && resources.stats().meshes == initial.meshes,
+    "the final mesh release destroys the resource"
+  );
+
+  ASSIGN_OR_RETURN(auto manual, resources.add_mesh("manual_mesh", hierro::MeshData::cube()));
+  test::check(resources.ref_count(manual) == 0, "manual mesh resources start unreferenced");
+  resources.release(manual);
+  test::check(
+    resources.get(manual) != nullptr,
+    "release does not destroy a manual ref-count 0 mesh"
+  );
+  RETURN_IF_ERROR(resources.destroy(manual));
+  test::check(resources.stats().meshes == initial.meshes, "manual mesh destroy preserves stats");
+
+  constexpr std::array<uint8_t, 4> pixel { 255, 255, 255, 255 };
+  ASSIGN_OR_RETURN(
+    auto texture,
+    hierro::Texture::create(*renderer, { 1, 1, hierro::Format::eR8G8B8A8Unorm, pixel.data() })
+  );
+  ASSIGN_OR_RETURN(auto texture_handle, resources.add_texture("ref_texture", std::move(texture)));
+  resources.retain(texture_handle);
+  resources.release(texture_handle);
+  test::check(
+    resources.get(texture_handle) == nullptr && resources.ref_count(texture_handle) == 0,
+    "texture retain/release follows the same lifecycle"
+  );
+
+  hierro::BufferDesc buffer_desc;
+  buffer_desc.size = 16;
+  buffer_desc.usage = hierro::BufferUsage::eStorage;
+  ASSIGN_OR_RETURN(auto buffer, resources.create_buffer("ref_buffer", buffer_desc));
+  resources.retain(buffer);
+  resources.retain(buffer);
+  resources.release(buffer);
+  test::check(
+    resources.get(buffer) != nullptr && resources.ref_count(buffer) == 1,
+    "buffer retain/release keeps the first reference alive"
+  );
+  resources.release(buffer);
+  test::check(
+    resources.get(buffer) == nullptr && resources.ref_count(buffer) == 0,
+    "the final buffer release destroys the resource"
+  );
+  ASSIGN_OR_RETURN(
+    auto explicit_mesh,
+    resources.add_mesh("explicit_mesh", hierro::MeshData::cube())
+  );
+  resources.retain(explicit_mesh);
+  RETURN_IF_ERROR(resources.destroy(explicit_mesh));
+  test::check(
+    resources.ref_count(explicit_mesh) == 0,
+    "explicit destroy clears a tracked reference count"
+  );
+  for (uint32_t frame = 0; frame < 2; ++frame) {
+    RETURN_IF_ERROR(renderer->render_frame());
+  }
+  return hierro::Ok();
+}
+
+hierro::Status run_scene_resource_gc() {
+  hierro::App app;
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
+  app.add_plugin<hierro::ScenePlugin>();
+  RETURN_IF_ERROR(app.finish());
+  auto& world = app.world();
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("scene GC test requires RenderDevice");
+  }
+  auto& resources = render->resources();
+  const auto initial = resources.stats();
+
+  constexpr std::array<uint8_t, 4> pixel { 255, 255, 255, 255 };
+  ASSIGN_OR_RETURN(
+    auto texture,
+    hierro::Texture::create(
+      *render->renderer,
+      { 1, 1, hierro::Format::eR8G8B8A8Unorm, pixel.data() }
+    )
+  );
+  ASSIGN_OR_RETURN(auto texture_handle, resources.add_texture("gc_texture", std::move(texture)));
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("gc_mesh", hierro::MeshData::cube()));
+  auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial material;
+  material.albedo_texture = texture_handle;
+  const auto material_handle = materials.add(material);
+  const auto setup_stats = resources.stats();
+
+  const auto parent =
+    world.spawn(hierro::Transform {}, hierro::MeshRenderer { mesh, material_handle, true });
+  const auto child =
+    world.spawn(hierro::Transform {}, hierro::MeshRenderer { mesh, material_handle, true });
+  world.set_parent(child, parent);
+  test::check(
+    resources.ref_count(mesh) == 2 && resources.ref_count(texture_handle) == 1,
+    "ScenePlugin retains shared mesh and material textures per renderer entity"
+  );
+  test::check(
+    resources.stats().meshes == setup_stats.meshes
+      && resources.stats().textures == setup_stats.textures,
+    "shared scene resources do not change live resource counts"
+  );
+
+  world.despawn(child);
+  test::check(
+    resources.ref_count(mesh) == 1 && resources.get(mesh) != nullptr
+      && resources.ref_count(texture_handle) == 1,
+    "destroying one shared mesh renderer keeps the shared resources alive"
+  );
+  test::check(
+    resources.stats().meshes == setup_stats.meshes
+      && resources.stats().textures == setup_stats.textures,
+    "shared meshes remain in stats while one user survives"
+  );
+
+  ASSIGN_OR_RETURN(auto mesh_b, resources.add_mesh("gc_mesh_b", hierro::MeshData::sphere()));
+  const auto material_b = materials.add(material);
+  world.registry().patch<hierro::MeshRenderer>(parent, [&](hierro::MeshRenderer& renderer) {
+    renderer.mesh = mesh_b;
+    renderer.material = material_b;
+  });
+  test::check(
+    resources.get(mesh) == nullptr && resources.ref_count(mesh_b) == 1
+      && resources.ref_count(texture_handle) == 1,
+    "MeshRenderer updates release old bindings after retaining their replacements"
+  );
+  test::check(
+    !materials.contains(material_handle) && materials.contains(material_b),
+    "replacing the last material user removes the old material asset"
+  );
+
+  world.despawn_recursive(parent);
+  test::check(
+    resources.get(mesh_b) == nullptr && resources.get(texture_handle) == nullptr
+      && resources.ref_count(mesh_b) == 0 && resources.ref_count(texture_handle) == 0,
+    "recursive scene despawn releases mesh and material textures"
+  );
+  test::check(
+    resources.stats().meshes == initial.meshes && resources.stats().textures == initial.textures
+      && resources.stats().buffers == initial.buffers,
+    "scene GC returns GPU resource stats to their initial values"
+  );
+  test::check(
+    !materials.contains(material_handle) && !materials.contains(material_b),
+    "the last material reference removes the material asset"
+  );
+  for (uint32_t frame = 0; frame < 2; ++frame) {
+    RETURN_IF_ERROR(render->renderer->render_frame());
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1596,5 +1770,7 @@ int main() {
   EXIT_IF_ERROR(run_cascaded_shadow_splits());
   EXIT_IF_ERROR(run_shadow_resolution_split());
   EXIT_IF_ERROR(run_plugin_integration());
+  EXIT_IF_ERROR(run_resource_ref_counts());
+  EXIT_IF_ERROR(run_scene_resource_gc());
   return test::report();
 }

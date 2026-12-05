@@ -972,6 +972,35 @@ hierro::Status run_async_gltf_loading() {
     "SceneRoot records a failed sync load"
   );
 
+  const auto orphan_path = directory / "triangle_orphan.gltf";
+  std::filesystem::copy_file(
+    gltf_path,
+    orphan_path,
+    std::filesystem::copy_options::overwrite_existing
+  );
+  const auto orphan_root =
+    app.world().spawn(hierro::Transform {}, hierro::SceneRoot(orphan_path, false));
+  RETURN_IF_ERROR(app.update());
+  const auto orphan_handle = app.world().registry().get<hierro::SceneRoot>(orphan_root).handle;
+  test::check(orphan_handle.valid(), "orphan SceneRoot starts an async load");
+  app.world().despawn_recursive(orphan_root);
+  for (uint32_t frame = 0;
+       frame < 2000 && server.load_state(orphan_handle) == hierro::LoadState::Loading;
+       ++frame) {
+    RETURN_IF_ERROR(app.update());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  test::check(
+    server.load_state(orphan_handle) == hierro::LoadState::Loaded,
+    "orphan SceneRoot load completes after its entity is despawned"
+  );
+  auto* orphan_scenes = app.world().try_resource<hierro::Assets<hierro::GltfScene>>();
+  const auto* orphan_scene = orphan_scenes ? orphan_scenes->get(orphan_handle) : nullptr;
+  test::check(
+    orphan_scene && !app.world().registry().valid(orphan_scene->root),
+    "orphan SceneRoot completion cleans up its detached instance root"
+  );
+
   std::filesystem::remove_all(directory, fs_error);
   return hierro::Ok();
 }

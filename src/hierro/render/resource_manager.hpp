@@ -26,6 +26,12 @@ struct CpuMeshGeometry {
   MeshBounds bounds {};
 };
 
+struct ResourceStats {
+  uint32_t textures = 0;
+  uint32_t meshes = 0;
+  uint32_t buffers = 0;
+};
+
 // Owns named textures/meshes/buffers borrowed by the graph.
 class ResourceManager {
 public:
@@ -49,6 +55,9 @@ public:
   TextureHandle find_texture(std::string_view name) const;
   Texture* get(TextureHandle handle) const;
   hierro::Status destroy(TextureHandle handle);
+  void retain(TextureHandle handle);
+  void release(TextureHandle handle);
+  uint32_t ref_count(TextureHandle handle) const;
 
   hierro::StatusOr<MeshHandle> add_mesh(std::string_view name, MeshData data);
   // Auto-named convenience upload; bounds are computed by add_mesh.
@@ -60,11 +69,19 @@ public:
   // Null when the mesh was not uploaded through this manager.
   const CpuMeshGeometry* cpu_geometry(MeshHandle handle) const;
   hierro::Status destroy(MeshHandle handle);
+  void retain(MeshHandle handle);
+  void release(MeshHandle handle);
+  uint32_t ref_count(MeshHandle handle) const;
 
   hierro::StatusOr<BufferHandle> create_buffer(std::string_view name, BufferDesc desc);
   BufferHandle find_buffer(std::string_view name) const;
   Buffer* get(BufferHandle handle) const;
   hierro::Status destroy(BufferHandle handle);
+  void retain(BufferHandle handle);
+  void release(BufferHandle handle);
+  uint32_t ref_count(BufferHandle handle) const;
+
+  ResourceStats stats() const;
 
   struct Impl;
 
