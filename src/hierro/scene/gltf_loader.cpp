@@ -12,6 +12,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -266,6 +267,19 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
       const auto* tangent_attribute = find_attribute(primitive, cgltf_attribute_type_tangent);
       const auto* uv_attribute = find_attribute(primitive, cgltf_attribute_type_texcoord, 0);
       const auto* color_attribute = find_attribute(primitive, cgltf_attribute_type_color, 0);
+      const auto* joints_attribute = find_attribute(primitive, cgltf_attribute_type_joints, 0);
+      const auto* weights_attribute = find_attribute(primitive, cgltf_attribute_type_weights, 0);
+      if (
+        (joints_attribute && joints_attribute->data)
+        != (weights_attribute && weights_attribute->data)
+      ) {
+        return hierro::InvalidArgument("glTF skin requires both JOINTS_0 and WEIGHTS_0");
+      }
+      const bool skinned = joints_attribute && joints_attribute->data && weights_attribute;
+      std::vector<SkinVertex> skin_weights;
+      if (skinned) {
+        skin_weights.resize(vertex_count);
+      }
 
       MeshData mesh;
       mesh.vertices.reserve(vertex_count);
@@ -308,6 +322,31 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
             return hierro::InvalidArgument("failed to read glTF COLOR_0 accessor");
           }
           vertex.color = { values[0], values[1], values[2] };
+        }
+        if (skinned) {
+          cgltf_uint joint_values[4] { 0, 0, 0, 0 };
+          float weight_values[4] { 0.f, 0.f, 0.f, 0.f };
+          if (!cgltf_accessor_read_uint(joints_attribute->data, i, joint_values, 4)) {
+            return hierro::InvalidArgument("failed to read glTF JOINTS_0 accessor");
+          }
+          if (!cgltf_accessor_read_float(weights_attribute->data, i, weight_values, 4)) {
+            return hierro::InvalidArgument("failed to read glTF WEIGHTS_0 accessor");
+          }
+          float weight_sum = 0.f;
+          for (float weight : weight_values) {
+            weight_sum += std::max(weight, 0.f);
+          }
+          auto& skin = skin_weights[i];
+          for (uint32_t joint = 0; joint < 4; ++joint) {
+            skin.joints[joint] = static_cast<uint32_t>(joint_values[joint]);
+            const float weight = std::max(weight_values[joint], 0.f);
+            skin.weights[joint] = weight_sum > 1e-8f ? weight / weight_sum : 0.f;
+          }
+          if (weight_sum <= 1e-8f) {
+            // A fully zero weight set would collapse every skinned vertex onto
+            // the origin. Bind to the first joint instead.
+            skin.weights[0] = 1.f;
+          }
         }
         mesh.vertices.push_back(vertex);
       }
@@ -352,6 +391,9 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
       }
       if (!tangent_attribute || !tangent_attribute->data) {
         compute_tangents(mesh);
+      }
+      if (skinned) {
+        mesh.skin_weights = std::move(skin_weights);
       }
 
       ParsedMesh parsed_mesh;
@@ -398,6 +440,9 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
     if (node->mesh) {
       parsed_node.source_mesh = static_cast<uint32_t>(node->mesh - raw_data->meshes);
     }
+    if (node->skin) {
+      parsed_node.skin_index = static_cast<uint32_t>(node->skin - raw_data->skins);
+    }
     parsed_node.children.reserve(static_cast<size_t>(node->children_count));
     for (cgltf_size child = 0; child < node->children_count; ++child) {
       parsed_node.children.push_back(
@@ -405,6 +450,104 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
       );
     }
     parsed.nodes[static_cast<size_t>(i)] = std::move(parsed_node);
+  }
+
+  parsed.skins.resize(static_cast<size_t>(raw_data->skins_count));
+  for (cgltf_size skin_index = 0; skin_index < raw_data->skins_count; ++skin_index) {
+    const auto& source = raw_data->skins[skin_index];
+    auto& skin = parsed.skins[static_cast<size_t>(skin_index)];
+    skin.joints.reserve(static_cast<size_t>(source.joints_count));
+    for (cgltf_size joint = 0; joint < source.joints_count; ++joint) {
+      skin.joints.push_back(static_cast<uint32_t>(source.joints[joint] - raw_data->nodes));
+    }
+    skin.inverse_bind_matrices.reserve(static_cast<size_t>(source.joints_count));
+    for (cgltf_size joint = 0; joint < source.joints_count; ++joint) {
+      std::array<float, 16> values {};
+      if (source.inverse_bind_matrices) {
+        if (!cgltf_accessor_read_float(source.inverse_bind_matrices, joint, values.data(), 16)) {
+          return hierro::InvalidArgument("failed to read glTF inverse bind matrices");
+        }
+      } else {
+        values = { 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f };
+      }
+      skin.inverse_bind_matrices.push_back(glm::make_mat4(values.data()));
+    }
+  }
+
+  parsed.animations.reserve(static_cast<size_t>(raw_data->animations_count));
+  for (cgltf_size animation_index = 0; animation_index < raw_data->animations_count;
+       ++animation_index) {
+    const auto& source = raw_data->animations[animation_index];
+    ParsedAnimation animation;
+    animation.name = source.name && source.name[0] != '\0'
+      ? std::string(source.name)
+      : "animation_" + std::to_string(animation_index);
+    animation.channels.reserve(static_cast<size_t>(source.channels_count));
+    for (cgltf_size channel_index = 0; channel_index < source.channels_count; ++channel_index) {
+      const auto& source_channel = source.channels[channel_index];
+      if (!source_channel.target_node || !source_channel.sampler) {
+        continue;
+      }
+      ParsedAnimationChannel channel;
+      channel.target_node = static_cast<uint32_t>(source_channel.target_node - raw_data->nodes);
+      switch (source_channel.target_path) {
+        case cgltf_animation_path_type_translation:
+          channel.target = AnimationChannel::ChannelTarget::Translation;
+          break;
+        case cgltf_animation_path_type_rotation:
+          channel.target = AnimationChannel::ChannelTarget::Rotation;
+          break;
+        case cgltf_animation_path_type_scale:
+          channel.target = AnimationChannel::ChannelTarget::Scale;
+          break;
+        default:
+          continue;
+      }
+      const auto* sampler = source_channel.sampler;
+      if (!sampler->input || !sampler->output || sampler->input->count == 0) {
+        continue;
+      }
+      switch (sampler->interpolation) {
+        case cgltf_interpolation_type_step:
+          channel.interpolation = AnimationInterpolation::Step;
+          break;
+        case cgltf_interpolation_type_cubic_spline:
+          channel.interpolation = AnimationInterpolation::CubicSpline;
+          break;
+        default:
+          channel.interpolation = AnimationInterpolation::Linear;
+          break;
+      }
+      channel.times.resize(static_cast<size_t>(sampler->input->count));
+      for (size_t i = 0; i < channel.times.size(); ++i) {
+        float value = 0.f;
+        if (!cgltf_accessor_read_float(sampler->input, i, &value, 1)) {
+          return hierro::InvalidArgument("failed to read glTF animation input accessor");
+        }
+        channel.times[i] = value;
+      }
+      const int components = accessor_components(sampler->output->type);
+      if (components < 3) {
+        continue;
+      }
+      channel.values.resize(static_cast<size_t>(sampler->output->count));
+      for (size_t i = 0; i < channel.values.size(); ++i) {
+        std::array<float, 4> value { 0.f, 0.f, 0.f, 0.f };
+        if (!cgltf_accessor_read_float(
+              sampler->output,
+              i,
+              value.data(),
+              static_cast<cgltf_size>(components)
+            )) {
+          return hierro::InvalidArgument("failed to read glTF animation output accessor");
+        }
+        channel.values[i] = glm::vec4(value[0], value[1], value[2], value[3]);
+      }
+      animation.duration = std::max(animation.duration, channel.times.back());
+      animation.interpolation = channel.interpolation;
+      animation.channels.push_back(std::move(channel));
+    }
+    parsed.animations.push_back(std::move(animation));
   }
 
   if (raw_data->scene) {
@@ -538,6 +681,9 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
   loaded.root = world.spawn(Transform {}, Name { root_name });
   loaded.entities.push_back(loaded.root);
 
+  std::vector<entt::entity> node_entities;
+  node_entities.assign(parsed.nodes.size(), entt::null);
+  std::unordered_map<uint32_t, std::vector<entt::entity>> node_mesh_entities;
   std::function<void(uint32_t, entt::entity)> import_node;
   import_node = [&](uint32_t node_index, entt::entity parent) {
     if (node_index >= parsed.nodes.size()) {
@@ -548,6 +694,7 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
     const auto entity = world.spawn(source.transform);
     world.set_parent(entity, parent);
     world.registry().emplace<Name>(entity, Name { node_name });
+    node_entities[node_index] = entity;
     loaded.entities.push_back(entity);
 
     if (source.source_mesh < mesh_bindings.size()) {
@@ -557,6 +704,7 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
           entity,
           MeshRenderer { bindings[0].mesh, bindings[0].material, true }
         );
+        node_mesh_entities[node_index].push_back(entity);
       } else {
         for (size_t i = 0; i < bindings.size(); ++i) {
           const auto child = world.spawn(
@@ -568,6 +716,7 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
             child,
             MeshRenderer { bindings[i].mesh, bindings[i].material, true }
           );
+          node_mesh_entities[node_index].push_back(child);
           loaded.entities.push_back(child);
         }
       }
@@ -580,6 +729,56 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
 
   for (const auto root : parsed.roots) {
     import_node(root, loaded.root);
+  }
+
+  for (size_t node_index = 0; node_index < parsed.nodes.size(); ++node_index) {
+    const auto skin_index = parsed.nodes[node_index].skin_index;
+    if (skin_index >= parsed.skins.size()) {
+      continue;
+    }
+    const auto& source_skin = parsed.skins[skin_index];
+    SkinnedMesh skinned;
+    skinned.inverse_bind_matrices = source_skin.inverse_bind_matrices;
+    skinned.joints.reserve(source_skin.joints.size());
+    for (const auto joint : source_skin.joints) {
+      skinned.joints.push_back(joint < node_entities.size() ? node_entities[joint] : entt::null);
+    }
+    const auto found = node_mesh_entities.find(static_cast<uint32_t>(node_index));
+    if (found != node_mesh_entities.end()) {
+      for (const auto entity : found->second) {
+        world.registry().emplace_or_replace<SkinnedMesh>(entity, skinned);
+      }
+    }
+  }
+
+  if (!parsed.animations.empty()) {
+    auto& clip_assets = world.ensure_resource<Assets<AnimationClip>>();
+    AnimationPlayer player;
+    player.nodes = node_entities;
+    for (size_t animation_index = 0; animation_index < parsed.animations.size();
+         ++animation_index) {
+      const auto& source = parsed.animations[animation_index];
+      AnimationClip clip;
+      clip.name = source.name;
+      clip.duration = source.duration;
+      clip.interpolation = source.interpolation;
+      clip.channels.reserve(source.channels.size());
+      for (const auto& source_channel : source.channels) {
+        AnimationChannel channel;
+        channel.target_node = source_channel.target_node;
+        channel.target = source_channel.target;
+        channel.interpolation = source_channel.interpolation;
+        channel.times = source_channel.times;
+        channel.values = source_channel.values;
+        clip.channels.push_back(std::move(channel));
+      }
+      player.clip_names.push_back(clip.name);
+      player.clips.push_back(clip_assets.add(std::move(clip)));
+    }
+    if (!player.clips.empty()) {
+      player.play(0u, true);
+    }
+    world.registry().emplace_or_replace<AnimationPlayer>(loaded.root, std::move(player));
   }
   return loaded;
 }

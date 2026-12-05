@@ -32,6 +32,15 @@ static_assert(offsetof(Vertex, tex_coord) == 24);
 static_assert(offsetof(Vertex, normal) == 32);
 static_assert(offsetof(Vertex, tangent) == 44);
 
+// Optional per-vertex skinning stream. Kept separate from Vertex so static
+// meshes retain the exact 60-byte vertex layout.
+struct alignas(16) SkinVertex {
+  uint32_t joints[4] { 0, 0, 0, 0 };
+  float weights[4] { 0.f, 0.f, 0.f, 0.f };
+};
+
+static_assert(sizeof(SkinVertex) == 32);
+
 // Local-space mesh bounds computed from the uploaded vertex positions.
 struct MeshBounds {
   glm::vec3 aabb_min { 0.f };
@@ -45,6 +54,7 @@ struct MeshBounds {
 struct MeshData {
   std::vector<Vertex> vertices;
   std::vector<uint32_t> indices;
+  std::vector<SkinVertex> skin_weights;
 
   static MeshData triangle();
   static MeshData quad();

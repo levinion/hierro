@@ -259,7 +259,15 @@ struct UiPanelContext::Impl {
   float content_used = 0.f;
   float content_indent = 0.f;
   std::vector<float> indent_stack;
-  std::vector<std::pair<float, float>> guides;
+
+  struct Guide {
+    float x = 0.f;
+    float y = 0.f;
+    float end = -1.f;
+    size_t depth = 0;
+  };
+
+  std::vector<Guide> guides;
   UiRect content_clip {};
   float panel_scroll_step = 28.f;
   bool hover_panel = false;
@@ -306,12 +314,23 @@ void UiPanelContext::push_id(std::string_view label) {
 }
 
 void UiPanelContext::pop_id() {
+  this->close_guide();
   if (!this->impl_->id_stack.empty()) {
     this->impl_->id_stack.pop_back();
   }
   if (!this->impl_->indent_stack.empty()) {
     this->impl_->content_indent = this->impl_->indent_stack.back();
     this->impl_->indent_stack.pop_back();
+  }
+}
+
+void UiPanelContext::close_guide() {
+  auto& impl = *this->impl_;
+  if (
+    !impl.guides.empty() && impl.guides.back().end < 0.f
+    && impl.guides.back().depth == impl.id_stack.size()
+  ) {
+    impl.guides.back().end = impl.content_y + impl.content_used;
   }
 }
 
@@ -645,10 +664,14 @@ void UiPanelContext::end_panel() {
     const float viewport = std::max(0.f, impl.content_bottom - impl.content_y);
     const float max_scroll = std::max(0.f, content_height - viewport);
     impl.state->scroll_y = std::clamp(impl.state->scroll_y, 0.f, max_scroll);
-    for (const auto& [guide_x, guide_y] : impl.guides) {
-      const float bottom = impl.content_y + impl.content_used;
-      if (bottom > guide_y) {
-        impl.draw_rect(guide_x, guide_y, 2.f, bottom - guide_y, 0.f, 0xffffff1cu);
+    const float bottom = impl.content_y + impl.content_used;
+    for (auto& guide : impl.guides) {
+      if (guide.end < 0.f) {
+        guide.end = bottom;
+      }
+      const float guide_end = std::max(guide.y, guide.end);
+      if (guide_end > guide.y) {
+        impl.draw_rect(guide.x, guide.y, 2.f, guide_end - guide.y, 0.f, 0xffffff1cu);
       }
     }
     impl.builder->pop_clip();
@@ -822,7 +845,7 @@ bool UiPanelContext::collapsing_header(
   const bool now_open = toggled ? !found->second : open;
   if (now_open) {
     impl.content_indent += 12.f;
-    impl.guides.emplace_back(left - 7.f, y + row_height);
+    impl.guides.push_back(Impl::Guide { left - 7.f, y + row_height, -1.f, impl.id_stack.size() });
   }
   return now_open;
 }

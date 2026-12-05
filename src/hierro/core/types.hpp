@@ -36,6 +36,7 @@ struct MeshAddress {
   GpuAddress verts = 0;
   GpuAddress indices = 0;
   uint32_t index_count = 0;
+  uint64_t skin_weights = 0;
 };
 
 // Bound bindless descriptor indices, ready for push data.

@@ -159,7 +159,12 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
 
         for (const uint32_t draw_index : transparent) {
           const auto& draw = draws.items[draw_index];
-          const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
+          auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
+          ASSIGN_OR_RETURN(
+            auto joint_matrices_address,
+            scene_internal::upload_joint_matrices(ctx, draw)
+          );
+          draw_ubo.joint_matrices_address = joint_matrices_address;
           ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
           ctx.push_data(
             scene_internal::SceneMeshPush {

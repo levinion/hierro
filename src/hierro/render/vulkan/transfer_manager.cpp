@@ -413,6 +413,14 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
   if (parsed.vertices.size() > std::numeric_limits<vk::DeviceSize>::max() / sizeof(Vertex)) {
     return hierro::ResourceExhausted("create_geometry: vertex buffer size overflows VkDeviceSize");
   }
+  if (!parsed.skin_weights.empty() && parsed.skin_weights.size() != parsed.vertices.size()) {
+    return hierro::InvalidArgument("create_geometry: skin weights must match vertex count");
+  }
+  if (
+    parsed.skin_weights.size() > std::numeric_limits<vk::DeviceSize>::max() / sizeof(SkinVertex)
+  ) {
+    return hierro::ResourceExhausted("create_geometry: skin buffer size overflows VkDeviceSize");
+  }
 
   MeshBounds bounds;
   bounds.aabb_min = parsed.vertices.front().pos;
@@ -432,14 +440,19 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
 
   const vk::DeviceSize vertex_size = vk::DeviceSize(sizeof(Vertex)) * parsed.vertices.size();
   const vk::DeviceSize index_size = vk::DeviceSize(sizeof(uint32_t)) * parsed.indices.size();
-  if (vertex_size > std::numeric_limits<vk::DeviceSize>::max() - 3) {
+  const vk::DeviceSize skin_size = vk::DeviceSize(sizeof(SkinVertex)) * parsed.skin_weights.size();
+  if (vertex_size > std::numeric_limits<vk::DeviceSize>::max() - 15) {
     return hierro::ResourceExhausted("create_geometry: aligned vertex size overflows VkDeviceSize");
   }
   const vk::DeviceSize index_offset = (vertex_size + 3) & ~vk::DeviceSize(3);
-  if (index_offset > std::numeric_limits<vk::DeviceSize>::max() - index_size) {
+  if (index_offset > std::numeric_limits<vk::DeviceSize>::max() - index_size - 15) {
     return hierro::ResourceExhausted("create_geometry: staging buffer size overflows VkDeviceSize");
   }
-  const vk::DeviceSize staging_size = index_offset + index_size;
+  const vk::DeviceSize skin_offset = (index_offset + index_size + 15) & ~vk::DeviceSize(15);
+  if (skin_offset > std::numeric_limits<vk::DeviceSize>::max() - skin_size) {
+    return hierro::ResourceExhausted("create_geometry: staging buffer size overflows VkDeviceSize");
+  }
+  const vk::DeviceSize staging_size = skin_offset + skin_size;
 
   vk::BufferUsageFlags usage =
     vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
@@ -456,6 +469,9 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
   );
   RETURN_IF_ERROR(staging->write(parsed.vertices.data(), vertex_size));
   RETURN_IF_ERROR(staging->write(index_offset, parsed.indices.data(), index_size));
+  if (skin_size > 0) {
+    RETURN_IF_ERROR(staging->write(skin_offset, parsed.skin_weights.data(), skin_size));
+  }
 
   ASSIGN_OR_RETURN(
     auto vertex_buffer,
@@ -475,15 +491,38 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
         .setUsage(usage | vk::BufferUsageFlagBits::eTransferDst)
     )
   );
+  std::unique_ptr<BufferInternal> skin_weights_buffer;
+  if (skin_size > 0) {
+    ASSIGN_OR_RETURN(
+      skin_weights_buffer,
+      BufferInternal::init_device_local(
+        *this->gpu_,
+        vk::BufferCreateInfo().setSize(skin_size).setUsage(
+          usage | vk::BufferUsageFlagBits::eTransferDst
+        )
+      )
+    );
+  }
 
   RETURN_IF_ERROR(
     this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
-      const std::array copies {
-        vk::BufferCopy().setSrcOffset(0).setDstOffset(0).setSize(vertex_size),
-        vk::BufferCopy().setSrcOffset(index_offset).setDstOffset(0).setSize(index_size),
-      };
-      command_buffer.copyBuffer(staging->buffer, vertex_buffer->buffer, copies[0]);
-      command_buffer.copyBuffer(staging->buffer, index_buffer->buffer, copies[1]);
+      command_buffer.copyBuffer(
+        staging->buffer,
+        vertex_buffer->buffer,
+        vk::BufferCopy().setSrcOffset(0).setDstOffset(0).setSize(vertex_size)
+      );
+      command_buffer.copyBuffer(
+        staging->buffer,
+        index_buffer->buffer,
+        vk::BufferCopy().setSrcOffset(index_offset).setDstOffset(0).setSize(index_size)
+      );
+      if (skin_weights_buffer) {
+        command_buffer.copyBuffer(
+          staging->buffer,
+          skin_weights_buffer->buffer,
+          vk::BufferCopy().setSrcOffset(skin_offset).setDstOffset(0).setSize(skin_size)
+        );
+      }
 
       vk::PipelineStageFlags2 dst_stages =
         vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader;
@@ -505,6 +544,7 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
   auto geometry = std::make_unique<Geometry::Impl>();
   geometry->vertex_buffer = std::move(vertex_buffer);
   geometry->index_buffer = std::move(index_buffer);
+  geometry->skin_weights_buffer = std::move(skin_weights_buffer);
   geometry->index_count = static_cast<uint32_t>(parsed.indices.size());
   geometry->bounds = bounds;
   return GeometryInternal::create(std::move(geometry));

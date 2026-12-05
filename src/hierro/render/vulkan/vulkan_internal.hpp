@@ -124,6 +124,7 @@ struct RenderContextInternal {
 struct Geometry::Impl {
   std::unique_ptr<BufferInternal> vertex_buffer;
   std::unique_ptr<BufferInternal> index_buffer;
+  std::unique_ptr<BufferInternal> skin_weights_buffer;
   uint32_t index_count = 0;
   MeshBounds bounds {};
 };

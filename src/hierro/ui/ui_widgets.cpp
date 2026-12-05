@@ -17,6 +17,9 @@ bool UiScope::begin_section(std::string_view title, bool default_open) {
 
 void UiScope::end_section(bool open) {
   if (this->context_) {
+    if (open) {
+      this->context_->close_guide();
+    }
     this->context_->pop_id();
   }
   (void)open;

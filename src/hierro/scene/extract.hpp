@@ -27,6 +27,7 @@ struct DrawItem {
   glm::vec3 emissive { 0.f };
   MeshAddress mesh;
   MeshHandle mesh_handle;
+  std::vector<glm::mat4> joint_matrices;
   uint32_t entity_id = 0;
   MeshBounds local_bounds;
   glm::vec3 world_sphere_center { 0.f };

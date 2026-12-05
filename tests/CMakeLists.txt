@@ -182,6 +182,7 @@ if(HIERRO_BUILD_SCENE)
   endfunction()
 
   hierro_add_scene_test(scene_extract test_scene_extract.cpp)
+  hierro_add_scene_test(animation test_animation.cpp)
   hierro_add_scene_test(culling test_culling.cpp)
   hierro_add_scene_test(render_plugins test_render_plugins.cpp)
     hierro_add_scene_test(raytrace test_raytrace.cpp)
@@ -209,6 +210,7 @@ endforeach()
 if(HIERRO_BUILD_SCENE)
   add_dependencies(hierro_tests
     hierro_test_scene_extract
+    hierro_test_animation
     hierro_test_culling
     hierro_test_render_plugins
     hierro_test_raytrace)

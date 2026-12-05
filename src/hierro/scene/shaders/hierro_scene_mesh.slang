@@ -1,6 +1,7 @@
 #include "bindless.slang"
 #include "hierro_scene_sky.slang"
 #include "hierro_scene_pbr.slang"
+#include "hierro_scene_skinning.slang"
 
 struct Vertex {
   float pos[3];
@@ -44,8 +45,10 @@ struct SceneDrawUbo {
   uint mr_samp;
   uint normal_tex;
   uint normal_samp;
-  uint pad0;
+  uint skinning_valid;
   uint pad1;
+  SkinVertex* skin_weights_address;
+  float4x4* joint_matrices_address;
 };
 
 struct Push {
@@ -75,19 +78,28 @@ struct VSOutput {
 };
 
 [shader("vertex")] VSOutput vertMain(uint vid : SV_VertexID) {
-  const Vertex v = push.verts[push.indices[vid]];
+  const uint vertex_index = push.indices[vid];
+  const Vertex v = push.verts[vertex_index];
   const SceneFrameUbo frame = *push.frame_ubo;
   const SceneDrawUbo draw = *push.draw_ubo;
-  const float4 world = mul(draw.model, float4(v.pos[0], v.pos[1], v.pos[2], 1.0));
+  const float4x4 skin = compute_skin_matrix(
+    draw.skin_weights_address,
+    draw.joint_matrices_address,
+    draw.skinning_valid,
+    vertex_index
+  );
+  const float4 local_pos = mul(skin, float4(v.pos[0], v.pos[1], v.pos[2], 1.0));
+  const float3 local_normal = mul((float3x3)skin, float3(v.normal[0], v.normal[1], v.normal[2]));
+  const float3 local_tangent =
+    mul((float3x3)skin, float3(v.tangent[0], v.tangent[1], v.tangent[2]));
+  const float4 world = mul(draw.model, float4(local_pos.xyz, 1.0));
   VSOutput o;
   o.pos = mul(frame.proj, mul(frame.view, world));
   o.screen_uv = o.pos.xy / max(o.pos.w, 1e-5) * 0.5 + 0.5;
   o.uv = float2(v.uv[0], v.uv[1]);
   o.world_pos = world.xyz;
-  o.normal =
-    normalize(mul((float3x3)draw.normal_matrix, float3(v.normal[0], v.normal[1], v.normal[2])));
-  float3 world_tangent =
-    mul((float3x3)draw.normal_matrix, float3(v.tangent[0], v.tangent[1], v.tangent[2]));
+  o.normal = normalize(mul((float3x3)draw.normal_matrix, local_normal));
+  float3 world_tangent = mul((float3x3)draw.normal_matrix, local_tangent);
   const float tangent_length = length(world_tangent);
   world_tangent = tangent_length > 1e-5 ? world_tangent / tangent_length : float3(1.0, 0.0, 0.0);
   o.world_tangent = float4(world_tangent, v.tangent[3]);

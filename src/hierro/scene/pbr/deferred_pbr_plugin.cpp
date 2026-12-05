@@ -33,10 +33,12 @@ namespace {
     uint32_t normal_tex = UINT32_MAX;
     uint32_t normal_samp = UINT32_MAX;
     float alpha_cutoff = 0.f;
-    uint32_t pad1 = 0;
+    uint32_t skinning_valid = 0;
+    uint64_t skin_weights_address = 0;
+    uint64_t joint_matrices_address = 0;
   };
 
-  static_assert(sizeof(DeferredGbufferUbo) == 336);
+  static_assert(sizeof(DeferredGbufferUbo) == 352);
 
   struct alignas(16) DeferredLightingUbo {
     glm::mat4 inv_view_proj { 1.f };
@@ -246,6 +248,14 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           ubo.normal_tex = draw.normal_map.image;
           ubo.normal_samp = draw.normal_map.sampler;
           ubo.alpha_cutoff = draw.alpha_cutoff;
+          ubo.skinning_valid =
+            draw.mesh.skin_weights != 0 && !draw.joint_matrices.empty() ? 1u : 0u;
+          ubo.skin_weights_address = draw.mesh.skin_weights;
+          ASSIGN_OR_RETURN(
+            auto joint_matrices_address,
+            scene_internal::upload_joint_matrices(ctx, draw)
+          );
+          ubo.joint_matrices_address = joint_matrices_address;
           ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
           if (commands && draw_index < indirect->max_draws) {

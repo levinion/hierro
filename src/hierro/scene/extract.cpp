@@ -1,4 +1,5 @@
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/animation/animation_plugin.hpp"
 #include "hierro/core/change_tracking.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/scene.hpp"
@@ -209,6 +210,9 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     item.normal_matrix = glm::transpose(glm::inverse(item.model));
     item.mesh = mesh->address();
     item.mesh_handle = renderer.mesh;
+    if (const auto* skinned = registry.try_get<SkinnedMesh>(entity); skinned) {
+      item.joint_matrices = skinned->joint_matrices;
+    }
     item.entity_id = static_cast<uint32_t>(entt::to_integral(entity));
     ASSIGN_OR_RETURN(item.local_bounds, resources.mesh_bounds(renderer.mesh));
     item.world_sphere_center =

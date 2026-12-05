@@ -13,7 +13,7 @@ hierro_compile_slang(hierro_scene_mesh
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_mesh.slang
   ENTRIES vertMain fragMain fragMaskMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_pbr.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_pbr.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_skinning.slang)
 hierro_compile_slang(hierro_scene_unlit
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_unlit.slang
   ENTRIES vertMain fragMain
@@ -31,7 +31,8 @@ hierro_compile_slang(hierro_scene_skybox
 hierro_compile_slang(hierro_scene_shadow
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_shadow.slang
   ENTRIES vertMain fragMaskMain
-  TARGET hierro_scene)
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_skinning.slang)
 hierro_compile_slang(hierro_scene_occlusion
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_occlusion.slang
   ENTRIES vertMain
@@ -39,7 +40,8 @@ hierro_compile_slang(hierro_scene_occlusion
 hierro_compile_slang(hierro_scene_gbuffer
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_gbuffer.slang
   ENTRIES vertMain fragMain fragMaskMain
-  TARGET hierro_scene)
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_skinning.slang)
 hierro_compile_slang(hierro_scene_deferred_lighting
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_deferred_lighting.slang
   ENTRIES vertMain fragMain

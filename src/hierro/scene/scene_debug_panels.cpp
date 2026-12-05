@@ -2,6 +2,7 @@
 #include "hierro/core/world.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/core/asset_server.hpp"
+#include "hierro/scene/animation/animation_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
@@ -149,6 +150,35 @@ void register_scene_debug_panels(World& world) {
       ui.pop_id();
     });
   }
+  add_panel(registry, "Animation", 195, [](World& w, DebugUi& ui) {
+    auto& registry = w.registry();
+    auto view = registry.view<AnimationPlayer>();
+    if (view.empty()) {
+      return;
+    }
+    const auto entity = *view.begin();
+    if (!registry.valid(entity)) {
+      return;
+    }
+    auto& player = view.get<AnimationPlayer>(entity);
+    const auto* clips = w.try_resource<Assets<AnimationClip>>();
+    const auto* clip = clips ? clips->get(player.active_clip) : nullptr;
+    if (!clip) {
+      ui.text_muted("No active animation");
+      return;
+    }
+    ui.text("Clip: " + clip->name);
+    ui.text("Time: " + std::to_string(player.time) + " / " + std::to_string(clip->duration));
+    ui.checkbox("Playing", player.playing);
+    ui.slider_float("Speed", player.speed, 0.f, 3.f);
+    ui.checkbox("Loop", player.looping);
+    if (ui.button("Restart")) {
+      player.time = 0.f;
+      player.previous_clip = {};
+      player.crossfade_duration = 0.f;
+      player.playing = true;
+    }
+  });
   if (auto* ssgi = world.try_resource<SsgiSettings>(); ssgi) {
     add_panel(registry, "SSGI", 190, [](World& w, DebugUi& ui) {
       auto* settings = w.try_resource<SsgiSettings>();

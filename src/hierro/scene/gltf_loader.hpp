@@ -2,6 +2,7 @@
 
 #include "hierro/core/status.hpp"
 #include "hierro/render/vertex.hpp"
+#include "hierro/scene/animation/animation_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include <entt/entt.hpp>
 #include <cstdint>
@@ -93,10 +94,31 @@ struct ParsedMesh {
   uint32_t material_index = UINT32_MAX;
 };
 
+struct ParsedSkin {
+  std::vector<uint32_t> joints;
+  std::vector<glm::mat4> inverse_bind_matrices;
+};
+
+struct ParsedAnimationChannel {
+  uint32_t target_node = 0;
+  AnimationChannel::Target target = AnimationChannel::ChannelTarget::Translation;
+  AnimationClip::Interpolation interpolation = AnimationClip::Interpolation::Linear;
+  std::vector<float> times;
+  std::vector<glm::vec4> values;
+};
+
+struct ParsedAnimation {
+  std::string name;
+  float duration = 0.f;
+  AnimationClip::Interpolation interpolation = AnimationClip::Interpolation::Linear;
+  std::vector<ParsedAnimationChannel> channels;
+};
+
 struct ParsedNode {
   std::string name;
   Transform transform;
   uint32_t source_mesh = UINT32_MAX;
+  uint32_t skin_index = UINT32_MAX;
   std::vector<uint32_t> children;
 };
 
@@ -110,6 +132,8 @@ struct ParsedGltf {
   // Per source glTF mesh: indices into `meshes` (one per triangle primitive).
   std::vector<std::vector<uint32_t>> mesh_primitives;
   std::vector<ParsedNode> nodes;
+  std::vector<ParsedSkin> skins;
+  std::vector<ParsedAnimation> animations;
   std::vector<uint32_t> roots;
 };
 

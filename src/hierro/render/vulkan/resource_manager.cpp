@@ -36,6 +36,9 @@ namespace {
     if (geometry_impl.index_buffer) {
       impl.gpu->device->set_name(geometry_impl.index_buffer->buffer, base + ".ib");
     }
+    if (geometry_impl.skin_weights_buffer) {
+      impl.gpu->device->set_name(geometry_impl.skin_weights_buffer->buffer, base + ".skin");
+    }
   }
 } // namespace
 

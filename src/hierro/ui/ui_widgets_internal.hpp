@@ -52,6 +52,7 @@ struct UiPanelContext {
   uint64_t id(std::string_view label) const;
   void push_id(std::string_view id);
   void pop_id();
+  void close_guide();
   UiWidgetState& state();
   bool is_minimized() const;
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/types.hpp"
+#include "hierro/render/context.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/lighting_ubo.hpp"
@@ -54,11 +55,13 @@ struct alignas(16) SceneDrawUbo {
   uint32_t mr_samp = UINT32_MAX;
   uint32_t normal_tex = UINT32_MAX;
   uint32_t normal_samp = UINT32_MAX;
-  uint32_t pad0 = 0;
+  uint32_t skinning_valid = 0;
   uint32_t pad1 = 0;
+  uint64_t skin_weights_address = 0;
+  uint64_t joint_matrices_address = 0;
 };
 
-static_assert(sizeof(SceneDrawUbo) == 208);
+static_assert(sizeof(SceneDrawUbo) == 224);
 
 struct ClusterPush {
   GpuAddress lights = 0;
@@ -112,7 +115,21 @@ inline SceneDrawUbo make_scene_draw_ubo(const DrawItem& draw) {
   ubo.mr_samp = draw.metallic_roughness.sampler;
   ubo.normal_tex = draw.normal_map.image;
   ubo.normal_samp = draw.normal_map.sampler;
+  ubo.skinning_valid = draw.mesh.skin_weights != 0 && !draw.joint_matrices.empty() ? 1u : 0u;
+  ubo.skin_weights_address = draw.mesh.skin_weights;
   return ubo;
+}
+
+inline hierro::StatusOr<GpuAddress>
+upload_joint_matrices(RenderContext& ctx, const DrawItem& draw) {
+  if (draw.joint_matrices.empty()) {
+    return GpuAddress(0);
+  }
+  return ctx.upload_transient(
+    draw.joint_matrices.data(),
+    draw.joint_matrices.size() * sizeof(glm::mat4),
+    16
+  );
 }
 
 inline void fill_scene_frame_ubo(

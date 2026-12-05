@@ -1106,6 +1106,36 @@ hierro::Status run_ui_scope_sections() {
   return hierro::Ok();
 }
 
+hierro::Status run_ui_guide_extent() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
+  hierro::UiWidgetState state;
+  hierro::UiPanel panel(world, state);
+  clear_ui_frame(world);
+  panel.window("Test", { 10.f, 10.f }, { 300.f, 300.f }, nullptr, [&](hierro::UiScope& ui) {
+    ui.section("Outer", true, [&](hierro::UiScope& outer) { outer.text("inside"); });
+    ui.text("following content");
+    ui.text("following content");
+    ui.text("following content");
+    ui.text("following content");
+    ui.text("following content");
+  });
+  float guide_height = 0.f;
+  for (const auto& batch : world.resource<hierro::UiDrawQueue>().batches) {
+    for (const auto& command : batch.list.commands) {
+      if (std::abs(command.rect_bounds.z - 2.f) < 0.01f) {
+        guide_height = std::max(guide_height, command.rect_bounds.w);
+      }
+    }
+  }
+  test::check(guide_height > 0.f, "section guide line is emitted");
+  test::check(
+    guide_height < 60.f,
+    "section guide line stops at the section end instead of covering following content"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_ui_temporary_combo_items() {
   hierro::World world;
   RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
@@ -1154,6 +1184,7 @@ int main() {
   EXIT_IF_ERROR(run_ui_panel_window());
   EXIT_IF_ERROR(run_ui_popup_z_order());
   EXIT_IF_ERROR(run_ui_scope_sections());
+  EXIT_IF_ERROR(run_ui_guide_extent());
   EXIT_IF_ERROR(run_ui_temporary_combo_items());
   return test::report();
 }

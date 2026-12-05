@@ -4,6 +4,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
+#include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <cmath>
@@ -19,10 +20,12 @@ namespace {
     uint32_t albedo_tex = UINT32_MAX;
     uint32_t albedo_samp = UINT32_MAX;
     float alpha_cutoff = 0.f;
-    uint32_t pad0 = 0;
+    uint32_t skinning_valid = 0;
+    uint64_t skin_weights_address = 0;
+    uint64_t joint_matrices_address = 0;
   };
 
-  static_assert(sizeof(SceneShadowUbo) == 144);
+  static_assert(sizeof(SceneShadowUbo) == 160);
 
   struct ShadowPush {
     GpuAddress verts = 0;
@@ -233,6 +236,14 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
             ubo.albedo_tex = draw.albedo.image;
             ubo.albedo_samp = draw.albedo.sampler;
             ubo.alpha_cutoff = draw.alpha_cutoff;
+            ubo.skinning_valid =
+              draw.mesh.skin_weights != 0 && !draw.joint_matrices.empty() ? 1u : 0u;
+            ubo.skin_weights_address = draw.mesh.skin_weights;
+            ASSIGN_OR_RETURN(
+              auto joint_matrices_address,
+              scene_internal::upload_joint_matrices(ctx, draw)
+            );
+            ubo.joint_matrices_address = joint_matrices_address;
             ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
             ctx.push_data(ShadowPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
             ctx.draw(draw.mesh.index_count);

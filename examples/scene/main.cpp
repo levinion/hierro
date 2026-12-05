@@ -29,7 +29,7 @@ std::filesystem::path resolve_scene_path(const std::filesystem::path& requested)
   return {};
 }
 
-hierro::Status setup_scene(hierro::World& world) {
+hierro::Status setup_scene(hierro::World& world, const std::filesystem::path& fox_path) {
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 2.f, 0.f }, { -8.f, 2.f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera::perspective(65.f, 0.1f, 120.f),
@@ -71,6 +71,13 @@ hierro::Status setup_scene(hierro::World& world) {
   );
   place(sphere, chrome, hierro::Transform::from_xyz(-4.f, 0.69f, 0.f).with_scale(0.65f));
   place(sphere, glass, hierro::Transform::from_xyz(-6.2f, 1.f, 0.f).with_scale(0.8f));
+  if (!fox_path.empty()) {
+    // Khronos Fox is authored in centimetres; scale it onto the marble table.
+    world.spawn(
+      hierro::Transform::from_xyz(-4.f, 0.05f, 0.f).with_scale(0.02f),
+      hierro::SceneRoot { fox_path }
+    );
+  }
   return hierro::Ok();
 }
 
@@ -135,6 +142,7 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  const auto fox_path = resolve_scene_path("examples/assets/fox/Fox.glb");
   auto plugins = hierro::DefaultPlugins::configure()
                    .renderer(hierro::MainRendererMode::Deferred)
                    .aa(hierro::AntiAliasingMode::Taa)
@@ -148,9 +156,9 @@ int main(int argc, char** argv) {
     .add_plugin<hierro::FlyCameraPlugin>()
     .add_system(
       hierro::Stage::Startup,
-      [scene_path](hierro::World& world) -> hierro::Status {
+      [scene_path, fox_path](hierro::World& world) -> hierro::Status {
         world.spawn(hierro::Transform {}, hierro::SceneRoot { scene_path });
-        return setup_scene(world);
+        return setup_scene(world, fox_path);
       }
     )
     .add_system(

@@ -186,6 +186,9 @@ MeshAddress Geometry::address() const {
   if (this->impl_->index_buffer) {
     address.indices = this->impl_->index_buffer->get_address();
   }
+  if (this->impl_->skin_weights_buffer) {
+    address.skin_weights = this->impl_->skin_weights_buffer->get_address();
+  }
   address.index_count = this->impl_->index_count;
   return address;
 }
