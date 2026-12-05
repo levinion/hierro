@@ -210,6 +210,16 @@ hierro::Status UiRenderPlugin::build(App& app) {
         pass.read(*image);
       }
     }
+    // Secondary-camera and other host-provided camera.* images are read by
+    // name; no user-side extra_read_image_names bookkeeping is required.
+    for (const auto& image : graph.named_images()) {
+      if (image.id == SWAPCHAIN_ID || image.id == this->config_.target) {
+        continue;
+      }
+      if (image.name.starts_with("camera.") && graph.image_samples(image.id) == SampleCount::e1) {
+        pass.read(image.id);
+      }
+    }
     RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {

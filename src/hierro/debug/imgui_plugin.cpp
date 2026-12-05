@@ -3,6 +3,7 @@
 #include "hierro/core/input.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/core/debug_panel.hpp"
+#include "hierro/debug/imgui_texture.hpp"
 #include "hierro/core/surface_provider.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/texture.hpp"
@@ -278,6 +279,7 @@ std::vector<PluginId> ImGuiPlugin::after_plugins() const {
 
 hierro::Status ImGuiPlugin::build(App& app) {
   app.world().ensure_resource<DebugPanelRegistry>();
+  app.world().ensure_resource<DebugOverlayState>();
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render || this->impl_->context) {
@@ -330,7 +332,7 @@ hierro::Status ImGuiPlugin::build(App& app) {
     }
     ASSIGN_OR_RETURN(auto font_handles, font_texture->handles());
     this->impl_->font.sampled = SampledImage { font_handles.texture, font_handles.sampler };
-    io.Fonts->SetTexID(static_cast<ImTextureID>(font_handles.texture));
+    io.Fonts->SetTexID(pack_sampled_image(this->impl_->font.sampled));
     return hierro::Ok();
   });
 
@@ -396,18 +398,31 @@ hierro::Status ImGuiPlugin::build(App& app) {
       capture->want_mouse = io.WantCaptureMouse;
       capture->want_keyboard = io.WantCaptureKeyboard;
     }
-    if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
-      ImGuiDebugUi ui;
-      for (const auto& panel : registry->panels()) {
-        if (!panel.draw) {
-          continue;
+    auto* overlay_state = world.try_resource<DebugOverlayState>();
+    const bool overlay_visible = !overlay_state || overlay_state->visible;
+    if (overlay_visible) {
+      ImGui::SetNextWindowPos(ImVec2(16.f, 16.f), ImGuiCond_FirstUseEver);
+      ImGui::SetNextWindowSize(ImVec2(380.f, 540.f), ImGuiCond_FirstUseEver);
+      bool open = overlay_state ? overlay_state->visible : true;
+      if (ImGui::Begin("Hierro Debug", &open)) {
+        if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
+          ImGuiDebugUi ui;
+          for (const auto& panel : registry->panels()) {
+            if (!panel.draw) {
+              continue;
+            }
+            ImGui::PushID(panel.title.c_str());
+            const auto flags = panel.default_open ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+            if (ImGui::CollapsingHeader(panel.title.c_str(), flags)) {
+              panel.draw(world, ui);
+            }
+            ImGui::PopID();
+          }
         }
-        ImGui::PushID(panel.title.c_str());
-        if (ImGui::Begin(panel.title.c_str())) {
-          panel.draw(world, ui);
-        }
-        ImGui::End();
-        ImGui::PopID();
+      }
+      ImGui::End();
+      if (overlay_state) {
+        overlay_state->visible = open;
       }
     }
     ImGui::Render();
@@ -453,7 +468,9 @@ hierro::Status ImGuiPlugin::build(App& app) {
           static_cast<uint32_t>(std::max(clip_w, 0.f)),
           static_cast<uint32_t>(std::max(clip_h, 0.f)),
         };
-        target.texture = this->impl_->font.sampled;
+        const auto texture_id = command.GetTexID();
+        target.texture =
+          texture_id == 0 ? this->impl_->font.sampled : unpack_sampled_image(texture_id);
         list.commands.push_back(target);
       }
       queue.submit(ui_layer::kDebug, std::move(list));

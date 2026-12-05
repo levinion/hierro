@@ -14,7 +14,6 @@ public:
   hierro::Status build(App& app) override;
 
 private:
-  bool visible_ = true;
   bool preview_enabled_ = false;
   std::string selected_image_;
   std::unordered_map<std::string, float> timing_ema_;

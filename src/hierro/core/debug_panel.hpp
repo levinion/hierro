@@ -13,6 +13,10 @@ namespace hierro {
 
 class World;
 
+struct DebugOverlayState {
+  bool visible = true;
+};
+
 class DebugUi {
 public:
   virtual ~DebugUi() = default;

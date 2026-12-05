@@ -333,6 +333,46 @@ hierro::Status run_custom_material() {
   return hierro::Ok();
 }
 
+hierro::Status run_configured_plugins() {
+  hierro::App app;
+  auto builder = hierro::DefaultPlugins::configure()
+                   .headless(32, 32)
+                   .renderer(hierro::MainRendererMode::Deferred)
+                   .aa(hierro::AntiAliasingMode::Taa)
+                   .occlusion(hierro::OcclusionCullingMode::HiZ)
+                   .ssr(true)
+                   .ssgi(true)
+                   .debug_ui(false)
+                   .build();
+  app.add_plugins(std::move(builder));
+  RETURN_IF_ERROR(app.finish());
+  test::check(
+    !app.has_plugin<hierro::WindowPlugin>() && app.has_plugin<hierro::DeferredPbrPlugin>()
+      && app.has_plugin<hierro::TaaPlugin>() && app.has_plugin<hierro::HiZPlugin>()
+      && app.has_plugin<hierro::HiZCullingPlugin>() && app.has_plugin<hierro::SsrPlugin>()
+      && app.has_plugin<hierro::SsgiPlugin>(),
+    "DefaultPlugins::configure assembles mutually compatible optional plugins"
+  );
+  test::check(
+    !app.has_plugin<hierro::OcclusionCullingPlugin>(),
+    "DefaultPlugins::configure honors the occlusion toggle"
+  );
+
+  auto msaa = hierro::DefaultPlugins::configure()
+                .headless(32, 32)
+                .renderer(hierro::MainRendererMode::Forward)
+                .aa(hierro::AntiAliasingMode::Msaa4x)
+                .ssr(true)
+                .ssgi(true)
+                .build();
+  test::check(
+    !msaa.contains<hierro::SsrPlugin>() && !msaa.contains<hierro::SsgiPlugin>()
+      && !msaa.contains<hierro::TaaPlugin>(),
+    "DefaultPlugins::configure skips temporal and screen-space effects for MSAA"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_shadow_map_layers(uint32_t cascade_count);
 
 hierro::Status run_shadow_map() {
@@ -521,7 +561,6 @@ hierro::Status run_secondary_camera_and_graph_ui() {
   app.add_plugin<hierro::SecondaryCameraPlugin>(secondary);
   hierro::UiRenderConfig ui_config;
   ui_config.target = color;
-  ui_config.extra_read_image_names.push_back("camera.pip");
   app.add_plugin<hierro::UiRenderPlugin>(ui_config);
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
     auto* render = world.try_resource<hierro::RenderDevice>();
@@ -1499,6 +1538,7 @@ hierro::Status run_transparent_headless() {
 } // namespace
 
 int main() {
+  EXIT_IF_ERROR(run_configured_plugins());
   EXIT_IF_ERROR(run_pbr_materials());
   EXIT_IF_ERROR(run_custom_material());
   EXIT_IF_ERROR(run_shadow_map());
