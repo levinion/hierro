@@ -3,42 +3,152 @@
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/time.hpp"
-#include "hierro/debug/imgui_plugin.hpp"
-#include "hierro/debug/imgui_texture.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/shader_hot_reload_plugin.hpp"
+#include "hierro/ui/ui_render_plugin.hpp"
+#include "hierro/ui/ui_widgets.hpp"
 #include <algorithm>
 #include <cmath>
-#include <imgui.h>
+#include <cstdio>
 #include <string>
 #include <vector>
 
 namespace hierro {
+namespace {
+  class NativeDebugUi final: public DebugUi {
+  public:
+    NativeDebugUi(World& world, UiPanelContext& ui) : world_(world), ui_(ui) {}
+
+    void text(std::string_view str) override {
+      this->ui_.text(str);
+    }
+
+    void text_muted(std::string_view str) override {
+      this->ui_.text_muted(str);
+    }
+
+    void separator() override {
+      this->ui_.separator();
+    }
+
+    bool checkbox(std::string_view label, bool& value) override {
+      return this->ui_.checkbox(this->ui_.id(label), label, value);
+    }
+
+    bool slider_float(
+      std::string_view label,
+      float& value,
+      float min_v,
+      float max_v,
+      std::string_view fmt
+    ) override {
+      return this->ui_.slider_float(this->ui_.id(label), label, value, min_v, max_v, fmt);
+    }
+
+    bool slider_int(std::string_view label, int& value, int min_v, int max_v) override {
+      return this->ui_.slider_int(this->ui_.id(label), label, value, min_v, max_v);
+    }
+
+    bool drag_float(
+      std::string_view label,
+      float& value,
+      float speed,
+      float min_v,
+      float max_v
+    ) override {
+      return this->ui_.drag_float(this->ui_.id(label), label, value, speed, min_v, max_v);
+    }
+
+    bool
+    combo(std::string_view label, int& current, std::span<const std::string_view> items) override {
+      return this->ui_.combo(this->ui_.id(label), label, current, items);
+    }
+
+    bool button(std::string_view label) override {
+      return this->ui_.button(this->ui_.id(label), label);
+    }
+
+    bool collapsing_header(std::string_view label, bool default_open = false) override {
+      return this->ui_.collapsing_header(this->ui_.id(label), label, default_open);
+    }
+
+    void progress_bar(float fraction, std::string_view label = {}) override {
+      this->ui_.progress_bar(fraction, label);
+    }
+
+    void graph_image(std::string_view name, uint32_t width, uint32_t height) override {
+      auto* render = this->world_.try_resource<RenderDevice>();
+      if (!render) {
+        return;
+      }
+      if (const auto image = render->graph().find_image(name); image) {
+        this->ui_.graph_image(*image, width, height);
+      }
+    }
+
+    void push_id(std::string_view id) override {
+      this->ui_.push_id(id);
+    }
+
+    void pop_id() override {
+      this->ui_.pop_id();
+    }
+
+  private:
+    World& world_;
+    UiPanelContext& ui_;
+  };
+
+  std::string format(std::string_view fmt, double value) {
+    char buffer[160];
+    std::snprintf(buffer, sizeof(buffer), std::string(fmt).c_str(), value);
+    return buffer;
+  }
+} // namespace
 
 std::string_view DebugOverlayPlugin::name() const {
   return "debug_overlay";
 }
 
 std::vector<PluginId> DebugOverlayPlugin::requires_plugins() const {
-  return { plugin_id<ImGuiPlugin>() };
+  return { plugin_id<UiRenderPlugin>() };
 }
 
 hierro::Status DebugOverlayPlugin::build(App& app) {
-  app.add_system(Stage::Update, [](World& world) -> hierro::Status {
+  app.add_system(Stage::Update, [this](World& world) -> hierro::Status {
     if (auto* input = world.try_resource<Input>(); input && input->just_pressed(Key::F1)) {
       auto& state = world.ensure_resource<DebugOverlayState>();
       state.visible = !state.visible;
     }
+    auto& state = world.ensure_resource<DebugOverlayState>();
+    if (!state.visible) {
+      return hierro::Ok();
+    }
+    UiPanelContext ui(world, this->ui_state_);
+    ui.begin_panel("Hierro Debug", { 16.f, 16.f }, { 380.f, 540.f }, &state.visible);
+    if (state.visible) {
+      if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
+        for (const auto& panel : registry->panels()) {
+          ui.push_id(panel.title);
+          if (ui.collapsing_header(ui.id("header"), panel.title, panel.default_open)) {
+            NativeDebugUi panel_ui(world, ui);
+            panel.draw(world, panel_ui);
+          }
+          ui.pop_id();
+        }
+      }
+    }
+    ui.end_panel();
     return hierro::Ok();
   });
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto& registry = world.ensure_resource<DebugPanelRegistry>();
-    registry.add_panel("Performance & GPU", 0, true, [this](World& world, DebugUi&) {
+    registry.add_panel("Performance & GPU", 0, true, [this](World& world, DebugUi& ui) {
       if (const auto* time = world.try_resource<Time>(); time) {
         const float fps = time->delta_seconds > 0.00001f ? 1.f / time->delta_seconds : 0.f;
-        ImGui::Text("FPS: %.1f", fps);
-        ImGui::Text("Frame: %.2f ms", time->delta_seconds * 1000.f);
+        ui.text(format("FPS: %.1f", fps));
+        ui.text(format("Frame: %.2f ms", time->delta_seconds * 1000.f));
       }
 
       auto* render = world.try_resource<RenderDevice>();
@@ -46,18 +156,17 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         return;
       }
       auto& renderer = render->get_renderer();
-      const auto resource_stats = render->resources().stats();
-      ImGui::Text(
-        "GPU Resources: %u meshes, %u textures, %u buffers",
-        resource_stats.meshes,
-        resource_stats.textures,
-        resource_stats.buffers
+      const auto stats = render->resources().stats();
+      ui.text(
+        "GPU Resources: " + std::to_string(stats.meshes) + " meshes, "
+        + std::to_string(stats.textures) + " textures, " + std::to_string(stats.buffers)
+        + " buffers"
       );
-      if (ImGui::CollapsingHeader("GPU Timings", ImGuiTreeNodeFlags_DefaultOpen)) {
+      if (ui.collapsing_header("GPU Timings", true)) {
         if (!renderer.gpu_timings_supported()) {
-          ImGui::TextUnformatted("GPU timestamps unavailable");
+          ui.text_muted("GPU timestamps unavailable");
         } else {
-          ImGui::Text("Total: %.3f ms", renderer.total_gpu_ms());
+          ui.text(format("Total: %.3f ms", renderer.total_gpu_ms()));
           for (const auto& timing : renderer.pass_timings()) {
             auto found = this->timing_ema_.find(timing.name);
             if (found == this->timing_ema_.end()) {
@@ -66,43 +175,54 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
               found->second = glm::mix(found->second, timing.gpu_ms, 0.1f);
             }
             const float total = std::max(renderer.total_gpu_ms(), 0.0001f);
-            ImGui::Text("%-24s %7.3f ms", timing.name.c_str(), found->second);
-            ImGui::SameLine();
-            ImGui::ProgressBar(found->second / total, ImVec2(120.f, 0.f), "");
+            char timing_label[160];
+            std::snprintf(
+              timing_label,
+              sizeof(timing_label),
+              "%s  %.3f ms",
+              timing.name.c_str(),
+              found->second
+            );
+            ui.progress_bar(found->second / total, timing_label);
           }
         }
       }
 
       if (auto* reload = world.try_resource<ShaderHotReloadStatus>(); reload) {
-        if (ImGui::CollapsingHeader("Shaders")) {
-          ImGui::Text("Reloads: %u", reload->total_reloads);
-          ImGui::Text(
+        if (ui.collapsing_header("Shaders")) {
+          char reloads[80];
+          std::snprintf(reloads, sizeof(reloads), "Reloads: %u", reload->total_reloads);
+          ui.text(reloads);
+          char last[128];
+          std::snprintf(
+            last,
+            sizeof(last),
             "Last: %u reloaded / %u failed",
             reload->last_reloaded_count,
             reload->last_failed_count
           );
+          ui.text(last);
           if (!reload->last_error.empty()) {
-            ImGui::TextWrapped("Error: %s", reload->last_error.c_str());
+            ui.text("Error: " + reload->last_error);
           }
-          if (ImGui::Button("Reload Shaders (F5)")) {
+          if (ui.button("Reload Shaders (F5)")) {
             reload->request_reload = true;
           }
         }
       }
     });
 
-    registry.add_panel("RenderGraph Inspector", 10, false, [this](World& world, DebugUi&) {
+    registry.add_panel("RenderGraph Inspector", 10, false, [this](World& world, DebugUi& ui) {
       auto* render = world.try_resource<RenderDevice>();
       if (!render) {
         return;
       }
-      auto& renderer = render->get_renderer();
       auto& graph = render->graph();
       const auto images = graph.named_images();
-      std::vector<const char*> names;
       std::vector<RenderGraph::NamedImageEntry> usable;
-      names.reserve(images.size());
+      std::vector<std::string_view> items;
       usable.reserve(images.size());
+      items.reserve(images.size());
       for (const auto& image : images) {
         if (
           image.id == SWAPCHAIN_ID || graph.image_samples(image.id) != SampleCount::e1
@@ -111,7 +231,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           continue;
         }
         usable.push_back(image);
-        names.push_back(usable.back().name.c_str());
+        items.push_back(usable.back().name);
       }
       int selected = -1;
       for (size_t i = 0; i < usable.size(); ++i) {
@@ -120,53 +240,57 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           break;
         }
       }
-      if (!names.empty() && ImGui::Combo("Image", &selected, names.data(), int(names.size()))) {
+      if (!items.empty() && ui.combo("Image", selected, items) && selected >= 0) {
         this->selected_image_ = usable[static_cast<size_t>(selected)].name;
       }
-      ImGui::Checkbox("Preview", &this->preview_enabled_);
+      ui.checkbox("Preview", this->preview_enabled_);
       auto* preview_pass = graph.find_pass("ui_overlay");
-      if (this->preview_enabled_ && !this->selected_image_.empty()) {
-        const auto found = std::find_if(
-          usable.begin(),
-          usable.end(),
-          [this](const RenderGraph::NamedImageEntry& entry) {
-            return entry.name == this->selected_image_;
+      const auto found = std::find_if(
+        usable.begin(),
+        usable.end(),
+        [this](const RenderGraph::NamedImageEntry& entry) {
+          return entry.name == this->selected_image_;
+        }
+      );
+      if (this->preview_enabled_ && found != usable.end()) {
+        const auto extent = graph.image_extent(found->id);
+        if (extent) {
+          if (preview_pass) {
+            preview_pass->set_dynamic_read(found->id);
           }
-        );
-        if (found != usable.end()) {
-          const auto extent = graph.image_extent(found->id);
-          if (extent) {
-            if (preview_pass) {
-              preview_pass->set_dynamic_read(found->id);
-            }
-            ImGui::Text("%s  %ux%u", found->name.c_str(), extent->width, extent->height);
-            if (auto sampled = renderer.sampled(found->id); sampled) {
-              const float scale = std::min(1.f, 320.f / float(std::max(extent->width, 1u)));
-              ImGui::Image(
-                pack_sampled_image(*sampled),
-                ImVec2(float(extent->width) * scale, float(extent->height) * scale)
-              );
-            }
-          }
-        } else if (preview_pass) {
-          preview_pass->set_dynamic_read(INVALID_IMAGE_ID);
+          char size_label[96];
+          std::snprintf(
+            size_label,
+            sizeof(size_label),
+            "%s  %ux%u",
+            found->name.c_str(),
+            extent->width,
+            extent->height
+          );
+          ui.text(size_label);
+          const float scale = std::min(1.f, 320.f / float(std::max(extent->width, 1u)));
+          ui.graph_image(
+            found->name,
+            uint32_t(float(extent->width) * scale),
+            uint32_t(float(extent->height) * scale)
+          );
         }
       } else if (preview_pass) {
         preview_pass->set_dynamic_read(INVALID_IMAGE_ID);
       }
 
-      if (ImGui::CollapsingHeader("Passes")) {
+      if (ui.collapsing_header("Passes")) {
         for (const auto& pass : graph.pass_infos()) {
           const char* state = pass.culled ? " [culled]" : (!pass.enabled ? " [disabled]" : "");
-          ImGui::Text("%s%s", pass.name.c_str(), state);
+          ui.text(pass.name + std::string(state));
         }
       }
-      if (ImGui::CollapsingHeader("Diagnostics")) {
+      if (ui.collapsing_header("Diagnostics")) {
         if (graph.diagnostics().empty()) {
-          ImGui::TextUnformatted("No skipped optional passes");
+          ui.text_muted("No skipped optional passes");
         } else {
           for (const auto& message : graph.diagnostics()) {
-            ImGui::TextColored(ImVec4(1.f, 0.75f, 0.25f, 1.f), "%s", message.c_str());
+            ui.text(message);
           }
         }
       }

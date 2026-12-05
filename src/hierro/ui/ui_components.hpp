@@ -167,6 +167,13 @@ struct UiInteraction {
   bool block_pointer = true;
 };
 
+struct UiScroll {
+  float offset_y = 0.f; // Logical vertical scroll offset, always >= 0.
+  float content_height = 0.f; // Read-only write-back: total logical content height.
+  float step = 28.f; // Logical pixels per wheel notch.
+  bool show_scrollbar = true;
+};
+
 struct UiComputedRect {
   UiRect physical {};
 };

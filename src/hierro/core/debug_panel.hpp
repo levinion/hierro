@@ -38,6 +38,8 @@ public:
   combo(std::string_view label, int& current, std::span<const std::string_view> items) = 0;
   virtual bool button(std::string_view label) = 0;
   virtual bool collapsing_header(std::string_view label, bool default_open = false) = 0;
+  virtual void progress_bar(float fraction, std::string_view label = {}) = 0;
+  virtual void graph_image(std::string_view name, uint32_t width, uint32_t height) = 0;
   virtual void push_id(std::string_view id) = 0;
   virtual void pop_id() = 0;
 };

@@ -728,6 +728,10 @@ public:
     return false;
   }
 
+  void progress_bar(float, std::string_view) override {}
+
+  void graph_image(std::string_view, uint32_t, uint32_t) override {}
+
   void push_id(std::string_view) override {}
 
   void pop_id() override {}

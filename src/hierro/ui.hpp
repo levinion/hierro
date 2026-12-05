@@ -8,3 +8,4 @@
 #include "hierro/ui/ui_layout.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
 #include "hierro/ui/ui_tree.hpp"
+#include "hierro/ui/ui_widgets.hpp"

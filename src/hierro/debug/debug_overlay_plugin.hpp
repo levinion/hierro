@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/ui/ui_widgets.hpp"
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -17,6 +18,7 @@ private:
   bool preview_enabled_ = false;
   std::string selected_image_;
   std::unordered_map<std::string, float> timing_ema_;
+  UiWidgetState ui_state_;
 };
 
 } // namespace hierro

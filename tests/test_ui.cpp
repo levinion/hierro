@@ -9,6 +9,7 @@
 #include "hierro/ui/ui_layout.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
 #include "hierro/ui/ui_tree.hpp"
+#include "hierro/ui/ui_widgets.hpp"
 #include <array>
 #include <filesystem>
 #include <cstdint>
@@ -803,6 +804,169 @@ hierro::Status run_declarative_headless_render() {
   return hierro::Ok();
 }
 
+hierro::Status run_ui_scroll_container() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 300, 200 }));
+  const auto root = world.spawn(hierro::UiNode {}.size(100.f, 100.f), hierro::UiScroll {});
+  const auto first = world.spawn(hierro::UiNode {}.size(100.f, 60.f));
+  const auto second = world.spawn(hierro::UiNode {}.size(100.f, 60.f));
+  world.set_parent(first, root);
+  world.set_parent(second, root);
+
+  auto& input = world.resource<hierro::Input>();
+  input.apply(hierro::MouseMotionEvent { .x = 10.f, .y = 10.f });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  auto& scroll = world.registry().get<hierro::UiScroll>(root);
+  test::check(scroll.content_height == 120.f, "UiScroll measures its child content height");
+  test::check(scroll.offset_y == 0.f, "UiScroll starts at the top");
+  test::check(
+    world.registry().get<hierro::UiComputedRect>(first).physical.y == 0,
+    "UiScroll content starts at the viewport top"
+  );
+
+  input.begin_frame();
+  input.apply(hierro::MouseScrollEvent { .dy = -1.f });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(scroll.offset_y == 20.f, "UiScroll applies and clamps the wheel offset");
+  test::check(
+    world.registry().get<hierro::UiComputedRect>(first).physical.y == -20
+      && world.registry().get<hierro::UiComputedRect>(second).physical.y == 40,
+    "UiScroll shifts child layout by the clamped logical offset"
+  );
+  test::check(
+    world.resource<hierro::UiInputCapture>().want_mouse,
+    "hovering a UiScroll container captures the mouse"
+  );
+
+  input.begin_frame();
+  input.apply(hierro::MouseScrollEvent { .dy = 1.f });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(scroll.offset_y == 0.f, "UiScroll returns to the top when scrolling up");
+
+  input.apply(hierro::MouseMotionEvent { .x = 250.f, .y = 150.f });
+  input.begin_frame();
+  input.apply(hierro::MouseScrollEvent { .dy = -1.f });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(scroll.offset_y == 0.f, "UiScroll ignores wheel input outside its bounds");
+  return hierro::Ok();
+}
+
+void click_at(hierro::World& world, glm::vec2 position) {
+  auto& input = world.resource<hierro::Input>();
+  input.apply(hierro::MouseMotionEvent { .x = position.x, .y = position.y });
+  input.begin_frame();
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Released,
+    }
+  );
+}
+
+hierro::Status run_ui_widgets() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
+  hierro::UiWidgetState state;
+  hierro::UiPanelContext panel(world, state);
+
+  bool checkbox_value = false;
+  click_at(world, { 28.f, 50.f });
+  clear_ui_frame(world);
+  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  const bool checkbox_changed = panel.checkbox(1, "Toggle", checkbox_value);
+  panel.end_panel();
+  test::check(checkbox_changed && checkbox_value, "UiPanelContext checkbox toggles on click");
+  test::check(
+    world.resource<hierro::UiInputCapture>().want_mouse,
+    "hovering a panel capture blocks camera input"
+  );
+
+  bool button_clicked = false;
+  state = {};
+  hierro::UiPanelContext button_panel(world, state);
+  click_at(world, { 30.f, 50.f });
+  clear_ui_frame(world);
+  button_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  button_clicked = button_panel.button(2, "Apply");
+  button_panel.end_panel();
+  test::check(button_clicked, "UiPanelContext button reports a click");
+
+  state = {};
+  hierro::UiPanelContext slider_panel(world, state);
+  float slider_value = 0.2f;
+  auto& input = world.resource<hierro::Input>();
+  input.apply(hierro::MouseMotionEvent { .x = 100.f, .y = 70.f });
+  input.begin_frame();
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Pressed,
+    }
+  );
+  clear_ui_frame(world);
+  slider_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  const bool slider_changed = slider_panel.slider_float(3, "Amount", slider_value, 0.f, 1.f);
+  slider_panel.end_panel();
+  test::check(
+    slider_changed && slider_value > 0.2f,
+    "UiPanelContext slider follows horizontal drag"
+  );
+  test::check(
+    world.resource<hierro::UiInputCapture>().want_mouse,
+    "dragging a slider keeps the mouse captured"
+  );
+  input.begin_frame();
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Released,
+    }
+  );
+  clear_ui_frame(world);
+  slider_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  slider_panel.slider_float(3, "Amount", slider_value, 0.f, 1.f);
+  slider_panel.end_panel();
+  test::check(slider_value > 0.2f, "slider keeps its value after release");
+
+  state = {};
+  hierro::UiPanelContext combo_panel(world, state);
+  int current = 0;
+  const std::array<std::string_view, 2> items { "Alpha", "Beta" };
+  click_at(world, { 30.f, 50.f });
+  clear_ui_frame(world);
+  combo_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  combo_panel.combo(4, "Choice", current, items);
+  combo_panel.end_panel();
+  test::check(state.open_combo_id == 4, "combo opens before selecting an option");
+  click_at(world, { 30.f, 104.f });
+  clear_ui_frame(world);
+  combo_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  const bool combo_changed = combo_panel.combo(4, "Choice", current, items);
+  combo_panel.end_panel();
+  test::check(current == 1, "combo current index changes");
+  test::check(state.open_combo_id == 0, "combo closes after selecting");
+  test::check(combo_changed && current == 1, "UiPanelContext combo opens and selects an option");
+
+  state = {};
+  hierro::UiPanelContext header_panel(world, state);
+  clear_ui_frame(world);
+  header_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  header_panel.collapsing_header(5, "Section", false);
+  header_panel.end_panel();
+  test::check(state.collapsed.contains(5) && state.collapsed[5], "collapsing header starts closed");
+  click_at(world, { 30.f, 50.f });
+  clear_ui_frame(world);
+  header_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  const bool open = header_panel.collapsing_header(5, "Section", false);
+  header_panel.end_panel();
+  test::check(open, "UiPanelContext collapsing header opens on click");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -818,5 +982,7 @@ int main() {
   EXIT_IF_ERROR(run_declarative_hidden_subtree());
   EXIT_IF_ERROR(run_declarative_interaction());
   EXIT_IF_ERROR(run_declarative_headless_render());
+  EXIT_IF_ERROR(run_ui_scroll_container());
+  EXIT_IF_ERROR(run_ui_widgets());
   return test::report();
 }
