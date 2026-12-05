@@ -1,6 +1,6 @@
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/core/app.hpp"
-#include "hierro/core/system_param.hpp"
+#include "hierro/core/task_pool.hpp"
 #include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
@@ -27,52 +27,71 @@ std::vector<PluginId> FrustumCullingPlugin::after_plugins() const {
 
 hierro::Status FrustumCullingPlugin::build(App& app) {
   app.world().ensure_resource<CullingStats>();
+  auto* pool = &app.task_pool();
   app
     .add_system(
       Stage::RenderExtract,
-      [](
-        Res<FrameCamera> camera,
-        Res<FrameDraws> draws,
-        ResMut<VisibleDraws> visible_draws,
-        ResMut<CullingStats> stats
-      ) -> hierro::Status {
-        const auto planes = scene_internal::extract_frustum_planes(camera->view_proj_unjittered);
+      [pool](World& world) -> hierro::Status {
+        const auto& camera = world.resource<FrameCamera>();
+        const auto& draws = world.resource<FrameDraws>();
+        auto& visible_draws = world.resource<VisibleDraws>();
+        auto& stats = world.resource<CullingStats>();
+        const auto planes = scene_internal::extract_frustum_planes(camera.view_proj_unjittered);
+
+        const auto& candidates = visible_draws.visible;
+        std::vector<uint8_t> culled(candidates.size(), 0);
+        const auto cull_range = [&](size_t begin, size_t end) {
+          for (size_t i = begin; i < end; ++i) {
+            const uint32_t draw_index = candidates[i];
+            if (draw_index >= draws.items.size()) {
+              culled[i] = 1;
+              continue;
+            }
+            const auto& draw = draws.items[draw_index];
+            culled[i] = draw.local_bounds.valid
+              && !scene_internal::sphere_in_frustum(
+                          planes,
+                          draw.world_sphere_center,
+                          draw.world_sphere_radius
+              );
+          }
+        };
+        if (draws.items.size() >= 256) {
+          pool->parallel_for(candidates.size(), 64, cull_range);
+        } else {
+          cull_range(0, candidates.size());
+        }
 
         std::vector<uint32_t> visible;
-        std::vector<uint32_t> candidates;
-        visible.reserve(visible_draws->visible.size());
-        candidates.reserve(visible_draws->occlusion_candidates.size());
+        std::vector<uint32_t> occlusion_candidates;
+        visible.reserve(candidates.size());
+        occlusion_candidates.reserve(candidates.size());
         uint32_t frustum_culled = 0;
-        for (const uint32_t draw_index : visible_draws->visible) {
-          if (draw_index >= draws->items.size()) {
+        for (size_t i = 0; i < candidates.size(); ++i) {
+          const uint32_t draw_index = candidates[i];
+          if (draw_index >= draws.items.size()) {
             continue;
           }
-          const auto& draw = draws->items[draw_index];
-          const bool culled = draw.local_bounds.valid
-            && !scene_internal::sphere_in_frustum(
-                                planes,
-                                draw.world_sphere_center,
-                                draw.world_sphere_radius
-            );
-          if (culled) {
+          if (culled[i]) {
             ++frustum_culled;
           } else {
             visible.push_back(draw_index);
-            candidates.push_back(draw_index);
+            occlusion_candidates.push_back(draw_index);
           }
         }
-        visible_draws->visible = std::move(visible);
-        visible_draws->occlusion_candidates = std::move(candidates);
-        stats->total_draws = static_cast<uint32_t>(draws->items.size());
-        stats->frustum_culled = frustum_culled;
-        stats->occlusion_culled = 0;
-        stats->visible_draws = static_cast<uint32_t>(visible_draws->visible.size());
+        visible_draws.visible = std::move(visible);
+        visible_draws.occlusion_candidates = std::move(occlusion_candidates);
+        stats.total_draws = static_cast<uint32_t>(draws.items.size());
+        stats.frustum_culled = frustum_culled;
+        stats.occlusion_culled = 0;
+        stats.visible_draws = static_cast<uint32_t>(visible_draws.visible.size());
         return hierro::Ok();
       }
     )
+    .reads<FrameCamera, FrameDraws>()
+    .writes<VisibleDraws, CullingStats>()
     .in_set<ExtractCullingSet>()
     .after<ExtractCoreSet>();
   return hierro::Ok();
 }
-
 } // namespace hierro

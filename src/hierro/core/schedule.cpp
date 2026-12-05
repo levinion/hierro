@@ -251,7 +251,10 @@ hierro::Status Schedule::run_compiled(size_t stage_index, World& world) {
     std::atomic<uint32_t> remaining { 0 };
     for (size_t i = 0; i < level.size(); ++i) {
       const size_t node_index = level[i];
-      if (this->run_mask_[i] == 0 || nodes[node_index].main_thread || nodes[node_index].exclusive) {
+      if (
+        this->run_mask_[i] == 0 || nodes[node_index].main_thread
+        || nodes[node_index].access.exclusive
+      ) {
         continue;
       }
       remaining.fetch_add(1, std::memory_order_relaxed);
@@ -280,7 +283,8 @@ hierro::Status Schedule::run_compiled(size_t stage_index, World& world) {
     for (size_t i = 0; i < level.size(); ++i) {
       const size_t node_index = level[i];
       if (
-        this->run_mask_[i] == 0 || (!nodes[node_index].main_thread && !nodes[node_index].exclusive)
+        this->run_mask_[i] == 0
+        || (!nodes[node_index].main_thread && !nodes[node_index].access.exclusive)
       ) {
         continue;
       }
@@ -346,6 +350,42 @@ hierro::Status Schedule::run_frame(World& world) {
     RETURN_IF_ERROR(this->run_stage(stage, world));
   }
   return hierro::Ok();
+}
+
+} // namespace hierro
+
+namespace hierro {
+
+SystemBuilder& SystemBuilder::named(std::string name) {
+  if (this->schedule_) {
+    this->schedule_->node(this->stage_, this->index_).name = std::move(name);
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+SystemBuilder& SystemBuilder::before_system(std::string_view name) {
+  if (this->schedule_) {
+    this->schedule_->node(this->stage_, this->index_).before_systems.emplace_back(name);
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+SystemBuilder& SystemBuilder::after_system(std::string_view name) {
+  if (this->schedule_) {
+    this->schedule_->node(this->stage_, this->index_).after_systems.emplace_back(name);
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+SystemBuilder& SystemBuilder::main_thread() {
+  if (this->schedule_) {
+    this->schedule_->node(this->stage_, this->index_).main_thread = true;
+    this->schedule_->invalidate();
+  }
+  return *this;
 }
 
 } // namespace hierro

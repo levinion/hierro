@@ -667,11 +667,14 @@ int main(int argc, char** argv) {
     .add_system(hierro::Stage::Update, [](hierro::World& world) { draw_native_hud(world); })
     .add_system(
       hierro::Stage::Update,
-      [](
-        hierro::EventReader<hierro::AssetEvent<hierro::GltfScene>> events,
-        hierro::Res<hierro::Assets<hierro::GltfScene>> scenes
-      ) {
-        events.for_each([&](const hierro::AssetEvent<hierro::GltfScene>& event) {
+      [cursor = hierro::EventCursor<hierro::AssetEvent<hierro::GltfScene>> {}](
+        hierro::World& world
+      ) mutable {
+        auto* scenes = world.try_resource<hierro::Assets<hierro::GltfScene>>();
+        if (!scenes) {
+          return;
+        }
+        world.read_events(cursor, [&](const hierro::AssetEvent<hierro::GltfScene>& event) {
           if (
             event.kind != hierro::AssetEventKind::Added
             && event.kind != hierro::AssetEventKind::Modified
@@ -694,6 +697,9 @@ int main(int argc, char** argv) {
         });
       }
     )
+    .reads<
+      hierro::Events<hierro::AssetEvent<hierro::GltfScene>>,
+      hierro::Assets<hierro::GltfScene>>()
     .add_system(
       hierro::Stage::Update,
       [](hierro::World& world) {

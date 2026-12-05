@@ -44,6 +44,7 @@ void TaskPool::submit(TaskFn fn) {
 }
 
 void TaskPool::worker_loop() {
+  TaskPool::current_worker_pool_ = this;
   while (true) {
     TaskFn task;
     {
@@ -60,6 +61,7 @@ void TaskPool::worker_loop() {
     }
     task();
   }
+  TaskPool::current_worker_pool_ = nullptr;
 }
 
 } // namespace hierro

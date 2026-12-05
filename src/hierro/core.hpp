@@ -10,6 +10,7 @@
 #include "hierro/core/hierarchy.hpp"
 #include "hierro/core/change_tracking.hpp"
 #include "hierro/core/debug_panel.hpp"
+#include "hierro/core/parallel.hpp"
 #include "hierro/core/schedule.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/core/world.hpp"

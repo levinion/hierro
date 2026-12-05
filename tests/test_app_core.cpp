@@ -734,46 +734,50 @@ hierro::Status run_event_cursors() {
   std::vector<int> second;
   std::vector<int> gated;
   bool gate = false;
-  app.add_system(hierro::Stage::Update, [&](hierro::EventWriter<int> writer) {
-    writer.send(++sent);
-  });
-  app.add_system(hierro::Stage::Update, [&](hierro::EventReader<int> reader) {
-    reader.for_each([&](const int& value) { first.push_back(value); });
-  });
-  app.add_system(hierro::Stage::Update, [&](hierro::EventReader<int> reader) {
-    for (const auto* value : reader.read()) {
-      second.push_back(*value);
-    }
-  });
+  app.add_system(
+       hierro::Stage::Update,
+       [&](hierro::World& world) { world.send_event(++sent); }
+  ).writes<hierro::Events<int>>();
   app
     .add_system(
       hierro::Stage::Update,
-      [&](hierro::EventReader<int> reader) {
-        reader.for_each([&](const int& value) { gated.push_back(value); });
+      [&first, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
+        world.read_events(cursor, [&](const int& value) { first.push_back(value); });
       }
     )
-    .run_if([&] { return gate; });
-
-  const auto reader_access = hierro::ParamTraits<hierro::EventReader<int>>::access();
-  test::check(
-    reader_access.writes.empty() && !reader_access.reads.empty(),
-    "EventReader declares Events<T> as a read-only access"
-  );
+    .reads<hierro::Events<int>>();
+  app
+    .add_system(
+      hierro::Stage::Update,
+      [&second, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
+        world.read_events(cursor, [&](const int& value) { second.push_back(value); });
+      }
+    )
+    .reads<hierro::Events<int>>();
+  app
+    .add_system(
+      hierro::Stage::Update,
+      [&gated, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
+        world.read_events(cursor, [&](const int& value) { gated.push_back(value); });
+      }
+    )
+    .reads<hierro::Events<int>>()
+    .run_if([&](const hierro::World&) { return gate; });
 
   RETURN_IF_ERROR(app.update());
-  test::check(first == std::vector<int>({ 1 }), "first EventReader sees a current-frame event");
-  test::check(second == std::vector<int>({ 1 }), "independent EventReader keeps its own cursor");
-  test::check(gated.empty(), "run_if skipped EventReader does not consume events");
+  test::check(first == std::vector<int>({ 1 }), "first EventCursor sees a current-frame event");
+  test::check(second == std::vector<int>({ 1 }), "independent EventCursor keeps its own cursor");
+  test::check(gated.empty(), "run_if skipped EventCursor does not consume events");
 
   gate = true;
   RETURN_IF_ERROR(app.update());
   test::check(
     first == std::vector<int>({ 1, 2 }) && second == std::vector<int>({ 1, 2 }),
-    "independent EventReader cursors do not interfere"
+    "independent EventCursor cursors do not interfere"
   );
   test::check(
     gated == std::vector<int>({ 1, 2 }),
-    "a skipped EventReader catches up on the next frame"
+    "a skipped EventCursor catches up on the next frame"
   );
 
   hierro::App fixed;
@@ -782,16 +786,24 @@ hierro::Status run_event_cursors() {
   fixed.add_event<int>();
   int fixed_sent = 0;
   std::vector<int> fixed_seen;
-  fixed.add_system(hierro::Stage::FixedUpdate, [&](hierro::EventWriter<int> writer) {
-    writer.send(++fixed_sent);
-  });
-  fixed.add_system(hierro::Stage::FixedUpdate, [&](hierro::EventReader<int> reader) {
-    reader.for_each([&](const int& value) { fixed_seen.push_back(value); });
-  });
+  fixed
+    .add_system(
+      hierro::Stage::FixedUpdate,
+      [&](hierro::World& world) { world.send_event(++fixed_sent); }
+    )
+    .writes<hierro::Events<int>>();
+  fixed
+    .add_system(
+      hierro::Stage::FixedUpdate,
+      [&fixed_seen, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
+        world.read_events(cursor, [&](const int& value) { fixed_seen.push_back(value); });
+      }
+    )
+    .reads<hierro::Events<int>>();
   RETURN_IF_ERROR(fixed.update());
   test::check(
     fixed_seen == std::vector<int>({ 1, 2, 3 }),
-    "an EventReader cursor advances once per FixedUpdate step without duplicates"
+    "an EventCursor advances once per FixedUpdate step without duplicates"
   );
   return hierro::Ok();
 }

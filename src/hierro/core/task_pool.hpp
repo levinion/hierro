@@ -1,8 +1,10 @@
 #pragma once
 
 #include "hierro/core/function.hpp"
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <memory>
@@ -41,6 +43,48 @@ public:
     return this->worker_count_;
   }
 
+  // A synchronous data-parallel loop. The calling thread participates, so
+  // the work is complete when this function returns.
+  template<typename Fn>
+  void parallel_for(size_t count, size_t min_batch_size, Fn&& fn) {
+    if (count == 0) {
+      return;
+    }
+    const size_t batch = std::max<size_t>(min_batch_size, 1);
+    if (this->worker_count_ <= 1 || count <= batch || TaskPool::current_worker_pool_ != nullptr) {
+      fn(size_t { 0 }, count);
+      return;
+    }
+    const size_t chunks = std::min<size_t>(this->worker_count_, (count + batch - 1) / batch);
+    const size_t chunk_size = (count + chunks - 1) / chunks;
+    std::atomic<size_t> next { 0 };
+    std::atomic<size_t> done { 0 };
+    std::mutex mutex;
+    std::condition_variable condition;
+    const auto work = [&] {
+      while (true) {
+        const size_t index = next.fetch_add(1, std::memory_order_relaxed);
+        if (index >= chunks) {
+          break;
+        }
+        const size_t begin = index * chunk_size;
+        const size_t end = std::min(count, begin + chunk_size);
+        fn(begin, end);
+      }
+      {
+        std::lock_guard lock(mutex);
+        done.fetch_add(1, std::memory_order_release);
+        condition.notify_all();
+      }
+    };
+    for (size_t i = 0; i + 1 < chunks; ++i) {
+      this->submit(work);
+    }
+    work();
+    std::unique_lock lock(mutex);
+    condition.wait(lock, [&] { return done.load(std::memory_order_acquire) == chunks; });
+  }
+
   template<typename F>
   auto spawn_async(F&& fn) -> AsyncTask<std::invoke_result_t<std::decay_t<F>>>;
 
@@ -61,6 +105,7 @@ private:
 
   void worker_loop();
 
+  inline static thread_local TaskPool* current_worker_pool_ = nullptr;
   uint32_t worker_count_ = 0;
   std::mutex mutex_;
   std::condition_variable condition_;

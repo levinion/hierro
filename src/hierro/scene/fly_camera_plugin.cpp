@@ -1,7 +1,6 @@
 #include "hierro/scene/fly_camera_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/input.hpp"
-#include "hierro/core/system_param.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/scene/components.hpp"
@@ -40,28 +39,27 @@ hierro::Status FlyCameraPlugin::build(App& app) {
   app
     .add_system(
       Stage::PostUpdate,
-      [this](
-        Res<Time> time,
-        Res<Input> input,
-        TryRes<UiInputCapture> capture,
-        TryResMut<CursorOptions> cursor_options,
-        ResMut<Events<AppExit>> exits,
-        Query<Write<Transform>, Read<Camera>, Write<FlyCamera>> query
-      ) -> hierro::Status {
-        if (input->just_pressed(Key::Escape)) {
-          exits->send(AppExit { 0 });
+      [this](World& world) -> hierro::Status {
+        auto* time = world.try_resource<Time>();
+        auto* input = world.try_resource<Input>();
+        if (!time || !input) {
+          return hierro::FailedPrecondition("FlyCamera requires Time and Input resources");
         }
-
-        const auto* capture_value = capture.get();
-        const bool want_mouse = capture_value && capture_value->want_mouse;
-        const bool want_keyboard = capture_value && capture_value->want_keyboard;
+        auto* capture = world.try_resource<UiInputCapture>();
+        auto* cursor_options = world.try_resource<CursorOptions>();
+        const bool want_mouse = capture && capture->want_mouse;
+        const bool want_keyboard = capture && capture->want_keyboard;
+        if (input->just_pressed(Key::Escape)) {
+          world.send_event(AppExit { 0 });
+        }
         const bool look = input->pressed(MouseButton::Right) && !want_mouse;
-        if (auto* options = cursor_options.get(); options) {
-          options->locked = look;
+        if (cursor_options) {
+          cursor_options->locked = look;
         }
         this->cursor_locked_ = look;
 
-        query.each(
+        auto view = world.registry().view<Transform, const Camera, FlyCamera>();
+        view.each(
           [&](entt::entity entity, Transform& transform, const Camera& camera, FlyCamera& fly) {
             if (!camera.active) {
               return;
@@ -122,7 +120,7 @@ hierro::Status FlyCameraPlugin::build(App& app) {
               transform.position += glm::normalize(movement) * speed * time->delta_seconds;
             }
             if (look || moved) {
-              query.template mark_changed<Transform>(entity);
+              world.mark_changed<Transform>(entity);
             }
           }
         );
@@ -132,5 +130,4 @@ hierro::Status FlyCameraPlugin::build(App& app) {
     .main_thread();
   return hierro::Ok();
 }
-
 } // namespace hierro

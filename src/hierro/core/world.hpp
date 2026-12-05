@@ -3,6 +3,7 @@
 #include <entt/entt.hpp>
 #include "hierro/core/status.hpp"
 #include "hierro/core/change_tracking.hpp"
+#include "hierro/core/events.hpp"
 #include "hierro/core/hierarchy.hpp"
 #include <algorithm>
 #include <vector>
@@ -103,6 +104,18 @@ public:
     if (this->registry_.valid(entity) && this->registry_.all_of<T>(entity)) {
       this->registry_.patch<T>(entity, [](T&) {});
     }
+  }
+
+  template<typename T, typename Fn>
+  void read_events(EventCursor<T>& cursor, Fn&& fn) const {
+    if (const auto* events = this->try_resource<Events<T>>()) {
+      events->read(cursor, std::forward<Fn>(fn));
+    }
+  }
+
+  template<typename T>
+  void send_event(T event) {
+    this->ensure_resource<Events<T>>().send(std::move(event));
   }
 
   template<typename T, typename... Args>

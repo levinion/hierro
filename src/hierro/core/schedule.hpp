@@ -3,18 +3,12 @@
 #include "hierro/core/commands.hpp"
 #include "hierro/core/function.hpp"
 #include "hierro/core/status.hpp"
-#include "hierro/core/system_param.hpp"
 #include "hierro/core/task_pool.hpp"
 #include "hierro/core/world.hpp"
 #include <array>
-#include <cstdint>
 #include <functional>
-#include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
-#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -35,7 +29,6 @@ enum class Stage : uint8_t {
   Count,
 };
 
-using SystemFn = std::function<hierro::Status(World&)>;
 using SystemSetId = entt::id_type;
 
 template<typename Tag>
@@ -46,6 +39,29 @@ constexpr SystemSetId system_set_id() {
 struct FixedTimeConfig {
   float step_seconds = 1.f / 60.f;
   uint32_t max_steps_per_frame = 4;
+};
+
+struct AccessSet {
+  std::unordered_set<entt::id_type> reads;
+  std::unordered_set<entt::id_type> writes;
+  bool exclusive = true;
+
+  bool conflicts_with(const AccessSet& other) const {
+    if (this->exclusive || other.exclusive) {
+      return true;
+    }
+    for (const auto id : this->writes) {
+      if (other.reads.contains(id) || other.writes.contains(id)) {
+        return true;
+      }
+    }
+    for (const auto id : other.writes) {
+      if (this->reads.contains(id)) {
+        return true;
+      }
+    }
+    return false;
+  }
 };
 
 template<typename T>
@@ -111,7 +127,6 @@ private:
     MoveOnlyFunction<hierro::Status(World&, Commands&)> call;
     AccessSet access;
     bool main_thread = false;
-    bool exclusive = false;
     bool uses_commands = false;
     std::vector<SystemSetId> sets;
     std::vector<SystemSetId> before_sets;
@@ -162,46 +177,34 @@ public:
   SystemBuilder& after();
   SystemBuilder& before_system(std::string_view name);
   SystemBuilder& after_system(std::string_view name);
-  SystemBuilder& run_if(std::function<bool(const World&)> condition);
-
   template<typename Fn>
-    requires std::is_invocable_v<Fn&, const World&>
-  SystemBuilder& run_if(Fn&& fn) {
-    return this->run_if(std::function<bool(const World&)>(std::forward<Fn>(fn)));
+  SystemBuilder& run_if(Fn&& fn);
+
+  template<typename... Ts>
+  SystemBuilder& reads() {
+    if (this->schedule_) {
+      auto& access = this->schedule_->node(this->stage_, this->index_).access;
+      access.exclusive = false;
+      (access.reads.insert(entt::type_hash<Ts>::value()), ...);
+      this->schedule_->invalidate();
+    }
+    return *this;
   }
 
-  template<typename Fn>
-    requires(!std::is_invocable_v<Fn&, const World&> && std::is_invocable_v<Fn&, World&>)
-  SystemBuilder& run_if(Fn&& fn) {
-    return this->run_if(
-      std::function<bool(const World&)>([fn = std::forward<Fn>(fn)](const World& world) mutable {
-        return static_cast<bool>(fn(const_cast<World&>(world)));
-      })
-    );
-  }
-
-  template<typename Fn>
-    requires(
-      !std::is_invocable_v<Fn&, const World&> && !std::is_invocable_v<Fn&, World&>
-      && std::is_invocable_v<Fn&>
-    )
-  SystemBuilder& run_if(Fn&& fn) {
-    return this->run_if(
-      std::function<bool(const World&)>([fn = std::forward<Fn>(fn)](const World&) mutable {
-        return static_cast<bool>(fn());
-      })
-    );
+  template<typename... Ts>
+  SystemBuilder& writes() {
+    if (this->schedule_) {
+      auto& access = this->schedule_->node(this->stage_, this->index_).access;
+      access.exclusive = false;
+      (access.writes.insert(entt::type_hash<Ts>::value()), ...);
+      this->schedule_->invalidate();
+    }
+    return *this;
   }
 
   SystemBuilder& main_thread();
-
   template<typename F>
-  SystemBuilder add_system(Stage stage, F&& fn) {
-    if (!this->schedule_) {
-      return {};
-    }
-    return this->schedule_->add_system(stage, std::forward<F>(fn));
-  }
+  SystemBuilder add_system(Stage stage, F&& fn);
 
 private:
   friend class Schedule;
@@ -224,36 +227,8 @@ public:
   SetBuilder& before();
   template<typename Other>
   SetBuilder& after();
-  SetBuilder& run_if(std::function<bool(const World&)> condition);
-
   template<typename Fn>
-    requires std::is_invocable_v<Fn&, const World&>
-  SetBuilder& run_if(Fn&& fn) {
-    return this->run_if(std::function<bool(const World&)>(std::forward<Fn>(fn)));
-  }
-
-  template<typename Fn>
-    requires(!std::is_invocable_v<Fn&, const World&> && std::is_invocable_v<Fn&, World&>)
-  SetBuilder& run_if(Fn&& fn) {
-    return this->run_if(
-      std::function<bool(const World&)>([fn = std::forward<Fn>(fn)](const World& world) mutable {
-        return static_cast<bool>(fn(const_cast<World&>(world)));
-      })
-    );
-  }
-
-  template<typename Fn>
-    requires(
-      !std::is_invocable_v<Fn&, const World&> && !std::is_invocable_v<Fn&, World&>
-      && std::is_invocable_v<Fn&>
-    )
-  SetBuilder& run_if(Fn&& fn) {
-    return this->run_if(
-      std::function<bool(const World&)>([fn = std::forward<Fn>(fn)](const World&) mutable {
-        return static_cast<bool>(fn());
-      })
-    );
-  }
+  SetBuilder& run_if(Fn&& fn);
 
 private:
   friend class Schedule;
@@ -264,141 +239,6 @@ private:
   SystemSetId id_ = 0;
 };
 
-// Parameter trait helpers.
-template<typename T>
-struct SystemFunctionTraits;
-
-template<typename R, typename... Args>
-struct SystemFunctionTraits<R(Args...)> {
-  using Result = R;
-  using ArgsTuple = std::tuple<Args...>;
-};
-
-template<typename R, typename... Args>
-struct SystemFunctionTraits<R (*)(Args...)>: SystemFunctionTraits<R(Args...)> {};
-
-template<typename R, typename... Args>
-struct SystemFunctionTraits<R (*)(Args...) noexcept>: SystemFunctionTraits<R(Args...)> {};
-
-template<typename C, typename R, typename... Args>
-struct SystemFunctionTraits<R (C::*)(Args...)>: SystemFunctionTraits<R(Args...)> {};
-
-template<typename C, typename R, typename... Args>
-struct SystemFunctionTraits<R (C::*)(Args...) noexcept>: SystemFunctionTraits<R(Args...)> {};
-
-template<typename C, typename R, typename... Args>
-struct SystemFunctionTraits<R (C::*)(Args...) const>: SystemFunctionTraits<R(Args...)> {};
-
-template<typename C, typename R, typename... Args>
-struct SystemFunctionTraits<R (C::*)(Args...) const noexcept>: SystemFunctionTraits<R(Args...)> {};
-
-template<typename F>
-  requires std::is_class_v<std::decay_t<F>> && requires { &std::decay_t<F>::operator(); }
-struct SystemFunctionTraits<F>: SystemFunctionTraits<decltype(&std::decay_t<F>::operator())> {};
-
-namespace detail {
-  template<typename Tuple, size_t... I>
-  auto make_param_state(std::index_sequence<I...>) {
-    using StateTuple = std::tuple<ParamStateType<std::tuple_element_t<I, Tuple>>...>;
-    return StateTuple { ParamState<ParamType<std::tuple_element_t<I, Tuple>>>::make()... };
-  }
-
-  template<typename Tuple, typename State, size_t... I>
-  auto make_system_params(World& world, State& state, std::index_sequence<I...>) {
-    return std::tuple<ParamType<std::tuple_element_t<I, Tuple>>...> {
-      make_param_with_state<ParamType<std::tuple_element_t<I, Tuple>>>(world, std::get<I>(state))...
-    };
-  }
-
-  template<typename Tuple, typename Params, size_t... I>
-  bool params_available(const Params& params, std::index_sequence<I...>) {
-    return (
-      ParamTraits<ParamType<std::tuple_element_t<I, Tuple>>>::available(std::get<I>(params)) && ...
-    );
-  }
-
-  template<typename F, typename Tuple, typename Params, size_t... I>
-  hierro::Status invoke_system(F& fn, Params& params, std::index_sequence<I...>) {
-    using R = std::invoke_result_t<F&, std::tuple_element_t<I, Tuple>...>;
-    if constexpr (std::is_void_v<R>) {
-      std::invoke(fn, std::get<I>(params)...);
-      return hierro::Ok();
-    } else {
-      return std::invoke(fn, std::get<I>(params)...);
-    }
-  }
-
-  template<typename Tuple, typename Params, size_t... I>
-  void append_commands(Params& params, Commands& target, std::index_sequence<I...>) {
-    auto append = [&target](auto& param) {
-      using T = std::remove_cvref_t<decltype(param)>;
-      if constexpr (std::is_same_v<T, Commands>) {
-        target.append(std::move(param));
-      }
-    };
-    (append(std::get<I>(params)), ...);
-  }
-} // namespace detail
-
-template<typename F>
-SystemBuilder Schedule::add_system(Stage stage, F&& fn) {
-  if (static_cast<size_t>(stage) >= kStageCount) {
-    return {};
-  }
-  auto& systems = this->systems_[static_cast<size_t>(stage)];
-  const size_t index = systems.size();
-  SystemNode node;
-  node.stage = stage;
-  using Decayed = std::decay_t<F>;
-  if constexpr (std::is_invocable_v<Decayed&, World&>) {
-    using Result = std::invoke_result_t<Decayed&, World&>;
-    static_assert(
-      std::is_void_v<Result> || std::is_convertible_v<Result, hierro::Status>,
-      "systems must return void or hierro::Status"
-    );
-    node.access.exclusive = true;
-    node.exclusive = true;
-    node.main_thread = true;
-    node.call = [fn = std::forward<F>(fn)](World& world, Commands&) mutable -> hierro::Status {
-      if constexpr (std::is_void_v<Result>) {
-        fn(world);
-        return hierro::Ok();
-      } else {
-        return fn(world);
-      }
-    };
-  } else {
-    using Traits = SystemFunctionTraits<Decayed>;
-    using ArgsTuple = typename Traits::ArgsTuple;
-    constexpr size_t count = std::tuple_size_v<ArgsTuple>;
-    using Indices = std::make_index_sequence<count>;
-    AccessSet access;
-    [&]<size_t... I>(std::index_sequence<I...>) {
-      (access.merge(ParamTraits<ParamType<std::tuple_element_t<I, ArgsTuple>>>::access()), ...);
-    }(Indices {});
-    node.access = access;
-    node.uses_commands = access.uses_commands;
-    auto param_state = detail::make_param_state<ArgsTuple>(Indices {});
-    node.call = [fn = std::forward<F>(fn), param_state = std::move(param_state)](
-                  World& world,
-                  Commands& commands
-                ) mutable -> hierro::Status {
-      auto params = detail::make_system_params<ArgsTuple>(world, param_state, Indices {});
-      if (!detail::params_available<ArgsTuple>(params, Indices {})) {
-        return hierro::FailedPrecondition("required system resource is not registered");
-      }
-      const auto status = detail::invoke_system<Decayed, ArgsTuple>(fn, params, Indices {});
-      if (status) {
-        detail::append_commands<ArgsTuple>(params, commands, Indices {});
-      }
-      return status;
-    };
-  }
-  systems.push_back(std::move(node));
-  this->invalidate();
-  return SystemBuilder(this, stage, index);
-}
-
 template<typename Tag>
 SetBuilder Schedule::configure_set(Stage stage) {
   const SystemSetId id = system_set_id<Tag>();
@@ -406,54 +246,6 @@ SetBuilder Schedule::configure_set(Stage stage) {
   config.stage = stage;
   this->invalidate();
   return SetBuilder(this, id);
-}
-
-inline SystemBuilder& SystemBuilder::named(std::string name) {
-  if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_).name = std::move(name);
-    this->schedule_->invalidate();
-  }
-  return *this;
-}
-
-inline SystemBuilder& SystemBuilder::before_system(std::string_view name) {
-  if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_).before_systems.emplace_back(name);
-    this->schedule_->invalidate();
-  }
-  return *this;
-}
-
-inline SystemBuilder& SystemBuilder::after_system(std::string_view name) {
-  if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_).after_systems.emplace_back(name);
-    this->schedule_->invalidate();
-  }
-  return *this;
-}
-
-inline SystemBuilder& SystemBuilder::run_if(std::function<bool(const World&)> condition) {
-  if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_).run_if.push_back(std::move(condition));
-    this->schedule_->invalidate();
-  }
-  return *this;
-}
-
-inline SystemBuilder& SystemBuilder::main_thread() {
-  if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_).main_thread = true;
-    this->schedule_->invalidate();
-  }
-  return *this;
-}
-
-inline SetBuilder& SetBuilder::run_if(std::function<bool(const World&)> condition) {
-  if (this->schedule_) {
-    this->schedule_->sets_[this->id_].run_if.push_back(std::move(condition));
-    this->schedule_->invalidate();
-  }
-  return *this;
 }
 
 template<typename SetTag>
@@ -503,3 +295,5 @@ SetBuilder& SetBuilder::after() {
 }
 
 } // namespace hierro
+
+#include "hierro/core/schedule_add_system.hpp"
