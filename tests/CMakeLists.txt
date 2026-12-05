@@ -181,6 +181,7 @@ if(HIERRO_BUILD_SCENE)
   hierro_add_scene_test(scene_extract test_scene_extract.cpp)
   hierro_add_scene_test(culling test_culling.cpp)
   hierro_add_scene_test(render_plugins test_render_plugins.cpp)
+  target_link_libraries(hierro_test_render_plugins PRIVATE hierro::ui)
   hierro_add_scene_test(raytrace test_raytrace.cpp)
 endif()
 

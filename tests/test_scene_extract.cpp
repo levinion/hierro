@@ -241,6 +241,99 @@ hierro::Status run_end_to_end() {
   return hierro::Ok();
 }
 
+hierro::Status run_secondary_cameras() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  hierro::World scene;
+  auto& resources = renderer->resources();
+
+  const auto primary_low = create_entity(scene, "primary_low");
+  scene.registry().emplace<hierro::Camera>(
+    primary_low,
+    hierro::Camera {
+      .fov_y_deg = 60.f,
+      .order = 2,
+    }
+  );
+  const auto primary = create_entity(scene, "primary");
+  scene.registry().emplace<hierro::Camera>(
+    primary,
+    hierro::Camera {
+      .fov_y_deg = 55.f,
+      .order = 0,
+    }
+  );
+
+  const auto secondary_b = create_entity(scene, "secondary_b");
+  scene.registry().emplace<hierro::Camera>(
+    secondary_b,
+    hierro::Camera {
+      .active = true,
+      .order = 2,
+      .target =
+        hierro::CameraTarget {
+          .kind = hierro::CameraTargetKind::Image,
+          .image_name = "camera.secondary_b",
+          .extent = { 640, 480 },
+          .format = hierro::Format::eR8G8B8A8Srgb,
+        },
+    }
+  );
+  const auto secondary_a = create_entity(scene, "secondary_a");
+  scene.registry().emplace<hierro::Camera>(
+    secondary_a,
+    hierro::Camera {
+      .active = true,
+      .order = 1,
+      .target =
+        hierro::CameraTarget {
+          .kind = hierro::CameraTargetKind::Image,
+          .image_name = "camera.secondary_a",
+          .extent = { 320, 160 },
+          .format = hierro::Format::eR8G8B8A8Srgb,
+        },
+    }
+  );
+  const auto inactive_secondary = create_entity(scene, "inactive_secondary");
+  scene.registry().emplace<hierro::Camera>(
+    inactive_secondary,
+    hierro::Camera {
+      .active = false,
+      .order = 0,
+      .target =
+        hierro::CameraTarget {
+          .kind = hierro::CameraTargetKind::Image,
+          .image_name = "camera.inactive",
+          .extent = { 128, 128 },
+        },
+    }
+  );
+
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 2.f));
+  const auto& main_camera = scene.registry().ctx().get<hierro::FrameCamera>();
+  test::check(
+    main_camera.valid && main_camera.fov_y_deg == 55.f,
+    "extract selects the lowest-order primary Camera for FrameCamera"
+  );
+  test::check(
+    std::abs(main_camera.aspect_ratio - 2.f) < 1.e-6f,
+    "FrameCamera keeps the primary window aspect ratio"
+  );
+
+  const auto& secondary = scene.registry().ctx().get<hierro::FrameSecondaryCameras>();
+  test::check(secondary.cameras.size() == 2, "extract collects active image cameras");
+  test::check(
+    secondary.cameras[0].image_name == "camera.secondary_a" && secondary.cameras[0].order == 1
+      && secondary.cameras[1].image_name == "camera.secondary_b" && secondary.cameras[1].order == 2,
+    "secondary cameras are sorted by order"
+  );
+  test::check(
+    std::abs(secondary.cameras[0].aspect_ratio - 2.f) < 1.e-6f
+      && std::abs(secondary.cameras[1].aspect_ratio - 4.f / 3.f) < 1.e-6f,
+    "secondary camera projections use their own target extents"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_gltf_import() {
   constexpr uint32_t W = 64, H = 64;
   const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -819,5 +912,6 @@ int main() {
   EXIT_IF_ERROR(run_async_gltf_loading());
   EXIT_IF_ERROR(run_local_lights_and_alpha_modes());
   EXIT_IF_ERROR(run_alpha_cutoff_extract());
+  EXIT_IF_ERROR(run_secondary_cameras());
   return test::report();
 }

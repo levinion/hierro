@@ -1,4 +1,6 @@
 #include "scene_test_support.hpp"
+#include "hierro/ui/ui_builder.hpp"
+#include "hierro/ui/ui_render_plugin.hpp"
 #include "hierro/scene.hpp"
 
 namespace {
@@ -400,6 +402,149 @@ hierro::Status run_skybox() {
   const int bottom = sample(32, H - 5);
   test::check(top > 15, "skybox renders a non-black sky");
   test::check(std::abs(top - bottom) > 10, "skybox renders a vertical sky gradient");
+  return hierro::Ok();
+}
+
+hierro::Status run_secondary_camera_and_graph_ui() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(
+    hierro::RenderConfig { W, H, hierro::Format::eR8G8B8A8Unorm }
+  );
+  const auto color = add_test_color_target(app);
+  app.add_system(hierro::Stage::Startup, [color](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("secondary camera test requires RenderPlugin");
+    }
+    render->graph().export_image(color);
+    auto& environment = world.resource<hierro::Environment>();
+    environment.ibl_intensity = 0.f;
+    environment.draw_skybox = false;
+    return hierro::Ok();
+  });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = color;
+  forward.hdr_target = false;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  hierro::SecondaryCameraConfig secondary;
+  secondary.targets.push_back(
+    hierro::SecondaryCameraTargetSpec {
+      .image_name = "camera.pip",
+      .extent = { 32, 32 },
+      .format = hierro::Format::eR8G8B8A8Srgb,
+      .draw_skybox = false,
+    }
+  );
+  app.add_plugin<hierro::SecondaryCameraPlugin>(secondary);
+  hierro::UiRenderConfig ui_config;
+  ui_config.target = color;
+  ui_config.extra_read_image_names.push_back("camera.pip");
+  app.add_plugin<hierro::UiRenderPlugin>(ui_config);
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("secondary camera test requires RenderPlugin");
+    }
+    auto& resources = render->resources();
+    ASSIGN_OR_RETURN(
+      auto mesh,
+      resources.add_mesh("secondary_camera_cube", hierro::MeshData::cube())
+    );
+    auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+    hierro::StandardMaterial material;
+    material.base_color = { 0.9f, 0.02f, 0.02f, 1.f };
+    material.emissive = { 2.f, 0.0f, 0.0f };
+    const auto material_handle = materials.add(material);
+    world.spawn(
+      hierro::Transform { .position = { 8.f, 0.f, 0.f }, .scale = { 2.f, 2.f, 2.f } },
+      hierro::MeshRenderer { mesh, {}, {}, true, material_handle }
+    );
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
+      hierro::Camera {}
+    );
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 8.f, 0.f, 0.f }),
+      hierro::Camera {
+        .fov_y_deg = 45.f,
+        .near_plane = 0.1f,
+        .far_plane = 100.f,
+        .active = true,
+        .order = 1,
+        .target =
+          hierro::CameraTarget {
+            .kind = hierro::CameraTargetKind::Image,
+            .image_name = "camera.pip",
+            .extent = { 32, 32 },
+            .format = hierro::Format::eR8G8B8A8Srgb,
+          },
+        .clear_color = { 0.f, 0.f, 0.f, 1.f },
+      }
+    );
+    hierro::DirectionalLight light;
+    light.intensity = 0.f;
+    light.cast_shadows = false;
+    world.spawn(light);
+    return hierro::Ok();
+  });
+  app.add_system(hierro::Stage::Update, [](hierro::World& world) {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return;
+    }
+    const auto pip = render->graph().find_image("camera.pip");
+    if (!pip) {
+      return;
+    }
+    hierro::UiBuilder builder(hierro::ui_layer::kOverlay);
+    builder.add_graph_image(hierro::UiRect { 16, 16, 32, 32 }, *pip, glm::vec4(4.f), 0xffffffffu);
+    if (auto* queue = world.try_resource<hierro::UiDrawQueue>(); queue) {
+      builder.submit(*queue);
+    }
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto main_snapshot, render->get_renderer().snapshot(color));
+  const auto pip_image = render->graph().find_image("camera.pip");
+  test::check(pip_image.has_value(), "secondary camera publishes its RenderGraph image");
+  ASSIGN_OR_RETURN(auto pip_snapshot, render->get_renderer().snapshot(*pip_image));
+  uint32_t pip_red = 0;
+  for (size_t i = 0; i + 3 < pip_snapshot.pixels.size(); i += 4) {
+    if (pip_snapshot.pixels[i] > 20 && pip_snapshot.pixels[i] > pip_snapshot.pixels[i + 2] + 10) {
+      ++pip_red;
+    }
+  }
+  test::check(pip_red > 0, "secondary camera renders a scene object visible only to it");
+  uint32_t main_red_outside_pip = 0;
+  for (uint32_t y = 0; y < H; ++y) {
+    for (uint32_t x = 0; x < W; ++x) {
+      if (x >= 16 && x < 48 && y >= 16 && y < 48) {
+        continue;
+      }
+      const size_t i = (size_t(y) * W + x) * 4;
+      if (
+        main_snapshot.pixels[i] > 20 && main_snapshot.pixels[i] > main_snapshot.pixels[i + 2] + 10
+      ) {
+        ++main_red_outside_pip;
+      }
+    }
+  }
+  test::check(main_red_outside_pip == 0, "primary camera does not see the secondary-only object");
+  bool pip_region_nonempty = false;
+  for (uint32_t y = 18; y < 46; ++y) {
+    for (uint32_t x = 18; x < 46; ++x) {
+      const size_t i = (size_t(y) * W + x) * 4;
+      pip_region_nonempty = pip_region_nonempty || main_snapshot.pixels[i] > 10;
+    }
+  }
+  test::check(
+    pip_region_nonempty,
+    "UiBuilder::add_graph_image displays the offscreen camera image"
+  );
   return hierro::Ok();
 }
 
@@ -1277,6 +1422,7 @@ int main() {
   EXIT_IF_ERROR(run_point_light());
   EXIT_IF_ERROR(run_skybox());
   EXIT_IF_ERROR(run_default_plugins_headless());
+  EXIT_IF_ERROR(run_secondary_camera_and_graph_ui());
   EXIT_IF_ERROR(run_shader_hot_reload());
   EXIT_IF_ERROR(run_rt_fallback_combinations());
   EXIT_IF_ERROR(run_missing_ssr_fallback_prerequisite());

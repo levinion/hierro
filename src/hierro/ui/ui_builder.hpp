@@ -41,6 +41,13 @@ public:
     uint32_t tint_rgba = 0xffffffffu,
     bool premultiplied = false
   );
+  void add_graph_image(
+    UiRect rect,
+    ImageId graph_image,
+    glm::vec4 radii = {},
+    uint32_t tint_rgba = 0xffffffffu,
+    bool premultiplied = false
+  );
   void add_text(
     const FontAtlas& font,
     glm::vec2 pos,

@@ -7,6 +7,8 @@
 #include <entt/entt.hpp>
 #include "hierro/core/status.hpp"
 #include <cstdint>
+#include <array>
+#include <string>
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -60,6 +62,26 @@ struct FrameCamera {
   float far_plane = 100.f;
   float aspect_ratio = 1.f;
   bool valid = false;
+};
+
+struct SecondaryCameraFrame {
+  uint32_t entity_id = 0;
+  int32_t order = 0;
+  std::string image_name;
+  Extent2D extent {};
+  Format format = Format::eR8G8B8A8Srgb;
+  std::array<float, 4> clear_color { 0.04f, 0.05f, 0.08f, 1.f };
+  glm::mat4 view { 1.f };
+  glm::mat4 proj { 1.f };
+  glm::vec3 camera_pos { 0.f };
+  float fov_y_deg = 45.f;
+  float near_plane = 0.1f;
+  float far_plane = 100.f;
+  float aspect_ratio = 1.f;
+};
+
+struct FrameSecondaryCameras {
+  std::vector<SecondaryCameraFrame> cameras;
 };
 
 struct FrameLights {

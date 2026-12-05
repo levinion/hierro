@@ -26,15 +26,18 @@ namespace {
 struct HudState {
   hierro::FontAtlas font;
   hierro::MainRendererMode renderer = hierro::MainRendererMode::Deferred;
+  bool pip_enabled = true;
+  bool show_pip = true;
 };
 
-hierro::Status setup_native_hud(hierro::World& world, hierro::MainRendererMode renderer) {
+hierro::Status
+setup_native_hud(hierro::World& world, hierro::MainRendererMode renderer, bool pip_enabled) {
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("native HUD requires RenderPlugin");
   }
   ASSIGN_OR_RETURN(auto font, hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2));
-  world.insert_resource<HudState>(HudState { std::move(font), renderer });
+  world.insert_resource<HudState>(HudState { std::move(font), renderer, pip_enabled, true });
   return hierro::Ok();
 }
 
@@ -49,6 +52,11 @@ void draw_native_hud(hierro::World& world) {
   const char* renderer = hud->renderer == hierro::MainRendererMode::Deferred
     ? "DEFERRED"
     : (hud->renderer == hierro::MainRendererMode::Forward ? "FORWARD" : "RAYTRACE");
+  if (
+    auto* input = world.try_resource<hierro::Input>(); input && input->just_pressed(hierro::Key::F2)
+  ) {
+    hud->show_pip = !hud->show_pip;
+  }
   char label[64];
   std::snprintf(label, sizeof(label), "FPS %3.0f    %s", fps, renderer);
   const glm::vec2 text_size = hud->font.measure_text(label);
@@ -92,6 +100,25 @@ void draw_native_hud(hierro::World& world) {
     label,
     0xffffffffu
   );
+  if (hud->pip_enabled && hud->show_pip) {
+    const auto pip_image = render->graph().find_image("camera.pip");
+    if (pip_image) {
+      const int32_t pip_width = 320;
+      const int32_t pip_height = 180;
+      const int32_t pip_x = std::max(12, int32_t(extent.width) - pip_width - 20);
+      const int32_t pip_y = std::max(12, int32_t(extent.height) - pip_height - 20);
+      const hierro::UiRect pip_bounds { pip_x, pip_y, pip_width, pip_height };
+      builder.add_shadow(pip_bounds, glm::vec4(12.f), glm::vec2(0.f, 5.f), 10.f, 0x00000099u);
+      builder.add_rounded_rect(pip_bounds, glm::vec4(12.f), 0x101820ccu, 1.f, 0xffffff44u);
+      builder.add_graph_image(pip_bounds, *pip_image, glm::vec4(12.f), 0xffffffffu);
+      builder.add_text(
+        hud->font,
+        glm::vec2(float(pip_x) + 8.f, float(pip_y) + hud->font.ascent() + 4.f),
+        "PIP",
+        0xffffffffu
+      );
+    }
+  }
   if (auto* queue = world.try_resource<hierro::UiDrawQueue>(); queue) {
     builder.submit(*queue);
   }
@@ -161,6 +188,25 @@ hierro::Status setup_sponza_environment(hierro::World& world) {
   camera.fov_y_deg = 65.f;
   camera.near_plane = 0.1f;
   camera.far_plane = 120.f;
+
+  world.spawn(
+    hierro::Transform::looking_at({ -2.f, 7.f, 1.f }, { -6.f, 1.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {
+      .fov_y_deg = 55.f,
+      .near_plane = 0.1f,
+      .far_plane = 120.f,
+      .active = true,
+      .order = 1,
+      .target =
+        hierro::CameraTarget {
+          .kind = hierro::CameraTargetKind::Image,
+          .image_name = "camera.pip",
+          .extent = { 384, 216 },
+          .format = hierro::Format::eR8G8B8A8Srgb,
+        },
+      .clear_color = { 0.04f, 0.05f, 0.08f, 1.f },
+    }
+  );
 
   auto& environment = world.ensure_resource<hierro::Environment>();
   environment.ibl_intensity = 0.35f;
@@ -303,7 +349,7 @@ void print_usage() {
     "  --culling none|frustum|occlusion|hiz|both  --log-culling\n"
     "  --sync-load                    block on glTF loading instead of using the background loader\n"
     "  --rt-fallback  --no-ssr-rt-fallback  --no-ssgi-rt-fallback  --no-rt-fallback\n"
-    "  --no-debug-ui  --no-ssr  --no-ssgi\n"
+    "  --no-debug-ui  --no-ssr  --no-ssgi  --no-pip\n"
     "  --no-shadows  --no-skybox  --no-post-process  --no-bloom\n"
   );
 }
@@ -324,6 +370,7 @@ int main(int argc, char** argv) {
   config.enable_ssgi_rt_fallback = default_rt_fallback;
   bool log_culling = false;
   bool no_debug_ui = false;
+  bool no_pip = false;
   bool sync_load = false;
   bool explicit_scene = false;
   bool aa_explicit = false;
@@ -428,6 +475,8 @@ int main(int argc, char** argv) {
       sync_load = true;
     } else if (argument == "--no-debug-ui") {
       no_debug_ui = true;
+    } else if (argument == "--no-pip") {
+      no_pip = true;
     } else if (argument == "--no-shadows") {
       config.enable_shadows = false;
     } else if (argument == "--no-skybox") {
@@ -470,7 +519,12 @@ int main(int argc, char** argv) {
 
   hierro::App app;
   const auto scene_path = *resolved;
-  app.add_plugin<hierro::UiRenderPlugin>();
+  const bool pip_enabled = !no_pip && config.renderer != hierro::MainRendererMode::RayTrace;
+  hierro::UiRenderConfig ui_config;
+  if (pip_enabled) {
+    ui_config.extra_read_image_names.push_back("camera.pip");
+  }
+  app.add_plugin<hierro::UiRenderPlugin>(ui_config);
 #ifdef HIERRO_DEBUG_UI
   if (!no_debug_ui) {
     app.add_plugin<hierro::ImGuiPlugin>();
@@ -489,8 +543,8 @@ int main(int argc, char** argv) {
     )
     .add_system(
       hierro::Stage::Startup,
-      [renderer = config.renderer](hierro::World& world) -> hierro::Status {
-        return setup_native_hud(world, renderer);
+      [renderer = config.renderer, pip_enabled](hierro::World& world) -> hierro::Status {
+        return setup_native_hud(world, renderer, pip_enabled);
       }
     )
     .add_system(hierro::Stage::Update, [](hierro::World& world) { draw_native_hud(world); })
@@ -513,5 +567,17 @@ int main(int argc, char** argv) {
         stats->visible_draws
       );
     });
+  if (pip_enabled) {
+    hierro::SecondaryCameraConfig secondary;
+    secondary.targets.push_back(
+      hierro::SecondaryCameraTargetSpec {
+        .image_name = "camera.pip",
+        .extent = { 384, 216 },
+        .format = hierro::Format::eR8G8B8A8Srgb,
+        .draw_skybox = true,
+      }
+    );
+    app.add_plugin<hierro::SecondaryCameraPlugin>(secondary);
+  }
   EXIT_IF_ERROR(app.run());
 }

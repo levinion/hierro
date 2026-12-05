@@ -1,6 +1,8 @@
 #pragma once
 
 #include "hierro/core/handle.hpp"
+#include "hierro/core/types.hpp"
+#include <array>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
@@ -65,11 +67,23 @@ struct MeshRenderer {
   MaterialHandle material {};
 };
 
+enum class CameraTargetKind : uint8_t { PrimaryWindow = 0, Image = 1 };
+
+struct CameraTarget {
+  CameraTargetKind kind = CameraTargetKind::PrimaryWindow;
+  std::string image_name;
+  Extent2D extent { 512, 512 };
+  Format format = Format::eR8G8B8A8Srgb;
+};
+
 struct Camera {
   float fov_y_deg = 45.f;
   float near_plane = 0.1f;
   float far_plane = 100.f;
   bool active = true;
+  int32_t order = 0;
+  CameraTarget target {};
+  std::array<float, 4> clear_color { 0.04f, 0.05f, 0.08f, 1.f };
 
   glm::mat4 projection(float aspect) const {
     const float safe_aspect = aspect > 0.f ? aspect : 1.f;

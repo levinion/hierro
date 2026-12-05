@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace hierro {
 
@@ -14,6 +15,7 @@ struct UiRenderConfig {
   std::filesystem::path blur_shader_path = "shaders/hierro_ui_blur.spv";
   std::string blur_input_name = "scene.final_color";
   std::string blur_fallback_input_name = "scene.main_color";
+  std::vector<std::string> extra_read_image_names;
 };
 
 class UiRenderPlugin final: public Plugin {

@@ -247,6 +247,37 @@ void UiBuilder::add_backdrop_blur(
   );
 }
 
+void UiBuilder::add_graph_image(
+  UiRect rect,
+  ImageId graph_image,
+  glm::vec4 radii,
+  uint32_t tint_rgba,
+  bool premultiplied
+) {
+  const bool rounded = radii.x > 0.f || radii.y > 0.f || radii.z > 0.f || radii.w > 0.f;
+  uint32_t flags = rounded ? static_cast<uint32_t>(UiDrawFlags::SdfRoundedRect) : 0u;
+  if (premultiplied) {
+    flags |= static_cast<uint32_t>(UiDrawFlags::PremultipliedAlpha);
+  }
+  this->append_quad(
+    float(rect.x),
+    float(rect.y),
+    float(rect.width),
+    float(rect.height),
+    glm::vec4(float(rect.x), float(rect.y), float(rect.width), float(rect.height)),
+    glm::vec2(0.f),
+    glm::vec2(1.f),
+    pack_rgba(tint_rgba),
+    SampledImage {},
+    flags,
+    radii,
+    glm::vec4(0.f),
+    0.f,
+    0.f
+  );
+  this->list_.commands.back().graph_image = graph_image;
+}
+
 void UiBuilder::add_text(
   const FontAtlas& font,
   glm::vec2 pos,

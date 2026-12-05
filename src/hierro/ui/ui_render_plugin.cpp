@@ -78,7 +78,7 @@ std::vector<PluginId> UiRenderPlugin::requires_plugins() const {
 }
 
 std::vector<std::string_view> UiRenderPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "anti_aliasing", "post_process" };
+  return { "main_renderer", "skybox", "anti_aliasing", "post_process", "secondary_camera" };
 }
 
 hierro::Status UiRenderPlugin::build(App& app) {
@@ -197,6 +197,12 @@ hierro::Status UiRenderPlugin::build(App& app) {
     pass.write_color(ColorAttachment { this->config_.target, LoadOp::eLoad, {} });
     if (this->state_->blur_out != INVALID_IMAGE_ID) {
       pass.read(this->state_->blur_out);
+    }
+    for (const auto& name : this->config_.extra_read_image_names) {
+      const auto image = graph.find_image(name);
+      if (image && *image != SWAPCHAIN_ID && *image != this->config_.target) {
+        pass.read(*image);
+      }
     }
     RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
@@ -361,6 +367,10 @@ hierro::Status UiRenderPlugin::build(App& app) {
             const bool premultiplied =
               (command.flags & static_cast<uint32_t>(UiDrawFlags::PremultipliedAlpha)) != 0u;
             RETURN_IF_ERROR(bind_premultiplied(premultiplied));
+            SampledImage command_texture = command.texture;
+            if (command.graph_image != INVALID_IMAGE_ID) {
+              ASSIGN_OR_RETURN(command_texture, ctx.sampled(command.graph_image));
+            }
             if (command.scissor.width == 0 || command.scissor.height == 0) {
               ctx.set_scissor(0, 0, extent.width, extent.height);
             } else {
@@ -376,8 +386,8 @@ hierro::Status UiRenderPlugin::build(App& app) {
                 vertex_address,
                 index_address,
                 glm::vec2(screen_width, screen_height),
-                command.texture.image,
-                command.texture.sampler,
+                command_texture.image,
+                command_texture.sampler,
                 command.flags,
                 command.vertex_offset,
                 command.rect_bounds,

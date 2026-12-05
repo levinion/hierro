@@ -28,6 +28,7 @@ hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<FrameLights>();
   app.world().ensure_resource<FrameDraws>();
   app.world().ensure_resource<VisibleDraws>();
+  app.world().ensure_resource<FrameSecondaryCameras>();
 
   app
     .add_system(

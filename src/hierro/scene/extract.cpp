@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <optional>
 #include <utility>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -16,16 +17,22 @@ hierro::Status
 extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio) {
   update_world_transforms(registry);
 
-  entt::entity camera_entity = entt::null;
+  std::optional<entt::entity> primary_camera;
+  int32_t primary_order = 0;
   for (auto entity : registry.view<const Camera>()) {
-    if (registry.get<Camera>(entity).active) {
-      camera_entity = entity;
-      break;
+    const auto& candidate = registry.get<Camera>(entity);
+    if (!candidate.active || candidate.target.kind != CameraTargetKind::PrimaryWindow) {
+      continue;
+    }
+    if (!primary_camera || candidate.order < primary_order) {
+      primary_camera = entity;
+      primary_order = candidate.order;
     }
   }
-  if (camera_entity == entt::null) {
-    return hierro::FailedPrecondition("extract_scene: no active Camera");
+  if (!primary_camera) {
+    return hierro::FailedPrecondition("extract_scene: no active primary Camera");
   }
+  const entt::entity camera_entity = *primary_camera;
   if (!registry.all_of<WorldTransform>(camera_entity)) {
     return hierro::FailedPrecondition("extract_scene: active Camera has no WorldTransform");
   }
@@ -46,6 +53,45 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   frame_camera.view_proj_unjittered = frame_camera.proj_unjittered * frame_camera.view;
   frame_camera.valid = true;
   registry.ctx().insert_or_assign<FrameCamera>(std::move(frame_camera));
+
+  FrameSecondaryCameras secondary_cameras;
+  for (auto entity : registry.view<const Camera>()) {
+    const auto& secondary_camera = registry.get<Camera>(entity);
+    if (
+      !secondary_camera.active || secondary_camera.target.kind != CameraTargetKind::Image
+      || secondary_camera.target.image_name.empty()
+    ) {
+      continue;
+    }
+    if (!registry.all_of<WorldTransform>(entity)) {
+      continue;
+    }
+    const auto& world = registry.get<WorldTransform>(entity).matrix;
+    const float width = float(std::max(secondary_camera.target.extent.width, 1u));
+    const float height = float(std::max(secondary_camera.target.extent.height, 1u));
+    const float secondary_aspect = width / height;
+    SecondaryCameraFrame frame;
+    frame.entity_id = static_cast<uint32_t>(entt::to_integral(entity));
+    frame.order = secondary_camera.order;
+    frame.image_name = secondary_camera.target.image_name;
+    frame.extent = secondary_camera.target.extent;
+    frame.format = secondary_camera.target.format;
+    frame.clear_color = secondary_camera.clear_color;
+    frame.view = glm::inverse(world);
+    frame.proj = secondary_camera.projection(secondary_aspect);
+    frame.camera_pos = glm::vec3(world[3]);
+    frame.fov_y_deg = secondary_camera.fov_y_deg;
+    frame.near_plane = secondary_camera.near_plane;
+    frame.far_plane = secondary_camera.far_plane;
+    frame.aspect_ratio = secondary_aspect;
+    secondary_cameras.cameras.push_back(std::move(frame));
+  }
+  std::stable_sort(
+    secondary_cameras.cameras.begin(),
+    secondary_cameras.cameras.end(),
+    [](const SecondaryCameraFrame& a, const SecondaryCameraFrame& b) { return a.order < b.order; }
+  );
+  registry.ctx().insert_or_assign<FrameSecondaryCameras>(std::move(secondary_cameras));
 
   FrameLights frame_lights;
   for (auto entity : registry.view<const DirectionalLight>()) {
