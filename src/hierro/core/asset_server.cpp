@@ -1,0 +1,221 @@
+#include "hierro/core/asset_server.hpp"
+#include "hierro/core/app.hpp"
+#include <algorithm>
+#include <cctype>
+#include <system_error>
+
+namespace hierro {
+namespace {
+  std::string lower_extension(std::string extension) {
+    if (!extension.empty() && extension.front() == '.') {
+      extension.erase(extension.begin());
+    }
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
+    return extension;
+  }
+} // namespace
+
+AssetServer::Impl::Impl(TaskPool* pool) : pool_(pool ? pool : &default_task_pool()) {}
+
+std::string AssetServer::Impl::normalize_extension(std::string extension) {
+  return lower_extension(std::move(extension));
+}
+
+std::string AssetServer::Impl::normalize_path(const std::filesystem::path& path) {
+  std::error_code error;
+  auto absolute = std::filesystem::absolute(path, error);
+  const auto effective = error ? path : absolute;
+  auto canonical = std::filesystem::weakly_canonical(effective, error);
+  if (!error) {
+    return canonical.generic_string();
+  }
+  return effective.lexically_normal().generic_string();
+}
+
+std::string AssetServer::Impl::path_key(size_t type, const std::string& normalized) {
+  return std::to_string(type) + "|" + normalized;
+}
+
+std::string AssetServer::Impl::handle_key(size_t type, uint64_t index, uint32_t generation) {
+  return std::to_string(type) + "|" + std::to_string(index) + "|" + std::to_string(generation);
+}
+
+void AssetServer::Impl::add_loader(
+  size_t type,
+  const std::vector<std::string>& extensions,
+  Loader loader
+) {
+  auto& by_extension = this->loaders_[type];
+  for (const auto& extension : extensions) {
+    by_extension.insert_or_assign(normalize_extension(extension), loader);
+  }
+}
+
+AssetServer::Impl::Loader*
+AssetServer::Impl::find_loader(size_t type, const std::string& normalized) {
+  const auto type_it = this->loaders_.find(type);
+  if (type_it == this->loaders_.end()) {
+    return nullptr;
+  }
+  const auto extension =
+    normalize_extension(std::filesystem::path(normalized).extension().string());
+  const auto extension_it = type_it->second.find(extension);
+  return extension_it == type_it->second.end() ? nullptr : &extension_it->second;
+}
+
+AssetServer::Impl::Record*
+AssetServer::Impl::find_path(size_t type, const std::string& normalized) {
+  const auto found = this->records_by_path_.find(path_key(type, normalized));
+  if (found == this->records_by_path_.end()) {
+    return nullptr;
+  }
+  const auto record = this->records_.find(found->second);
+  return record == this->records_.end() ? nullptr : &record->second;
+}
+
+AssetServer::Impl::Record*
+AssetServer::Impl::find_handle(size_t type, uint64_t index, uint32_t generation) {
+  const auto found = this->records_.find(handle_key(type, index, generation));
+  return found == this->records_.end() ? nullptr : &found->second;
+}
+
+bool AssetServer::Impl::start(
+  size_t type,
+  const std::filesystem::path& path,
+  const std::string& normalized,
+  uint64_t index,
+  uint32_t generation,
+  Loader loader
+) {
+  const auto key = handle_key(type, index, generation);
+  if (this->records_.contains(key)) {
+    return false;
+  }
+  Record record;
+  record.type = type;
+  record.index = index;
+  record.generation = generation;
+  record.path = path;
+  record.normalized = normalized;
+  record.loader = std::move(loader);
+  record.state = LoadState::Loading;
+  auto [it, inserted] = this->records_.emplace(key, std::move(record));
+  if (!inserted) {
+    return false;
+  }
+  this->records_by_path_[path_key(type, normalized)] = key;
+  this->submit(it->second);
+  return true;
+}
+
+void AssetServer::Impl::submit(Record& record) {
+  if (!this->pool_ || record.task) {
+    return;
+  }
+  record.state = LoadState::Loading;
+  record.error.clear();
+  const auto path = record.path;
+  auto load = record.loader.cpu_load;
+  record.task.emplace(
+    this->pool_->spawn_async([path, load = std::move(load)]() mutable -> CpuResult {
+      auto result = load(path);
+      CpuResult output;
+      if (!result) {
+        output.error = result.error().message;
+        return output;
+      }
+      output.ok = true;
+      output.data = std::move(*result);
+      return output;
+    })
+  );
+}
+
+void AssetServer::Impl::poll(World& world) {
+  for (auto& [key, record] : this->records_) {
+    if (!record.task) {
+      continue;
+    }
+    auto result = record.task->try_take();
+    if (!result) {
+      continue;
+    }
+    record.task.reset();
+    if (!result->ok) {
+      record.state = LoadState::Failed;
+      record.error = result->error.empty() ? "asset load failed" : result->error;
+      continue;
+    }
+    auto status =
+      record.loader.commit(world, std::move(result->data), record.index, record.generation);
+    if (!status) {
+      record.state = LoadState::Failed;
+      record.error = status.error().message;
+      continue;
+    }
+    record.state = LoadState::Loaded;
+    record.error.clear();
+    std::error_code error;
+    record.mtime = std::filesystem::last_write_time(record.path, error);
+  }
+
+  if (!this->hot_reload_) {
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  const float interval = std::max(this->hot_reload_interval_, 0.f);
+  if (
+    now - this->last_hot_reload_poll_
+    < std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      std::chrono::duration<float>(interval)
+    )
+  ) {
+    return;
+  }
+  this->last_hot_reload_poll_ = now;
+
+  for (auto& [key, record] : this->records_) {
+    if (record.state != LoadState::Loaded || record.task) {
+      continue;
+    }
+    std::error_code error;
+    const auto mtime = std::filesystem::last_write_time(record.path, error);
+    if (!error && mtime != record.mtime) {
+      this->submit(record);
+    }
+  }
+}
+
+void AssetServer::poll(World& world) {
+  this->impl_->poll(world);
+}
+
+void AssetServer::set_hot_reload(bool enabled, float poll_interval_seconds) {
+  this->impl_->set_hot_reload(enabled, poll_interval_seconds);
+}
+
+void AssetServer::Impl::set_hot_reload(bool enabled, float poll_interval_seconds) {
+  this->hot_reload_ = enabled;
+  this->hot_reload_interval_ = std::max(poll_interval_seconds, 0.f);
+  this->last_hot_reload_poll_ = std::chrono::steady_clock::now();
+}
+
+std::string_view AssetPlugin::name() const {
+  return "asset_server";
+}
+
+hierro::Status AssetPlugin::build(App& app) {
+  auto& server = app.world().ensure_resource<AssetServer>();
+  server.bind_task_pool(&app.task_pool());
+  app.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
+    if (auto* server = world.try_resource<AssetServer>()) {
+      server->poll(world);
+    }
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro

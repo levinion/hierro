@@ -175,13 +175,7 @@ void update_visibility(entt::registry& registry) {
       own_visible = *visibility != Visibility::Hidden;
     }
     const bool visible = parent_visible && own_visible;
-    if (
-      registry.all_of<Visibility>(entity) || registry.all_of<MeshRenderer>(entity)
-      || registry.all_of<PointLight>(entity) || registry.all_of<SpotLight>(entity)
-      || registry.all_of<DirectionalLight>(entity)
-    ) {
-      registry.emplace_or_replace<InheritedVisibility>(entity, InheritedVisibility { visible });
-    }
+    registry.emplace_or_replace<InheritedVisibility>(entity, InheritedVisibility { visible });
     if (const auto* children = registry.try_get<Children>(entity); children) {
       for (const auto child : children->entities) {
         visit(child, visible);

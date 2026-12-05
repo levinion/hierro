@@ -9,8 +9,17 @@
 
 namespace hierro {
 
+enum class AssetEventKind : uint8_t { Added = 0, Modified = 1, Removed = 2 };
+
+template<typename T>
+struct AssetEvent {
+  Handle<T> handle;
+  AssetEventKind kind = AssetEventKind::Added;
+};
+
 // Generational asset pool. Handles remain stable across slot reuse and stale
-// handles resolve to nullptr.
+// handles resolve to nullptr. reserve() creates an empty live slot for async
+// producers; set() fills it in place without changing generations.
 template<typename T>
 class Assets {
 public:
@@ -27,6 +36,41 @@ public:
     slot.value.emplace(std::move(value));
     ++this->size_;
     return Handle<T> { index, slot.generation };
+  }
+
+  Handle<T> reserve() {
+    uint32_t index = 0;
+    if (!this->free_list_.empty()) {
+      index = this->free_list_.back();
+      this->free_list_.pop_back();
+    } else {
+      index = static_cast<uint32_t>(this->slots_.size());
+      this->slots_.emplace_back();
+    }
+    return Handle<T> { index, this->slots_[index].generation };
+  }
+
+  bool set(Handle<T> handle, T value) {
+    auto* slot = this->slot(handle);
+    if (!slot) {
+      return false;
+    }
+    const bool had_value = slot->value.has_value();
+    slot->value.emplace(std::move(value));
+    if (!had_value) {
+      ++this->size_;
+    }
+    return true;
+  }
+
+  bool contains(Handle<T> handle) const {
+    const auto* slot = this->slot(handle);
+    return slot && slot->value.has_value();
+  }
+
+  bool is_reserved(Handle<T> handle) const {
+    const auto* slot = this->slot(handle);
+    return slot && !slot->value.has_value();
   }
 
   T* get(Handle<T> handle) {

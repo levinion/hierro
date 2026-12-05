@@ -256,6 +256,74 @@ hierro::Status run_pbr_materials() {
   return hierro::Ok();
 }
 
+hierro::Status setup_custom_material_scene(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("custom material test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(
+    auto mesh,
+    render->resources().add_mesh("custom_cube", hierro::MeshData::cube())
+  );
+  auto& materials = world.resource<hierro::Assets<hierro::UnlitMaterial>>();
+  hierro::UnlitMaterial red;
+  red.color = { 0.9f, 0.02f, 0.02f, 1.f };
+  const auto material = materials.add(red);
+
+  const auto visible = hierro::Transform { .scale = { 1.4f, 1.4f, 1.4f } };
+  world.spawn(visible, hierro::MaterialMesh<hierro::UnlitMaterial> { mesh, material, true });
+  const auto hidden_parent = world.spawn(hierro::Visibility::Hidden);
+  const auto inherited_hidden =
+    world.spawn(visible, hierro::MaterialMesh<hierro::UnlitMaterial> { mesh, material, true });
+  world.set_parent(inherited_hidden, hidden_parent);
+  world.spawn(
+    visible,
+    hierro::MaterialMesh<hierro::UnlitMaterial> { mesh, material, true },
+    hierro::RenderLayers::layer(1)
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  hierro::DirectionalLight light;
+  light.intensity = 0.f;
+  light.cast_shadows = false;
+  world.spawn(light);
+  return hierro::Ok();
+}
+
+hierro::Status run_custom_material() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
+  app.add_plugin<hierro::MaterialPlugin<hierro::UnlitMaterial>>();
+  app.add_system(hierro::Stage::Startup, setup_custom_material_scene);
+  RETURN_IF_ERROR(app.update());
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  const auto& extracted =
+    app.world().resource<hierro::ExtractedMaterialDraws<hierro::UnlitMaterial>>();
+  test::check(
+    extracted.items.size() == 1,
+    "MaterialPlugin extraction skips hidden and non-matching RenderLayers meshes"
+  );
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  uint32_t red_pixels = 0;
+  for (size_t i = 0; i + 3 < snapshot.pixels.size(); i += 4) {
+    if (
+      snapshot.pixels[i] > 40 && snapshot.pixels[i] > snapshot.pixels[i + 1] + 10
+      && snapshot.pixels[i] > snapshot.pixels[i + 2] + 10
+    ) {
+      ++red_pixels;
+    }
+  }
+  test::check(red_pixels > 10, "MaterialPlugin renders its custom material pass");
+  return hierro::Ok();
+}
+
 hierro::Status run_shadow_map_layers(uint32_t cascade_count);
 
 hierro::Status run_shadow_map() {
@@ -565,6 +633,7 @@ hierro::Status run_default_plugins_headless() {
     "headless DefaultPlugins omits WindowPlugin"
   );
   test::check(app.has_plugin<hierro::TimePlugin>(), "DefaultPlugins group expands TimePlugin");
+  test::check(app.has_plugin<hierro::AssetPlugin>(), "DefaultPlugins group expands AssetPlugin");
   test::check(app.has_plugin<hierro::ScenePlugin>(), "DefaultPlugins group expands ScenePlugin");
   test::check(
     app.has_plugin<hierro::CascadedShadowPlugin>(),
@@ -1428,6 +1497,7 @@ hierro::Status run_transparent_headless() {
 
 int main() {
   EXIT_IF_ERROR(run_pbr_materials());
+  EXIT_IF_ERROR(run_custom_material());
   EXIT_IF_ERROR(run_shadow_map());
   EXIT_IF_ERROR(run_forward_pbr_plugin());
   EXIT_IF_ERROR(run_ibl_metal());

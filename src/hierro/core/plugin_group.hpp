@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/app.hpp"
+#include "hierro/core/asset_server.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/time.hpp"
@@ -176,7 +177,7 @@ public:
 
   PluginGroupBuilder build() const override {
     PluginGroupBuilder builder;
-    builder.add<TimePlugin>().add<InputPlugin>();
+    builder.add<TimePlugin>().add<InputPlugin>().add<AssetPlugin>();
     return builder;
   }
 };

@@ -55,6 +55,9 @@ struct Error {
 
 template<typename T>
 using StatusOr = std::expected<T, Error>;
+
+template<typename T>
+using Result = StatusOr<T>;
 // Default-constructed == success.
 using Status = std::expected<void, Error>;
 

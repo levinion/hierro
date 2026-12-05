@@ -1,10 +1,14 @@
 #include "hierro/core.hpp"
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <span>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "check.hpp"
@@ -438,6 +442,123 @@ struct Velocity {
   int dx = 0;
 };
 
+struct AssetPayload {
+  std::string text;
+};
+
+hierro::Status run_asset_server() {
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto directory =
+    std::filesystem::temp_directory_path() / ("hierro_asset_server_" + std::to_string(unique));
+  std::error_code error;
+  if (!std::filesystem::create_directories(directory, error) || error) {
+    return hierro::IoError("failed to create AssetServer test directory");
+  }
+  const auto text_path = directory / "payload.txt";
+  {
+    std::ofstream output(text_path);
+    output << "first";
+  }
+
+  hierro::World world;
+  hierro::AssetServer server;
+  server.register_loader<AssetPayload>(
+    { ".txt" },
+    [](const std::filesystem::path& path) -> hierro::StatusOr<AssetPayload> {
+      std::ifstream input(path);
+      if (!input) {
+        return hierro::IoError("failed to open " + path.string());
+      }
+      std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+      return AssetPayload { std::move(text) };
+    }
+  );
+
+  auto& assets = world.ensure_resource<hierro::Assets<AssetPayload>>();
+  auto& events = world.ensure_resource<hierro::Events<hierro::AssetEvent<AssetPayload>>>();
+  const auto handle = server.load<AssetPayload>(world, text_path);
+  test::check(handle.valid(), "AssetServer::load returns a stable reserved handle");
+  test::check(
+    assets.is_reserved(handle) && assets.get(handle) == nullptr,
+    "AssetServer exposes a reserved handle before the task completes"
+  );
+  test::check(
+    server.load<AssetPayload>(world, text_path) == handle,
+    "AssetServer deduplicates loads by normalized path"
+  );
+  test::check(
+    server.load_state(handle) == hierro::LoadState::Loading,
+    "AssetServer starts in the Loading state"
+  );
+
+  bool loaded = false;
+  for (int attempt = 0; attempt < 2000 && !loaded; ++attempt) {
+    server.poll(world);
+    loaded = server.load_state(handle) == hierro::LoadState::Loaded;
+    if (!loaded) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  test::check(loaded, "AssetServer completes asynchronously in poll()");
+  test::check(
+    assets.contains(handle) && assets.get(handle)->text == "first",
+    "AssetServer commits the decoded payload into Assets<T>"
+  );
+  bool added_event = false;
+  for (const auto& event : events.current()) {
+    added_event =
+      added_event || (event.handle == handle && event.kind == hierro::AssetEventKind::Added);
+  }
+  test::check(added_event, "AssetServer emits an Added asset event");
+
+  events.clear();
+  {
+    std::ofstream output(text_path);
+    output << "second";
+  }
+  auto modified_time = std::filesystem::last_write_time(text_path, error);
+  if (!error) {
+    std::filesystem::last_write_time(text_path, modified_time + std::chrono::seconds(2), error);
+  }
+  test::check(!error, "AssetServer hot-reload test updates the file timestamp");
+  server.set_hot_reload(true, 0.f);
+  bool modified = false;
+  for (int attempt = 0; attempt < 2000 && !modified; ++attempt) {
+    server.poll(world);
+    modified = assets.contains(handle) && assets.get(handle)->text == "second";
+    if (!modified) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  test::check(modified, "AssetServer hot-reloads changed files in place");
+  test::check(
+    server.load<AssetPayload>(world, text_path) == handle,
+    "AssetServer hot reload preserves the original handle generation"
+  );
+  bool modified_event = false;
+  for (const auto& event : events.current()) {
+    modified_event =
+      modified_event || (event.handle == handle && event.kind == hierro::AssetEventKind::Modified);
+  }
+  test::check(modified_event, "AssetServer emits a Modified asset event on hot reload");
+
+  const auto missing_path = directory / "missing.txt";
+  const auto missing = server.load<AssetPayload>(world, missing_path);
+  bool failed = false;
+  for (int attempt = 0; attempt < 2000 && !failed; ++attempt) {
+    server.poll(world);
+    failed = server.load_state(missing) == hierro::LoadState::Failed;
+    if (!failed) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  test::check(failed, "AssetServer enters Failed for a missing file");
+  test::check(!server.last_error(missing).empty(), "AssetServer records the load error");
+
+  std::filesystem::remove_all(directory, error);
+  return hierro::Ok();
+}
+
 hierro::Status run_require_and_each() {
   hierro::App app;
   app.insert_resource<int>(7);
@@ -787,8 +908,9 @@ hierro::Status run_plugin_groups() {
   minimal.add_plugins(hierro::MinimalPlugins {});
   RETURN_IF_ERROR(minimal.finish());
   test::check(
-    minimal.has_plugin<hierro::TimePlugin>() && minimal.has_plugin<hierro::InputPlugin>(),
-    "MinimalPlugins expands TimePlugin and InputPlugin"
+    minimal.has_plugin<hierro::TimePlugin>() && minimal.has_plugin<hierro::InputPlugin>()
+      && minimal.has_plugin<hierro::AssetPlugin>(),
+    "MinimalPlugins expands TimePlugin, InputPlugin and AssetPlugin"
   );
   return hierro::Ok();
 }
@@ -844,6 +966,7 @@ hierro::Status run_time_and_exit() {
 int main() {
   EXIT_IF_ERROR(run_stage_order());
   EXIT_IF_ERROR(run_resources_and_events());
+  EXIT_IF_ERROR(run_asset_server());
   EXIT_IF_ERROR(run_require_and_each());
   EXIT_IF_ERROR(run_event_cursors());
   EXIT_IF_ERROR(run_hierarchy_and_change_tracking());

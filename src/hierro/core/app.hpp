@@ -47,10 +47,10 @@ public:
 
   template<typename T>
   App& add_event() {
-    if (this->world_.has_resource<Events<T>>()) {
+    if (!this->event_hashes_.insert(entt::type_hash<T>::value()).second) {
       return *this;
     }
-    this->world_.insert_resource<Events<T>>();
+    this->world_.ensure_resource<Events<T>>();
     this->schedule_.add_system(Stage::First, [](World& world) -> hierro::Status {
       if (auto* events = world.try_resource<Events<T>>()) {
         events->update();
@@ -185,6 +185,7 @@ private:
   Schedule schedule_;
   std::vector<PendingPlugin> plugins_;
   std::unordered_set<PluginId> plugin_hashes_;
+  std::unordered_set<entt::id_type> event_hashes_;
   std::optional<hierro::Error> init_error_;
   bool started_ = false;
   bool finished_ = false;

@@ -14,6 +14,10 @@ hierro_compile_slang(hierro_scene_mesh
   ENTRIES vertMain fragMain fragMaskMain
   TARGET hierro_scene
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_pbr.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang)
+hierro_compile_slang(hierro_scene_unlit
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_unlit.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene)
 hierro_compile_slang(hierro_scene_cluster_cull
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_cluster_cull.slang
   ENTRIES compMain

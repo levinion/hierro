@@ -15,6 +15,7 @@
 #include "hierro/scene/pbr/clustered_light_plugin.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/pbr/forward_pbr_plugin.hpp"
+#include "hierro/scene/pbr/material_plugin.hpp"
 #include "hierro/scene/pbr/secondary_camera_plugin.hpp"
 #include "hierro/scene/pbr/skybox_plugin.hpp"
 #include "hierro/scene/pbr/transparent_pbr_plugin.hpp"

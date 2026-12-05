@@ -48,6 +48,7 @@ hierro::Status ScenePlugin::build(App& app) {
         return extract_scene(world.registry(), render->resources(), aspect);
       }
     )
+    .named("scene_extract")
     .in_set<ExtractCoreSet>();
   return hierro::Ok();
 }

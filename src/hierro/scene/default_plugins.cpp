@@ -1,4 +1,5 @@
 #include "hierro/scene/default_plugins.hpp"
+#include "hierro/core/asset_server.hpp"
 #include "hierro/scene/async_asset_plugin.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
@@ -20,6 +21,7 @@ PluginGroupBuilder DefaultPlugins::build_default() {
   PluginGroupBuilder builder;
   builder.add<TimePlugin>()
     .add<InputPlugin>()
+    .add<AssetPlugin>()
     .add<WindowPlugin>()
     .add<RenderPlugin>()
     .add<ShaderHotReloadPlugin>()

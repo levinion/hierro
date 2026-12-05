@@ -98,6 +98,8 @@ if(HIERRO_BUILD_SCENE)
   set(HIERRO_SCENE_TEST_SHADERS
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_unlit.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_unlit.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_cluster_cull.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_cluster_cull.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_rt_fallback_sw.spv
@@ -151,6 +153,7 @@ if(HIERRO_BUILD_SCENE)
       FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
     add_dependencies(hierro_test_${name}
       hierro_shader_scene_mesh
+      hierro_shader_hierro_scene_unlit
       hierro_shader_hierro_scene_occlusion
       hierro_shader_hierro_scene_hiz
       hierro_shader_hierro_scene_hiz_cull
