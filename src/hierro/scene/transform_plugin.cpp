@@ -1,10 +1,19 @@
 #include "hierro/scene/transform_plugin.hpp"
 #include "hierro/core/app.hpp"
-#include "hierro/scene/scene.hpp"
+#include "hierro/scene/components.hpp"
+#include <algorithm>
 #include <functional>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace hierro {
+namespace {
+  bool has_valid_parent(const entt::registry& registry, entt::entity entity) {
+    const auto* parent = registry.try_get<Parent>(entity);
+    return parent && parent->entity != entt::null && registry.valid(parent->entity);
+  }
+
+} // namespace
 
 void update_world_transforms(entt::registry& registry) {
   for (auto entity : registry.view<Transform>(entt::exclude<WorldTransform>)) {
@@ -52,17 +61,227 @@ void update_world_transforms(entt::registry& registry) {
   }
 }
 
+void update_world_transforms_incremental(World& world) {
+  auto& registry = world.registry();
+  auto* transform_changes = world.try_change_tracker<Transform>();
+  auto* parent_changes = world.try_change_tracker<Parent>();
+  if (!transform_changes || !parent_changes) {
+    update_world_transforms(registry);
+    return;
+  }
+
+  std::unordered_set<entt::entity> dirty;
+  for (auto entity : registry.view<Transform>(entt::exclude<WorldTransform>)) {
+    registry.emplace<WorldTransform>(entity);
+    dirty.insert(entity);
+  }
+  if (!transform_changes->any() && !parent_changes->any() && dirty.empty()) {
+    return;
+  }
+  if (!transform_changes->removed().empty() || !parent_changes->removed().empty()) {
+    update_world_transforms(registry);
+    return;
+  }
+
+  dirty.insert(transform_changes->added().begin(), transform_changes->added().end());
+  dirty.insert(transform_changes->changed().begin(), transform_changes->changed().end());
+  dirty.insert(parent_changes->added().begin(), parent_changes->added().end());
+  dirty.insert(parent_changes->changed().begin(), parent_changes->changed().end());
+
+  // Direct Parent emplaces predate the Children cache. Fall back to the full
+  // propagation path for those legacy hierarchies.
+  for (auto entity : dirty) {
+    if (!registry.valid(entity)) {
+      continue;
+    }
+    const auto* parent = registry.try_get<Parent>(entity);
+    if (parent && parent->entity != entt::null && registry.valid(parent->entity)) {
+      if (!registry.all_of<Children>(parent->entity)) {
+        update_world_transforms(registry);
+        return;
+      }
+    }
+  }
+  for (auto entity : registry.view<const Parent>()) {
+    const auto parent = registry.get<Parent>(entity).entity;
+    if (dirty.contains(parent) && registry.valid(parent) && !registry.all_of<Children>(parent)) {
+      update_world_transforms(registry);
+      return;
+    }
+  }
+
+  std::vector<entt::entity> closure;
+  std::unordered_set<entt::entity> seen;
+  std::vector<entt::entity> stack;
+  for (const auto entity : dirty) {
+    if (registry.valid(entity)) {
+      stack.push_back(entity);
+    }
+  }
+  while (!stack.empty()) {
+    const auto entity = stack.back();
+    stack.pop_back();
+    if (!registry.valid(entity) || !seen.insert(entity).second) {
+      continue;
+    }
+    closure.push_back(entity);
+    if (const auto* children = registry.try_get<Children>(entity)) {
+      for (const auto child : children->entities) {
+        stack.push_back(child);
+      }
+    }
+  }
+
+  for (const auto entity : closure) {
+    if (registry.valid(entity)) {
+      // Reusing the full update helper is intentionally avoided here: it
+      // recomputes every entity. The local lambda only walks ancestors.
+      std::unordered_set<entt::entity> visiting;
+      std::function<glm::mat4(entt::entity)> update = [&](entt::entity current) -> glm::mat4 {
+        if (!registry.valid(current) || !registry.all_of<Transform, WorldTransform>(current)) {
+          return glm::mat4(1.f);
+        }
+        if (visiting.contains(current)) {
+          return glm::mat4(1.f);
+        }
+        visiting.insert(current);
+        const glm::mat4 local = registry.get<Transform>(current).matrix();
+        glm::mat4 result = local;
+        if (
+          const auto* parent = registry.try_get<Parent>(current); parent
+          && parent->entity != entt::null && registry.valid(parent->entity)
+          && registry.all_of<Transform, WorldTransform>(parent->entity)
+        ) {
+          result = update(parent->entity) * local;
+        }
+        visiting.erase(current);
+        registry.get<WorldTransform>(current).matrix = result;
+        return result;
+      };
+      update(entity);
+    }
+  }
+}
+
+void update_visibility(entt::registry& registry) {
+  std::unordered_set<entt::entity> visited;
+
+  std::function<void(entt::entity, bool)> visit = [&](entt::entity entity, bool parent_visible) {
+    if (!registry.valid(entity) || !visited.insert(entity).second) {
+      return;
+    }
+    bool own_visible = true;
+    if (const auto* visibility = registry.try_get<Visibility>(entity); visibility) {
+      own_visible = *visibility != Visibility::Hidden;
+    }
+    const bool visible = parent_visible && own_visible;
+    if (
+      registry.all_of<Visibility>(entity) || registry.all_of<MeshRenderer>(entity)
+      || registry.all_of<PointLight>(entity) || registry.all_of<SpotLight>(entity)
+      || registry.all_of<DirectionalLight>(entity)
+    ) {
+      registry.emplace_or_replace<InheritedVisibility>(entity, InheritedVisibility { visible });
+    }
+    if (const auto* children = registry.try_get<Children>(entity); children) {
+      for (const auto child : children->entities) {
+        visit(child, visible);
+      }
+    }
+  };
+
+  const auto visit_roots = [&](auto&& view) {
+    for (auto entity : view) {
+      if (!has_valid_parent(registry, entity)) {
+        visit(entity, true);
+      }
+    }
+  };
+  visit_roots(registry.view<const Visibility>());
+  visit_roots(registry.view<const MeshRenderer>());
+  visit_roots(registry.view<const PointLight>());
+  visit_roots(registry.view<const SpotLight>());
+  visit_roots(registry.view<const DirectionalLight>());
+  visit_roots(registry.view<const Children>());
+
+  // Cycles and orphaned subtrees do not have a root reachable from the views
+  // above. Compute the parent chain directly so legacy Parent links without a
+  // Children cache still inherit Hidden/Visible state.
+  std::unordered_map<entt::entity, bool> inherited_cache;
+  std::unordered_set<entt::entity> inherited_visiting;
+  std::function<bool(entt::entity)> inherited_for = [&](entt::entity entity) -> bool {
+    if (!registry.valid(entity)) {
+      return true;
+    }
+    if (const auto found = inherited_cache.find(entity); found != inherited_cache.end()) {
+      return found->second;
+    }
+    if (!inherited_visiting.insert(entity).second) {
+      return true;
+    }
+    bool own_visible = true;
+    if (const auto* visibility = registry.try_get<Visibility>(entity); visibility) {
+      own_visible = *visibility != Visibility::Hidden;
+    }
+    bool parent_visible = true;
+    if (
+      const auto* parent = registry.try_get<Parent>(entity); parent && parent->entity != entt::null
+    ) {
+      parent_visible = inherited_for(parent->entity);
+    }
+    inherited_visiting.erase(entity);
+    const bool visible = parent_visible && own_visible;
+    inherited_cache.emplace(entity, visible);
+    return visible;
+  };
+  const auto visit_fallback = [&](auto&& view) {
+    for (auto entity : view) {
+      if (!visited.contains(entity)) {
+        bool parent_visible = true;
+        if (
+          const auto* parent = registry.try_get<Parent>(entity);
+          parent && parent->entity != entt::null
+        ) {
+          parent_visible = inherited_for(parent->entity);
+        }
+        visit(entity, parent_visible);
+      }
+    }
+  };
+  visit_fallback(registry.view<const Visibility>());
+  visit_fallback(registry.view<const MeshRenderer>());
+  visit_fallback(registry.view<const PointLight>());
+  visit_fallback(registry.view<const SpotLight>());
+  visit_fallback(registry.view<const DirectionalLight>());
+}
+
 } // namespace hierro
 
 namespace hierro {
-
 std::string_view TransformPlugin::name() const {
   return "transform";
 }
 
 hierro::Status TransformPlugin::build(App& app) {
+  app.world().enable_change_tracking<Transform>();
+  app.world().enable_change_tracking<Parent>();
+  for (auto entity : app.world().registry().view<Transform>()) {
+    app.world().mark_changed<Transform>(entity);
+  }
+  for (auto entity : app.world().registry().view<Parent>()) {
+    app.world().mark_changed<Parent>(entity);
+  }
   app.add_system(Stage::PostUpdate, [](World& world) -> hierro::Status {
-    update_world_transforms(world.registry());
+    update_world_transforms_incremental(world);
+    update_visibility(world.registry());
+    return hierro::Ok();
+  });
+  app.add_system(Stage::Last, [](World& world) -> hierro::Status {
+    if (auto* tracker = world.try_change_tracker<Transform>(); tracker) {
+      tracker->clear();
+    }
+    if (auto* tracker = world.try_change_tracker<Parent>(); tracker) {
+      tracker->clear();
+    }
     return hierro::Ok();
   });
   return hierro::Ok();

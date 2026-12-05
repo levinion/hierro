@@ -1,4 +1,5 @@
 #include "hierro/scene/extract.hpp"
+#include "hierro/core/change_tracking.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/scene.hpp"
 #include "hierro/render/geometry.hpp"
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <glm/gtc/matrix_inverse.hpp>
@@ -15,7 +17,14 @@ namespace hierro {
 
 hierro::Status
 extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio) {
-  update_world_transforms(registry);
+  const bool has_transform_tracker =
+    registry.ctx().contains<std::unique_ptr<ChangeTracker<Transform>>>();
+  const auto missing_world_transforms = registry.view<Transform>(entt::exclude<WorldTransform>);
+  if (
+    !has_transform_tracker || missing_world_transforms.begin() != missing_world_transforms.end()
+  ) {
+    update_world_transforms(registry);
+  }
 
   std::optional<entt::entity> primary_camera;
   int32_t primary_order = 0;
@@ -52,6 +61,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   frame_camera.proj = frame_camera.proj_unjittered;
   frame_camera.view_proj_unjittered = frame_camera.proj_unjittered * frame_camera.view;
   frame_camera.valid = true;
+  frame_camera.layers = camera.layers;
   registry.ctx().insert_or_assign<FrameCamera>(std::move(frame_camera));
 
   FrameSecondaryCameras secondary_cameras;
@@ -84,6 +94,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     frame.near_plane = secondary_camera.near_plane;
     frame.far_plane = secondary_camera.far_plane;
     frame.aspect_ratio = secondary_aspect;
+    frame.layers = secondary_camera.layers;
     secondary_cameras.cameras.push_back(std::move(frame));
   }
   std::stable_sort(
@@ -93,8 +104,21 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   );
   registry.ctx().insert_or_assign<FrameSecondaryCameras>(std::move(secondary_cameras));
 
+  const auto entity_visible = [&](entt::entity entity) {
+    if (const auto* inherited = registry.try_get<InheritedVisibility>(entity); inherited) {
+      return inherited->visible;
+    }
+    if (const auto* visibility = registry.try_get<Visibility>(entity); visibility) {
+      return *visibility != Visibility::Hidden;
+    }
+    return true;
+  };
+
   FrameLights frame_lights;
   for (auto entity : registry.view<const DirectionalLight>()) {
+    if (!entity_visible(entity)) {
+      continue;
+    }
     const auto& light = registry.get<DirectionalLight>(entity);
     frame_lights.directional_dir = light.direction;
     frame_lights.directional_color = light.color;
@@ -106,6 +130,9 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   }
   frame_lights.local_lights.reserve(FrameLights::kMaxLocalLights);
   for (auto entity : registry.view<const WorldTransform, const PointLight>()) {
+    if (!entity_visible(entity)) {
+      continue;
+    }
     if (frame_lights.local_lights.size() >= FrameLights::kMaxLocalLights) {
       break;
     }
@@ -122,6 +149,9 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     );
   }
   for (auto entity : registry.view<const WorldTransform, const SpotLight>()) {
+    if (!entity_visible(entity)) {
+      continue;
+    }
     if (frame_lights.local_lights.size() >= FrameLights::kMaxLocalLights) {
       break;
     }
@@ -165,7 +195,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   for (auto entity : view) {
     const auto& world = registry.get<WorldTransform>(entity);
     const auto& renderer = registry.get<MeshRenderer>(entity);
-    if (!renderer.visible) {
+    if (!renderer.visible || !entity_visible(entity)) {
       continue;
     }
     auto* mesh = resources.get(renderer.mesh);
@@ -214,7 +244,13 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       item.base_color = renderer.base_color;
       ASSIGN_OR_RETURN(item.albedo, resolve_texture(renderer.albedo));
     }
-    frame_draws.items.push_back(item);
+    if (const auto* layers = registry.try_get<RenderLayers>(entity); layers) {
+      item.layers = *layers;
+    }
+    frame_draws.all_items.push_back(item);
+    if (item.layers.intersects(frame_camera.layers)) {
+      frame_draws.items.push_back(std::move(item));
+    }
   }
 
   const size_t draw_count = frame_draws.items.size();

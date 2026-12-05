@@ -2,10 +2,15 @@
 
 #include <entt/entt.hpp>
 #include "hierro/core/status.hpp"
+#include "hierro/core/change_tracking.hpp"
+#include "hierro/core/hierarchy.hpp"
+#include <algorithm>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -15,6 +20,14 @@ namespace hierro {
 class World {
 public:
   World() = default;
+
+  ~World() {
+    for (auto* tracker : this->change_trackers_) {
+      tracker->disconnect();
+    }
+    this->change_trackers_.clear();
+  }
+
   World(const World&) = delete;
   World& operator=(const World&) = delete;
 
@@ -42,6 +55,53 @@ public:
   void despawn(entt::entity entity) {
     if (this->registry_.valid(entity)) {
       this->registry_.destroy(entity);
+    }
+  }
+
+  void set_parent(entt::entity child, entt::entity parent) {
+    hierro::set_parent(this->registry_, child, parent);
+  }
+
+  void despawn_recursive(entt::entity entity) {
+    hierro::despawn_recursive(this->registry_, entity);
+  }
+
+  template<typename T>
+  ChangeTracker<T>& enable_change_tracking() {
+    using TrackerPtr = std::unique_ptr<ChangeTracker<T>>;
+    if (auto* existing = this->try_resource<TrackerPtr>(); existing && *existing) {
+      return **existing;
+    }
+    auto tracker = std::make_unique<ChangeTracker<T>>(this->registry_);
+    tracker->on_dispose = [this](ChangeTrackerBase* value) {
+      std::erase(this->change_trackers_, value);
+    };
+    if (auto* existing = this->try_resource<TrackerPtr>(); existing) {
+      *existing = std::move(tracker);
+      this->change_trackers_.push_back(existing->get());
+      return **existing;
+    }
+    auto& inserted = *this->insert_resource<TrackerPtr>(std::move(tracker));
+    this->change_trackers_.push_back(&inserted);
+    return inserted;
+  }
+
+  template<typename T>
+  ChangeTracker<T>* try_change_tracker() {
+    auto* tracker = this->try_resource<std::unique_ptr<ChangeTracker<T>>>();
+    return tracker && *tracker ? tracker->get() : nullptr;
+  }
+
+  template<typename T>
+  const ChangeTracker<T>* try_change_tracker() const {
+    const auto* tracker = this->try_resource<std::unique_ptr<ChangeTracker<T>>>();
+    return tracker && *tracker ? tracker->get() : nullptr;
+  }
+
+  template<typename T>
+  void mark_changed(entt::entity entity) {
+    if (this->registry_.valid(entity) && this->registry_.all_of<T>(entity)) {
+      this->registry_.patch<T>(entity, [](T&) {});
     }
   }
 
@@ -111,6 +171,7 @@ public:
   }
 
 private:
+  std::vector<ChangeTrackerBase*> change_trackers_;
   entt::registry registry_;
 };
 

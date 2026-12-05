@@ -41,6 +41,14 @@ public:
     this->push([entity](World& world) { world.despawn(entity); });
   }
 
+  void set_parent(entt::entity child, entt::entity parent) {
+    this->push([child, parent](World& world) { world.set_parent(child, parent); });
+  }
+
+  void despawn_recursive(entt::entity entity) {
+    this->push([entity](World& world) { world.despawn_recursive(entity); });
+  }
+
   template<typename T, typename... Args>
   void emplace(entt::entity entity, Args&&... args) {
     auto values = std::make_tuple(std::forward<Args>(args)...);

@@ -146,6 +146,168 @@ hierro::Status run_transform_plugin() {
   return hierro::Ok();
 }
 
+hierro::Status run_incremental_transform() {
+  hierro::App app;
+  app.add_plugin<hierro::TransformPlugin>();
+  auto& world = app.world();
+  const auto parent = world.spawn(hierro::Transform { .position = { 1.f, 0.f, 0.f } });
+  const auto child = world.spawn(hierro::Transform { .position = { 0.f, 2.f, 0.f } });
+  world.set_parent(child, parent);
+
+  RETURN_IF_ERROR(app.update());
+  const auto first = world.registry().get<hierro::WorldTransform>(child).matrix;
+  const auto expected_first = world.registry().get<hierro::Transform>(parent).matrix()
+    * world.registry().get<hierro::Transform>(child).matrix();
+  test::check(matrix_near(expected_first, first), "incremental transforms initialize children");
+
+  world.registry().get<hierro::Transform>(parent).position = { 3.f, 0.f, 0.f };
+  world.mark_changed<hierro::Transform>(parent);
+  RETURN_IF_ERROR(app.update());
+  const auto expected = world.registry().get<hierro::Transform>(parent).matrix()
+    * world.registry().get<hierro::Transform>(child).matrix();
+  test::check(
+    matrix_near(expected, world.registry().get<hierro::WorldTransform>(child).matrix),
+    "incremental transforms propagate parent changes to children"
+  );
+
+  // A clean frame must not overwrite derived data: this proves the O(1) early
+  // out without adding instrumentation to production code.
+  world.registry().get<hierro::WorldTransform>(child).matrix = glm::mat4(1.f);
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    world.registry().get<hierro::WorldTransform>(child).matrix == glm::mat4(1.f),
+    "a clean frame skips WorldTransform recomputation"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_visibility() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  hierro::World scene;
+  auto& resources = renderer->resources();
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("visibility_triangle", make_triangle()));
+
+  const auto camera = create_entity(scene, "camera");
+  scene.registry().emplace<hierro::Camera>(camera);
+  scene.registry().emplace<hierro::DirectionalLight>(create_entity(scene, "light"));
+
+  const auto parent = create_entity(scene, "hidden_parent");
+  const auto child = create_entity(scene, "inherited_child");
+  scene.set_parent(child, parent);
+  scene.registry().emplace<hierro::Visibility>(parent, hierro::Visibility::Hidden);
+  scene.registry().emplace<hierro::MeshRenderer>(
+    parent,
+    hierro::MeshRenderer { mesh, {}, { 1.f, 0.f, 0.f, 1.f }, true }
+  );
+  scene.registry().emplace<hierro::MeshRenderer>(
+    child,
+    hierro::MeshRenderer { mesh, {}, { 0.f, 1.f, 0.f, 1.f }, true }
+  );
+
+  hierro::update_visibility(scene.registry());
+  test::check(
+    !scene.registry().get<hierro::InheritedVisibility>(parent).visible
+      && !scene.registry().get<hierro::InheritedVisibility>(child).visible,
+    "a hidden parent hides its inherited child"
+  );
+
+  scene.registry().emplace_or_replace<hierro::Visibility>(child, hierro::Visibility::Visible);
+  hierro::update_visibility(scene.registry());
+  test::check(
+    !scene.registry().get<hierro::InheritedVisibility>(child).visible,
+    "explicit Visible cannot escape a hidden parent"
+  );
+
+  scene.registry().emplace_or_replace<hierro::Visibility>(parent, hierro::Visibility::Visible);
+  hierro::update_visibility(scene.registry());
+  test::check(
+    scene.registry().get<hierro::InheritedVisibility>(child).visible,
+    "a visible parent restores an explicit Visible child"
+  );
+
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  test::check(
+    scene.registry().ctx().get<hierro::FrameDraws>().items.size() == 2,
+    "visibility propagation keeps visible meshes in extraction"
+  );
+
+  const auto legacy_parent = create_entity(scene, "legacy_hidden");
+  const auto legacy_child = create_entity(scene, "legacy_child");
+  scene.registry().emplace<hierro::Parent>(legacy_child, hierro::Parent { legacy_parent });
+  scene.registry().emplace<hierro::Visibility>(legacy_parent, hierro::Visibility::Hidden);
+  scene.registry().emplace<hierro::Visibility>(legacy_child, hierro::Visibility::Inherited);
+  hierro::update_visibility(scene.registry());
+  test::check(
+    !scene.registry().get<hierro::InheritedVisibility>(legacy_child).visible,
+    "visibility inheritance falls back to Parent links without Children"
+  );
+
+  scene.registry().emplace_or_replace<hierro::Visibility>(parent, hierro::Visibility::Hidden);
+  hierro::update_visibility(scene.registry());
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  test::check(
+    scene.registry().ctx().get<hierro::FrameDraws>().items.empty(),
+    "extract skips meshes hidden by inherited visibility"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_render_layers() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  hierro::World scene;
+  auto& resources = renderer->resources();
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("layer_triangle", make_triangle()));
+
+  const auto primary = create_entity(scene, "primary");
+  scene.registry().emplace<hierro::Camera>(primary);
+  const auto secondary = create_entity(scene, "secondary");
+  scene.registry().emplace<hierro::Camera>(
+    secondary,
+    hierro::Camera {
+      .active = true,
+      .order = 1,
+      .target =
+        hierro::CameraTarget {
+          .kind = hierro::CameraTargetKind::Image,
+          .image_name = "camera.layers",
+          .extent = { 16, 16 },
+        },
+      .layers = hierro::RenderLayers::layer(1),
+    }
+  );
+
+  const auto layer0 = create_entity(scene, "layer0");
+  scene.registry().emplace<hierro::RenderLayers>(layer0, hierro::RenderLayers::layer(0));
+  scene.registry().emplace<hierro::MeshRenderer>(
+    layer0,
+    hierro::MeshRenderer { mesh, {}, { 1.f, 0.f, 0.f, 1.f }, true }
+  );
+  const auto layer1 = create_entity(scene, "layer1");
+  scene.registry().emplace<hierro::RenderLayers>(layer1, hierro::RenderLayers::layer(1));
+  scene.registry().emplace<hierro::MeshRenderer>(
+    layer1,
+    hierro::MeshRenderer { mesh, {}, { 0.f, 1.f, 0.f, 1.f }, true }
+  );
+
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
+  const auto& cameras = scene.registry().ctx().get<hierro::FrameSecondaryCameras>();
+  test::check(
+    draws.items.size() == 1 && draws.all_items.size() == 2,
+    "the primary FrameDraws list is filtered while all_items keeps every layer"
+  );
+  test::check(
+    draws.items.front().layers.intersects(hierro::RenderLayers::layer(0)),
+    "the primary camera sees only its RenderLayers mask"
+  );
+  test::check(
+    cameras.cameras.size() == 1
+      && cameras.cameras.front().layers.intersects(hierro::RenderLayers::layer(1)),
+    "secondary camera frames carry their own RenderLayers"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_extract_filtering() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
@@ -908,6 +1070,9 @@ int main() {
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_fly_camera());
   EXIT_IF_ERROR(run_transform_plugin());
+  EXIT_IF_ERROR(run_incremental_transform());
+  EXIT_IF_ERROR(run_visibility());
+  EXIT_IF_ERROR(run_render_layers());
   EXIT_IF_ERROR(run_extract_filtering());
   EXIT_IF_ERROR(run_end_to_end());
   EXIT_IF_ERROR(run_gltf_import());

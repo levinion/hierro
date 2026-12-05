@@ -545,7 +545,8 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
     }
     const auto& source = parsed.nodes[node_index];
     const auto node_name = scoped_name(source.name);
-    const auto entity = world.spawn(source.transform, Parent { parent });
+    const auto entity = world.spawn(source.transform);
+    world.set_parent(entity, parent);
     world.registry().emplace<Name>(entity, Name { node_name });
     loaded.entities.push_back(entity);
 
@@ -560,9 +561,9 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
         for (size_t i = 0; i < bindings.size(); ++i) {
           const auto child = world.spawn(
             Transform {},
-            Parent { entity },
             Name { scoped_name(source.name + "_primitive_" + std::to_string(i)) }
           );
+          world.set_parent(child, entity);
           world.registry().emplace<MeshRenderer>(
             child,
             MeshRenderer { bindings[i].mesh, {}, {}, true, bindings[i].material }

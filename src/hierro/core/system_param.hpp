@@ -1,10 +1,13 @@
 #pragma once
 
 #include "hierro/core/commands.hpp"
+#include "hierro/core/events.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/world.hpp"
 #include <entt/entt.hpp>
 #include <functional>
+#include <memory>
+#include <variant>
 #include <tuple>
 #include <type_traits>
 #include <unordered_set>
@@ -167,6 +170,92 @@ private:
   T* value_ = nullptr;
 };
 
+template<typename T>
+class EventWriter {
+public:
+  explicit EventWriter(World& world) : events_(world.try_resource<Events<T>>()) {}
+
+  bool available() const {
+    return this->events_ != nullptr;
+  }
+
+  void send(T event) const {
+    if (this->events_) {
+      this->events_->send(std::move(event));
+    }
+  }
+
+private:
+  Events<T>* events_ = nullptr;
+};
+
+template<typename T>
+class EventReader {
+public:
+  explicit EventReader(World& world, std::shared_ptr<EventCursor<T>> cursor) :
+    events_(world.try_resource<Events<T>>()),
+    cursor_(std::move(cursor)) {}
+
+  explicit EventReader(World& world) : EventReader(world, std::make_shared<EventCursor<T>>()) {}
+
+  bool available() const {
+    return this->events_ != nullptr;
+  }
+
+  template<typename Fn>
+  void for_each(Fn&& fn) const {
+    if (this->events_ && this->cursor_) {
+      this->events_->read(*this->cursor_, std::forward<Fn>(fn));
+    }
+  }
+
+  std::vector<const T*> read() const {
+    if (!this->events_ || !this->cursor_) {
+      return {};
+    }
+    return this->events_->read_all(*this->cursor_);
+  }
+
+  bool is_empty() const {
+    return this->len() == 0;
+  }
+
+  size_t len() const {
+    return this->events_ && this->cursor_ ? this->events_->unread_count(*this->cursor_) : 0;
+  }
+
+private:
+  const Events<T>* events_ = nullptr;
+  std::shared_ptr<EventCursor<T>> cursor_;
+};
+
+template<typename P>
+struct EventReaderParam: std::false_type {};
+
+template<typename T>
+struct EventReaderParam<EventReader<T>>: std::true_type {};
+
+template<typename P>
+struct ParamState {
+  using Type = std::monostate;
+
+  static Type make() {
+    return {};
+  }
+};
+
+template<typename T>
+struct ParamState<EventReader<T>> {
+  using Type = std::shared_ptr<EventCursor<T>>;
+
+  static Type make() {
+    return std::make_shared<EventCursor<T>>();
+  }
+};
+
+template<typename P>
+using ParamStateType = typename ParamState<std::remove_cvref_t<P>>::Type;
+
 // Query tags. They are intentionally not components themselves.
 template<typename T>
 struct Read {};
@@ -217,6 +306,11 @@ public:
     return this->world_->registry()
       .template view<typename QueryAccess<Access>::Component...>()
       .empty();
+  }
+
+  template<typename C>
+  void mark_changed(entt::entity entity) {
+    this->world_->template mark_changed<C>(entity);
   }
 
 private:
@@ -328,6 +422,32 @@ struct ParamTraits<Query<Access...>> {
   }
 };
 
+template<typename T>
+struct ParamTraits<EventWriter<T>> {
+  static AccessSet access() {
+    AccessSet result;
+    result.writes.insert(entt::type_hash<Events<T>>::value());
+    return result;
+  }
+
+  static bool available(const EventWriter<T>& param) {
+    return param.available();
+  }
+};
+
+template<typename T>
+struct ParamTraits<EventReader<T>> {
+  static AccessSet access() {
+    AccessSet result;
+    result.reads.insert(entt::type_hash<Events<T>>::value());
+    return result;
+  }
+
+  static bool available(const EventReader<T>& param) {
+    return param.available();
+  }
+};
+
 template<>
 struct ParamTraits<Commands> {
   static AccessSet access() {
@@ -353,6 +473,15 @@ ParamType<P> make_param(World& world) {
     return Commands(&world);
   } else {
     return ParamType<P>(world);
+  }
+}
+
+template<typename P, typename State>
+ParamType<P> make_param_with_state(World& world, State& state) {
+  if constexpr (EventReaderParam<ParamType<P>>::value) {
+    return ParamType<P>(world, state);
+  } else {
+    return make_param<P>(world);
   }
 }
 

@@ -37,6 +37,7 @@ struct DrawItem {
   float normal_scale = 1.f;
   float alpha_cutoff = 0.f;
   AlphaMode alpha_mode = AlphaMode::Opaque;
+  RenderLayers layers = RenderLayers::layer(0);
 };
 
 struct alignas(16) LocalLightData {
@@ -62,6 +63,7 @@ struct FrameCamera {
   float far_plane = 100.f;
   float aspect_ratio = 1.f;
   bool valid = false;
+  RenderLayers layers = RenderLayers::layer(0);
 };
 
 struct SecondaryCameraFrame {
@@ -78,6 +80,7 @@ struct SecondaryCameraFrame {
   float near_plane = 0.1f;
   float far_plane = 100.f;
   float aspect_ratio = 1.f;
+  RenderLayers layers = RenderLayers::layer(0);
 };
 
 struct FrameSecondaryCameras {
@@ -99,6 +102,9 @@ struct FrameLights {
 
 struct FrameDraws {
   std::vector<DrawItem> items;
+  // All visible draws before the primary-camera layer filter. Secondary
+  // cameras use this list with their own RenderLayers.
+  std::vector<DrawItem> all_items;
 };
 
 struct VisibleDraws {

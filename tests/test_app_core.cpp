@@ -600,6 +600,166 @@ public:
   void pop_id() override {}
 };
 
+hierro::Status run_event_cursors() {
+  hierro::App app;
+  app.add_event<int>();
+  int sent = 0;
+  std::vector<int> first;
+  std::vector<int> second;
+  std::vector<int> gated;
+  bool gate = false;
+  app.add_system(hierro::Stage::Update, [&](hierro::EventWriter<int> writer) {
+    writer.send(++sent);
+  });
+  app.add_system(hierro::Stage::Update, [&](hierro::EventReader<int> reader) {
+    reader.for_each([&](const int& value) { first.push_back(value); });
+  });
+  app.add_system(hierro::Stage::Update, [&](hierro::EventReader<int> reader) {
+    for (const auto* value : reader.read()) {
+      second.push_back(*value);
+    }
+  });
+  app
+    .add_system(
+      hierro::Stage::Update,
+      [&](hierro::EventReader<int> reader) {
+        reader.for_each([&](const int& value) { gated.push_back(value); });
+      }
+    )
+    .run_if([&] { return gate; });
+
+  const auto reader_access = hierro::ParamTraits<hierro::EventReader<int>>::access();
+  test::check(
+    reader_access.writes.empty() && !reader_access.reads.empty(),
+    "EventReader declares Events<T> as a read-only access"
+  );
+
+  RETURN_IF_ERROR(app.update());
+  test::check(first == std::vector<int>({ 1 }), "first EventReader sees a current-frame event");
+  test::check(second == std::vector<int>({ 1 }), "independent EventReader keeps its own cursor");
+  test::check(gated.empty(), "run_if skipped EventReader does not consume events");
+
+  gate = true;
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    first == std::vector<int>({ 1, 2 }) && second == std::vector<int>({ 1, 2 }),
+    "independent EventReader cursors do not interfere"
+  );
+  test::check(
+    gated == std::vector<int>({ 1, 2 }),
+    "a skipped EventReader catches up on the next frame"
+  );
+
+  hierro::App fixed;
+  fixed.add_plugin<hierro::TimePlugin>(0.03f);
+  fixed.set_fixed_time(hierro::FixedTimeConfig { 0.01f, 4 });
+  fixed.add_event<int>();
+  int fixed_sent = 0;
+  std::vector<int> fixed_seen;
+  fixed.add_system(hierro::Stage::FixedUpdate, [&](hierro::EventWriter<int> writer) {
+    writer.send(++fixed_sent);
+  });
+  fixed.add_system(hierro::Stage::FixedUpdate, [&](hierro::EventReader<int> reader) {
+    reader.for_each([&](const int& value) { fixed_seen.push_back(value); });
+  });
+  RETURN_IF_ERROR(fixed.update());
+  test::check(
+    fixed_seen == std::vector<int>({ 1, 2, 3 }),
+    "an EventReader cursor advances once per FixedUpdate step without duplicates"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_hierarchy_and_change_tracking() {
+  hierro::World world;
+  const auto root = world.spawn();
+  const auto child = world.spawn();
+  const auto grandchild = world.spawn();
+  world.set_parent(child, root);
+  world.set_parent(grandchild, child);
+  test::check(
+    world.registry().get<hierro::Children>(root).entities.size() == 1
+      && world.registry().get<hierro::Children>(root).entities.front() == child,
+    "set_parent populates the parent Children cache"
+  );
+  world.set_parent(grandchild, root);
+  test::check(
+    world.registry().get<hierro::Children>(child).entities.empty()
+      && world.registry().get<hierro::Children>(root).entities.size() == 2,
+    "set_parent reparents a child and updates both Children caches"
+  );
+  world.set_parent(root, grandchild);
+  test::check(!world.registry().all_of<hierro::Parent>(root), "set_parent rejects cycles");
+  world.set_parent(grandchild, entt::null);
+  test::check(
+    !world.registry().all_of<hierro::Parent>(grandchild)
+      && world.registry().get<hierro::Children>(root).entities.size() == 1,
+    "set_parent(null) detaches the child from the old parent"
+  );
+
+  world.set_parent(root, child);
+  world.set_parent(grandchild, child);
+  world.despawn_recursive(root);
+  test::check(
+    !world.registry().valid(root) && !world.registry().valid(child)
+      && !world.registry().valid(grandchild),
+    "despawn_recursive removes the complete subtree"
+  );
+
+  const auto delay_root = world.spawn();
+  const auto delay_child = world.spawn();
+  world.set_parent(delay_child, delay_root);
+  hierro::Commands commands(&world);
+  commands.despawn_recursive(delay_root);
+  test::check(
+    world.registry().valid(delay_root) && world.registry().valid(delay_child),
+    "Commands::despawn_recursive is delayed until flush"
+  );
+  commands.flush(world);
+  test::check(
+    !world.registry().valid(delay_root) && !world.registry().valid(delay_child),
+    "Commands::despawn_recursive applies after flush"
+  );
+
+  const auto command_parent = world.spawn();
+  const auto command_child = world.spawn();
+  hierro::Commands hierarchy_commands(&world);
+  hierarchy_commands.set_parent(command_child, command_parent);
+  test::check(
+    !world.registry().all_of<hierro::Parent>(command_child),
+    "Commands::set_parent is delayed until flush"
+  );
+  hierarchy_commands.flush(world);
+  test::check(
+    world.registry().get<hierro::Parent>(command_child).entity == command_parent
+      && world.registry().get<hierro::Children>(command_parent).entities.size() == 1,
+    "Commands::set_parent applies hierarchy links after flush"
+  );
+
+  const auto existing_entity = world.spawn(Position { 1 });
+  auto& tracker = world.enable_change_tracking<Position>();
+  test::check(
+    !tracker.is_changed(existing_entity),
+    "ChangeTracker only observes changes after it is enabled"
+  );
+  const auto tracked_entity = world.spawn(Position { 1 });
+  test::check(
+    tracker.added().contains(tracked_entity) && tracker.is_changed(tracked_entity),
+    "ChangeTracker reports component additions"
+  );
+  tracker.clear();
+  world.mark_changed<Position>(tracked_entity);
+  test::check(tracker.changed().contains(tracked_entity), "mark_changed triggers on_update");
+  world.registry().remove<Position>(tracked_entity);
+  test::check(
+    tracker.removed().contains(tracked_entity),
+    "ChangeTracker reports removed components"
+  );
+  tracker.clear();
+  test::check(!tracker.any(), "ChangeTracker::clear resets all dirty sets");
+  return hierro::Ok();
+}
+
 hierro::Status run_plugin_groups() {
   GroupPluginA::builds = 0;
   GroupPluginB::builds = 0;
@@ -685,6 +845,8 @@ int main() {
   EXIT_IF_ERROR(run_stage_order());
   EXIT_IF_ERROR(run_resources_and_events());
   EXIT_IF_ERROR(run_require_and_each());
+  EXIT_IF_ERROR(run_event_cursors());
+  EXIT_IF_ERROR(run_hierarchy_and_change_tracking());
   EXIT_IF_ERROR(run_input_plugin());
   EXIT_IF_ERROR(run_plugins_and_errors());
   EXIT_IF_ERROR(run_plugin_dependency_topology());

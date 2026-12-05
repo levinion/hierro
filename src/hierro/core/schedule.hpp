@@ -298,9 +298,15 @@ struct SystemFunctionTraits<F>: SystemFunctionTraits<decltype(&std::decay_t<F>::
 
 namespace detail {
   template<typename Tuple, size_t... I>
-  auto make_system_params(World& world, std::index_sequence<I...>) {
+  auto make_param_state(std::index_sequence<I...>) {
+    using StateTuple = std::tuple<ParamStateType<std::tuple_element_t<I, Tuple>>...>;
+    return StateTuple { ParamState<ParamType<std::tuple_element_t<I, Tuple>>>::make()... };
+  }
+
+  template<typename Tuple, typename State, size_t... I>
+  auto make_system_params(World& world, State& state, std::index_sequence<I...>) {
     return std::tuple<ParamType<std::tuple_element_t<I, Tuple>>...> {
-      make_param<ParamType<std::tuple_element_t<I, Tuple>>>(world)...
+      make_param_with_state<ParamType<std::tuple_element_t<I, Tuple>>>(world, std::get<I>(state))...
     };
   }
 
@@ -372,9 +378,12 @@ SystemBuilder Schedule::add_system(Stage stage, F&& fn) {
     }(Indices {});
     node.access = access;
     node.uses_commands = access.uses_commands;
-    node.call =
-      [fn = std::forward<F>(fn)](World& world, Commands& commands) mutable -> hierro::Status {
-      auto params = detail::make_system_params<ArgsTuple>(world, Indices {});
+    auto param_state = detail::make_param_state<ArgsTuple>(Indices {});
+    node.call = [fn = std::forward<F>(fn), param_state = std::move(param_state)](
+                  World& world,
+                  Commands& commands
+                ) mutable -> hierro::Status {
+      auto params = detail::make_system_params<ArgsTuple>(world, param_state, Indices {});
       if (!detail::params_available<ArgsTuple>(params, Indices {})) {
         return hierro::FailedPrecondition("required system resource is not registered");
       }

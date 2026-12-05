@@ -463,6 +463,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
     const auto material_handle = materials.add(material);
     world.spawn(
       hierro::Transform { .position = { 8.f, 0.f, 0.f }, .scale = { 2.f, 2.f, 2.f } },
+      hierro::RenderLayers::layer(1),
       hierro::MeshRenderer { mesh, {}, {}, true, material_handle }
     );
     world.spawn(
@@ -485,6 +486,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
             .format = hierro::Format::eR8G8B8A8Srgb,
           },
         .clear_color = { 0.f, 0.f, 0.f, 1.f },
+        .layers = hierro::RenderLayers::layer(1),
       }
     );
     hierro::DirectionalLight light;

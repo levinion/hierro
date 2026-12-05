@@ -6,6 +6,8 @@
 #include "hierro/core/input.hpp"
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/plugin_group.hpp"
+#include "hierro/core/hierarchy.hpp"
+#include "hierro/core/change_tracking.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/core/schedule.hpp"
 #include "hierro/core/time.hpp"

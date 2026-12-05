@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/handle.hpp"
+#include "hierro/core/hierarchy.hpp"
 #include "hierro/core/types.hpp"
 #include <array>
 #include <entt/entt.hpp>
@@ -72,10 +73,6 @@ struct Transform {
   }
 };
 
-struct Parent {
-  entt::entity entity = entt::null;
-};
-
 struct WorldTransform {
   glm::mat4 matrix { 1.f };
 };
@@ -105,6 +102,40 @@ struct MeshRenderer {
   MaterialHandle material {};
 };
 
+enum class Visibility : uint8_t {
+  Inherited = 0,
+  Hidden = 1,
+  Visible = 2,
+};
+
+struct InheritedVisibility {
+  bool visible = true;
+};
+
+struct RenderLayers {
+  uint32_t mask = 1u; // Default layer 0.
+
+  static constexpr RenderLayers layer(uint32_t index) {
+    return index < 32 ? RenderLayers { 1u << index } : RenderLayers { 0u };
+  }
+
+  static constexpr RenderLayers all() {
+    return RenderLayers { 0xFFFFFFFFu };
+  }
+
+  constexpr RenderLayers with(uint32_t index) const {
+    return index < 32 ? RenderLayers { mask | (1u << index) } : *this;
+  }
+
+  constexpr RenderLayers without(uint32_t index) const {
+    return index < 32 ? RenderLayers { mask & ~(1u << index) } : *this;
+  }
+
+  constexpr bool intersects(RenderLayers other) const {
+    return (mask & other.mask) != 0u;
+  }
+};
+
 enum class CameraTargetKind : uint8_t { PrimaryWindow = 0, Image = 1 };
 
 struct CameraTarget {
@@ -122,6 +153,7 @@ struct Camera {
   int32_t order = 0;
   CameraTarget target {};
   std::array<float, 4> clear_color { 0.04f, 0.05f, 0.08f, 1.f };
+  RenderLayers layers = RenderLayers::layer(0);
 
   glm::mat4 projection(float aspect) const {
     const float safe_aspect = aspect > 0.f ? aspect : 1.f;

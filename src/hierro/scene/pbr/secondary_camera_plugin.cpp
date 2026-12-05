@@ -58,6 +58,7 @@ namespace {
     camera.far_plane = source.far_plane;
     camera.aspect_ratio = source.aspect_ratio;
     camera.valid = true;
+    camera.layers = source.layers;
     return camera;
   }
 } // namespace
@@ -194,20 +195,21 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
           ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame_ubo));
           const auto planes = scene_internal::extract_frustum_planes(camera.proj * camera.view);
           const auto visible_draw = [&](uint32_t index) {
-            if (index >= draws->items.size()) {
+            if (index >= draws->all_items.size()) {
               return false;
             }
-            const auto& draw = draws->items[index];
-            return !draw.local_bounds.valid
-              || scene_internal::sphere_in_frustum(
-                planes,
-                draw.world_sphere_center,
-                draw.world_sphere_radius
-              );
+            const auto& draw = draws->all_items[index];
+            return draw.layers.intersects(frame->layers)
+              && (!draw.local_bounds.valid
+                  || scene_internal::sphere_in_frustum(
+                    planes,
+                    draw.world_sphere_center,
+                    draw.world_sphere_radius
+                  ));
           };
           const auto draw_batch = [&](bool masked) -> hierro::Status {
-            for (uint32_t index = 0; index < draws->items.size(); ++index) {
-              const auto& draw = draws->items[index];
+            for (uint32_t index = 0; index < draws->all_items.size(); ++index) {
+              const auto& draw = draws->all_items[index];
               if (
                 draw.alpha_mode == AlphaMode::Blend
                 || (draw.alpha_mode == AlphaMode::Mask) != masked || !visible_draw(index)
@@ -231,8 +233,8 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
           };
           RETURN_IF_ERROR(draw_batch(false));
           bool has_masked = false;
-          for (uint32_t index = 0; index < draws->items.size(); ++index) {
-            if (draws->items[index].alpha_mode == AlphaMode::Mask && visible_draw(index)) {
+          for (uint32_t index = 0; index < draws->all_items.size(); ++index) {
+            if (draws->all_items[index].alpha_mode == AlphaMode::Mask && visible_draw(index)) {
               has_masked = true;
               break;
             }
@@ -243,8 +245,8 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
           }
 
           std::vector<uint32_t> transparent;
-          for (uint32_t index = 0; index < draws->items.size(); ++index) {
-            if (draws->items[index].alpha_mode == AlphaMode::Blend && visible_draw(index)) {
+          for (uint32_t index = 0; index < draws->all_items.size(); ++index) {
+            if (draws->all_items[index].alpha_mode == AlphaMode::Blend && visible_draw(index)) {
               transparent.push_back(index);
             }
           }
@@ -253,14 +255,14 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
               transparent.begin(),
               transparent.end(),
               [&draws, &camera](uint32_t a, uint32_t b) {
-                const glm::vec3 pa = glm::vec3(draws->items[a].model[3]) - camera.camera_pos;
-                const glm::vec3 pb = glm::vec3(draws->items[b].model[3]) - camera.camera_pos;
+                const glm::vec3 pa = glm::vec3(draws->all_items[a].model[3]) - camera.camera_pos;
+                const glm::vec3 pb = glm::vec3(draws->all_items[b].model[3]) - camera.camera_pos;
                 return glm::dot(pa, pa) > glm::dot(pb, pb);
               }
             );
             RETURN_IF_ERROR(ctx.bind_pipeline(blend_pipeline));
             for (const uint32_t index : transparent) {
-              const auto& draw = draws->items[index];
+              const auto& draw = draws->all_items[index];
               const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
               ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
               ctx.push_data(
