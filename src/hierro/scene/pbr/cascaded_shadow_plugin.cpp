@@ -1,4 +1,4 @@
-#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"

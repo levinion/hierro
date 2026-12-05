@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/core/types.hpp"
 #include "hierro/render/resource_id.hpp"
 #include <array>
@@ -18,8 +19,8 @@ struct DeferredPbrConfig {
   bool hdr_target = true;
   Format hdr_format = Format::eR16G16B16A16F;
   std::string shadow_input_prefix = "scene.shadow_map";
-  std::string color_output_name = "scene.main_color";
-  std::string depth_output_name = "scene.main_depth";
+  std::string color_output_name = std::string(graph_slots::kHdrColor);
+  std::string depth_output_name = std::string(graph_slots::kMainDepth);
 };
 
 class DeferredPbrPlugin final: public Plugin {

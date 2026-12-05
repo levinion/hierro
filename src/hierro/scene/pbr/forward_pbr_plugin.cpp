@@ -3,13 +3,12 @@
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
-#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
-#include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -116,7 +115,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       graph.bind_image(this->config_.depth_output_name, depth);
     }
     if (msaa_color != INVALID_IMAGE_ID) {
-      graph.bind_image("scene.msaa_color", msaa_color);
+      graph.bind_image(std::string(graph_slots::kMsaaColor), msaa_color);
     }
     RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,

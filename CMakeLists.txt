@@ -50,7 +50,7 @@ add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/ui)
 if(HIERRO_BUILD_SCENE)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/scene)
 endif()
-if(HIERRO_BUILD_DEBUG_UI AND HIERRO_BUILD_SCENE)
+if(HIERRO_BUILD_DEBUG_UI)
   include(FetchContent)
   FetchContent_Declare(
     imgui

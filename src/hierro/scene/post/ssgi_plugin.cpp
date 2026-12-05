@@ -1,9 +1,11 @@
 #include "hierro/scene/post/ssgi_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
@@ -131,10 +133,10 @@ hierro::Status SsgiPlugin::build(App& app) {
         const auto input = graph.find_image(this->config_.input_color_name);
         const auto depth = graph.find_image(this->config_.depth_input_name);
         const auto hiz = graph.find_image(this->config_.hiz_input_name);
-        const auto hiz_fallback = graph.find_image("scene.hiz.0");
+        const auto hiz_fallback = graph.find_image(std::string(graph_slots::kHiZ0));
         if (
-          !input || !depth || (!hiz && !hiz_fallback) || *input == SWAPCHAIN_ID
-          || graph.find_image("scene.msaa_color").has_value()
+          !scene_internal::screen_space_effect_supported(graph, input, depth, hiz, false)
+          || (!hiz && !hiz_fallback)
         ) {
           return hierro::Ok();
         }
@@ -143,7 +145,7 @@ hierro::Status SsgiPlugin::build(App& app) {
         auto* world_ptr = &world;
 
         const auto raw = graph.add_color_target_scaled(this->config_.color_format, 4);
-        graph.bind_image("scene.ssgi.raw", raw);
+        graph.bind_image(std::string(graph_slots::kSsgiRaw), raw);
         auto& trace = graph.add_pass("ssgi_trace");
         trace.read(*input, *depth, hiz_input);
         if (normal) {
@@ -225,11 +227,11 @@ hierro::Status SsgiPlugin::build(App& app) {
         const auto input = graph.find_image(this->config_.input_color_name);
         const auto depth = graph.find_image(this->config_.depth_input_name);
         const auto hiz = graph.find_image(this->config_.hiz_input_name);
-        const auto hiz_fallback = graph.find_image("scene.hiz.0");
-        const auto raw_found = graph.find_image("scene.ssgi.raw");
+        const auto hiz_fallback = graph.find_image(std::string(graph_slots::kHiZ0));
+        const auto raw_found = graph.find_image(std::string(graph_slots::kSsgiRaw));
         if (
           !input || !depth || (!hiz && !hiz_fallback) || !raw_found || *input == SWAPCHAIN_ID
-          || graph.find_image("scene.msaa_color").has_value()
+          || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()
         ) {
           return hierro::Ok();
         }

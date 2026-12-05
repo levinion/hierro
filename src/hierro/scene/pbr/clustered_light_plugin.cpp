@@ -1,4 +1,4 @@
-#include "hierro/scene/pbr/clustered_light_plugin.hpp"
+#include "hierro/scene/pbr/cluster_light.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/buffer.hpp"

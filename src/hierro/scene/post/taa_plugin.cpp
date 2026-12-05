@@ -1,4 +1,5 @@
 #include "hierro/scene/post/taa_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -111,7 +112,7 @@ hierro::Status TaaPlugin::build(App& app) {
     const auto depth = graph.find_image(this->config_.depth_input_name);
     if (
       !input_color || !depth || *input_color == SWAPCHAIN_ID
-      || graph.find_image("scene.msaa_color").has_value()
+      || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()
     ) {
       return hierro::Ok();
     }

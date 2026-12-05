@@ -2,11 +2,13 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/time.hpp"
+#include "hierro/core/debug_panel.hpp"
+#include "hierro/core/surface_provider.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
-#include "hierro/window/window.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -16,6 +18,94 @@
 #include <vector>
 
 namespace hierro {
+namespace {
+  class ImGuiDebugUi final: public DebugUi {
+  public:
+    void text(std::string_view str) override {
+      ImGui::TextUnformatted(std::string(str).c_str());
+    }
+
+    void text_muted(std::string_view str) override {
+      ImGui::TextDisabled("%s", std::string(str).c_str());
+    }
+
+    void separator() override {
+      ImGui::Separator();
+    }
+
+    bool checkbox(std::string_view label, bool& value) override {
+      return ImGui::Checkbox(std::string(label).c_str(), &value);
+    }
+
+    bool slider_float(
+      std::string_view label,
+      float& value,
+      float min_v,
+      float max_v,
+      std::string_view fmt
+    ) override {
+      return ImGui::SliderFloat(
+        std::string(label).c_str(),
+        &value,
+        min_v,
+        max_v,
+        std::string(fmt).c_str()
+      );
+    }
+
+    bool slider_int(std::string_view label, int& value, int min_v, int max_v) override {
+      return ImGui::SliderInt(std::string(label).c_str(), &value, min_v, max_v);
+    }
+
+    bool drag_float(
+      std::string_view label,
+      float& value,
+      float speed,
+      float min_v,
+      float max_v
+    ) override {
+      return ImGui::DragFloat(std::string(label).c_str(), &value, speed, min_v, max_v);
+    }
+
+    bool
+    combo(std::string_view label, int& current, std::span<const std::string_view> items) override {
+      std::vector<std::string> storage;
+      std::vector<const char*> pointers;
+      storage.reserve(items.size());
+      pointers.reserve(items.size());
+      for (const auto item : items) {
+        storage.emplace_back(item);
+        pointers.push_back(storage.back().c_str());
+      }
+      return ImGui::Combo(
+        std::string(label).c_str(),
+        &current,
+        pointers.data(),
+        int(pointers.size())
+      );
+    }
+
+    bool button(std::string_view label) override {
+      return ImGui::Button(std::string(label).c_str());
+    }
+
+    bool collapsing_header(std::string_view label, bool default_open) override {
+      return ImGui::CollapsingHeader(
+        std::string(label).c_str(),
+        default_open ? ImGuiTreeNodeFlags_DefaultOpen : 0
+      );
+    }
+
+    void push_id(std::string_view id) override {
+      ImGui::PushID(id.data(), id.data() + id.size());
+    }
+
+    void pop_id() override {
+      ImGui::PopID();
+    }
+  };
+} // namespace
+
 namespace {
   ImGuiKey to_imgui_key(Key key) {
     switch (key) {
@@ -187,7 +277,7 @@ std::vector<PluginId> ImGuiPlugin::after_plugins() const {
 }
 
 hierro::Status ImGuiPlugin::build(App& app) {
-  app.world().ensure_resource<DebugUiRegistry>();
+  app.world().ensure_resource<DebugPanelRegistry>();
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render || this->impl_->context) {
@@ -205,8 +295,9 @@ hierro::Status ImGuiPlugin::build(App& app) {
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-    auto* window = world.try_resource<Window>();
-    const glm::vec2 content_scale = window ? window->content_scale() : glm::vec2(1.f);
+    auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>();
+    const float surface_scale = surface && *surface ? (*surface)->content_scale() : 1.f;
+    const glm::vec2 content_scale(surface_scale);
     this->impl_->content_scale = content_scale;
     ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
@@ -248,15 +339,16 @@ hierro::Status ImGuiPlugin::build(App& app) {
       return hierro::Ok();
     }
     ImGuiIO& io = ImGui::GetIO();
-    auto* window = world.try_resource<Window>();
+    auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>();
     auto* render = world.try_resource<RenderDevice>();
     auto* input = world.try_resource<Input>();
-    const glm::vec2 content_scale = window ? window->content_scale() : glm::vec2(1.f);
+    const float surface_scale = surface && *surface ? (*surface)->content_scale() : 1.f;
+    const glm::vec2 content_scale(surface_scale);
     this->impl_->content_scale = content_scale;
 
     Extent2D extent { 800, 600 };
-    if (window) {
-      extent = window->extent();
+    if (surface && *surface) {
+      extent = (*surface)->extent();
     } else if (render) {
       extent = render->get_renderer().get_extent();
     }
@@ -304,11 +396,18 @@ hierro::Status ImGuiPlugin::build(App& app) {
       capture->want_mouse = io.WantCaptureMouse;
       capture->want_keyboard = io.WantCaptureKeyboard;
     }
-    if (auto* registry = world.try_resource<DebugUiRegistry>(); registry) {
-      for (auto& panel : registry->panels) {
-        if (panel.draw) {
-          panel.draw(world);
+    if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
+      ImGuiDebugUi ui;
+      for (const auto& panel : registry->panels()) {
+        if (!panel.draw) {
+          continue;
         }
+        ImGui::PushID(panel.title.c_str());
+        if (ImGui::Begin(panel.title.c_str())) {
+          panel.draw(world, ui);
+        }
+        ImGui::End();
+        ImGui::PopID();
       }
     }
     ImGui::Render();

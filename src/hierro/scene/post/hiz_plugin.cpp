@@ -1,4 +1,5 @@
 #include "hierro/scene/post/hiz_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -48,7 +49,7 @@ hierro::Status HiZPlugin::build(App& app) {
     }
     auto& graph = render->graph();
     const auto depth = graph.find_image(this->config_.depth_input_name);
-    if (!depth || graph.find_image("scene.msaa_color").has_value()) {
+    if (!depth || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()) {
       return hierro::Ok();
     }
     auto* world_ptr = &world;
@@ -56,7 +57,7 @@ hierro::Status HiZPlugin::build(App& app) {
     const std::array<uint32_t, 4> divisors { 2, 4, 8, 16 };
     for (uint32_t i = 0; i < hiz.size(); ++i) {
       hiz[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, divisors[i]);
-      graph.bind_image("scene.hiz." + std::to_string(i), hiz[i]);
+      graph.bind_image(std::string(graph_slots::kHiZPrefix) + std::to_string(i), hiz[i]);
     }
 
     const auto add_hiz_pass = [&](

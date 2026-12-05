@@ -92,6 +92,22 @@ hierro::Status run() {
   return hierro::Ok();
 }
 
+hierro::Status run_named_images() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  const auto zeta = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  const auto alpha = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  graph.bind_image("zeta", zeta);
+  graph.bind_image("alpha", alpha);
+  const auto images = graph.named_images();
+  test::check(
+    images.size() == 2 && images[0].name == "alpha" && images[0].id == alpha
+      && images[1].name == "zeta" && images[1].id == zeta,
+    "RenderGraph exposes named images in lexicographic order"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_storage_target_scaled() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
@@ -458,6 +474,7 @@ hierro::Status run_auxiliary_pipeline() {
 int main() {
   EXIT_IF_ERROR(run_auxiliary_pipeline());
   EXIT_IF_ERROR(run());
+  EXIT_IF_ERROR(run_named_images());
   EXIT_IF_ERROR(run_storage_target_scaled());
   EXIT_IF_ERROR(run_copy_pass());
   EXIT_IF_ERROR(run_named_blackboard());

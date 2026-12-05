@@ -19,6 +19,8 @@
 
 namespace hierro {
 
+class PluginGroupBuilder;
+
 class App {
 public:
   App();
@@ -150,6 +152,17 @@ public:
       PendingPlugin { hash, std::make_unique<P>(std::forward<Args>(args)...) }
     );
     return *this;
+  }
+
+  // Registers an already-created plugin. Used by PluginGroupBuilder.
+  App& add_plugin_instance(PluginId id, std::unique_ptr<Plugin> plugin);
+
+  App& add_plugins(PluginGroupBuilder&& builder);
+
+  template<typename G>
+  App& add_plugins(const G& group) {
+    auto builder = group.build();
+    return this->add_plugins(std::move(builder));
   }
 
   // Expands groups, validates dependencies/slots, topologically orders plugins,

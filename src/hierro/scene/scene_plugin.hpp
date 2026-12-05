@@ -5,6 +5,10 @@
 
 namespace hierro {
 
+class World;
+
+void register_scene_debug_panels(World& world);
+
 class ScenePlugin final: public Plugin {
 public:
   std::string_view name() const override;

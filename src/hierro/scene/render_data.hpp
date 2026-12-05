@@ -1,0 +1,63 @@
+#pragma once
+
+#include "hierro/core/types.hpp"
+#include "hierro/render/resource_id.hpp"
+#include <array>
+#include <cstdint>
+#include <string_view>
+#include <glm/glm.hpp>
+
+namespace hierro {
+
+class Buffer;
+
+struct GpuIndirectDraws {
+  const Buffer* phase1_commands = nullptr;
+  const Buffer* phase2_commands = nullptr;
+  BufferId phase1_buffer_id = INVALID_BUFFER_ID;
+  BufferId phase2_buffer_id = INVALID_BUFFER_ID;
+  uint32_t max_draws = 0;
+  bool active = false;
+};
+
+struct FrameShadowCascades {
+  static constexpr uint32_t kMaxCascades = 4;
+  uint32_t count = 0;
+  std::array<glm::mat4, kMaxCascades> view_proj {};
+  std::array<float, kMaxCascades> split_depths {};
+  std::array<float, kMaxCascades> world_texel {};
+  float blend = 0.1f;
+  bool debug = false;
+};
+
+struct FrameClusteredLights {
+  static constexpr uint32_t kGridX = 16;
+  static constexpr uint32_t kGridY = 9;
+  static constexpr uint32_t kGridZ = 24;
+  static constexpr uint32_t kMaxLightsPerCluster = 32;
+
+  GpuAddress lights_buffer = 0;
+  GpuAddress cluster_grid = 0;
+  GpuAddress light_indices = 0;
+  uint32_t light_count = 0;
+  float z_scale = 0.f;
+  float z_bias = 0.f;
+  bool valid = false;
+};
+
+namespace graph_slots {
+  inline constexpr std::string_view kHdrColor = "scene.main_color";
+  inline constexpr std::string_view kMainDepth = "scene.main_depth";
+  inline constexpr std::string_view kMsaaColor = "scene.msaa_color";
+  inline constexpr std::string_view kGBufferAlbedo = "scene.g_albedo";
+  inline constexpr std::string_view kGBufferNormal = "scene.g_normal";
+  inline constexpr std::string_view kGBufferMaterial = "scene.g_material";
+  inline constexpr std::string_view kHiZPrefix = "scene.hiz.";
+  inline constexpr std::string_view kHiZ0 = "scene.hiz.0";
+  inline constexpr std::string_view kHiZ1 = "scene.hiz.1";
+  inline constexpr std::string_view kSsrRaw = "scene.ssr.raw";
+  inline constexpr std::string_view kSsgiRaw = "scene.ssgi.raw";
+  inline constexpr std::string_view kPostOutput = "scene.final_color";
+} // namespace graph_slots
+
+} // namespace hierro

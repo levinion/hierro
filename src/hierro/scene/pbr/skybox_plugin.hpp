@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include <filesystem>
 #include <string>
 
@@ -8,8 +9,8 @@ namespace hierro {
 
 struct SkyboxConfig {
   std::filesystem::path shader_path = "shaders/hierro_scene_skybox.spv";
-  std::string color_target_name = "scene.main_color";
-  std::string depth_target_name = "scene.main_depth";
+  std::string color_target_name = std::string(graph_slots::kHdrColor);
+  std::string depth_target_name = std::string(graph_slots::kMainDepth);
 };
 
 class SkyboxPlugin final: public Plugin {

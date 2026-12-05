@@ -61,6 +61,13 @@ public:
   // Named blackboard bindings for cross-plugin dependencies.
   void bind_image(std::string_view name, ImageId id);
   std::optional<ImageId> find_image(std::string_view name) const;
+
+  struct NamedImageEntry {
+    std::string name;
+    ImageId id = INVALID_IMAGE_ID;
+  };
+
+  std::vector<NamedImageEntry> named_images() const;
   void bind_buffer(std::string_view name, BufferId id);
   std::optional<BufferId> find_buffer(std::string_view name) const;
   // Fixed-size targets expose their extent; dynamic/swapchain ids return nullopt.

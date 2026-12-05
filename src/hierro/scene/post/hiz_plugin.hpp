@@ -1,13 +1,14 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include <filesystem>
 #include <string_view>
 
 namespace hierro {
 
 struct HizConfig {
-  std::string depth_input_name = "scene.main_depth";
+  std::string depth_input_name = std::string(graph_slots::kMainDepth);
   std::filesystem::path shader_path = "shaders/hierro_scene_hiz.spv";
 };
 

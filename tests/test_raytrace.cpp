@@ -1,4 +1,6 @@
 #include "scene_test_support.hpp"
+#include "default_plugins_test_support.hpp"
+using hierro::test_support::DefaultPluginsOptions;
 #include "hierro/scene.hpp"
 
 namespace {
@@ -100,12 +102,13 @@ hierro::Status run_raytrace_slot_conflict() {
 
 hierro::Status run_default_plugins_raytrace() {
   hierro::App app;
-  hierro::DefaultPluginsConfig config;
+  DefaultPluginsOptions config;
   config.windowed = false;
   config.render = hierro::RenderConfig { 8, 8 };
   config.renderer = hierro::MainRendererMode::RayTrace;
   config.rt_backend = hierro::RayTraceBackend::Software;
-  app.add_plugin<hierro::DefaultPlugins>(config);
+  ASSIGN_OR_RETURN(auto default_builder, hierro::test_support::build_default_plugins(config));
+  app.add_plugins(std::move(default_builder));
   RETURN_IF_ERROR(app.finish());
   test::check(
     app.has_plugin<hierro::RayTracingScenePlugin>(),

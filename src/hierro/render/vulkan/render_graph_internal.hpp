@@ -98,6 +98,7 @@ struct RenderGraph::Impl {
   BufferId add_buffer(std::string_view name, Buffer& buffer);
   void bind_image(std::string_view name, ImageId id);
   std::optional<ImageId> find_image(std::string_view name) const;
+  std::vector<RenderGraph::NamedImageEntry> named_images() const;
   void bind_buffer(std::string_view name, BufferId id);
   std::optional<BufferId> find_buffer(std::string_view name) const;
   std::optional<hierro::Extent2D> image_extent(ImageId id) const;

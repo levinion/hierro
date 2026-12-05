@@ -1,4 +1,5 @@
 #include "hierro/scene/culling/hiz_culling_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/buffer.hpp"
 #include "hierro/render/context.hpp"
@@ -123,13 +124,13 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     auto& graph = render->graph();
     auto& renderer = render->get_renderer();
     const auto depth = graph.find_image(this->config_.depth_input_name);
-    if (!depth || graph.find_image("scene.msaa_color").has_value()) {
+    if (!depth || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()) {
       this->state_->available = false;
       world.ensure_resource<GpuIndirectDraws>().active = false;
       return hierro::Ok();
     }
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
-      const auto hiz = graph.find_image("scene.hiz." + std::to_string(i));
+      const auto hiz = graph.find_image(std::string(graph_slots::kHiZPrefix) + std::to_string(i));
       if (!hiz) {
         this->state_->available = false;
         world.ensure_resource<GpuIndirectDraws>().active = false;
@@ -309,7 +310,10 @@ void HiZCullingPlugin::wire_main_renderer(RenderGraph& graph) {
   if (!main_phase2) {
     return;
   }
-  if (auto color = graph.find_image("scene.main_color"); color && *color != SWAPCHAIN_ID) {
+  if (
+    auto color = graph.find_image(std::string(graph_slots::kHdrColor));
+    color && *color != SWAPCHAIN_ID
+  ) {
     graph.export_image(*color);
   }
   main_phase2->set_enabled(true);

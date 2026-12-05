@@ -1,4 +1,6 @@
 #include "scene_test_support.hpp"
+#include "default_plugins_test_support.hpp"
+using hierro::test_support::DefaultPluginsOptions;
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
 #include "hierro/scene.hpp"
@@ -550,10 +552,11 @@ hierro::Status run_secondary_camera_and_graph_ui() {
 
 hierro::Status run_default_plugins_headless() {
   hierro::App app;
-  hierro::DefaultPluginsConfig config;
+  DefaultPluginsOptions config;
   config.windowed = false;
   config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
-  app.add_plugin<hierro::DefaultPlugins>(config);
+  ASSIGN_OR_RETURN(auto default_builder, hierro::test_support::build_default_plugins(config));
+  app.add_plugins(std::move(default_builder));
   RETURN_IF_ERROR(app.finish());
   test::check(
     !app.world().has_resource<hierro::Window>(),
@@ -609,7 +612,7 @@ hierro::Status run_default_plugins_headless() {
   );
 
   hierro::App rt_fallback_app;
-  hierro::DefaultPluginsConfig rt_fallback_config;
+  DefaultPluginsOptions rt_fallback_config;
   rt_fallback_config.windowed = false;
   rt_fallback_config.render = hierro::RenderConfig { 16, 16 };
   rt_fallback_config.renderer = hierro::MainRendererMode::Deferred;
@@ -617,7 +620,11 @@ hierro::Status run_default_plugins_headless() {
   rt_fallback_config.enable_ssgi = true;
   rt_fallback_config.enable_ssr_rt_fallback = true;
   rt_fallback_config.enable_ssgi_rt_fallback = true;
-  rt_fallback_app.add_plugin<hierro::DefaultPlugins>(rt_fallback_config);
+  ASSIGN_OR_RETURN(
+    auto rt_builder,
+    hierro::test_support::build_default_plugins(rt_fallback_config)
+  );
+  rt_fallback_app.add_plugins(std::move(rt_builder));
   RETURN_IF_ERROR(rt_fallback_app.finish());
   test::check(
     rt_fallback_app.has_plugin<hierro::RayTracingScenePlugin>()
@@ -627,14 +634,18 @@ hierro::Status run_default_plugins_headless() {
   );
 
   hierro::App disabled_app;
-  hierro::DefaultPluginsConfig disabled_config;
+  DefaultPluginsOptions disabled_config;
   disabled_config.windowed = false;
   disabled_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
   disabled_config.enable_clustered_lights = false;
   disabled_config.enable_transparent_pbr = false;
   disabled_config.enable_shader_hot_reload = false;
   disabled_config.enable_async_assets = false;
-  disabled_app.add_plugin<hierro::DefaultPlugins>(disabled_config);
+  ASSIGN_OR_RETURN(
+    auto disabled_builder,
+    hierro::test_support::build_default_plugins(disabled_config)
+  );
+  disabled_app.add_plugins(std::move(disabled_builder));
   RETURN_IF_ERROR(disabled_app.finish());
   test::check(
     !disabled_app.has_plugin<hierro::ClusteredLightPlugin>()
@@ -645,13 +656,14 @@ hierro::Status run_default_plugins_headless() {
   );
 
   hierro::App screen_app;
-  hierro::DefaultPluginsConfig screen_config;
+  DefaultPluginsOptions screen_config;
   screen_config.windowed = false;
   screen_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
   screen_config.renderer = hierro::MainRendererMode::Deferred;
   screen_config.enable_ssr = true;
   screen_config.enable_ssgi = true;
-  screen_app.add_plugin<hierro::DefaultPlugins>(screen_config);
+  ASSIGN_OR_RETURN(auto screen_builder, hierro::test_support::build_default_plugins(screen_config));
+  screen_app.add_plugins(std::move(screen_builder));
   RETURN_IF_ERROR(screen_app.finish());
   test::check(
     screen_app.has_plugin<hierro::HiZPlugin>() && screen_app.has_plugin<hierro::SsrPlugin>()
@@ -660,13 +672,14 @@ hierro::Status run_default_plugins_headless() {
   );
 
   hierro::App hiz_app;
-  hierro::DefaultPluginsConfig hiz_config;
+  DefaultPluginsOptions hiz_config;
   hiz_config.windowed = false;
   hiz_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
   hiz_config.renderer = hierro::MainRendererMode::Deferred;
   hiz_config.occlusion_mode = hierro::OcclusionCullingMode::HiZ;
   hiz_config.enable_post_process = false;
-  hiz_app.add_plugin<hierro::DefaultPlugins>(hiz_config);
+  ASSIGN_OR_RETURN(auto hiz_builder, hierro::test_support::build_default_plugins(hiz_config));
+  hiz_app.add_plugins(std::move(hiz_builder));
   RETURN_IF_ERROR(hiz_app.finish());
   test::check(
     hiz_app.has_plugin<hierro::HiZPlugin>() && hiz_app.has_plugin<hierro::HiZCullingPlugin>()
@@ -679,13 +692,14 @@ hierro::Status run_default_plugins_headless() {
   );
 
   hierro::App msaa_app;
-  hierro::DefaultPluginsConfig msaa_config;
+  DefaultPluginsOptions msaa_config;
   msaa_config.windowed = false;
   msaa_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
   msaa_config.aa = hierro::AntiAliasingMode::Msaa4x;
   msaa_config.enable_ssr = true;
   msaa_config.enable_ssgi = true;
-  msaa_app.add_plugin<hierro::DefaultPlugins>(msaa_config);
+  ASSIGN_OR_RETURN(auto msaa_builder, hierro::test_support::build_default_plugins(msaa_config));
+  msaa_app.add_plugins(std::move(msaa_builder));
   RETURN_IF_ERROR(msaa_app.finish());
   test::check(
     !msaa_app.has_plugin<hierro::SsrPlugin>() && !msaa_app.has_plugin<hierro::SsgiPlugin>(),
@@ -792,23 +806,19 @@ hierro::Status run_post_process_hdr() {
 }
 
 hierro::Status run_invalid_default_plugins_modes() {
-  hierro::DefaultPluginsConfig deferred_msaa;
+  DefaultPluginsOptions deferred_msaa;
   deferred_msaa.renderer = hierro::MainRendererMode::Deferred;
   deferred_msaa.aa = hierro::AntiAliasingMode::Msaa4x;
-  hierro::App deferred_app;
-  deferred_app.add_plugin<hierro::DefaultPlugins>(deferred_msaa);
-  auto deferred = deferred_app.finish();
+  auto deferred = hierro::test_support::build_default_plugins(deferred_msaa);
   test::check(
     !deferred && deferred.error().code == hierro::Code::InvalidArgument,
     "deferred renderer rejects MSAA"
   );
 
-  hierro::DefaultPluginsConfig taa_without_post;
+  DefaultPluginsOptions taa_without_post;
   taa_without_post.aa = hierro::AntiAliasingMode::Taa;
   taa_without_post.enable_post_process = false;
-  hierro::App taa_app;
-  taa_app.add_plugin<hierro::DefaultPlugins>(taa_without_post);
-  auto taa = taa_app.finish();
+  auto taa = hierro::test_support::build_default_plugins(taa_without_post);
   test::check(
     !taa && taa.error().code == hierro::Code::InvalidArgument,
     "TAA requires the post-processing HDR pipeline"

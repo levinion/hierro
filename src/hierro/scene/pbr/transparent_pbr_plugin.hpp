@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -9,9 +10,9 @@ namespace hierro {
 
 struct TransparentPbrConfig {
   std::filesystem::path shader_path = "shaders/hierro_scene_mesh.spv";
-  std::string color_input_name = "scene.main_color";
-  std::string depth_input_name = "scene.main_depth";
-  std::string msaa_color_name = "scene.msaa_color";
+  std::string color_input_name = std::string(graph_slots::kHdrColor);
+  std::string depth_input_name = std::string(graph_slots::kMainDepth);
+  std::string msaa_color_name = std::string(graph_slots::kMsaaColor);
   std::string shadow_input_prefix = "scene.shadow_map";
 };
 

@@ -1,29 +1,10 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include <functional>
 #include <memory>
-#include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace hierro {
-
-class World;
-
-struct DebugPanel {
-  std::string title;
-  std::function<void(World&)> draw;
-};
-
-struct DebugUiRegistry {
-  std::vector<DebugPanel> panels;
-
-  void add_panel(std::string title, std::function<void(World&)> draw_fn) {
-    panels.push_back(DebugPanel { std::move(title), std::move(draw_fn) });
-  }
-};
 
 class ImGuiPlugin final: public Plugin {
 public:

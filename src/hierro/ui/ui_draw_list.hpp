@@ -12,6 +12,24 @@
 namespace hierro {
 
 // Open integer Z-layer anchors for HUDs, Wayland layers and debug overlays.
+namespace ui_color {
+  inline constexpr uint32_t rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
+    return (uint32_t(r) << 24) | (uint32_t(g) << 16) | (uint32_t(b) << 8) | uint32_t(a);
+  }
+
+  inline uint32_t hex(uint32_t rgb, float alpha = 1.f) {
+    const auto channel = [](uint32_t value) {
+      return static_cast<uint8_t>(value > 255u ? 255u : value);
+    };
+    return (rgb & 0x00ffffffu) << 8 | channel(static_cast<uint32_t>(alpha * 255.f + 0.5f));
+  }
+
+  inline glm::vec4 with_alpha(glm::vec4 color, float alpha) {
+    color.a = alpha;
+    return color;
+  }
+} // namespace ui_color
+
 namespace ui_layer {
   inline constexpr int32_t kBackground = -1000;
   inline constexpr int32_t kContent = 0;

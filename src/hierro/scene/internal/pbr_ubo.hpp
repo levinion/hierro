@@ -5,8 +5,7 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/lighting_ubo.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
-#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
-#include "hierro/scene/pbr/clustered_light_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>

@@ -7,7 +7,6 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
-#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <array>

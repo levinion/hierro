@@ -1,4 +1,5 @@
 #include "hierro/core/app.hpp"
+#include "hierro/core/plugin_group.hpp"
 #include <algorithm>
 #include <set>
 #include <string>
@@ -15,6 +16,36 @@ App::App() {
 }
 
 App::~App() = default;
+
+App& App::add_plugin_instance(PluginId id, std::unique_ptr<Plugin> plugin) {
+  if (this->finished_ || this->building_) {
+    if (!this->init_error_) {
+      this->init_error_ = hierro::Error {
+        hierro::Code::FailedPrecondition,
+        "cannot add a plugin after finish or during plugin construction",
+      };
+    }
+    return *this;
+  }
+  if (!plugin || !this->plugin_hashes_.insert(id).second) {
+    if (!this->init_error_) {
+      this->init_error_ =
+        hierro::Error { hierro::Code::InvalidArgument, "plugin already registered" };
+    }
+    return *this;
+  }
+  this->plugins_.push_back(PendingPlugin { id, std::move(plugin) });
+  return *this;
+}
+
+App& App::add_plugins(PluginGroupBuilder&& builder) {
+  if (auto status = builder.finish(*this); !status) {
+    if (!this->init_error_) {
+      this->init_error_ = status.error();
+    }
+  }
+  return *this;
+}
 
 hierro::Status App::finish() {
   if (this->finished_) {

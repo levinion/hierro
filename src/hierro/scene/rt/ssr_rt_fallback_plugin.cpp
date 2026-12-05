@@ -1,4 +1,5 @@
 #include "hierro/scene/rt/ssr_rt_fallback_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/context.hpp"
@@ -6,7 +7,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/internal/math_utils.hpp"
+#include "hierro/scene/internal/rt_fallback_pass.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
@@ -17,42 +18,6 @@
 #include <utility>
 
 namespace hierro {
-namespace {
-  struct alignas(16) RtFallbackUbo {
-    glm::mat4 inv_view_proj { 1.f };
-    glm::mat4 view_proj { 1.f };
-    glm::vec4 camera_pos { 0.f };
-    glm::vec4 params0 { 50.f, 0.f, 1.f, 0.f };
-    glm::vec4 params1 { 1.f, 0.f, 0.65f, 0.f };
-    glm::vec4 sun_dir { 0.f, -1.f, 0.f, 0.f };
-    glm::vec4 sun_color { 1.f };
-    glm::vec4 sky_zenith { 0.f };
-    glm::vec4 sky_horizon { 0.f };
-    glm::vec4 ground_color { 0.f };
-    glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.1f, 100.f };
-  };
-
-  static_assert(sizeof(RtFallbackUbo) == 272);
-
-  struct RtFallbackPush {
-    GpuAddress instances = 0;
-    GpuAddress tlas_nodes = 0;
-    GpuAddress tlas_instance_indices = 0;
-    uint32_t tlas_descriptor = UINT32_MAX;
-    uint32_t instance_count = 0;
-    uint32_t raw_tex = UINT32_MAX;
-    uint32_t raw_samp = UINT32_MAX;
-    uint32_t depth_tex = UINT32_MAX;
-    uint32_t depth_samp = UINT32_MAX;
-    uint32_t normal_tex = UINT32_MAX;
-    uint32_t normal_samp = UINT32_MAX;
-    uint32_t output_image = UINT32_MAX;
-    uint32_t pad0 = 0;
-    GpuAddress ubo = 0;
-  };
-
-  static_assert(sizeof(RtFallbackPush) == 72);
-} // namespace
 
 SsrRtFallbackPlugin::SsrRtFallbackPlugin(SsrRtFallbackConfig config) : config_(std::move(config)) {}
 
@@ -90,14 +55,14 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
           return hierro::Ok();
         }
         auto& graph = render->graph();
-        const auto raw = graph.find_image("scene.ssr.raw");
-        const auto hiz = graph.find_image("scene.hiz.0");
+        const auto raw = graph.find_image(std::string(graph_slots::kSsrRaw));
+        const auto hiz = graph.find_image(std::string(graph_slots::kHiZ0));
         if (!raw || !hiz) {
           return hierro::Ok();
         }
-        const auto normal = graph.find_image("scene.g_normal");
+        const auto normal = graph.find_image(std::string(graph_slots::kGBufferNormal));
         const auto merged = graph.add_storage_target_scaled(Format::eR16G16B16A16F, 2);
-        graph.bind_image("scene.ssr.raw", merged);
+        graph.bind_image(std::string(graph_slots::kSsrRaw), merged);
 
         auto& pass = graph.add_pass("ssr_rt_fallback");
         pass.read(*raw, *hiz);
@@ -140,64 +105,26 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
             const auto& environment = world_ptr->resource<Environment>();
             const auto& ssr_settings = world_ptr->resource<SsrSettings>();
             const auto* time = world_ptr->try_resource<Time>();
-
-            ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
-            ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(hiz));
-            SampledImage normal_image {};
-            if (normal) {
-              ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
-            }
-            ASSIGN_OR_RETURN(auto output_image, ctx.storage(merged));
-            const auto extent = ctx.extent();
-            const glm::vec3 sun =
-              -scene_internal::normalized_light_direction(lights.directional_dir);
-            RtFallbackUbo ubo;
-            ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
-            ubo.view_proj = camera.proj * camera.view;
-            ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
-            ubo.params0 = glm::vec4(
-              settings->max_distance,
-              float(time ? time->frame_count : 0u),
-              settings->enabled ? 1.f : 0.f,
-              settings->debug_mask ? 1.f : 0.f
+            const auto ubo = scene_internal::make_rt_fallback_ubo(
+              ctx,
+              camera,
+              lights,
+              environment,
+              time ? time->frame_count : 0u,
+              glm::vec4(
+                settings->max_distance,
+                float(time ? time->frame_count : 0u),
+                settings->enabled ? 1.f : 0.f,
+                settings->debug_mask ? 1.f : 0.f
+              ),
+              glm::vec4(
+                settings->trace_shadows ? 1.f : 0.f,
+                normal ? 1.f : 0.f,
+                ssr_settings.max_roughness,
+                0.f
+              )
             );
-            ubo.params1 = glm::vec4(
-              settings->trace_shadows ? 1.f : 0.f,
-              normal ? 1.f : 0.f,
-              ssr_settings.max_roughness,
-              0.f
-            );
-            ubo.sun_dir = glm::vec4(sun, 0.f);
-            ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
-            ubo.sky_zenith = glm::vec4(environment.sky_zenith, 0.f);
-            ubo.sky_horizon = glm::vec4(environment.sky_horizon, 0.f);
-            ubo.ground_color = glm::vec4(environment.ground_color, 0.f);
-            ubo.screen = glm::vec4(
-              1.f / float(std::max(extent.width, 1u)),
-              1.f / float(std::max(extent.height, 1u)),
-              camera.near_plane,
-              camera.far_plane
-            );
-            ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-            ctx.push_data(
-              RtFallbackPush {
-                data->instances_buffer,
-                data->tlas_nodes,
-                data->tlas_instance_indices,
-                data->tlas_descriptor,
-                data->instance_count,
-                raw_image.image,
-                raw_image.sampler,
-                hiz_image.image,
-                hiz_image.sampler,
-                normal_image.image,
-                normal_image.sampler,
-                output_image,
-                0,
-                ubo_address,
-              }
-            );
-            return ctx.dispatch_2d(extent.width, extent.height, 8, 8);
+            return scene_internal::dispatch_rt_fallback(ctx, ubo, *data, raw, hiz, normal, merged);
           }
         );
         return hierro::Ok();

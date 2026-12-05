@@ -93,6 +93,22 @@ ImageId RenderGraph::Impl::register_owned(vk::ImageCreateInfo info) {
   return id;
 }
 
+std::vector<RenderGraph::NamedImageEntry> RenderGraph::Impl::named_images() const {
+  std::vector<RenderGraph::NamedImageEntry> result;
+  result.reserve(this->named_images_.size());
+  for (const auto& [name, id] : this->named_images_) {
+    result.push_back(RenderGraph::NamedImageEntry { name, id });
+  }
+  std::sort(
+    result.begin(),
+    result.end(),
+    [](const RenderGraph::NamedImageEntry& a, const RenderGraph::NamedImageEntry& b) {
+      return a.name < b.name;
+    }
+  );
+  return result;
+}
+
 ImageId RenderGraph::Impl::add_texture(std::string_view name, Texture& texture) {
   ImageId id { this->next_image_id_++ };
   RegisteredImage entry;

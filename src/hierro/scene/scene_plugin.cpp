@@ -5,6 +5,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/scene.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include <utility>
 
 namespace hierro {
@@ -29,6 +30,7 @@ hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<FrameDraws>();
   app.world().ensure_resource<VisibleDraws>();
   app.world().ensure_resource<FrameSecondaryCameras>();
+  app.add_system(Stage::Startup, [](World& world) { register_scene_debug_panels(world); });
 
   app
     .add_system(

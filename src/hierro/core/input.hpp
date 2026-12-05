@@ -116,6 +116,10 @@ struct UiInputCapture {
   bool want_keyboard = false;
 };
 
+struct CursorOptions {
+  bool locked = false;
+};
+
 class Input {
 public:
   bool pressed(Key key) const;

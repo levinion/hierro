@@ -1,6 +1,7 @@
 #include "hierro/core.hpp"
 #include <cmath>
 #include <functional>
+#include <span>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -23,6 +24,45 @@ struct CountingPlugin final: hierro::Plugin {
     if (this->builds) {
       ++*this->builds;
     }
+    return hierro::Ok();
+  }
+};
+
+struct GroupPluginA final: hierro::Plugin {
+  static inline int builds = 0;
+
+  std::string_view name() const override {
+    return "group_a";
+  }
+
+  hierro::Status build(hierro::App&) override {
+    ++builds;
+    return hierro::Ok();
+  }
+};
+
+struct GroupPluginB final: hierro::Plugin {
+  static inline int builds = 0;
+
+  std::string_view name() const override {
+    return "group_b";
+  }
+
+  hierro::Status build(hierro::App&) override {
+    ++builds;
+    return hierro::Ok();
+  }
+};
+
+struct GroupPluginC final: hierro::Plugin {
+  static inline int builds = 0;
+
+  std::string_view name() const override {
+    return "group_c";
+  }
+
+  hierro::Status build(hierro::App&) override {
+    ++builds;
     return hierro::Ok();
   }
 };
@@ -515,6 +555,110 @@ hierro::Status run_plugins_and_errors() {
   return hierro::Ok();
 }
 
+class MockDebugUi final: public hierro::DebugUi {
+public:
+  int texts = 0;
+
+  void text(std::string_view) override {
+    ++texts;
+  }
+
+  void text_muted(std::string_view) override {}
+
+  void separator() override {}
+
+  bool checkbox(std::string_view, bool&) override {
+    return false;
+  }
+
+  bool slider_float(std::string_view, float&, float, float, std::string_view) override {
+    return false;
+  }
+
+  bool slider_int(std::string_view, int&, int, int) override {
+    return false;
+  }
+
+  bool drag_float(std::string_view, float&, float, float, float) override {
+    return false;
+  }
+
+  bool combo(std::string_view, int&, std::span<const std::string_view>) override {
+    return false;
+  }
+
+  bool button(std::string_view) override {
+    return false;
+  }
+
+  bool collapsing_header(std::string_view, bool) override {
+    return false;
+  }
+
+  void push_id(std::string_view) override {}
+
+  void pop_id() override {}
+};
+
+hierro::Status run_plugin_groups() {
+  GroupPluginA::builds = 0;
+  GroupPluginB::builds = 0;
+  GroupPluginC::builds = 0;
+  hierro::App app;
+  hierro::PluginGroupBuilder builder;
+  builder.add<GroupPluginA>().add<GroupPluginB>().disable<GroupPluginB>().add<GroupPluginC>();
+  test::check(
+    builder.contains<GroupPluginA>() && builder.is_enabled<GroupPluginA>()
+      && !builder.is_enabled<GroupPluginB>() && builder.contains<GroupPluginC>(),
+    "PluginGroupBuilder tracks enabled entries"
+  );
+  builder.set<GroupPluginA>();
+  builder.enable<GroupPluginB>();
+  builder.replace<GroupPluginC, GroupPluginB>();
+  app.add_plugins(std::move(builder));
+  RETURN_IF_ERROR(app.finish());
+  test::check(
+    GroupPluginA::builds == 1 && GroupPluginB::builds == 1,
+    "PluginGroupBuilder expands enabled plugins in order"
+  );
+  test::check(GroupPluginC::builds == 0, "PluginGroupBuilder replace disables the old plugin");
+
+  hierro::App minimal;
+  minimal.add_plugins(hierro::MinimalPlugins {});
+  RETURN_IF_ERROR(minimal.finish());
+  test::check(
+    minimal.has_plugin<hierro::TimePlugin>() && minimal.has_plugin<hierro::InputPlugin>(),
+    "MinimalPlugins expands TimePlugin and InputPlugin"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_debug_panels() {
+  hierro::World world;
+  hierro::DebugPanelRegistry registry;
+  bool first = false;
+  registry.add_panel("zeta", 20, false, [&first](hierro::World&, hierro::DebugUi& ui) {
+    first = true;
+    ui.text("zeta");
+  });
+  registry.add_panel("alpha", 10, true, [](hierro::World&, hierro::DebugUi& ui) {
+    ui.text("alpha");
+  });
+  registry.add_panel("alpha", 5, true, [](hierro::World&, hierro::DebugUi& ui) {
+    ui.text("alpha replaced");
+  });
+  const auto panels = registry.panels();
+  test::check(
+    panels.size() == 2 && panels[0].title == "alpha" && panels[0].order == 5
+      && panels[1].title == "zeta",
+    "DebugPanelRegistry sorts panels and replaces duplicate titles"
+  );
+  MockDebugUi ui;
+  panels[0].draw(world, ui);
+  test::check(ui.texts == 1, "DebugPanelRegistry invokes the DebugUi mock");
+  return hierro::Ok();
+}
+
 hierro::Status run_time_and_exit() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
@@ -544,6 +688,8 @@ int main() {
   EXIT_IF_ERROR(run_input_plugin());
   EXIT_IF_ERROR(run_plugins_and_errors());
   EXIT_IF_ERROR(run_plugin_dependency_topology());
+  EXIT_IF_ERROR(run_plugin_groups());
+  EXIT_IF_ERROR(run_debug_panels());
   EXIT_IF_ERROR(run_time_and_exit());
   return test::report();
 }

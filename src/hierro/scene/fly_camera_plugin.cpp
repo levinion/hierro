@@ -3,7 +3,7 @@
 #include "hierro/core/input.hpp"
 #include "hierro/core/system_param.hpp"
 #include "hierro/core/time.hpp"
-#include "hierro/window/window.hpp"
+#include "hierro/core/input.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
@@ -44,7 +44,7 @@ hierro::Status FlyCameraPlugin::build(App& app) {
         Res<Time> time,
         Res<Input> input,
         TryRes<UiInputCapture> capture,
-        TryResMut<Window> window,
+        TryResMut<CursorOptions> cursor_options,
         ResMut<Events<AppExit>> exits,
         Query<Write<Transform>, Read<Camera>, Write<FlyCamera>> query
       ) -> hierro::Status {
@@ -56,10 +56,10 @@ hierro::Status FlyCameraPlugin::build(App& app) {
         const bool want_mouse = capture_value && capture_value->want_mouse;
         const bool want_keyboard = capture_value && capture_value->want_keyboard;
         const bool look = input->pressed(MouseButton::Right) && !want_mouse;
-        if (auto* window_value = window.get(); window_value && look != this->cursor_locked_) {
-          window_value->set_cursor_locked(look);
-          this->cursor_locked_ = look;
+        if (auto* options = cursor_options.get(); options) {
+          options->locked = look;
         }
+        this->cursor_locked_ = look;
 
         query.each([&](Transform& transform, const Camera& camera, FlyCamera& fly) {
           if (!camera.active) {

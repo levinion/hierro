@@ -128,7 +128,10 @@ hierro::Status UiRenderPlugin::build(App& app) {
         return INVALID_IMAGE_ID;
       }
       const auto image = graph.find_image(name);
-      if (!image || *image == SWAPCHAIN_ID || *image == this->config_.target) {
+      if (
+        !image || *image == SWAPCHAIN_ID || *image == this->config_.target
+        || graph.image_samples(*image) != SampleCount::e1
+      ) {
         return INVALID_IMAGE_ID;
       }
       return *image;
@@ -200,7 +203,10 @@ hierro::Status UiRenderPlugin::build(App& app) {
     }
     for (const auto& name : this->config_.extra_read_image_names) {
       const auto image = graph.find_image(name);
-      if (image && *image != SWAPCHAIN_ID && *image != this->config_.target) {
+      if (
+        image && *image != SWAPCHAIN_ID && *image != this->config_.target
+        && graph.image_samples(*image) == SampleCount::e1
+      ) {
         pass.read(*image);
       }
     }

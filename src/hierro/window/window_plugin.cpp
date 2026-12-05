@@ -66,6 +66,13 @@ hierro::Status WindowPlugin::build(App& app) {
     }
     return hierro::Ok();
   });
+  app.add_system(Stage::PostUpdate, [](World& world) {
+    auto* window = world.try_resource<Window>();
+    auto* options = world.try_resource<CursorOptions>();
+    if (window && options) {
+      window->set_cursor_locked(options->locked);
+    }
+  });
   return hierro::Ok();
 }
 

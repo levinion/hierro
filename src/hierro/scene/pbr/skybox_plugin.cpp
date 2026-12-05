@@ -1,4 +1,5 @@
 #include "hierro/scene/pbr/skybox_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -65,7 +66,7 @@ hierro::Status SkyboxPlugin::build(App& app) {
     const bool apply_tonemap = *color_target == SWAPCHAIN_ID;
     auto* world_ptr = &world;
 
-    const auto msaa_color = graph.find_image("scene.msaa_color");
+    const auto msaa_color = graph.find_image(std::string(graph_slots::kMsaaColor));
     auto& skybox = graph.add_pass("mesh_skybox");
     if (msaa_color) {
       skybox.write_color(ColorAttachment { *msaa_color, LoadOp::eLoad, {}, *color_target });

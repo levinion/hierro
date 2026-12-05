@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/render/resource_id.hpp"
 #include <cstdint>
 #include <filesystem>
@@ -18,9 +19,9 @@ struct PostProcessSettings {
 
 struct PostProcessConfig {
   bool enable_bloom = true;
-  std::string input_color_name = "scene.main_color";
+  std::string input_color_name = std::string(graph_slots::kHdrColor);
   ImageId output_target = SWAPCHAIN_ID;
-  std::string output_color_name = "scene.final_color";
+  std::string output_color_name = std::string(graph_slots::kPostOutput);
   std::filesystem::path bloom_shader_path = "shaders/hierro_scene_bloom.spv";
   std::filesystem::path tonemap_shader_path = "shaders/hierro_scene_tonemap.spv";
 };

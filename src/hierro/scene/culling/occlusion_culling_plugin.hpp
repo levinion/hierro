@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -12,7 +13,7 @@ namespace hierro {
 
 struct OcclusionCullingConfig {
   uint32_t max_queries = 1024;
-  std::string depth_input_name = "scene.main_depth";
+  std::string depth_input_name = std::string(graph_slots::kMainDepth);
   std::filesystem::path shader_path = "shaders/hierro_scene_occlusion.spv";
 };
 

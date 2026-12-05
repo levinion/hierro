@@ -5,6 +5,8 @@
 #include "hierro/core/events.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/plugin.hpp"
+#include "hierro/core/plugin_group.hpp"
+#include "hierro/core/debug_panel.hpp"
 #include "hierro/core/schedule.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/core/world.hpp"

@@ -89,6 +89,7 @@ std::string_view InputPlugin::name() const {
 hierro::Status InputPlugin::build(App& app) {
   auto& world = app.world();
   world.ensure_resource<Input>();
+  world.ensure_resource<CursorOptions>();
   world.ensure_resource<Events<KeyEvent>>();
   world.ensure_resource<Events<MouseButtonEvent>>();
   world.ensure_resource<Events<MouseMotionEvent>>();

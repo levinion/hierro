@@ -23,6 +23,27 @@
 
 namespace {
 
+struct SceneOptions {
+  hierro::MainRendererMode renderer = hierro::MainRendererMode::Deferred;
+  hierro::AntiAliasingMode aa = hierro::AntiAliasingMode::Taa;
+  hierro::RayTraceBackend rt_backend = hierro::RayTraceBackend::Auto;
+  hierro::OcclusionCullingMode occlusion_mode = hierro::OcclusionCullingMode::HardwareQuery;
+  bool enable_shadows = true;
+  bool enable_frustum_culling = true;
+  bool enable_occlusion_culling = true;
+  bool enable_skybox = true;
+  bool enable_post_process = true;
+  bool enable_bloom = true;
+  bool enable_clustered_lights = true;
+  bool enable_transparent_pbr = true;
+  bool enable_ssr = true;
+  bool enable_ssgi = true;
+  bool enable_ssr_rt_fallback = false;
+  bool enable_ssgi_rt_fallback = false;
+  uint32_t shadow_cascades = 4;
+  bool debug_shadow_cascades = false;
+};
+
 struct HudState {
   hierro::FontAtlas font;
   hierro::MainRendererMode renderer = hierro::MainRendererMode::Deferred;
@@ -356,7 +377,7 @@ void print_usage() {
 } // namespace
 
 int main(int argc, char** argv) {
-  hierro::DefaultPluginsConfig config;
+  SceneOptions config;
   config.renderer = hierro::MainRendererMode::Deferred;
   config.aa = hierro::AntiAliasingMode::Taa;
   config.enable_ssr = true;
@@ -517,6 +538,92 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  auto plugins = hierro::DefaultPlugins::build_default();
+  if (!config.enable_shadows || config.renderer == hierro::MainRendererMode::RayTrace) {
+    plugins.disable<hierro::CascadedShadowPlugin>();
+  } else {
+    hierro::CascadedShadowConfig shadows;
+    shadows.cascade_count = std::clamp(config.shadow_cascades, 1u, 4u);
+    shadows.debug_cascades = config.debug_shadow_cascades;
+    plugins.set<hierro::CascadedShadowPlugin>(shadows);
+  }
+  if (!config.enable_clustered_lights) {
+    plugins.disable<hierro::ClusteredLightPlugin>();
+  }
+  if (!config.enable_transparent_pbr || config.renderer == hierro::MainRendererMode::RayTrace) {
+    plugins.disable<hierro::TransparentPbrPlugin>();
+  }
+  if (config.renderer == hierro::MainRendererMode::Deferred) {
+    hierro::DeferredPbrConfig deferred;
+    deferred.hdr_target = config.enable_post_process;
+    plugins.replace<hierro::ForwardPbrPlugin, hierro::DeferredPbrPlugin>(deferred);
+  } else if (config.renderer == hierro::MainRendererMode::Forward) {
+    hierro::ForwardPbrConfig forward;
+    forward.hdr_target = config.enable_post_process;
+    forward.samples = config.aa == hierro::AntiAliasingMode::Msaa4x ? hierro::SampleCount::e4
+                                                                    : hierro::SampleCount::e1;
+    plugins.set<hierro::ForwardPbrPlugin>(forward);
+  } else {
+    plugins.disable<hierro::ForwardPbrPlugin>();
+    plugins.disable<hierro::SkyboxPlugin>();
+    plugins.add<hierro::RayTracingScenePlugin>().add<hierro::RayTracePbrPlugin>();
+  }
+  if (!config.enable_skybox || config.renderer == hierro::MainRendererMode::RayTrace) {
+    plugins.disable<hierro::SkyboxPlugin>();
+  }
+  if (!config.enable_post_process) {
+    plugins.disable<hierro::PostProcessPlugin>();
+  } else {
+    hierro::PostProcessConfig post;
+    post.enable_bloom = config.enable_bloom;
+    plugins.set<hierro::PostProcessPlugin>(post);
+  }
+  if (!config.enable_frustum_culling || config.renderer == hierro::MainRendererMode::RayTrace) {
+    plugins.disable<hierro::FrustumCullingPlugin>();
+  }
+  if (!config.enable_occlusion_culling || config.renderer == hierro::MainRendererMode::RayTrace) {
+    plugins.disable<hierro::OcclusionCullingPlugin>();
+  } else if (
+    config.occlusion_mode == hierro::OcclusionCullingMode::HiZ
+    && config.aa != hierro::AntiAliasingMode::Msaa4x
+  ) {
+    plugins.disable<hierro::OcclusionCullingPlugin>();
+    plugins.add<hierro::HiZPlugin>().add<hierro::HiZCullingPlugin>();
+  } else if (config.occlusion_mode == hierro::OcclusionCullingMode::None) {
+    plugins.disable<hierro::OcclusionCullingPlugin>();
+  }
+  if (
+    config.enable_post_process && config.renderer != hierro::MainRendererMode::RayTrace
+    && config.aa != hierro::AntiAliasingMode::Msaa4x
+  ) {
+    if (config.aa == hierro::AntiAliasingMode::Taa) {
+      plugins.add<hierro::TaaPlugin>();
+    }
+    if (config.enable_ssr || config.enable_ssgi) {
+      plugins.add<hierro::HiZPlugin>();
+      if (config.enable_ssr) {
+        plugins.add<hierro::SsrPlugin>();
+      }
+      if (config.enable_ssgi) {
+        plugins.add<hierro::SsgiPlugin>();
+      }
+    }
+    if (
+      (config.enable_ssr && config.enable_ssr_rt_fallback)
+      || (config.enable_ssgi && config.enable_ssgi_rt_fallback)
+    ) {
+      if (!plugins.contains<hierro::RayTracingScenePlugin>()) {
+        plugins.add<hierro::RayTracingScenePlugin>();
+      }
+      if (config.enable_ssr && config.enable_ssr_rt_fallback) {
+        plugins.add<hierro::SsrRtFallbackPlugin>();
+      }
+      if (config.enable_ssgi && config.enable_ssgi_rt_fallback) {
+        plugins.add<hierro::SsgiRtFallbackPlugin>();
+      }
+    }
+  }
+
   hierro::App app;
   const auto scene_path = *resolved;
   const bool pip_enabled = !no_pip && config.renderer != hierro::MainRendererMode::RayTrace;
@@ -533,7 +640,7 @@ int main(int argc, char** argv) {
 #else
   (void)no_debug_ui;
 #endif
-  app.add_plugin<hierro::DefaultPlugins>(config)
+  app.add_plugins(std::move(plugins))
     .add_plugin<hierro::FlyCameraPlugin>()
     .add_system(
       hierro::Stage::Startup,
@@ -578,6 +685,9 @@ int main(int argc, char** argv) {
       }
     );
     app.add_plugin<hierro::SecondaryCameraPlugin>(secondary);
+  }
+  if (config.renderer == hierro::MainRendererMode::RayTrace) {
+    app.world().ensure_resource<hierro::RayTraceSettings>().requested_backend = config.rt_backend;
   }
   EXIT_IF_ERROR(app.run());
 }

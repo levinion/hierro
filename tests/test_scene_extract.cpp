@@ -104,6 +104,10 @@ hierro::Status run_fly_camera() {
     hierro::MouseMotionEvent { 100.f, 0.f, 100.f, 0.f }
   );
   RETURN_IF_ERROR(app.update());
+  test::check(
+    app.world().resource<hierro::CursorOptions>().locked,
+    "FlyCamera requests cursor lock through CursorOptions"
+  );
   const auto turned_forward = glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
   test::check(turned_forward.x > 0.f, "FlyCamera turns right for positive mouse dx");
 

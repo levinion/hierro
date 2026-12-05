@@ -26,6 +26,44 @@ struct Transform {
       * glm::scale(glm::mat4(1.f), scale);
   }
 
+  static Transform from_xyz(float x, float y, float z) {
+    return Transform { .position = { x, y, z } };
+  }
+
+  static Transform from_translation(glm::vec3 value) {
+    return Transform { .position = value };
+  }
+
+  static Transform from_scale(glm::vec3 value) {
+    return Transform { .scale = value };
+  }
+
+  static Transform from_scale(float uniform) {
+    return Transform { .scale = { uniform, uniform, uniform } };
+  }
+
+  Transform with_translation(glm::vec3 value) const {
+    auto result = *this;
+    result.position = value;
+    return result;
+  }
+
+  Transform with_rotation(glm::quat value) const {
+    auto result = *this;
+    result.rotation = value;
+    return result;
+  }
+
+  Transform with_scale(glm::vec3 value) const {
+    auto result = *this;
+    result.scale = value;
+    return result;
+  }
+
+  Transform with_scale(float uniform) const {
+    return this->with_scale({ uniform, uniform, uniform });
+  }
+
   static Transform looking_at(glm::vec3 eye, glm::vec3 target, glm::vec3 up = { 0.f, 1.f, 0.f }) {
     Transform transform;
     transform.position = eye;

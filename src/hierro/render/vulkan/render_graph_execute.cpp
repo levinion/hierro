@@ -207,6 +207,10 @@ const RenderGraph::Impl& RenderGraphInternal::get(const RenderGraph& graph) {
   return *graph.impl_;
 }
 
+std::vector<RenderGraph::NamedImageEntry> RenderGraph::named_images() const {
+  return this->impl_->named_images();
+}
+
 Pass* RenderGraph::find_pass(std::string_view name) {
   return this->impl_->find_pass(name);
 }

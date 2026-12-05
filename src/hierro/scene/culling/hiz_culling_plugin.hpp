@@ -2,6 +2,7 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/render/resource_id.hpp"
+#include "hierro/scene/render_data.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -16,20 +17,9 @@ class World;
 class RenderGraph;
 class RenderContext;
 
-// Per-frame indirect commands produced by HiZCullingPlugin. Renderers consume
-// this resource when active; without it they record regular draws.
-struct GpuIndirectDraws {
-  const Buffer* phase1_commands = nullptr;
-  const Buffer* phase2_commands = nullptr;
-  BufferId phase1_buffer_id = INVALID_BUFFER_ID;
-  BufferId phase2_buffer_id = INVALID_BUFFER_ID;
-  uint32_t max_draws = 0;
-  bool active = false;
-};
-
 struct HiZCullingConfig {
   uint32_t max_draws = 8192;
-  std::string depth_input_name = "scene.main_depth";
+  std::string depth_input_name = std::string(graph_slots::kMainDepth);
   std::filesystem::path shader_path = "shaders/hierro_scene_hiz_cull.spv";
 };
 

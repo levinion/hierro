@@ -1,9 +1,11 @@
 #include "hierro/scene/post/ssr_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
@@ -131,17 +133,14 @@ hierro::Status SsrPlugin::build(App& app) {
         const auto input = graph.find_image(this->config_.input_color_name);
         const auto depth = graph.find_image(this->config_.depth_input_name);
         const auto hiz = graph.find_image(this->config_.hiz_input_name);
-        if (
-          !input || !depth || !hiz || *input == SWAPCHAIN_ID
-          || graph.find_image("scene.msaa_color").has_value()
-        ) {
+        if (!scene_internal::screen_space_effect_supported(graph, input, depth, hiz)) {
           return hierro::Ok();
         }
         const auto normal = graph.find_image(this->config_.normal_input_name);
         auto* world_ptr = &world;
 
         const auto raw = graph.add_color_target_scaled(this->config_.color_format, 2);
-        graph.bind_image("scene.ssr.raw", raw);
+        graph.bind_image(std::string(graph_slots::kSsrRaw), raw);
         auto& trace = graph.add_pass("ssr_trace");
         trace.read(*input, *depth, *hiz);
         if (normal) {
@@ -223,10 +222,10 @@ hierro::Status SsrPlugin::build(App& app) {
         const auto input = graph.find_image(this->config_.input_color_name);
         const auto depth = graph.find_image(this->config_.depth_input_name);
         const auto hiz = graph.find_image(this->config_.hiz_input_name);
-        const auto raw_found = graph.find_image("scene.ssr.raw");
+        const auto raw_found = graph.find_image(std::string(graph_slots::kSsrRaw));
         if (
           !input || !depth || !hiz || !raw_found || *input == SWAPCHAIN_ID
-          || graph.find_image("scene.msaa_color").has_value()
+          || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()
         ) {
           return hierro::Ok();
         }
