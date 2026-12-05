@@ -19,6 +19,10 @@ struct UiWidgetState {
   uint64_t active_id = 0;
   uint64_t open_combo_id = 0;
   glm::vec2 panel_pos { -1.f, -1.f };
+  glm::vec2 panel_size { -1.f, -1.f };
+  glm::vec2 drag_offset { 0.f };
+  bool minimized = false;
+  float popup_scroll = 0.f;
   float scroll_y = 0.f;
 };
 
@@ -74,6 +78,7 @@ public:
   void push_id(std::string_view id);
   void pop_id();
   UiWidgetState& state();
+  bool is_minimized() const;
 
 private:
   struct Impl;

@@ -146,7 +146,10 @@ hierro::Status UiRenderPlugin::build(App& app) {
   app.add_system(Stage::First, [](World& world) {
     world.resource<UiDrawQueue>().clear();
     world.resource<UiHitTestQueue>().clear();
-    world.resource<UiInputCapture>() = {};
+    if (auto* capture = world.try_resource<UiInputCapture>(); capture) {
+      capture->want_mouse = false;
+      capture->want_keyboard = false;
+    }
   });
   app.add_system(Stage::PostUpdate, [](World& world) { update_ui_tree(world); });
   app.add_system(Stage::PostUpdate, [](World& world) {

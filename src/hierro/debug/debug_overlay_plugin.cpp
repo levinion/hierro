@@ -162,6 +162,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         + std::to_string(stats.textures) + " textures, " + std::to_string(stats.buffers)
         + " buffers"
       );
+      ui.push_id("gpu_timings");
       if (ui.collapsing_header("GPU Timings", true)) {
         if (!renderer.gpu_timings_supported()) {
           ui.text_muted("GPU timestamps unavailable");
@@ -187,8 +188,10 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           }
         }
       }
+      ui.pop_id();
 
       if (auto* reload = world.try_resource<ShaderHotReloadStatus>(); reload) {
+        ui.push_id("shaders");
         if (ui.collapsing_header("Shaders")) {
           char reloads[80];
           std::snprintf(reloads, sizeof(reloads), "Reloads: %u", reload->total_reloads);
@@ -209,6 +212,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
             reload->request_reload = true;
           }
         }
+        ui.pop_id();
       }
     });
 
@@ -279,12 +283,15 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         preview_pass->set_dynamic_read(INVALID_IMAGE_ID);
       }
 
+      ui.push_id("passes");
       if (ui.collapsing_header("Passes")) {
         for (const auto& pass : graph.pass_infos()) {
           const char* state = pass.culled ? " [culled]" : (!pass.enabled ? " [disabled]" : "");
           ui.text(pass.name + std::string(state));
         }
       }
+      ui.pop_id();
+      ui.push_id("diagnostics");
       if (ui.collapsing_header("Diagnostics")) {
         if (graph.diagnostics().empty()) {
           ui.text_muted("No skipped optional passes");
@@ -294,6 +301,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           }
         }
       }
+      ui.pop_id();
     });
     return hierro::Ok();
   });

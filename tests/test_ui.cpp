@@ -593,6 +593,7 @@ hierro::Status run_headless_blur() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::InputPlugin>();
   app.add_plugin<hierro::RenderPlugin>(
     hierro::RenderConfig { W, H, hierro::Format::eR8G8B8A8Unorm }
   );
@@ -823,6 +824,7 @@ hierro::Status run_declarative_headless_render() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::InputPlugin>();
   app.add_plugin<hierro::RenderPlugin>(
     hierro::RenderConfig { W, H, hierro::Format::eR8G8B8A8Unorm }
   );
@@ -871,6 +873,20 @@ hierro::Status run_declarative_headless_render() {
   }
   test::check(non_background > 100, "declarative UI nodes render through UiBuilder");
   test::check(bright_pixels > 8, "declarative UI text renders through the default font");
+
+  auto& input = app.world().resource<hierro::Input>();
+  input.apply(hierro::MouseMotionEvent { .x = 10.f, .y = 10.f });
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    app.world().resource<hierro::UiInputCapture>().want_mouse,
+    "hovering a native UI node captures the pointer"
+  );
+  input.apply(hierro::MouseMotionEvent { .x = 200.f, .y = 200.f });
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    !app.world().resource<hierro::UiInputCapture>().want_mouse,
+    "UiInputCapture resets on the first frame after leaving the UI"
+  );
   return hierro::Ok();
 }
 
@@ -1052,6 +1068,148 @@ hierro::Status run_ui_widgets() {
   return hierro::Ok();
 }
 
+void press_at(hierro::World& world, glm::vec2 position) {
+  auto& input = world.resource<hierro::Input>();
+  input.apply(hierro::MouseMotionEvent { .x = position.x, .y = position.y });
+  input.begin_frame();
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Pressed,
+    }
+  );
+}
+
+void move_to(hierro::World& world, glm::vec2 position) {
+  auto& input = world.resource<hierro::Input>();
+  const auto previous = input.mouse_position();
+  input.begin_frame();
+  input.apply(
+    hierro::MouseMotionEvent {
+      .dx = position.x - previous.x,
+      .dy = position.y - previous.y,
+      .x = position.x,
+      .y = position.y,
+    }
+  );
+}
+
+void release_at(hierro::World& world, glm::vec2 position) {
+  auto& input = world.resource<hierro::Input>();
+  input.apply(hierro::MouseMotionEvent { .x = position.x, .y = position.y });
+  input.begin_frame();
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Released,
+    }
+  );
+}
+
+hierro::Status run_ui_panel_window() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
+  hierro::UiWidgetState state;
+  hierro::UiPanelContext panel(world, state);
+
+  press_at(world, { 30.f, 20.f });
+  clear_ui_frame(world);
+  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  panel.end_panel();
+  move_to(world, { 80.f, 60.f });
+  clear_ui_frame(world);
+  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  panel.end_panel();
+  test::check(
+    state.panel_pos == glm::vec2(60.f, 50.f),
+    "dragging the title bar updates panel position"
+  );
+  release_at(world, { 80.f, 60.f });
+  clear_ui_frame(world);
+  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  panel.end_panel();
+
+  state = {};
+  hierro::UiPanelContext resize_panel(world, state);
+  press_at(world, { 300.f, 300.f });
+  clear_ui_frame(world);
+  resize_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  resize_panel.end_panel();
+  move_to(world, { 340.f, 340.f });
+  clear_ui_frame(world);
+  resize_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  resize_panel.end_panel();
+  test::check(
+    state.panel_size.x >= 340.f && state.panel_size.y >= 340.f,
+    "dragging the resize handle grows the panel"
+  );
+  move_to(world, { 350.f, 350.f });
+  clear_ui_frame(world);
+  resize_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  resize_panel.end_panel();
+  test::check(
+    state.panel_size.x <= 400.f && state.panel_size.y <= 400.f,
+    "resize clamps the panel to the viewport"
+  );
+
+  state = {};
+  hierro::UiPanelContext min_panel(world, state);
+  click_at(world, { 260.f, 20.f });
+  clear_ui_frame(world);
+  min_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  min_panel.end_panel();
+  test::check(state.minimized, "minimize button collapses the panel");
+  bool value = false;
+  clear_ui_frame(world);
+  min_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  min_panel.checkbox(7, "Hidden", value);
+  min_panel.end_panel();
+  test::check(!value, "minimized panel skips content controls");
+  return hierro::Ok();
+}
+
+hierro::Status run_ui_popup_z_order() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
+  const std::array<std::string_view, 2> items { "Alpha", "Beta" };
+  hierro::UiWidgetState state;
+  hierro::UiPanelContext panel(world, state);
+  int current = 1;
+
+  click_at(world, { 30.f, 50.f });
+  clear_ui_frame(world);
+  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  panel.combo(4, "Choice", current, items);
+  panel.end_panel();
+  test::check(state.open_combo_id == 4, "combo opens before popup rendering");
+
+  move_to(world, { 390.f, 390.f });
+  clear_ui_frame(world);
+  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  panel.combo(4, "Choice", current, items);
+  panel.end_panel();
+  bool high_z_batch = false;
+  for (const auto& batch : world.resource<hierro::UiDrawQueue>().batches) {
+    high_z_batch = high_z_batch || batch.z_layer > hierro::ui_layer::kDebug;
+  }
+  bool high_z_hit = false;
+  for (const auto& region : world.resource<hierro::UiHitTestQueue>().regions) {
+    high_z_hit = high_z_hit || region.z_layer > hierro::ui_layer::kDebug;
+  }
+  test::check(high_z_batch, "combo popup renders on a higher z layer");
+  test::check(high_z_hit, "combo popup hit region outranks the panel controls");
+
+  click_at(world, { 30.f, 80.f });
+  clear_ui_frame(world);
+  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
+  panel.combo(4, "Choice", current, items);
+  const bool underlying = panel.button(5, "Under popup");
+  panel.end_panel();
+  test::check(current == 0, "combo popup selects its item");
+  test::check(!underlying, "combo popup consumes clicks before underlying controls");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1069,5 +1227,7 @@ int main() {
   EXIT_IF_ERROR(run_declarative_headless_render());
   EXIT_IF_ERROR(run_ui_scroll_container());
   EXIT_IF_ERROR(run_ui_widgets());
+  EXIT_IF_ERROR(run_ui_panel_window());
+  EXIT_IF_ERROR(run_ui_popup_z_order());
   return test::report();
 }

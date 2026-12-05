@@ -38,7 +38,7 @@ std::vector<PluginId> FlyCameraPlugin::requires_plugins() const {
 hierro::Status FlyCameraPlugin::build(App& app) {
   app
     .add_system(
-      Stage::PostUpdate,
+      Stage::Update,
       [this](World& world) -> hierro::Status {
         auto* time = world.try_resource<Time>();
         auto* input = world.try_resource<Input>();
