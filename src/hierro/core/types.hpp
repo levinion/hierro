@@ -57,6 +57,8 @@ public:
     return Sampler(Preset::eLinearClamp);
   }
 
+  static const Sampler eLinearClamp;
+
   constexpr Preset preset() const {
     return this->preset_;
   }
@@ -66,5 +68,7 @@ private:
 
   Preset preset_;
 };
+
+inline const Sampler Sampler::eLinearClamp = Sampler::linear_clamp();
 
 } // namespace hierro

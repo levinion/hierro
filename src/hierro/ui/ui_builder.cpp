@@ -41,12 +41,17 @@ const UiDrawList& UiBuilder::list() const {
 
 void UiBuilder::clear() {
   this->list_ = {};
+  this->blur_regions_.clear();
   this->clips_.clear();
 }
 
 void UiBuilder::submit(UiDrawQueue& queue) {
   queue.submit(this->z_layer_, std::move(this->list_));
+  for (const auto& region : this->blur_regions_) {
+    queue.submit_blur(region);
+  }
   this->list_ = {};
+  this->blur_regions_.clear();
   this->clips_.clear();
 }
 
@@ -218,6 +223,27 @@ void UiBuilder::add_image(
     glm::vec4(0.f),
     0.f,
     0.f
+  );
+}
+
+void UiBuilder::add_backdrop_blur(
+  UiRect bounds,
+  glm::vec4 radii,
+  float radius,
+  uint32_t tint_rgba,
+  float border_width,
+  uint32_t border_rgba
+) {
+  this->blur_regions_.push_back(
+    UiBlurRegion {
+      .z_layer = this->z_layer_,
+      .bounds = bounds,
+      .corner_radii = radii,
+      .radius = radius,
+      .tint_rgba = tint_rgba,
+      .border_width = border_width,
+      .border_rgba = border_rgba,
+    }
   );
 }
 

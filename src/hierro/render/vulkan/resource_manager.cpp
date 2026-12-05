@@ -24,7 +24,7 @@ namespace {
     std::string base = "tex:" + std::string(name);
     auto& texture_impl = TextureInternal::get(texture);
     impl.gpu->device->set_name(texture_impl.image->image, base);
-    impl.gpu->device->set_name(*texture_impl.image->image_view, base + ".view");
+    impl.gpu->device->set_name(texture_impl.image->view_handle(), base + ".view");
   }
 
   void name_mesh(ResourceManager::Impl& impl, Geometry& geometry, std::string_view name) {

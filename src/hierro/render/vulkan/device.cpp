@@ -2,6 +2,7 @@
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/vulkan/device.hpp"
+#include "hierro/core/surface_provider.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -265,6 +266,34 @@ Device::Device(Instance& instance, VkSurfaceKHR surface) :
 hierro::StatusOr<std::unique_ptr<Device>> Device::init(Instance& instance, VkSurfaceKHR surface) {
   auto device = std::make_unique<Device>(instance, surface);
   RETURN_IF_ERROR(device->pick_physical_device());
+  RETURN_IF_ERROR(device->create_logical_device());
+  return device;
+}
+
+hierro::StatusOr<std::unique_ptr<Device>>
+Device::init_with_surface_provider(Instance& instance, const SurfaceProvider& provider) {
+  auto device = std::make_unique<Device>(instance, VK_NULL_HANDLE);
+  RETURN_IF_ERROR(device->pick_physical_device());
+
+  uint64_t raw_surface = 0;
+  const auto instance_handle = static_cast<VkInstance>(*instance.instance);
+  const auto physical_handle = static_cast<VkPhysicalDevice>(*device->physical_device);
+  RETURN_IF_ERROR(provider.create_vulkan_surface_for_device(
+    reinterpret_cast<void*>(instance_handle),
+    reinterpret_cast<void*>(physical_handle),
+    &raw_surface
+  ));
+  if (raw_surface == 0) {
+    return hierro::InvalidArgument("surface provider returned a null VkSurfaceKHR");
+  }
+  device->surface_ = reinterpret_cast<VkSurfaceKHR>(raw_surface);
+  auto present_support =
+    device->physical_device.getSurfaceSupportKHR(device->queue_index, device->surface_);
+  if (present_support.result != vk::Result::eSuccess || !present_support.value) {
+    return hierro::Unsupported(
+      "the selected physical device/queue cannot present to the host-provided surface"
+    );
+  }
   RETURN_IF_ERROR(device->create_logical_device());
   return device;
 }

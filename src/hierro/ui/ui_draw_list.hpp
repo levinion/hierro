@@ -34,6 +34,8 @@ struct UiRect {
   int32_t y = 0;
   uint32_t width = 0;
   uint32_t height = 0;
+
+  bool operator==(const UiRect&) const = default;
 };
 
 struct UiVertex {
@@ -57,6 +59,16 @@ struct UiDrawCmd {
   float shadow_softness = 0.f;
 };
 
+struct UiBlurRegion {
+  int32_t z_layer = ui_layer::kOverlay;
+  UiRect bounds {};
+  glm::vec4 corner_radii { 0.f };
+  float radius = 8.f;
+  uint32_t tint_rgba = 0x55141820u;
+  float border_width = 0.f;
+  uint32_t border_rgba = 0;
+};
+
 struct UiDrawList {
   std::vector<UiVertex> vertices;
   std::vector<uint32_t> indices;
@@ -72,9 +84,15 @@ struct UiLayerBatch {
 // stable ascending z order, preserving submission order within a layer.
 struct UiDrawQueue {
   std::vector<UiLayerBatch> batches;
+  std::vector<UiBlurRegion> blur_regions;
 
   void clear() {
     batches.clear();
+    blur_regions.clear();
+  }
+
+  void submit_blur(UiBlurRegion region) {
+    blur_regions.push_back(region);
   }
 
   void submit(int32_t z_layer, UiDrawList list) {

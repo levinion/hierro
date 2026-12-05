@@ -4,6 +4,7 @@
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_hit_test.hpp"
+#include "hierro/ui/ui_layout.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
 #include <array>
 #include <filesystem>
@@ -161,6 +162,128 @@ hierro::Status run_utf8_and_font() {
   test::check(
     layout.size.y >= atlas.line_height() * 1.5f,
     "layout_text accounts for explicit newlines"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_layout() {
+  hierro::UiLayoutNode row;
+  row.id = 1;
+  row.dir = hierro::UiLayoutDir::Row;
+  row.padding = hierro::UiEdges::all(10.f);
+  row.gap = 10.f;
+  row.width = hierro::UiSize::fixed(200.f);
+  row.height = hierro::UiSize::fixed(100.f);
+  row.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 2,
+      .width = hierro::UiSize::fixed(50.f),
+      .height = hierro::UiSize::fixed(20.f),
+    }
+  );
+  row.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 3,
+      .width = hierro::UiSize::grow(1.f),
+      .height = hierro::UiSize::fixed(20.f),
+    }
+  );
+  row.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 4,
+      .width = hierro::UiSize::grow(2.f),
+      .height = hierro::UiSize::fixed(20.f),
+    }
+  );
+  const auto row_result = hierro::solve_ui_layout(row, hierro::UiRect { 0, 0, 300, 300 });
+  test::check(
+    row_result.at(1) == hierro::UiRect { 0, 0, 200, 100 },
+    "layout root receives the fixed viewport extent"
+  );
+  test::check(
+    row_result.at(2) == hierro::UiRect { 10, 10, 50, 20 } && row_result.at(3).x == 70
+      && row_result.at(3).width == 37 && row_result.at(4).x == 117 && row_result.at(4).width == 73,
+    "Row layout applies padding, gap and flex weights"
+  );
+
+  hierro::UiLayoutNode column;
+  column.id = 10;
+  column.dir = hierro::UiLayoutDir::Column;
+  column.align = hierro::UiAlign::Stretch;
+  column.padding = hierro::UiEdges::symmetric(5.f, 10.f);
+  column.gap = 5.f;
+  column.width = hierro::UiSize::fixed(100.f);
+  column.height = hierro::UiSize::fixed(200.f);
+  column.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 11,
+      .height = hierro::UiSize::fixed(30.f),
+    }
+  );
+  column.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 12,
+      .height = hierro::UiSize::grow(1.f),
+    }
+  );
+  column.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 13,
+      .height = hierro::UiSize::grow(2.f),
+    }
+  );
+  const auto column_result = hierro::solve_ui_layout(column, hierro::UiRect { 0, 0, 300, 300 });
+  test::check(
+    column_result.at(11) == hierro::UiRect { 5, 10, 90, 30 } && column_result.at(12).y == 45
+      && column_result.at(12).width == 90 && column_result.at(13).y == 97
+      && column_result.at(13).height == 93,
+    "Column layout applies symmetric padding, stretch and flex growth"
+  );
+
+  hierro::UiLayoutNode stack;
+  stack.id = 20;
+  stack.dir = hierro::UiLayoutDir::Stack;
+  stack.align = hierro::UiAlign::Center;
+  stack.width = hierro::UiSize::fixed(100.f);
+  stack.height = hierro::UiSize::fixed(50.f);
+  stack.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 21,
+      .width = hierro::UiSize::fixed(20.f),
+      .height = hierro::UiSize::fixed(10.f),
+    }
+  );
+  stack.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 22,
+      .width = hierro::UiSize::fixed(40.f),
+      .height = hierro::UiSize::fixed(20.f),
+    }
+  );
+  const auto stack_result = hierro::solve_ui_layout(stack, hierro::UiRect { 0, 0, 100, 50 });
+  test::check(
+    stack_result.at(21) == hierro::UiRect { 40, 20, 20, 10 }
+      && stack_result.at(22) == hierro::UiRect { 30, 15, 40, 20 },
+    "Stack layout centers children on both axes"
+  );
+
+  hierro::UiLayoutNode aligned;
+  aligned.id = 30;
+  aligned.dir = hierro::UiLayoutDir::Row;
+  aligned.align = hierro::UiAlign::End;
+  aligned.width = hierro::UiSize::fixed(100.f);
+  aligned.height = hierro::UiSize::fixed(100.f);
+  aligned.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 31,
+      .width = hierro::UiSize::fixed(20.f),
+      .height = hierro::UiSize::fixed(20.f),
+    }
+  );
+  const auto aligned_result = hierro::solve_ui_layout(aligned, hierro::UiRect { 0, 0, 100, 100 });
+  test::check(
+    aligned_result.at(31).y == 80,
+    "Row End alignment places children at the cross-axis end"
   );
   return hierro::Ok();
 }
@@ -337,13 +460,63 @@ hierro::Status run_headless_overlay() {
   return hierro::Ok();
 }
 
+hierro::Status run_headless_blur() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(
+    hierro::RenderConfig { W, H, hierro::Format::eR8G8B8A8Unorm }
+  );
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("blur test requires RenderPlugin");
+    }
+    auto& graph = render->graph();
+    (void)graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    const auto backdrop = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    graph.bind_image("scene.final_color", backdrop);
+    graph.add_pass("blur_backdrop")
+      .write_color(
+        hierro::ColorAttachment { backdrop, hierro::LoadOp::eClear, { 1.f, 0.1f, 0.05f, 1.f } }
+      );
+    return hierro::Ok();
+  });
+  hierro::UiRenderConfig config;
+  config.target = hierro::ImageId { 1 };
+  app.add_plugin<hierro::UiRenderPlugin>(config);
+  app.add_system(hierro::Stage::Update, [](hierro::World& world) {
+    hierro::UiBuilder builder(hierro::ui_layer::kOverlay);
+    builder.add_backdrop_blur(
+      hierro::UiRect { 12, 12, 40, 32 },
+      glm::vec4(10.f),
+      8.f,
+      0xffffffffu,
+      1.f,
+      0xffffffaau
+    );
+    builder.submit(world.resource<hierro::UiDrawQueue>());
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  const size_t center = (size_t(28) * W + 32) * 4;
+  test::check(
+    snapshot.pixels[center] > 10 && snapshot.pixels[center] > snapshot.pixels[center + 2],
+    "Dual-Kawase backdrop blur renders inside its rounded region"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run_queue_order());
   EXIT_IF_ERROR(run_sdf_builder());
   EXIT_IF_ERROR(run_utf8_and_font());
+  EXIT_IF_ERROR(run_layout());
   EXIT_IF_ERROR(run_hit_testing());
   EXIT_IF_ERROR(run_headless_overlay());
+  EXIT_IF_ERROR(run_headless_blur());
   return test::report();
 }

@@ -14,6 +14,7 @@
 #include <hierro/ui/font.hpp>
 #include <hierro/ui/ui_builder.hpp>
 #include <hierro/ui/ui_hit_test.hpp>
+#include <hierro/ui/ui_layout.hpp>
 #include <hierro/ui/ui_render_plugin.hpp>
 #ifdef HIERRO_DEBUG_UI
   #include <hierro/debug/debug_overlay_plugin.hpp>
@@ -55,11 +56,42 @@ void draw_native_hud(hierro::World& world) {
   const int32_t width = std::max(180, int32_t(text_size.x) + 28);
   const int32_t x = std::max(12, int32_t(extent.width) - width - 20);
   const int32_t y = 18;
-  const auto bounds = hierro::UiRect { x, y, static_cast<uint32_t>(width), 44 };
+  hierro::UiLayoutNode root {
+    .id = 1,
+    .dir = hierro::UiLayoutDir::Row,
+    .align = hierro::UiAlign::Center,
+    .padding = hierro::UiEdges { 14.f, 0.f, 14.f, 0.f },
+    .width = hierro::UiSize::fixed(float(width)),
+    .height = hierro::UiSize::fixed(44.f),
+  };
+  root.children.push_back(
+    hierro::UiLayoutNode {
+      .id = 2,
+      .width = hierro::UiSize::fixed(text_size.x),
+      .height = hierro::UiSize::fixed(text_size.y),
+    }
+  );
+  const auto layout = hierro::solve_ui_layout(
+    root,
+    hierro::UiRect {
+      x,
+      y,
+      static_cast<uint32_t>(width),
+      44,
+    }
+  );
+  const auto bounds = layout.at(1);
+  const auto text_bounds = layout.at(2);
   hierro::UiBuilder builder(hierro::ui_layer::kOverlay);
+  builder.add_backdrop_blur(bounds, glm::vec4(16.f), 8.f, 0x55141820u, 1.f, 0xffffff33u);
   builder.add_shadow(bounds, glm::vec4(16.f), glm::vec2(0.f, 4.f), 8.f, 0x00000080u);
-  builder.add_rounded_rect(bounds, glm::vec4(16.f), 0x101820ccu, 1.f, 0xffffff33u);
-  builder.add_text(hud->font, glm::vec2(float(x) + 14.f, float(y) + 28.f), label, 0xffffffffu);
+  builder.add_rounded_rect(bounds, glm::vec4(16.f), 0x101820aau, 1.f, 0xffffff33u);
+  builder.add_text(
+    hud->font,
+    glm::vec2(float(text_bounds.x), float(text_bounds.y) + hud->font.ascent()),
+    label,
+    0xffffffffu
+  );
   if (auto* queue = world.try_resource<hierro::UiDrawQueue>(); queue) {
     builder.submit(*queue);
   }

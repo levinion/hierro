@@ -379,7 +379,7 @@ namespace {
       ? vk::ImageLayout::eGeneral
       : vk::ImageLayout::eShaderReadOnlyOptimal;
     auto image_info =
-      vk::DescriptorImageInfo().setImageView(*image.image_view).setImageLayout(layout);
+      vk::DescriptorImageInfo().setImageView(image.view_handle()).setImageLayout(layout);
     const uint32_t binding =
       type == vk::DescriptorType::eStorageImage ? kStorageBinding : kSampledBinding;
     const std::array writes {

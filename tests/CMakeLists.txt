@@ -41,16 +41,20 @@ target_compile_options(hierro_test_ui PRIVATE ${HIERRO_WARNINGS})
 add_test(NAME hierro_test_ui COMMAND hierro_test_ui)
 set_tests_properties(hierro_test_ui PROPERTIES
   FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
-add_dependencies(hierro_test_ui hierro_shader_hierro_ui)
+add_dependencies(hierro_test_ui hierro_shader_hierro_ui hierro_shader_hierro_ui_blur)
 add_custom_command(TARGET hierro_test_ui POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${CMAKE_BINARY_DIR}/shaders/hierro_ui.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_ui.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.bindless.spv
     ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
 
 hierro_add_test(staging test_staging.cpp)
 hierro_add_test(resources test_resources.cpp)
+target_link_libraries(hierro_test_resources PRIVATE hierro::vulkan_native)
+target_include_directories(hierro_test_resources PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
 hierro_add_test(snapshot test_snapshot.cpp)
 hierro_add_test(compute test_compute.cpp)
 add_dependencies(hierro_test_compute hierro_shader_fill hierro_shader_fill_image hierro_shader_buffer_copy)

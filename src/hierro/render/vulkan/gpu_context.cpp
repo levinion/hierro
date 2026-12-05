@@ -68,17 +68,25 @@ GpuContext::init(std::shared_ptr<SurfaceProvider> provider) {
   auto gpu = std::make_unique<GpuContext>();
   gpu->surface_provider = std::move(provider);
   ASSIGN_OR_RETURN(gpu->instance, Instance::init(gpu->surface_provider.get()));
-  if (gpu->surface_provider) {
-    uint64_t raw_surface = 0;
-    const auto instance_handle = static_cast<VkInstance>(*gpu->instance->instance);
-    RETURN_IF_ERROR(gpu->surface_provider->create_vulkan_surface(
-      reinterpret_cast<void*>(instance_handle),
-      &raw_surface
-    ));
-    gpu->surface =
-      vk::raii::SurfaceKHR(gpu->instance->instance, reinterpret_cast<VkSurfaceKHR>(raw_surface));
+  if (gpu->surface_provider && gpu->surface_provider->needs_physical_device_for_surface()) {
+    ASSIGN_OR_RETURN(
+      gpu->device,
+      Device::init_with_surface_provider(*gpu->instance, *gpu->surface_provider)
+    );
+    gpu->surface = vk::raii::SurfaceKHR(gpu->instance->instance, gpu->device->surface_handle());
+  } else {
+    if (gpu->surface_provider) {
+      uint64_t raw_surface = 0;
+      const auto instance_handle = static_cast<VkInstance>(*gpu->instance->instance);
+      RETURN_IF_ERROR(gpu->surface_provider->create_vulkan_surface(
+        reinterpret_cast<void*>(instance_handle),
+        &raw_surface
+      ));
+      gpu->surface =
+        vk::raii::SurfaceKHR(gpu->instance->instance, reinterpret_cast<VkSurfaceKHR>(raw_surface));
+    }
+    ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, *gpu->surface));
   }
-  ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, *gpu->surface));
   gpu->init_timestamp_support();
   ASSIGN_OR_RETURN(gpu->allocator, Allocator::init(*gpu->instance, *gpu->device));
   RETURN_IF_ERROR(gpu->create_single_time_pool());

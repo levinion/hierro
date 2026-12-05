@@ -1,4 +1,7 @@
 #include "hierro/hierro.hpp"
+#include "hierro/core/surface_provider.hpp"
+#include "hierro/native/vulkan.hpp"
+#include "hierro/render/vulkan/vulkan_internal.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -15,6 +18,37 @@ constexpr std::array<uint8_t, 4> kPixel { 255, 255, 255, 255 };
 hierro::StatusOr<std::unique_ptr<hierro::Texture>> make_texture(hierro::Renderer& renderer) {
   return hierro::Texture::create(renderer, { 1, 1, hierro::Format::eR8G8B8A8Unorm, kPixel.data() });
 }
+
+class FakeSurfaceProvider final: public hierro::SurfaceProvider {
+public:
+  hierro::Extent2D extent() const override {
+    return { 320, 200 };
+  }
+
+  bool consume_resized() override {
+    return false;
+  }
+
+  bool is_minimized() const override {
+    return false;
+  }
+
+  hierro::StatusOr<std::vector<const char*>> vulkan_instance_extensions() const override {
+    return std::vector<const char*> {};
+  }
+
+  hierro::Status create_vulkan_surface(void* instance, uint64_t* out_surface) const override {
+    (void)instance;
+    if (!out_surface) {
+      return hierro::InvalidArgument("null surface output");
+    }
+    ++surface_calls;
+    *out_surface = 0x1234u;
+    return hierro::Ok();
+  }
+
+  mutable uint32_t surface_calls = 0;
+};
 
 hierro::MeshData make_mesh() {
   hierro::MeshData mesh;
@@ -169,6 +203,66 @@ hierro::Status run_buffer_and_mesh_lifetime() {
   return hierro::Ok();
 }
 
+hierro::Status run_surface_provider_defaults() {
+  FakeSurfaceProvider provider;
+  test::check(provider.backend_name() == "unknown", "SurfaceProvider has a neutral backend name");
+  test::check(provider.content_scale() == 1.f, "SurfaceProvider has unit default content scale");
+  const auto outputs = provider.outputs();
+  test::check(
+    outputs.size() == 1 && outputs[0].primary && outputs[0].extent.width == 320u
+      && outputs[0].extent.height == 200u,
+    "SurfaceProvider default outputs describe the primary extent"
+  );
+  test::check(
+    !provider.needs_physical_device_for_surface(),
+    "SurfaceProvider defaults to instance-only surface creation"
+  );
+  uint64_t surface = 0;
+  RETURN_IF_ERROR(provider.create_vulkan_surface_for_device(nullptr, nullptr, &surface));
+  test::check(
+    provider.surface_calls == 1 && surface == 0x1234u,
+    "SurfaceProvider default deferred surface call forwards to create_vulkan_surface"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_external_image_import() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& resources = renderer->resources();
+  ASSIGN_OR_RETURN(auto source, make_texture(*renderer));
+  auto& source_impl = hierro::TextureInternal::get(*source);
+  const auto image = source_impl.image->image;
+  const auto view = source_impl.image->view_handle();
+  hierro::native::vulkan::ExternalImageViewDesc desc {
+    .image = image,
+    .image_view = view,
+    .format = vk::Format::eR8G8B8A8Unorm,
+    .extent = { 1, 1 },
+    .sampler = hierro::Sampler::eLinearClamp,
+  };
+  ASSIGN_OR_RETURN(
+    auto imported,
+    hierro::native::vulkan::import_external_image(*renderer, resources, "external", desc)
+  );
+  auto* imported_texture = resources.get(imported);
+  test::check(imported_texture != nullptr, "external image import registers a TextureHandle");
+  ASSIGN_OR_RETURN(auto handles, imported_texture->handles());
+  test::check(
+    handles.texture != UINT32_MAX && handles.sampler != UINT32_MAX,
+    "external image allocates bindless descriptor slots"
+  );
+  RETURN_IF_ERROR(
+    hierro::native::vulkan::update_external_image(*renderer, resources, imported, desc)
+  );
+  RETURN_IF_ERROR(resources.destroy(imported));
+  test::check(
+    resources.get(imported) == nullptr && image != nullptr && view != nullptr,
+    "destroying an imported TextureHandle does not destroy the host image/view"
+  );
+  RETURN_IF_ERROR(renderer->render_frame());
+  return hierro::Ok();
+}
+
 hierro::Status run_mesh_bounds() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& resources = renderer->resources();
@@ -209,5 +303,7 @@ int main() {
   EXIT_IF_ERROR(run_slot_reuse());
   EXIT_IF_ERROR(run_buffer_and_mesh_lifetime());
   EXIT_IF_ERROR(run_mesh_bounds());
+  EXIT_IF_ERROR(run_surface_provider_defaults());
+  EXIT_IF_ERROR(run_external_image_import());
   return test::report();
 }

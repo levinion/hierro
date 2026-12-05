@@ -3,17 +3,23 @@
 #include "hierro/core/plugin.hpp"
 #include "hierro/render/resource_id.hpp"
 #include <filesystem>
+#include <memory>
+#include <string>
 
 namespace hierro {
 
 struct UiRenderConfig {
   ImageId target = SWAPCHAIN_ID;
   std::filesystem::path shader_path = "shaders/hierro_ui.spv";
+  std::filesystem::path blur_shader_path = "shaders/hierro_ui_blur.spv";
+  std::string blur_input_name = "scene.final_color";
+  std::string blur_fallback_input_name = "scene.main_color";
 };
 
 class UiRenderPlugin final: public Plugin {
 public:
   explicit UiRenderPlugin(UiRenderConfig config = {});
+  ~UiRenderPlugin() override;
 
   std::string_view name() const override;
   std::optional<std::string_view> slot() const override;
@@ -23,6 +29,8 @@ public:
 
 private:
   UiRenderConfig config_;
+  struct State;
+  std::unique_ptr<State> state_;
 };
 
 } // namespace hierro

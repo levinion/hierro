@@ -1,9 +1,56 @@
 #include "hierro/native/vulkan.hpp"
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/vulkan/image.hpp"
+#include "hierro/render/vulkan/format.hpp"
 #include "hierro/render/vulkan/renderer_internal.hpp"
+#include "hierro/render/vulkan/texture_data.hpp"
 
 namespace hierro::native::vulkan {
+namespace {
+  vk::SamplerCreateInfo sampler_create_info(Sampler sampler) {
+    (void)sampler;
+    return vk::SamplerCreateInfo()
+      .setMagFilter(vk::Filter::eLinear)
+      .setMinFilter(vk::Filter::eLinear)
+      .setMipmapMode(vk::SamplerMipmapMode::eNearest)
+      .setAddressModeU(vk::SamplerAddressMode::eClampToEdge)
+      .setAddressModeV(vk::SamplerAddressMode::eClampToEdge)
+      .setAddressModeW(vk::SamplerAddressMode::eClampToEdge)
+      .setCompareEnable(vk::False)
+      .setCompareOp(vk::CompareOp::eAlways)
+      .setMinLod(0.f)
+      .setMaxLod(0.f);
+  }
+
+  hierro::StatusOr<std::unique_ptr<Texture>>
+  make_external_texture(Renderer& renderer, const ExternalImageViewDesc& desc) {
+    if (!desc.image || !desc.image_view || desc.extent.width == 0 || desc.extent.height == 0) {
+      return hierro::InvalidArgument("external image requires image, view and non-zero extent");
+    }
+    auto& impl = RendererInternal::get(renderer);
+    auto texture = TextureInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors);
+    vk::ImageViewCreateInfo view_info =
+      vk::ImageViewCreateInfo()
+        .setImage(desc.image)
+        .setViewType(vk::ImageViewType::e2D)
+        .setFormat(desc.format)
+        .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+    ASSIGN_OR_RETURN(
+      auto image,
+      Image::borrow_external(*impl.gpu, desc.image, desc.image_view, view_info)
+    );
+    auto& texture_impl = TextureInternal::get(*texture);
+    texture_impl.image = std::move(image);
+    texture_impl.info = TextureInfo {
+      desc.extent.width,
+      desc.extent.height,
+      from_vk(desc.format),
+      texture_data::texel_size(desc.format).value_or(4),
+    };
+    texture_impl.sampler_info = sampler_create_info(desc.sampler);
+    return texture;
+  }
+} // namespace
 
 vk::Device device(Renderer& renderer) {
   return *RendererInternal::gpu(renderer).device->device;
@@ -21,13 +68,55 @@ bool ray_query_enabled(Renderer& renderer) {
   return RendererInternal::gpu(renderer).device->ray_query_enabled;
 }
 
+hierro::StatusOr<TextureHandle> import_external_image(
+  Renderer& renderer,
+  ResourceManager& resources,
+  std::string_view name,
+  const ExternalImageViewDesc& desc
+) {
+  if (resources.find_texture(name)) {
+    return hierro::InvalidArgument("external image name is already registered");
+  }
+  ASSIGN_OR_RETURN(auto texture, make_external_texture(renderer, desc));
+  return resources.add_texture(name, std::move(texture));
+}
+
+hierro::Status update_external_image(
+  Renderer& renderer,
+  ResourceManager& resources,
+  TextureHandle handle,
+  const ExternalImageViewDesc& desc
+) {
+  auto* texture = resources.get(handle);
+  if (!texture) {
+    return hierro::NotFound("external image handle is invalid");
+  }
+  ASSIGN_OR_RETURN(auto replacement, make_external_texture(renderer, desc));
+  auto& target = TextureInternal::get(*texture);
+  auto& replacement_impl = TextureInternal::get(*replacement);
+  if (target.cached_texture_handle != UINT32_MAX) {
+    auto& descriptors = RendererInternal::descriptors(renderer);
+    RETURN_IF_ERROR(
+      descriptors.update_image(target.cached_texture_handle, *replacement_impl.image)
+    );
+  }
+  target.image = std::move(replacement_impl.image);
+  target.info = replacement_impl.info;
+  target.sampler_info = replacement_impl.sampler_info;
+  return hierro::Ok();
+}
+
+hierro::Status unregister_external_image(ResourceManager& resources, TextureHandle handle) {
+  return resources.destroy(handle);
+}
+
 vk::CommandBuffer command_buffer(RenderContext& context) {
   return **RenderContextInternal::get(context).cmd;
 }
 
 hierro::StatusOr<vk::ImageView> image_view(RenderContext& context, ImageId id) {
   ASSIGN_OR_RETURN(auto* image, RenderContextInternal::get_image(context, id));
-  return *image->image_view;
+  return image->view_handle();
 }
 
 vk::Buffer buffer(const Buffer& bufferHandle) {

@@ -11,6 +11,7 @@
 namespace hierro {
 
 class Instance;
+class SurfaceProvider;
 
 // How descriptor access is encoded in shaders.
 //   eDescriptorHeap: VK_EXT_descriptor_heap + VK_KHR_shader_untyped_pointers
@@ -30,6 +31,10 @@ public:
   ~Device();
 
   static hierro::StatusOr<std::unique_ptr<Device>> init(Instance& instance, VkSurfaceKHR surface);
+  // Selects a physical device first, then lets the host create a surface for
+  // that device before logical-device creation.
+  static hierro::StatusOr<std::unique_ptr<Device>>
+  init_with_surface_provider(Instance& instance, const SurfaceProvider& provider);
 
   vk::raii::PhysicalDevice physical_device = nullptr;
   vk::raii::Device device = nullptr;
@@ -58,6 +63,10 @@ public:
 
   void set_name(vk::Buffer buffer, std::string_view name) const {
     this->set_name(vk::ObjectType::eBuffer, nativeValue(buffer), name);
+  }
+
+  VkSurfaceKHR surface_handle() const {
+    return this->surface_;
   }
 
   void set_name(vk::Pipeline pipeline, std::string_view name) const {

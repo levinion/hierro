@@ -1,6 +1,7 @@
 #include "hierro/render/vulkan/image.hpp"
 #include "hierro/render/vulkan/format.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
+#include "hierro/render/vulkan/renderer_internal.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include <format>
@@ -70,6 +71,30 @@ Image::borrow(GpuContext& gpu, vk::Image image, vk::ImageViewCreateInfo image_vi
   VK_ASSIGN_OR_RETURN(image_->image_view, gpu.device->device.createImageView(image_view_info_));
   image_->image_view_info = image_view_info_;
   return image_;
+}
+
+hierro::StatusOr<std::unique_ptr<Image>> Image::borrow_external(
+  GpuContext& gpu,
+  vk::Image image,
+  vk::ImageView image_view,
+  vk::ImageViewCreateInfo image_view_info_
+) {
+  if (!image || !image_view) {
+    return hierro::InvalidArgument("Image::borrow_external: null image or view");
+  }
+  auto image_ = std::unique_ptr<Image>(new Image(std::move(image)));
+  image_->external_view = image_view;
+  image_->image_view_info = image_view_info_;
+  return image_;
+}
+
+hierro::StatusOr<std::unique_ptr<Image>> Image::borrow_external(
+  Renderer& renderer,
+  vk::Image image,
+  vk::ImageView image_view,
+  vk::ImageViewCreateInfo image_view_info
+) {
+  return borrow_external(RendererInternal::gpu(renderer), image, image_view, image_view_info);
 }
 
 Image::~Image() {

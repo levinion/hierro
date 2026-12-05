@@ -116,11 +116,13 @@ public:
   bool is_minimized() const override;
   hierro::StatusOr<std::vector<const char*>> vulkan_instance_extensions() const override;
   hierro::Status create_vulkan_surface(void* vk_instance, uint64_t* out_surface) const override;
+  std::string_view backend_name() const override;
+  float content_scale() const override;
 
   bool poll();
   void drain_input(InputBatch& out);
   void set_cursor_locked(bool locked);
-  glm::vec2 content_scale() const;
+  glm::vec2 content_scale_vec() const;
 
 private:
   WindowImpl() = default;
@@ -299,7 +301,15 @@ void WindowImpl::drain_input(InputBatch& out) {
   this->pending_input_ = {};
 }
 
-glm::vec2 WindowImpl::content_scale() const {
+std::string_view WindowImpl::backend_name() const {
+  return "glfw";
+}
+
+float WindowImpl::content_scale() const {
+  return this->content_scale_vec().x;
+}
+
+glm::vec2 WindowImpl::content_scale_vec() const {
   if (!this->window_) {
     return { 1.f, 1.f };
   }
@@ -390,7 +400,7 @@ Extent2D Window::extent() const {
 }
 
 glm::vec2 Window::content_scale() const {
-  return this->impl_ ? this->impl_->content_scale() : glm::vec2(1.f);
+  return this->impl_ ? this->impl_->content_scale_vec() : glm::vec2(1.f);
 }
 
 bool Window::is_minimized() const {

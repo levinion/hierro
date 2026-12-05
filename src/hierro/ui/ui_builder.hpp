@@ -48,6 +48,14 @@ public:
     uint32_t rgba,
     float max_width = 0.f
   );
+  void add_backdrop_blur(
+    UiRect bounds,
+    glm::vec4 radii = {},
+    float radius = 8.f,
+    uint32_t tint_rgba = 0x55141820u,
+    float border_width = 0.f,
+    uint32_t border_rgba = 0
+  );
 
 private:
   UiRect current_clip() const;
@@ -70,6 +78,7 @@ private:
 
   int32_t z_layer_ = ui_layer::kContent;
   UiDrawList list_;
+  std::vector<UiBlurRegion> blur_regions_;
   std::vector<UiRect> clips_;
 };
 
