@@ -49,6 +49,27 @@ void Pass::add_read(ImageId id) {
   this->invalidate_graph();
 }
 
+Pass& Pass::set_dynamic_read(ImageId id) {
+  if (this->impl_->dynamic_read == id) {
+    return *this;
+  }
+  if (this->impl_->dynamic_read != INVALID_IMAGE_ID) {
+    auto& reads = this->impl_->image_reads;
+    if (
+      auto found = std::find(reads.begin(), reads.end(), this->impl_->dynamic_read);
+      found != reads.end()
+    ) {
+      reads.erase(found);
+    }
+  }
+  this->impl_->dynamic_read = id;
+  if (id != INVALID_IMAGE_ID) {
+    this->impl_->image_reads.push_back(id);
+  }
+  this->invalidate_graph();
+  return *this;
+}
+
 void Pass::add_write(ImageId id) {
   this->impl_->image_writes.push_back(id);
   this->invalidate_graph();

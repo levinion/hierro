@@ -7,7 +7,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/internal/rt_fallback_pass.hpp"
+#include "hierro/scene/rt/rt_fallback_pass.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"

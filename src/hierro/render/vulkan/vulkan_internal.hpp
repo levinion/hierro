@@ -146,6 +146,7 @@ struct Pass::Impl {
   bool preserve = false;
   bool enabled = true;
   std::vector<ImageId> image_reads;
+  ImageId dynamic_read = INVALID_IMAGE_ID;
   std::vector<ImageId> image_writes;
   std::vector<BufferId> buffer_reads;
   std::vector<BufferId> buffer_writes;

@@ -94,6 +94,10 @@ public:
   Pass& set_enabled(bool enabled);
   bool enabled() const;
 
+  // Replaces a transient external read used by runtime inspectors. The id is
+  // merged into read() dependencies and invalidates the graph on change.
+  Pass& set_dynamic_read(ImageId id);
+
   // Cached; must be called after write()/read(). Auto-bound before on_execute.
   hierro::Status
   attach_pipeline(const std::filesystem::path& shader, GraphicsPipelineState state = {});

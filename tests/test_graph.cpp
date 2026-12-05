@@ -469,6 +469,46 @@ hierro::Status run_auxiliary_pipeline() {
   return hierro::Ok();
 }
 
+hierro::Status run_dynamic_read() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  auto source = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  graph.export_image(output);
+  std::vector<std::string> order;
+  auto record = [&](std::string name) {
+    return [&, name](hierro::RenderContext&) -> hierro::Status {
+      order.push_back(name);
+      return hierro::Ok();
+    };
+  };
+  graph.add_pass("preview_writer").write(source).on_execute(record("writer"));
+  auto& reader = graph.add_pass("preview_reader").write(output).on_execute(record("reader"));
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "reader" }),
+    "unused preview source is culled before a dynamic read is requested"
+  );
+
+  order.clear();
+  reader.set_dynamic_read(source);
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "writer", "reader" }),
+    "dynamic read keeps its producer and invalidates the schedule"
+  );
+
+  order.clear();
+  reader.set_dynamic_read(hierro::INVALID_IMAGE_ID);
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "reader" }),
+    "clearing a dynamic read removes the dependency again"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -487,5 +527,6 @@ int main() {
   EXIT_IF_ERROR(run_fixed_depth_extent());
   EXIT_IF_ERROR(run_culling_keeps_load_producer());
   EXIT_IF_ERROR(run_dead_pass_culling());
+  EXIT_IF_ERROR(run_dynamic_read());
   return test::report();
 }

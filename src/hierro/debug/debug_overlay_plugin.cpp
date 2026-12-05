@@ -112,6 +112,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           this->selected_image_ = usable[static_cast<size_t>(selected)].name;
         }
         ImGui::Checkbox("Preview", &this->preview_enabled_);
+        auto* preview_pass = graph.find_pass("ui_overlay");
         if (this->preview_enabled_ && !this->selected_image_.empty()) {
           const auto found = std::find_if(
             usable.begin(),
@@ -123,6 +124,9 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           if (found != usable.end()) {
             const auto extent = graph.image_extent(found->id);
             if (extent) {
+              if (preview_pass) {
+                preview_pass->set_dynamic_read(found->id);
+              }
               ImGui::Text("%s  %ux%u", found->name.c_str(), extent->width, extent->height);
               if (auto sampled = renderer.sampled(found->id); sampled) {
                 const float scale = std::min(1.f, 320.f / float(std::max(extent->width, 1u)));
@@ -132,7 +136,11 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
                 );
               }
             }
+          } else if (preview_pass) {
+            preview_pass->set_dynamic_read(INVALID_IMAGE_ID);
           }
+        } else if (preview_pass) {
+          preview_pass->set_dynamic_read(INVALID_IMAGE_ID);
         }
       }
     });
