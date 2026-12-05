@@ -295,128 +295,6 @@ hierro::Status run_utf8_and_font() {
   return hierro::Ok();
 }
 
-hierro::Status run_layout() {
-  hierro::UiLayoutNode row;
-  row.id = 1;
-  row.dir = hierro::UiLayoutDir::Row;
-  row.padding = hierro::UiEdges::all(10.f);
-  row.gap = 10.f;
-  row.width = hierro::UiSize::fixed(200.f);
-  row.height = hierro::UiSize::fixed(100.f);
-  row.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 2,
-      .width = hierro::UiSize::fixed(50.f),
-      .height = hierro::UiSize::fixed(20.f),
-    }
-  );
-  row.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 3,
-      .width = hierro::UiSize::grow(1.f),
-      .height = hierro::UiSize::fixed(20.f),
-    }
-  );
-  row.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 4,
-      .width = hierro::UiSize::grow(2.f),
-      .height = hierro::UiSize::fixed(20.f),
-    }
-  );
-  const auto row_result = hierro::solve_ui_layout(row, hierro::UiRect { 0, 0, 300, 300 });
-  test::check(
-    row_result.at(1) == hierro::UiRect { 0, 0, 200, 100 },
-    "layout root receives the fixed viewport extent"
-  );
-  test::check(
-    row_result.at(2) == hierro::UiRect { 10, 10, 50, 20 } && row_result.at(3).x == 70
-      && row_result.at(3).width == 37 && row_result.at(4).x == 117 && row_result.at(4).width == 73,
-    "Row layout applies padding, gap and flex weights"
-  );
-
-  hierro::UiLayoutNode column;
-  column.id = 10;
-  column.dir = hierro::UiLayoutDir::Column;
-  column.align = hierro::UiAlign::Stretch;
-  column.padding = hierro::UiEdges::symmetric(5.f, 10.f);
-  column.gap = 5.f;
-  column.width = hierro::UiSize::fixed(100.f);
-  column.height = hierro::UiSize::fixed(200.f);
-  column.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 11,
-      .height = hierro::UiSize::fixed(30.f),
-    }
-  );
-  column.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 12,
-      .height = hierro::UiSize::grow(1.f),
-    }
-  );
-  column.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 13,
-      .height = hierro::UiSize::grow(2.f),
-    }
-  );
-  const auto column_result = hierro::solve_ui_layout(column, hierro::UiRect { 0, 0, 300, 300 });
-  test::check(
-    column_result.at(11) == hierro::UiRect { 5, 10, 90, 30 } && column_result.at(12).y == 45
-      && column_result.at(12).width == 90 && column_result.at(13).y == 97
-      && column_result.at(13).height == 93,
-    "Column layout applies symmetric padding, stretch and flex growth"
-  );
-
-  hierro::UiLayoutNode stack;
-  stack.id = 20;
-  stack.dir = hierro::UiLayoutDir::Stack;
-  stack.align = hierro::UiAlign::Center;
-  stack.width = hierro::UiSize::fixed(100.f);
-  stack.height = hierro::UiSize::fixed(50.f);
-  stack.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 21,
-      .width = hierro::UiSize::fixed(20.f),
-      .height = hierro::UiSize::fixed(10.f),
-    }
-  );
-  stack.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 22,
-      .width = hierro::UiSize::fixed(40.f),
-      .height = hierro::UiSize::fixed(20.f),
-    }
-  );
-  const auto stack_result = hierro::solve_ui_layout(stack, hierro::UiRect { 0, 0, 100, 50 });
-  test::check(
-    stack_result.at(21) == hierro::UiRect { 40, 20, 20, 10 }
-      && stack_result.at(22) == hierro::UiRect { 30, 15, 40, 20 },
-    "Stack layout centers children on both axes"
-  );
-
-  hierro::UiLayoutNode aligned;
-  aligned.id = 30;
-  aligned.dir = hierro::UiLayoutDir::Row;
-  aligned.align = hierro::UiAlign::End;
-  aligned.width = hierro::UiSize::fixed(100.f);
-  aligned.height = hierro::UiSize::fixed(100.f);
-  aligned.children.push_back(
-    hierro::UiLayoutNode {
-      .id = 31,
-      .width = hierro::UiSize::fixed(20.f),
-      .height = hierro::UiSize::fixed(20.f),
-    }
-  );
-  const auto aligned_result = hierro::solve_ui_layout(aligned, hierro::UiRect { 0, 0, 100, 100 });
-  test::check(
-    aligned_result.at(31).y == 80,
-    "Row End alignment places children at the cross-axis end"
-  );
-  return hierro::Ok();
-}
-
 hierro::Status run_hit_testing() {
   hierro::UiHitTestQueue queue;
   queue.submit(
@@ -957,15 +835,17 @@ hierro::Status run_ui_widgets() {
   hierro::World world;
   RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
   hierro::UiWidgetState state;
-  hierro::UiPanelContext panel(world, state);
+  hierro::UiPanel panel(world, state);
+  const auto run = [&](auto&& body) {
+    panel.window("Test", { 10.f, 10.f }, { 300.f, 300.f }, nullptr, body);
+  };
 
   bool checkbox_value = false;
+  bool checkbox_changed = false;
   click_at(world, { 28.f, 50.f });
   clear_ui_frame(world);
-  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  const bool checkbox_changed = panel.checkbox(1, "Toggle", checkbox_value);
-  panel.end_panel();
-  test::check(checkbox_changed && checkbox_value, "UiPanelContext checkbox toggles on click");
+  run([&](hierro::UiScope& ui) { checkbox_changed = ui.checkbox("Toggle", checkbox_value); });
+  test::check(checkbox_changed && checkbox_value, "UiScope checkbox toggles on click");
   test::check(
     world.resource<hierro::UiInputCapture>().want_mouse,
     "hovering a panel capture blocks camera input"
@@ -973,16 +853,12 @@ hierro::Status run_ui_widgets() {
 
   bool button_clicked = false;
   state = {};
-  hierro::UiPanelContext button_panel(world, state);
   click_at(world, { 30.f, 50.f });
   clear_ui_frame(world);
-  button_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  button_clicked = button_panel.button(2, "Apply");
-  button_panel.end_panel();
-  test::check(button_clicked, "UiPanelContext button reports a click");
+  run([&](hierro::UiScope& ui) { button_clicked = ui.button("Apply"); });
+  test::check(button_clicked, "UiScope button reports a click");
 
   state = {};
-  hierro::UiPanelContext slider_panel(world, state);
   float slider_value = 0.2f;
   auto& input = world.resource<hierro::Input>();
   input.apply(hierro::MouseMotionEvent { .x = 100.f, .y = 70.f });
@@ -994,13 +870,9 @@ hierro::Status run_ui_widgets() {
     }
   );
   clear_ui_frame(world);
-  slider_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  const bool slider_changed = slider_panel.slider_float(3, "Amount", slider_value, 0.f, 1.f);
-  slider_panel.end_panel();
-  test::check(
-    slider_changed && slider_value > 0.2f,
-    "UiPanelContext slider follows horizontal drag"
-  );
+  bool slider_changed = false;
+  run([&](hierro::UiScope& ui) { slider_changed = ui.slider("Amount", slider_value, 0.f, 1.f); });
+  test::check(slider_changed && slider_value > 0.2f, "UiScope slider follows horizontal drag");
   test::check(
     world.resource<hierro::UiInputCapture>().want_mouse,
     "dragging a slider keeps the mouse captured"
@@ -1013,46 +885,40 @@ hierro::Status run_ui_widgets() {
     }
   );
   clear_ui_frame(world);
-  slider_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  slider_panel.slider_float(3, "Amount", slider_value, 0.f, 1.f);
-  slider_panel.end_panel();
+  run([&](hierro::UiScope& ui) { ui.slider("Amount", slider_value, 0.f, 1.f); });
   test::check(slider_value > 0.2f, "slider keeps its value after release");
 
   state = {};
-  hierro::UiPanelContext combo_panel(world, state);
   int current = 0;
   const std::array<std::string_view, 2> items { "Alpha", "Beta" };
   click_at(world, { 30.f, 50.f });
   clear_ui_frame(world);
-  combo_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  combo_panel.combo(4, "Choice", current, items);
-  combo_panel.end_panel();
-  test::check(state.open_combo_id == 4, "combo opens before selecting an option");
+  run([&](hierro::UiScope& ui) { ui.combo("Choice", current, items); });
+  test::check(state.open_combo_id != 0, "combo opens before selecting an option");
   click_at(world, { 30.f, 104.f });
   clear_ui_frame(world);
-  combo_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  const bool combo_changed = combo_panel.combo(4, "Choice", current, items);
-  combo_panel.end_panel();
-  test::check(current == 1, "combo current index changes");
+  run([&](hierro::UiScope& ui) { ui.combo("Choice", current, items); });
+  test::check(state.pending_combo_id != 0, "combo records the pending selection");
+  clear_ui_frame(world);
+  bool combo_changed = false;
+  run([&](hierro::UiScope& ui) { combo_changed = ui.combo("Choice", current, items); });
+  test::check(current == 1 && combo_changed, "combo applies the pending selection next frame");
   test::check(state.open_combo_id == 0, "combo closes after selecting");
-  test::check(combo_changed && current == 1, "UiPanelContext combo opens and selects an option");
 
   state = {};
-  hierro::UiPanelContext header_panel(world, state);
   clear_ui_frame(world);
-  header_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  header_panel.collapsing_header(5, "Section", false);
-  header_panel.end_panel();
-  test::check(state.collapsed.contains(5) && state.collapsed[5], "collapsing header starts closed");
+  run([&](hierro::UiScope& ui) { ui.collapsing_header("Section", false); });
+  test::check(
+    !state.collapsed.empty() && state.collapsed.begin()->second,
+    "collapsing header starts closed"
+  );
   click_at(world, { 30.f, 50.f });
   clear_ui_frame(world);
-  header_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  const bool open = header_panel.collapsing_header(5, "Section", false);
-  header_panel.end_panel();
-  test::check(open, "UiPanelContext collapsing header opens on click");
+  bool open = false;
+  run([&](hierro::UiScope& ui) { open = ui.collapsing_header("Section", false); });
+  test::check(open, "UiScope collapsing header opens on click");
 
   state = {};
-  hierro::UiPanelContext text_panel(world, state);
   const auto& font = world.resource<hierro::UiDefaultFont>().font;
   const std::string long_text =
     "The debug panel should wrap this deliberately long line without overlapping the next widget.";
@@ -1060,10 +926,11 @@ hierro::Status run_ui_widgets() {
   test::check(text_height > font.line_height() * 1.5f, "test text wraps onto multiple lines");
   click_at(world, { 30.f, 44.f + text_height + 20.f });
   clear_ui_frame(world);
-  text_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  text_panel.text(long_text);
-  const bool text_followup = text_panel.button(6, "After text");
-  text_panel.end_panel();
+  bool text_followup = false;
+  run([&](hierro::UiScope& ui) {
+    ui.text(long_text);
+    text_followup = ui.button("After text");
+  });
   test::check(text_followup, "wrapped panel text advances by its full measured height");
   return hierro::Ok();
 }
@@ -1110,60 +977,53 @@ hierro::Status run_ui_panel_window() {
   hierro::World world;
   RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
   hierro::UiWidgetState state;
-  hierro::UiPanelContext panel(world, state);
+  hierro::UiPanel panel(world, state);
+  const auto frame = [&](auto&& body) {
+    panel.window("Test", { 10.f, 10.f }, { 300.f, 300.f }, nullptr, body);
+  };
+  const auto empty_frame = [&] { frame([](hierro::UiScope&) {}); };
 
   press_at(world, { 30.f, 20.f });
   clear_ui_frame(world);
-  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  panel.end_panel();
+  empty_frame();
   move_to(world, { 80.f, 60.f });
   clear_ui_frame(world);
-  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  panel.end_panel();
+  empty_frame();
   test::check(
     state.panel_pos == glm::vec2(60.f, 50.f),
     "dragging the title bar updates panel position"
   );
   release_at(world, { 80.f, 60.f });
   clear_ui_frame(world);
-  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  panel.end_panel();
+  empty_frame();
 
   state = {};
-  hierro::UiPanelContext resize_panel(world, state);
   press_at(world, { 300.f, 300.f });
   clear_ui_frame(world);
-  resize_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  resize_panel.end_panel();
+  empty_frame();
   move_to(world, { 340.f, 340.f });
   clear_ui_frame(world);
-  resize_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  resize_panel.end_panel();
+  empty_frame();
   test::check(
     state.panel_size.x >= 340.f && state.panel_size.y >= 340.f,
     "dragging the resize handle grows the panel"
   );
   move_to(world, { 350.f, 350.f });
   clear_ui_frame(world);
-  resize_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  resize_panel.end_panel();
+  empty_frame();
   test::check(
     state.panel_size.x <= 400.f && state.panel_size.y <= 400.f,
     "resize clamps the panel to the viewport"
   );
 
   state = {};
-  hierro::UiPanelContext min_panel(world, state);
   click_at(world, { 260.f, 20.f });
   clear_ui_frame(world);
-  min_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  min_panel.end_panel();
+  frame([](hierro::UiScope&) {});
   test::check(state.minimized, "minimize button collapses the panel");
   bool value = false;
   clear_ui_frame(world);
-  min_panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  min_panel.checkbox(7, "Hidden", value);
-  min_panel.end_panel();
+  frame([&](hierro::UiScope& ui) { ui.checkbox("Hidden", value); });
   test::check(!value, "minimized panel skips content controls");
   return hierro::Ok();
 }
@@ -1173,21 +1033,20 @@ hierro::Status run_ui_popup_z_order() {
   RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
   const std::array<std::string_view, 2> items { "Alpha", "Beta" };
   hierro::UiWidgetState state;
-  hierro::UiPanelContext panel(world, state);
+  hierro::UiPanel panel(world, state);
+  const auto frame = [&](auto&& body) {
+    panel.window("Test", { 10.f, 10.f }, { 300.f, 300.f }, nullptr, body);
+  };
   int current = 1;
 
   click_at(world, { 30.f, 50.f });
   clear_ui_frame(world);
-  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  panel.combo(4, "Choice", current, items);
-  panel.end_panel();
-  test::check(state.open_combo_id == 4, "combo opens before popup rendering");
+  frame([&](hierro::UiScope& ui) { ui.combo("Choice", current, items); });
+  test::check(state.open_combo_id != 0, "combo opens before popup rendering");
 
   move_to(world, { 390.f, 390.f });
   clear_ui_frame(world);
-  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  panel.combo(4, "Choice", current, items);
-  panel.end_panel();
+  frame([&](hierro::UiScope& ui) { ui.combo("Choice", current, items); });
   bool high_z_batch = false;
   for (const auto& batch : world.resource<hierro::UiDrawQueue>().batches) {
     high_z_batch = high_z_batch || batch.z_layer > hierro::ui_layer::kDebug;
@@ -1201,12 +1060,78 @@ hierro::Status run_ui_popup_z_order() {
 
   click_at(world, { 30.f, 80.f });
   clear_ui_frame(world);
-  panel.begin_panel("Test", { 10.f, 10.f }, { 300.f, 300.f });
-  panel.combo(4, "Choice", current, items);
-  const bool underlying = panel.button(5, "Under popup");
-  panel.end_panel();
-  test::check(current == 0, "combo popup selects its item");
+  bool underlying = true;
+  frame([&](hierro::UiScope& ui) {
+    ui.combo("Choice", current, items);
+    underlying = ui.button("Under popup");
+  });
+  test::check(state.pending_combo_id != 0, "combo popup records its selection safely");
   test::check(!underlying, "combo popup consumes clicks before underlying controls");
+  clear_ui_frame(world);
+  bool combo_changed = false;
+  frame([&](hierro::UiScope& ui) { combo_changed = ui.combo("Choice", current, items); });
+  test::check(current == 0 && combo_changed, "combo popup applies its selection on the next frame");
+  return hierro::Ok();
+}
+
+hierro::Status run_ui_scope_sections() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
+  hierro::UiWidgetState state;
+  hierro::UiPanel panel(world, state);
+  clear_ui_frame(world);
+  panel.window("Test", { 10.f, 10.f }, { 300.f, 300.f }, nullptr, [&](hierro::UiScope& ui) {
+    ui.section("Outer", true, [&](hierro::UiScope& outer) {
+      outer.text("inside");
+      outer.section("Inner", true, [&](hierro::UiScope& inner) { inner.text("nested"); });
+    });
+  });
+  std::vector<float> text_x;
+  for (const auto& batch : world.resource<hierro::UiDrawQueue>().batches) {
+    for (const auto& command : batch.list.commands) {
+      if ((command.flags & static_cast<uint32_t>(hierro::UiDrawFlags::TextAlphaMask)) == 0u) {
+        continue;
+      }
+      if (command.vertex_offset < int32_t(batch.list.vertices.size())) {
+        text_x.push_back(batch.list.vertices[size_t(command.vertex_offset)].pos.x);
+      }
+    }
+  }
+  const bool indented_text =
+    std::any_of(text_x.begin(), text_x.end(), [](float x) { return std::abs(x - 34.f) < 1.f; });
+  const bool nested_text =
+    std::any_of(text_x.begin(), text_x.end(), [](float x) { return std::abs(x - 46.f) < 1.f; });
+  test::check(indented_text, "UiScope::section indents child content");
+  test::check(nested_text, "nested UiScope::section keeps adding indentation");
+  return hierro::Ok();
+}
+
+hierro::Status run_ui_temporary_combo_items() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
+  hierro::UiWidgetState state;
+  hierro::UiPanel panel(world, state);
+  int current = 0;
+  click_at(world, { 30.f, 50.f });
+  clear_ui_frame(world);
+  panel.window("Test", { 10.f, 10.f }, { 300.f, 300.f }, nullptr, [&](hierro::UiScope& ui) {
+    const std::vector<std::string> labels { "Temporary A", "Temporary B" };
+    const std::array<std::string_view, 2> items { labels[0], labels[1] };
+    ui.combo("Choice", current, items);
+  });
+  test::check(state.open_combo_id != 0, "temporary combo items open a popup");
+  world.resource<hierro::Input>().begin_frame();
+  clear_ui_frame(world);
+  bool high_z = false;
+  panel.window("Test", { 10.f, 10.f }, { 300.f, 300.f }, nullptr, [&](hierro::UiScope& ui) {
+    const std::vector<std::string> labels { "Temporary A", "Temporary B" };
+    const std::array<std::string_view, 2> items { labels[0], labels[1] };
+    ui.combo("Choice", current, items);
+  });
+  for (const auto& batch : world.resource<hierro::UiDrawQueue>().batches) {
+    high_z = high_z || batch.z_layer > hierro::ui_layer::kDebug;
+  }
+  test::check(high_z, "popup keeps copied strings alive after temporary views expire");
   return hierro::Ok();
 }
 
@@ -1216,7 +1141,6 @@ int main() {
   EXIT_IF_ERROR(run_queue_order());
   EXIT_IF_ERROR(run_sdf_builder());
   EXIT_IF_ERROR(run_utf8_and_font());
-  EXIT_IF_ERROR(run_layout());
   EXIT_IF_ERROR(run_hit_testing());
   EXIT_IF_ERROR(run_headless_overlay());
   EXIT_IF_ERROR(run_headless_blur());
@@ -1229,5 +1153,7 @@ int main() {
   EXIT_IF_ERROR(run_ui_widgets());
   EXIT_IF_ERROR(run_ui_panel_window());
   EXIT_IF_ERROR(run_ui_popup_z_order());
+  EXIT_IF_ERROR(run_ui_scope_sections());
+  EXIT_IF_ERROR(run_ui_temporary_combo_items());
   return test::report();
 }

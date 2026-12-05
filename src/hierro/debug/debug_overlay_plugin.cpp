@@ -17,7 +17,7 @@ namespace hierro {
 namespace {
   class NativeDebugUi final: public DebugUi {
   public:
-    NativeDebugUi(World& world, UiPanelContext& ui) : world_(world), ui_(ui) {}
+    NativeDebugUi(World& world, UiScope& ui) : world_(world), ui_(ui) {}
 
     void text(std::string_view str) override {
       this->ui_.text(str);
@@ -32,7 +32,7 @@ namespace {
     }
 
     bool checkbox(std::string_view label, bool& value) override {
-      return this->ui_.checkbox(this->ui_.id(label), label, value);
+      return this->ui_.checkbox(label, value);
     }
 
     bool slider_float(
@@ -42,11 +42,11 @@ namespace {
       float max_v,
       std::string_view fmt
     ) override {
-      return this->ui_.slider_float(this->ui_.id(label), label, value, min_v, max_v, fmt);
+      return this->ui_.slider(label, value, min_v, max_v, fmt);
     }
 
     bool slider_int(std::string_view label, int& value, int min_v, int max_v) override {
-      return this->ui_.slider_int(this->ui_.id(label), label, value, min_v, max_v);
+      return this->ui_.slider(label, value, min_v, max_v);
     }
 
     bool drag_float(
@@ -56,20 +56,20 @@ namespace {
       float min_v,
       float max_v
     ) override {
-      return this->ui_.drag_float(this->ui_.id(label), label, value, speed, min_v, max_v);
+      return this->ui_.drag(label, value, speed, min_v, max_v);
     }
 
     bool
     combo(std::string_view label, int& current, std::span<const std::string_view> items) override {
-      return this->ui_.combo(this->ui_.id(label), label, current, items);
+      return this->ui_.combo(label, current, items);
     }
 
     bool button(std::string_view label) override {
-      return this->ui_.button(this->ui_.id(label), label);
+      return this->ui_.button(label);
     }
 
     bool collapsing_header(std::string_view label, bool default_open = false) override {
-      return this->ui_.collapsing_header(this->ui_.id(label), label, default_open);
+      return this->ui_.collapsing_header(label, default_open);
     }
 
     void progress_bar(float fraction, std::string_view label = {}) override {
@@ -96,7 +96,7 @@ namespace {
 
   private:
     World& world_;
-    UiPanelContext& ui_;
+    UiScope& ui_;
   };
 
   std::string format(std::string_view fmt, double value) {
@@ -124,21 +124,17 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
     if (!state.visible) {
       return hierro::Ok();
     }
-    UiPanelContext ui(world, this->ui_state_);
-    ui.begin_panel("Hierro Debug", { 16.f, 16.f }, { 400.f, 540.f }, &state.visible);
-    if (state.visible) {
+    UiPanel panel(world, this->ui_state_);
+    panel.window("Hierro Debug", { 16.f, 16.f }, { 400.f, 540.f }, &state.visible, [&](UiScope& w) {
       if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
-        for (const auto& panel : registry->panels()) {
-          ui.push_id(panel.title);
-          if (ui.collapsing_header(ui.id("header"), panel.title, panel.default_open)) {
-            NativeDebugUi panel_ui(world, ui);
-            panel.draw(world, panel_ui);
-          }
-          ui.pop_id();
+        for (const auto& entry : registry->panels()) {
+          w.section(entry.title, entry.default_open, [&](UiScope& section) {
+            NativeDebugUi panel_ui(world, section);
+            entry.draw(world, panel_ui);
+          });
         }
       }
-    }
-    ui.end_panel();
+    });
     return hierro::Ok();
   });
 

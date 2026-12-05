@@ -1,10 +1,6 @@
 #pragma once
 
-#include "hierro/ui/ui_draw_list.hpp"
 #include <cstdint>
-#include <unordered_map>
-#include <vector>
-#include <glm/glm.hpp>
 
 namespace hierro {
 
@@ -43,21 +39,5 @@ struct UiEdges {
     return UiEdges { horizontal, vertical, horizontal, vertical };
   }
 };
-
-struct UiLayoutNode {
-  uint64_t id = 0;
-  UiLayoutDir dir = UiLayoutDir::Column;
-  UiAlign align = UiAlign::Start;
-  UiEdges padding {};
-  float gap = 0.f;
-  UiSize width {};
-  UiSize height {};
-  std::vector<UiLayoutNode> children;
-};
-
-// Single-pass, viewport-driven layout for HUD panels and title bars. The root
-// is placed at the viewport (or its explicit fixed extent) and every child gets
-// a rounded pixel-space UiRect in the returned map.
-std::unordered_map<uint64_t, UiRect> solve_ui_layout(const UiLayoutNode& root, UiRect viewport);
 
 } // namespace hierro

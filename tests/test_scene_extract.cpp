@@ -112,6 +112,20 @@ hierro::Status run_fly_camera() {
   const auto turned_forward = glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
   test::check(turned_forward.x > 0.f, "FlyCamera turns right for positive mouse dx");
 
+  const auto continuous_rotation = transform.rotation;
+  app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
+    hierro::MouseMotionEvent { 40.f, 0.f, 140.f, 0.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    glm::dot(continuous_rotation, transform.rotation) < 0.99999f,
+    "FlyCamera keeps consuming mouse deltas while right button remains locked"
+  );
+  test::check(
+    app.world().resource<hierro::CursorOptions>().locked,
+    "FlyCamera keeps cursor lock across consecutive mouse-delta frames"
+  );
+
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::Escape, hierro::ButtonState::Pressed, false }
   );

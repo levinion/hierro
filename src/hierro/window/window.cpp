@@ -140,6 +140,7 @@ private:
   bool glfw_acquired_ = false;
   InputBatch pending_input_;
   bool has_cursor_pos_ = false;
+  bool cursor_locked_ = false;
   double last_cursor_x_ = 0.0;
   double last_cursor_y_ = 0.0;
 };
@@ -331,6 +332,10 @@ glm::vec2 WindowImpl::content_scale_vec() const {
 }
 
 void WindowImpl::set_cursor_locked(bool locked) {
+  if (locked == this->cursor_locked_) {
+    return;
+  }
+  this->cursor_locked_ = locked;
   this->has_cursor_pos_ = false;
   if (!this->window_) {
     return;
