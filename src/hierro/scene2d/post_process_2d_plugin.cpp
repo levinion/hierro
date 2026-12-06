@@ -105,6 +105,7 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
     }
     if (this->config_.target != SWAPCHAIN_ID) {
       graph.export_image(this->config_.target);
+      graph.bind_image(this->config_.output_color_name, this->config_.target);
     }
 
     const auto bloom_a = graph.add_color_target_scaled(Format::eR16G16B16A16F, 2);
@@ -165,6 +166,23 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
       this->config_.shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
+    const auto wire_hdr_writers = [&](Pass& dependent) {
+      for (const auto& info : graph.pass_infos()) {
+        if (
+          info.name == "sprite_2d" || info.name == "gizmos_2d"
+          || info.name.starts_with("material_2d_")
+        ) {
+          if (auto* writer = graph.find_pass(info.name); writer) {
+            dependent.after(*writer);
+          }
+        }
+      }
+    };
+    if (auto* prefilter = graph.find_pass("post2d_bloom_prefilter"); prefilter) {
+      wire_hdr_writers(*prefilter);
+    }
+    wire_hdr_writers(composite);
+
     composite.on_execute(
       [world_ptr, hdr = *hdr, bloom = bloom_c](RenderContext& ctx) -> hierro::Status {
         const auto* settings = world_ptr->try_resource<PostProcess2dSettings>();

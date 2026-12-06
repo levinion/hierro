@@ -231,9 +231,18 @@ hierro::Status UiRenderPlugin::build(App& app) {
       }
       return *image;
     };
-    ImageId blur_source = resolve_blur_source(this->config_.blur_input_name);
-    if (blur_source == INVALID_IMAGE_ID) {
-      blur_source = resolve_blur_source(this->config_.blur_fallback_input_name);
+    const std::array<std::string_view, 4> blur_candidates {
+      this->config_.blur_input_name,
+      this->config_.blur_fallback_input_name,
+      "scene2d.final_color",
+      "scene2d.hdr",
+    };
+    ImageId blur_source = INVALID_IMAGE_ID;
+    for (const auto name : blur_candidates) {
+      blur_source = resolve_blur_source(name);
+      if (blur_source != INVALID_IMAGE_ID) {
+        break;
+      }
     }
     if (blur_source != INVALID_IMAGE_ID) {
       this->state_->blur_source = blur_source;
@@ -293,6 +302,16 @@ hierro::Status UiRenderPlugin::build(App& app) {
     }
     auto& pass = graph.add_pass("ui_overlay");
     pass.write_color(ColorAttachment { this->config_.target, LoadOp::eLoad, {} });
+    for (const std::string_view dependency_name : {
+           "sprite_2d",
+           "gizmos_2d",
+           "post2d_bloom_y",
+           "post2d_composite",
+         }) {
+      if (auto* dependency = graph.find_pass(dependency_name); dependency) {
+        pass.after(*dependency);
+      }
+    }
     if (this->state_->blur_out != INVALID_IMAGE_ID) {
       pass.read(this->state_->blur_out);
     }

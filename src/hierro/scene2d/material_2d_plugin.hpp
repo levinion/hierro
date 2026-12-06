@@ -32,6 +32,11 @@ struct Material2dFrameUbo {
 
 static_assert(sizeof(Material2dFrameUbo) == 80);
 
+enum class Material2dLayer : uint8_t {
+  Background = 0,
+  Foreground = 1,
+};
+
 struct Material2dPush {
   GpuAddress frame = 0;
   GpuAddress material = 0;
@@ -65,10 +70,12 @@ class Material2dPlugin final: public Plugin {
 public:
   explicit Material2dPlugin(
     ImageId target = SWAPCHAIN_ID,
-    glm::vec4 clear_color = { 0.f, 0.f, 0.f, 1.f }
+    glm::vec4 clear_color = { 0.f, 0.f, 0.f, 1.f },
+    Material2dLayer layer = Material2dLayer::Foreground
   ) :
     target_(target),
-    clear_color_(clear_color) {}
+    clear_color_(clear_color),
+    layer_(layer) {}
 
   std::string_view name() const override {
     return "material_2d";
@@ -97,34 +104,44 @@ public:
         blend = prototype.blend_mode();
       }
       ImageId pass_target = this->target_;
-      bool using_hdr = false;
       if (const auto hdr = graph.find_image("scene2d.hdr"); hdr) {
         pass_target = *hdr;
-        using_hdr = true;
+      }
+      auto* sprite_pass = graph.find_pass("sprite_2d");
+      bool shares_sprite_target = false;
+      if (auto* sprite_target = world.try_resource<Sprite2dRenderTarget>(); sprite_target) {
+        shares_sprite_target = sprite_target->target == pass_target;
       }
       auto& pass = graph.add_pass("material_2d_" + std::to_string(typeid(M).hash_code()));
-      if (pass_target == SWAPCHAIN_ID) {
-        pass.write_swapchain();
-        pass.clear_color(
-          this->clear_color_.r,
-          this->clear_color_.g,
-          this->clear_color_.b,
-          this->clear_color_.a
-        );
-      } else {
-        pass.write_color(
-          ColorAttachment {
-            pass_target,
-            using_hdr ? LoadOp::eLoad : LoadOp::eClear,
-            {
-              this->clear_color_.r,
-              this->clear_color_.g,
-              this->clear_color_.b,
-              this->clear_color_.a,
-            },
+      LoadOp load_op = LoadOp::eLoad;
+      if (this->layer_ == Material2dLayer::Background) {
+        auto& background = world.ensure_resource<Scene2dBackgroundLayer>();
+        background.present = background.present || shares_sprite_target;
+        load_op = background.has_writer ? LoadOp::eLoad : LoadOp::eClear;
+        background.has_writer = true;
+        if (shares_sprite_target && sprite_pass) {
+          sprite_pass->after(pass);
+          if (pass_target == SWAPCHAIN_ID) {
+            sprite_pass->write_color(ColorAttachment { SWAPCHAIN_ID, LoadOp::eLoad, {} });
+          } else {
+            sprite_pass->set_preserve(true);
           }
-        );
+        }
+      } else if (sprite_pass) {
+        pass.after(*sprite_pass);
       }
+      pass.write_color(
+        ColorAttachment {
+          pass_target,
+          load_op,
+          {
+            this->clear_color_.r,
+            this->clear_color_.g,
+            this->clear_color_.b,
+            this->clear_color_.a,
+          },
+        }
+      );
       RETURN_IF_ERROR(pass.attach_pipeline(
         prototype.shader_path(),
         GraphicsPipelineState {
@@ -213,6 +230,7 @@ public:
 private:
   ImageId target_ = SWAPCHAIN_ID;
   glm::vec4 clear_color_ { 0.f, 0.f, 0.f, 1.f };
+  Material2dLayer layer_ = Material2dLayer::Foreground;
 };
 
 } // namespace hierro

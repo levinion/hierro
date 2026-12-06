@@ -7,7 +7,10 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace hierro {
 
@@ -94,6 +97,181 @@ struct Sprite {
       float(row + 1u) / row_count
     );
     return sprite;
+  }
+};
+
+enum class Shape2dKind : uint8_t {
+  Circle = 0,
+  RoundedRect = 1,
+  Capsule = 2,
+  Polygon = 3,
+  Arc = 4,
+  RadialGlow = 5,
+};
+
+struct Shape2d {
+  Shape2dKind kind = Shape2dKind::Circle;
+  glm::vec2 size { 32.f, 32.f };
+  glm::vec4 fill_color { 1.f };
+  glm::vec4 stroke_color { 0.f };
+  float stroke_width = 0.f;
+  float corner_radius = 0.f;
+  float param0 = 0.f;
+  float param1 = 0.f;
+  float feather = 0.f;
+  float z_order = 0.f;
+  bool visible = true;
+  BlendMode blend = BlendMode::eAlpha;
+
+  static Shape2d
+  circle(float radius, glm::vec4 fill, glm::vec4 stroke = glm::vec4(0.f), float stroke_w = 0.f) {
+    Shape2d shape;
+    shape.kind = Shape2dKind::Circle;
+    shape.size = { std::max(radius, 0.f) * 2.f, std::max(radius, 0.f) * 2.f };
+    shape.fill_color = fill;
+    shape.stroke_color = stroke;
+    shape.stroke_width = stroke_w;
+    return shape;
+  }
+
+  static Shape2d ring(float radius, float thickness, glm::vec4 color) {
+    Shape2d shape = Shape2d::circle(radius, color);
+    const float outer = std::max(radius, 0.0001f);
+    shape.param1 = std::clamp(1.f - std::max(thickness, 0.f) / outer, 0.f, 0.999f);
+    return shape;
+  }
+
+  static Shape2d rounded_rect(
+    glm::vec2 size,
+    float radius,
+    glm::vec4 fill,
+    glm::vec4 stroke = glm::vec4(0.f),
+    float stroke_w = 0.f
+  ) {
+    Shape2d shape;
+    shape.kind = Shape2dKind::RoundedRect;
+    shape.size = size;
+    shape.corner_radius = radius;
+    shape.fill_color = fill;
+    shape.stroke_color = stroke;
+    shape.stroke_width = stroke_w;
+    return shape;
+  }
+
+  static Shape2d capsule(glm::vec2 a, glm::vec2 b, float thickness, glm::vec4 color) {
+    Shape2d shape;
+    shape.kind = Shape2dKind::Capsule;
+    shape.size = { glm::length(b - a), std::max(thickness, 0.f) };
+    shape.fill_color = color;
+    return shape;
+  }
+
+  static Shape2d
+  diamond(glm::vec2 size, glm::vec4 fill, glm::vec4 stroke = glm::vec4(0.f), float stroke_w = 0.f) {
+    Shape2d shape;
+    shape.kind = Shape2dKind::Polygon;
+    shape.size = size;
+    shape.param0 = 4.f;
+    shape.fill_color = fill;
+    shape.stroke_color = stroke;
+    shape.stroke_width = stroke_w;
+    return shape;
+  }
+
+  static Shape2d
+  arc(float radius, float thickness, float start_rad, float sweep_rad, glm::vec4 color) {
+    Shape2d shape;
+    shape.kind = Shape2dKind::Arc;
+    shape.size = { std::max(radius, 0.f) * 2.f, std::max(radius, 0.f) * 2.f };
+    shape.fill_color = color;
+    shape.param0 = start_rad;
+    shape.param1 = sweep_rad;
+    shape.stroke_width = std::max(thickness, 0.f);
+    return shape;
+  }
+
+  static Shape2d glow(
+    float radius,
+    glm::vec4 color,
+    float falloff = 4.5f,
+    BlendMode blend = BlendMode::eAdditive
+  ) {
+    Shape2d shape;
+    shape.kind = Shape2dKind::RadialGlow;
+    shape.size = { std::max(radius, 0.f) * 2.f, std::max(radius, 0.f) * 2.f };
+    shape.fill_color = color;
+    shape.param0 = std::max(falloff, 0.0001f);
+    shape.blend = blend;
+    return shape;
+  }
+};
+
+struct Shape2dItem {
+  Shape2d shape;
+  Transform2d transform;
+};
+
+struct Shape2dQueue {
+  std::vector<Shape2dItem> items;
+
+  void clear() {
+    this->items.clear();
+  }
+
+  void line(glm::vec2 a, glm::vec2 b, float thickness, glm::vec4 color, float z_order = 0.f) {
+    const glm::vec2 delta = b - a;
+    Shape2d shape = Shape2d::capsule(a, b, thickness, color);
+    shape.z_order = z_order;
+    Transform2d transform;
+    transform.position = (a + b) * 0.5f;
+    transform.rotation = std::atan2(delta.y, delta.x);
+    this->items.push_back(Shape2dItem { shape, transform });
+  }
+
+  void circle(
+    glm::vec2 center,
+    float radius,
+    glm::vec4 color,
+    float z_order = 0.f,
+    glm::vec4 stroke = glm::vec4(0.f),
+    float stroke_width = 0.f
+  ) {
+    Shape2d shape = Shape2d::circle(radius, color, stroke, stroke_width);
+    shape.z_order = z_order;
+    this->items.push_back(Shape2dItem { shape, Transform2d { .position = center } });
+  }
+
+  void ring(glm::vec2 center, float radius, float thickness, glm::vec4 color, float z_order = 0.f) {
+    Shape2d shape = Shape2d::ring(radius, thickness, color);
+    shape.z_order = z_order;
+    this->items.push_back(Shape2dItem { shape, Transform2d { .position = center } });
+  }
+
+  void glow(
+    glm::vec2 center,
+    float radius,
+    glm::vec4 color,
+    float z_order = 0.f,
+    float falloff = 4.5f,
+    BlendMode blend = BlendMode::eAlpha
+  ) {
+    Shape2d shape = Shape2d::glow(radius, color, falloff, blend);
+    shape.z_order = z_order;
+    this->items.push_back(Shape2dItem { shape, Transform2d { .position = center } });
+  }
+
+  void arc(
+    glm::vec2 center,
+    float radius,
+    float thickness,
+    float start_rad,
+    float sweep_rad,
+    glm::vec4 color,
+    float z_order = 0.f
+  ) {
+    Shape2d shape = Shape2d::arc(radius, thickness, start_rad, sweep_rad, color);
+    shape.z_order = z_order;
+    this->items.push_back(Shape2dItem { shape, Transform2d { .position = center } });
   }
 };
 

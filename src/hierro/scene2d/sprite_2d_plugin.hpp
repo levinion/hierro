@@ -23,13 +23,25 @@ struct alignas(16) SpriteInstanceGpu {
   glm::vec4 uv_rect { 0.f, 0.f, 1.f, 1.f };
   glm::vec4 color { 1.f };
   glm::vec4 params { 0.f };
+  glm::vec4 stroke_color { 0.f };
+  glm::vec4 shape_params { 0.f };
+  glm::vec4 shape_params2 { 0.f };
   uint32_t tex_index = UINT32_MAX;
   uint32_t samp_index = UINT32_MAX;
+  uint32_t shape_kind = 0;
   uint32_t pad0 = 0;
-  uint32_t pad1 = 0;
 };
 
-static_assert(sizeof(SpriteInstanceGpu) == 80);
+static_assert(sizeof(SpriteInstanceGpu) == 128);
+
+struct Sprite2dRenderTarget {
+  ImageId target = INVALID_IMAGE_ID;
+};
+
+struct Scene2dBackgroundLayer {
+  bool present = false;
+  bool has_writer = false;
+};
 
 struct Sprite2dSubmission {
   SpriteInstanceGpu instance {};

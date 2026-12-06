@@ -44,7 +44,7 @@ hierro_compile_slang(compute_canvas_2d
   NO_EMBED)
 
 add_executable(hierro_test_scene2d test_scene2d.cpp)
-target_link_libraries(hierro_test_scene2d PRIVATE hierro::scene2d)
+target_link_libraries(hierro_test_scene2d PRIVATE hierro::scene2d hierro::ui)
 target_compile_options(hierro_test_scene2d PRIVATE ${HIERRO_WARNINGS})
 add_test(NAME hierro_test_scene2d COMMAND hierro_test_scene2d)
 set_tests_properties(hierro_test_scene2d PROPERTIES

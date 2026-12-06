@@ -89,6 +89,35 @@ namespace {
     return submission;
   }
 
+  Sprite2dSubmission make_shape_submission(const Transform2d& transform, const Shape2d& shape) {
+    Sprite2dSubmission submission;
+    auto& instance = submission.instance;
+    const glm::vec2 scale = glm::abs(transform.scale);
+    instance.pos_size = glm::vec4(
+      transform.position.x,
+      transform.position.y,
+      std::max(0.f, shape.size.x * scale.x),
+      std::max(0.f, shape.size.y * scale.y)
+    );
+    instance.uv_rect = glm::vec4(0.f, 0.f, 1.f, 1.f);
+    instance.color = shape.fill_color;
+    instance.params = glm::vec4(transform.rotation, 0.5f, 0.5f, 0.f);
+    instance.stroke_color = shape.stroke_color;
+    instance.shape_params =
+      glm::vec4(shape.corner_radius, shape.stroke_width, shape.param0, shape.param1);
+    float inner_ratio = shape.param1;
+    if (shape.kind == Shape2dKind::Arc) {
+      const float radius = std::max(shape.size.x * 0.5f, 0.0001f);
+      inner_ratio = std::clamp(1.f - shape.stroke_width / radius, 0.f, 0.999f);
+    }
+    instance.shape_params2 = glm::vec4(shape.feather, inner_ratio, 0.f, 0.f);
+    instance.shape_kind = static_cast<uint32_t>(shape.kind) + 1u;
+    submission.blend = shape.blend;
+    submission.z_order = shape.z_order;
+    submission.particle = false;
+    return submission;
+  }
+
   bool active_camera(World& world, Camera2d& camera) {
     auto view = world.registry().view<const Camera2d>();
     for (const auto entity : view) {
@@ -130,6 +159,10 @@ std::vector<PluginId> Sprite2dPlugin::requires_plugins() const {
 hierro::Status Sprite2dPlugin::build(App& app) {
   app.world().ensure_resource<SpriteBatchStats>();
   app.world().ensure_resource<Sprite2dParticleQueue>();
+  app.world().ensure_resource<Shape2dQueue>();
+  app.world().ensure_resource<Sprite2dRenderTarget>();
+  app.world().ensure_resource<Scene2dBackgroundLayer>();
+  app.add_system(Stage::First, [](World& world) { world.ensure_resource<Shape2dQueue>().clear(); });
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(world, "Scene 2D", 210, false, [](World& w, DebugUi& ui) {
       const auto* stats = w.try_resource<SpriteBatchStats>();
@@ -175,7 +208,9 @@ hierro::Status Sprite2dPlugin::build(App& app) {
             camera.clear_color.b,
             camera.clear_color.a
           );
-          pass->set_preserve(!camera.clear);
+          const bool background = world.try_resource<Scene2dBackgroundLayer>()
+            && world.resource<Scene2dBackgroundLayer>().present;
+          pass->set_preserve(background || !camera.clear);
         }
         for (auto [entity, transform, sprite] : registry.view<Transform2d, Sprite>().each()) {
           (void)entity;
@@ -184,6 +219,19 @@ hierro::Status Sprite2dPlugin::build(App& app) {
           }
           state.sprites.push_back(make_submission(world, render->resources(), transform, sprite));
         }
+        for (auto [entity, transform, shape] : registry.view<Transform2d, Shape2d>().each()) {
+          (void)entity;
+          if (shape.visible) {
+            state.sprites.push_back(make_shape_submission(transform, shape));
+          }
+        }
+        auto& shape_queue = world.ensure_resource<Shape2dQueue>();
+        for (const auto& item : shape_queue.items) {
+          if (item.shape.visible) {
+            state.sprites.push_back(make_shape_submission(item.transform, item.shape));
+          }
+        }
+        shape_queue.clear();
         return hierro::Ok();
       }
     )
@@ -249,6 +297,7 @@ hierro::Status Sprite2dPlugin::build(App& app) {
       render_target = graph.add_color_target(Format::eR16G16B16A16F);
       graph.bind_image(this->config_.hdr_image_name, render_target);
     }
+    world.ensure_resource<Sprite2dRenderTarget>().target = render_target;
     auto& pass = graph.add_pass("sprite_2d");
     if (render_target == SWAPCHAIN_ID) {
       pass.write_swapchain();

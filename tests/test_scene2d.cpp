@@ -6,6 +6,7 @@
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/scene2d.hpp"
+#include "hierro/ui/ui_render_plugin.hpp"
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -411,6 +412,30 @@ struct TestMaterial2d {
   }
 };
 
+struct TestBackground2d {
+  using UniformData = glm::vec4;
+
+  std::filesystem::path shader_path() const {
+    return "shaders/test_material_2d.spv";
+  }
+
+  UniformData uniform_data(hierro::ResourceManager&) const {
+    return { 0.1f, 0.2f, 0.5f, 1.f };
+  }
+};
+
+struct TestForeground2d {
+  using UniformData = glm::vec4;
+
+  std::filesystem::path shader_path() const {
+    return "shaders/test_material_2d.spv";
+  }
+
+  UniformData uniform_data(hierro::ResourceManager&) const {
+    return { 0.7f, 0.2f, 0.1f, 1.f };
+  }
+};
+
 hierro::Status run_material2d() {
   constexpr uint32_t W = 64;
   constexpr uint32_t H = 64;
@@ -491,6 +516,128 @@ hierro::Status run_material2d_hdr() {
   return hierro::Ok();
 }
 
+hierro::Status run_shape2d_batching() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
+  hierro::ImageId target;
+  RETURN_IF_ERROR(add_target(app, target));
+  app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig { .target = target });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+    world.spawn(hierro::Camera2d {});
+    world.spawn(
+      hierro::Transform2d { .position = { -24.f, 0.f } },
+      hierro::Sprite { .size = { 8.f, 8.f }, .color = { 1.f, 1.f, 1.f, 1.f } }
+    );
+    world.spawn(
+      hierro::Transform2d { .position = { -16.f, 16.f } },
+      hierro::Shape2d::circle(5.f, { 1.f, 0.f, 0.f, 1.f })
+    );
+    world.spawn(
+      hierro::Transform2d { .position = { 0.f, 16.f } },
+      hierro::Shape2d::rounded_rect({ 12.f, 8.f }, 3.f, { 0.f, 1.f, 0.f, 1.f })
+    );
+    world.spawn(
+      hierro::Transform2d { .position = { 16.f, 16.f } },
+      hierro::Shape2d::capsule({ 0.f, 0.f }, { 10.f, 0.f }, 3.f, { 0.f, 0.f, 1.f, 1.f })
+    );
+    world.spawn(
+      hierro::Transform2d { .position = { -16.f, -16.f } },
+      hierro::Shape2d::diamond({ 12.f, 12.f }, { 1.f, 1.f, 0.f, 1.f })
+    );
+    world.spawn(
+      hierro::Transform2d { .position = { 0.f, -16.f } },
+      hierro::Shape2d::arc(8.f, 3.f, 0.f, 2.5f, { 1.f, 0.f, 1.f, 1.f })
+    );
+    auto glow = hierro::Shape2d::glow(10.f, { 0.2f, 0.8f, 1.f, 1.f });
+    glow.blend = hierro::BlendMode::eAlpha;
+    world.spawn(hierro::Transform2d { .position = { 16.f, -16.f } }, glow);
+  });
+  app.add_system(hierro::Stage::Update, [](hierro::World& world) {
+    auto* queue = world.try_resource<hierro::Shape2dQueue>();
+    if (!queue) {
+      return;
+    }
+    queue->line({ -24.f, -24.f }, { 24.f, -24.f }, 2.f, { 1.f, 0.5f, 0.f, 1.f });
+    queue->glow({ 0.f, 0.f }, 14.f, { 0.4f, 0.6f, 1.f, 1.f }, 0.f, 4.5f, hierro::BlendMode::eAlpha);
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto* stats = app.world().try_resource<hierro::SpriteBatchStats>();
+  test::check(
+    stats && stats->draw_calls == 1,
+    "Sprite, six SDF shapes and queued shapes share one alpha batch"
+  );
+  if (render) {
+    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    bool non_black = false;
+    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
+        || snapshot.pixels[i + 2] != 0;
+    }
+    test::check(non_black, "SDF Shape2d and Shape2dQueue render headlessly");
+  }
+  return hierro::Ok();
+}
+
+hierro::Status run_hdr_ordering_with_ui() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
+  hierro::ImageId target;
+  RETURN_IF_ERROR(add_target(app, target));
+  app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig { .target = target,
+                                                                  .hdr_target = true });
+  app.add_plugin<hierro::Material2dPlugin<TestBackground2d>>(
+    target,
+    glm::vec4(0.f, 0.f, 0.f, 1.f),
+    hierro::Material2dLayer::Background
+  );
+  app.add_plugin<hierro::Material2dPlugin<TestForeground2d>>(
+    target,
+    glm::vec4(0.f, 0.f, 0.f, 1.f),
+    hierro::Material2dLayer::Foreground
+  );
+  app.add_plugin<hierro::Gizmos2dPlugin>(hierro::Gizmos2dConfig { .target = target });
+  app.add_plugin<hierro::PostProcess2dPlugin>(hierro::PostProcess2dConfig { .target = target });
+  hierro::UiRenderConfig ui_config;
+  ui_config.target = target;
+  app.add_plugin<hierro::UiRenderPlugin>(ui_config);
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+    world.spawn(hierro::Camera2d {});
+    auto& backgrounds = world.ensure_resource<hierro::Assets<TestBackground2d>>();
+    auto& foregrounds = world.ensure_resource<hierro::Assets<TestForeground2d>>();
+    world.spawn(
+      hierro::Transform2d {},
+      hierro::Quad2d<TestBackground2d> {
+        .material = backgrounds.add(TestBackground2d {}),
+        .size = { 64.f, 64.f },
+      }
+    );
+    world.spawn(
+      hierro::Transform2d {},
+      hierro::Quad2d<TestForeground2d> {
+        .material = foregrounds.add(TestForeground2d {}),
+        .size = { 32.f, 32.f },
+      }
+    );
+    world.spawn(
+      hierro::Transform2d {},
+      hierro::Sprite { .size = { 16.f, 16.f }, .color = { 1.f, 1.f, 1.f, 1.f } }
+    );
+  });
+  for (uint32_t frame = 0; frame < 2; ++frame) {
+    RETURN_IF_ERROR(app.update());
+  }
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(
+    render && render->graph().find_image("scene2d.hdr").has_value()
+      && render->graph().find_image("scene2d.final_color").has_value(),
+    "HDR background/foreground materials and UI blur passes compile without a cycle"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_compute_canvas2d() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
@@ -531,6 +678,8 @@ int main() {
   EXIT_IF_ERROR(run_particles());
   EXIT_IF_ERROR(run_material2d());
   EXIT_IF_ERROR(run_material2d_hdr());
+  EXIT_IF_ERROR(run_shape2d_batching());
+  EXIT_IF_ERROR(run_hdr_ordering_with_ui());
   EXIT_IF_ERROR(run_compute_canvas2d());
   return test::report();
 }
