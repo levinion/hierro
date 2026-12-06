@@ -5,6 +5,7 @@
 #include "hierro/core/input.hpp"
 #include "hierro/core/surface_provider.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/gizmos_3d_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/transform_plugin.hpp"
 #include <algorithm>
@@ -338,6 +339,23 @@ hierro::Status PickingPlugin::build(App& app) {
       state->selected = state->hovered;
       if (state->selected) {
         world.send_event(EntityPickedEvent { *state->selected });
+      }
+    }
+    if (state->selected) {
+      auto* gizmos = world.try_resource<Gizmos3d>();
+      auto& registry = world.registry();
+      const auto entity = state->selected->entity;
+      if (
+        gizmos && render && registry.valid(entity)
+        && registry.all_of<WorldTransform, MeshRenderer>(entity)
+      ) {
+        const auto& renderer = registry.get<MeshRenderer>(entity);
+        if (const auto bounds = render->resources().mesh_bounds(renderer.mesh); bounds) {
+          glm::vec3 world_min {};
+          glm::vec3 world_max {};
+          world_bounds(*bounds, registry.get<WorldTransform>(entity).matrix, world_min, world_max);
+          gizmos->aabb(world_min, world_max, { 1.f, 0.82f, 0.12f, 1.f });
+        }
       }
     }
   });

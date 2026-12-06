@@ -1,6 +1,7 @@
 #include "hierro/window/window_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/input.hpp"
+#include <array>
 #include <utility>
 
 namespace hierro {
@@ -21,7 +22,19 @@ hierro::Status WindowPlugin::build(App& app) {
   auto provider = window.surface_provider();
   app.insert_resource<Window>(std::move(window));
   app.insert_resource<std::shared_ptr<SurfaceProvider>>(std::move(provider));
+  auto* world_ptr = &app.world();
+  auto& clipboard = app.world().ensure_resource<Clipboard>();
+  clipboard.get_text = [world_ptr] {
+    auto* window = world_ptr->try_resource<Window>();
+    return window ? window->clipboard_text() : std::string {};
+  };
+  clipboard.set_text = [world_ptr](std::string_view text) {
+    if (auto* window = world_ptr->try_resource<Window>(); window) {
+      window->set_clipboard_text(text);
+    }
+  };
   app.add_event<WindowResized>();
+  app.world().ensure_resource<Events<FileDropEvent>>();
 
   app.add_system(Stage::First, [this](World& world) -> hierro::Status {
     auto* window = world.try_resource<Window>();
@@ -69,7 +82,31 @@ hierro::Status WindowPlugin::build(App& app) {
         events->send(event);
       }
     }
+    if (auto* events = world.try_resource<Events<FileDropEvent>>()) {
+      for (auto& event : batch.file_drops) {
+        events->send(std::move(event));
+      }
+    }
     return hierro::Ok();
+  });
+  app.add_system(Stage::Update, [](World& world) {
+    auto* window = world.try_resource<Window>();
+    auto* input = world.try_resource<Input>();
+    if (!window || !input) {
+      return;
+    }
+    for (uint32_t i = 0; i < kMaxGamepads; ++i) {
+      GamepadState next;
+      if (!window->poll_gamepad(i, next)) {
+        input->gamepad(i) = {};
+        continue;
+      }
+      auto& current = input->gamepad(i);
+      for (size_t button = 0; button < next.buttons.size(); ++button) {
+        next.just_pressed[button] = next.buttons[button] && !current.buttons[button];
+      }
+      current = std::move(next);
+    }
   });
   app.add_system(Stage::PostUpdate, [](World& world) {
     auto* window = world.try_resource<Window>();

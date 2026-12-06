@@ -16,6 +16,19 @@ entt::entity spawn_cube(
   );
 }
 
+hierro::Status materialize_cube(hierro::World& world, entt::entity& entity) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("materialize_cube requires RenderDevice");
+  }
+  ASSIGN_OR_RETURN(
+    auto mesh,
+    render->resources().add_mesh("highlight_cube", hierro::MeshData::cube())
+  );
+  entity = spawn_cube(world, mesh, { 0.f, 0.f, 0.f });
+  return hierro::Ok();
+}
+
 hierro::Status run_screen_ray() {
   hierro::Camera perspective;
   auto projection = perspective.projection(1.f);
@@ -30,6 +43,85 @@ hierro::Status run_screen_ray() {
     glm::length(ray.direction - glm::vec3(0.f, 0.f, -1.f)) < 0.001f,
     "screen_point_to_ray maps the screen center to the camera forward ray"
   );
+  return hierro::Ok();
+}
+
+hierro::Status run_picking_gizmo_highlight() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color);
+  app.add_plugin<hierro::PickingPlugin>();
+  app.add_plugin<hierro::Gizmos3dPlugin>();
+  entt::entity cube = entt::null;
+  app.add_system(hierro::Stage::Startup, [&cube](hierro::World& world) -> hierro::Status {
+    RETURN_IF_ERROR(materialize_cube(world, cube));
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+      hierro::Camera {}
+    );
+    world.ensure_resource<hierro::PickingState>().selected =
+      hierro::PickingHit { .entity = cube, .distance = 4.f };
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.finish());
+  RETURN_IF_ERROR(app.update());
+  RETURN_IF_ERROR(app.update());
+  const auto* gizmos = app.world().try_resource<hierro::Gizmos3d>();
+  test::check(
+    gizmos && gizmos->vertices.size() == 24,
+    "PickingPlugin draws a selected entity AABB through Gizmos3d"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_gizmos3d_render() {
+  constexpr uint32_t W = 64;
+  constexpr uint32_t H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::ForwardPbrConfig forward_config;
+  forward_config.target = color;
+  forward_config.samples = hierro::SampleCount::e4;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward_config);
+  app.add_plugin<hierro::Gizmos3dPlugin>();
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+      hierro::Camera {}
+    );
+    hierro::DirectionalLight light;
+    light.intensity = 0.f;
+    light.cast_shadows = false;
+    world.spawn(light);
+  });
+  app.add_system(hierro::Stage::Update, [](hierro::World& world) {
+    auto* gizmos = world.try_resource<hierro::Gizmos3d>();
+    if (!gizmos) {
+      return;
+    }
+    gizmos->aabb({ -1.f, -1.f, -1.f }, { 1.f, 1.f, 1.f });
+    gizmos->sphere({ 0.f, 0.f, 0.f }, 1.5f, { 0.3f, 1.f, 0.3f, 1.f }, 16);
+    gizmos->axes({ 0.f, 0.f, 0.f }, 2.f);
+    gizmos->grid({ 0.f, -1.f, 0.f }, 2, 1.f, { 0.7f, 0.7f, 0.7f, 1.f });
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (render) {
+    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+    bool non_black = false;
+    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
+        || snapshot.pixels[i + 2] != 0;
+    }
+    test::check(non_black, "Gizmos3d renders batched line primitives headlessly");
+  }
   return hierro::Ok();
 }
 
@@ -81,5 +173,7 @@ hierro::Status run_raycast_scene() {
 int main() {
   EXIT_IF_ERROR(run_screen_ray());
   EXIT_IF_ERROR(run_raycast_scene());
+  EXIT_IF_ERROR(run_gizmos3d_render());
+  EXIT_IF_ERROR(run_picking_gizmo_highlight());
   return test::report();
 }

@@ -79,6 +79,10 @@ namespace {
         return Key::LeftAlt;
       case GLFW_KEY_RIGHT_ALT:
         return Key::RightAlt;
+      case GLFW_KEY_LEFT_SUPER:
+        return Key::LeftSuper;
+      case GLFW_KEY_RIGHT_SUPER:
+        return Key::RightSuper;
       case GLFW_KEY_UP:
         return Key::Up;
       case GLFW_KEY_DOWN:
@@ -129,6 +133,9 @@ public:
 
   bool poll();
   void drain_input(InputBatch& out);
+  bool poll_gamepad(uint32_t index, GamepadState& out) const;
+  std::string clipboard_text() const;
+  void set_clipboard_text(std::string_view text);
   void set_cursor_locked(bool locked);
   glm::vec2 content_scale_vec() const;
 
@@ -142,6 +149,7 @@ private:
   static void cursor_position_callback(::GLFWwindow* window, double x, double y);
   static void scroll_callback(::GLFWwindow* window, double dx, double dy);
   static void char_callback(::GLFWwindow* window, unsigned int codepoint);
+  static void drop_callback(::GLFWwindow* window, int count, const char** paths);
 
   ::GLFWwindow* window_ = nullptr;
   Extent2D last_extent_ { 0, 0 };
@@ -196,6 +204,7 @@ hierro::StatusOr<std::shared_ptr<WindowImpl>> WindowImpl::create(const WindowCon
   glfwSetCursorPosCallback(window->window_, &WindowImpl::cursor_position_callback);
   glfwSetScrollCallback(window->window_, &WindowImpl::scroll_callback);
   glfwSetCharCallback(window->window_, &WindowImpl::char_callback);
+  glfwSetDropCallback(window->window_, &WindowImpl::drop_callback);
   window->last_extent_ = window->query_extent();
   return window;
 }
@@ -314,7 +323,54 @@ void WindowImpl::drain_input(InputBatch& out) {
     this->pending_input_.text_inputs.begin(),
     this->pending_input_.text_inputs.end()
   );
+  out.file_drops.insert(
+    out.file_drops.end(),
+    std::make_move_iterator(this->pending_input_.file_drops.begin()),
+    std::make_move_iterator(this->pending_input_.file_drops.end())
+  );
   this->pending_input_ = {};
+}
+
+bool WindowImpl::poll_gamepad(uint32_t index, GamepadState& out) const {
+  if (!this->window_ || index >= kMaxGamepads) {
+    return false;
+  }
+  const int joystick = GLFW_JOYSTICK_1 + int(index);
+  if (!glfwJoystickIsGamepad(joystick)) {
+    out = {};
+    return false;
+  }
+  GLFWgamepadstate state {};
+  if (!glfwGetGamepadState(joystick, &state)) {
+    out = {};
+    return false;
+  }
+  GamepadState next;
+  next.connected = true;
+  const char* name = glfwGetGamepadName(joystick);
+  next.name = name ? name : "";
+  for (size_t i = 0; i < next.buttons.size(); ++i) {
+    next.buttons[i] = state.buttons[i] == GLFW_PRESS;
+  }
+  for (size_t i = 0; i < next.axes.size(); ++i) {
+    next.axes[i] = state.axes[i];
+  }
+  out = std::move(next);
+  return true;
+}
+
+std::string WindowImpl::clipboard_text() const {
+  if (!this->window_) {
+    return {};
+  }
+  const char* text = glfwGetClipboardString(this->window_);
+  return text ? std::string(text) : std::string {};
+}
+
+void WindowImpl::set_clipboard_text(std::string_view text) {
+  if (this->window_) {
+    glfwSetClipboardString(this->window_, std::string(text).c_str());
+  }
 }
 
 std::string_view WindowImpl::backend_name() const {
@@ -416,6 +472,22 @@ void WindowImpl::char_callback(::GLFWwindow* window, unsigned int codepoint) {
   self->pending_input_.text_inputs.push_back(TextInputEvent { codepoint });
 }
 
+void WindowImpl::drop_callback(::GLFWwindow* window, int count, const char** paths) {
+  auto* self = static_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
+  if (!self) {
+    return;
+  }
+  FileDropEvent event;
+  for (int i = 0; i < count; ++i) {
+    if (paths && paths[i]) {
+      event.paths.emplace_back(paths[i]);
+    }
+  }
+  if (!event.paths.empty()) {
+    self->pending_input_.file_drops.push_back(std::move(event));
+  }
+}
+
 Window::Window(std::shared_ptr<WindowImpl> impl) : impl_(std::move(impl)) {}
 
 hierro::StatusOr<Window> Window::create(const WindowConfig& config) {
@@ -446,6 +518,20 @@ bool Window::consume_resized() {
 void Window::drain_input(InputBatch& out) {
   if (this->impl_) {
     this->impl_->drain_input(out);
+  }
+}
+
+bool Window::poll_gamepad(uint32_t index, GamepadState& out) const {
+  return this->impl_ && this->impl_->poll_gamepad(index, out);
+}
+
+std::string Window::clipboard_text() const {
+  return this->impl_ ? this->impl_->clipboard_text() : std::string {};
+}
+
+void Window::set_clipboard_text(std::string_view text) {
+  if (this->impl_) {
+    this->impl_->set_clipboard_text(text);
   }
 }
 

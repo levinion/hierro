@@ -173,6 +173,45 @@ hierro::Status run_sprite_batching() {
   return hierro::Ok();
 }
 
+hierro::Status run_gizmos2d() {
+  constexpr uint32_t W = 32;
+  constexpr uint32_t H = 32;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  hierro::ImageId target;
+  RETURN_IF_ERROR(add_target(app, target));
+  hierro::Sprite2dConfig sprite_config;
+  sprite_config.target = target;
+  app.add_plugin<hierro::Sprite2dPlugin>(sprite_config);
+  app.add_plugin<hierro::Gizmos2dPlugin>(hierro::Gizmos2dConfig { .target = target });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+    world.spawn(hierro::Camera2d {});
+  });
+  app.add_system(hierro::Stage::Update, [](hierro::World& world) {
+    auto* gizmos = world.try_resource<hierro::Gizmos2d>();
+    if (!gizmos) {
+      return;
+    }
+    gizmos->line({ -10.f, -10.f }, { 10.f, 10.f }, { 1.f, 0.f, 0.f, 1.f });
+    gizmos->rect({ 0.f, 0.f }, { 12.f, 8.f }, { 0.f, 1.f, 0.f, 1.f });
+    gizmos->circle({ 0.f, 0.f }, 6.f, { 0.f, 0.5f, 1.f, 1.f }, 16);
+    gizmos->grid({ -12.f, -12.f }, { 4, 4 }, 6.f, { 1.f, 1.f, 1.f, 0.5f });
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (render) {
+    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    bool non_black = false;
+    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
+        || snapshot.pixels[i + 2] != 0;
+    }
+    test::check(non_black, "Gizmos2d renders batched line primitives headlessly");
+  }
+  return hierro::Ok();
+}
+
 hierro::Status run_particles() {
   constexpr uint32_t W = 32;
   constexpr uint32_t H = 32;
@@ -296,6 +335,7 @@ int main() {
   EXIT_IF_ERROR(run_nearest_and_update());
   EXIT_IF_ERROR(run_camera2d());
   EXIT_IF_ERROR(run_sprite_batching());
+  EXIT_IF_ERROR(run_gizmos2d());
   EXIT_IF_ERROR(run_particles());
   EXIT_IF_ERROR(run_material2d());
   return test::report();

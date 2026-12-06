@@ -12,3 +12,7 @@ hierro_compile_slang(hierro_sprite_2d
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_sprite_2d.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene2d)
+hierro_compile_slang(hierro_gizmo_2d
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_gizmo_2d.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene2d)

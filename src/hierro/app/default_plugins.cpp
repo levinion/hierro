@@ -1,11 +1,15 @@
 #include "hierro/app/default_plugins.hpp"
 #include "hierro/core/asset_server.hpp"
+#ifdef HIERRO_AUDIO
+  #include "hierro/audio/audio_plugin.hpp"
+#endif
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/scene/animation/animation_plugin.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
+#include "hierro/scene/gizmos_3d_plugin.hpp"
 #include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
 #include "hierro/scene/pbr/clustered_light_plugin.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
@@ -89,6 +93,9 @@ PluginGroupBuilder DefaultPluginsConfig::build() const {
   if (!this->skybox_ || rt) {
     builder.disable<SkyboxPlugin>();
   }
+  if (rt) {
+    builder.disable<Gizmos3dPlugin>();
+  }
   if (!this->post_process_) {
     builder.disable<PostProcessPlugin>();
     builder.disable<SsrPlugin>();
@@ -156,6 +163,9 @@ PluginGroupBuilder DefaultPlugins::build_default() {
   builder.add<TimePlugin>()
     .add<InputPlugin>()
     .add<AssetPlugin>()
+#ifdef HIERRO_AUDIO
+    .add<AudioPlugin>()
+#endif
     .add<WindowPlugin>()
     .add<RenderPlugin>()
     .add<ShaderHotReloadPlugin>()
@@ -170,6 +180,7 @@ PluginGroupBuilder DefaultPlugins::build_default() {
     .add<ClusteredLightPlugin>()
     .add<TransparentPbrPlugin>()
     .add<SkyboxPlugin>()
+    .add<Gizmos3dPlugin>()
     .add<PostProcessPlugin>();
   return builder;
 }

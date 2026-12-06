@@ -1,4 +1,7 @@
 #include "hierro/core.hpp"
+#ifdef HIERRO_AUDIO
+  #include "hierro/audio.hpp"
+#endif
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -943,6 +946,90 @@ hierro::Status run_plugin_groups() {
   return hierro::Ok();
 }
 
+hierro::Status run_clipboard_gamepad_and_file_drop() {
+  hierro::Clipboard clipboard;
+  clipboard.write("hello \xE4\xB8\xAD\xE6\x96\x87");
+  test::check(
+    clipboard.read() == "hello \xE4\xB8\xAD\xE6\x96\x87",
+    "Clipboard falls back to memory"
+  );
+  clipboard.get_text = [] { return std::string("system"); };
+  test::check(clipboard.read() == "system", "Clipboard prefers the system getter");
+  clipboard.set_text = [&clipboard](std::string_view text) { clipboard.fallback_text = text; };
+  clipboard.write("updated");
+  test::check(
+    clipboard.read() == "system" && clipboard.fallback_text == "updated",
+    "Clipboard invokes the system setter and keeps a fallback"
+  );
+
+  hierro::GamepadState gamepad;
+  gamepad.buttons[static_cast<size_t>(hierro::GamepadButton::South)] = true;
+  gamepad.just_pressed[static_cast<size_t>(hierro::GamepadButton::South)] = true;
+  gamepad.axes[static_cast<size_t>(hierro::GamepadAxis::LeftX)] = 0.5f;
+  test::check(gamepad.pressed(hierro::GamepadButton::South), "Gamepad reports pressed buttons");
+  test::check(
+    gamepad.was_just_pressed(hierro::GamepadButton::South),
+    "Gamepad reports just-pressed buttons"
+  );
+  test::check(
+    std::abs(gamepad.axis(hierro::GamepadAxis::LeftX, 0.f) - 0.5f) < 0.001f
+      && gamepad.axis(hierro::GamepadAxis::LeftX, 0.12f) > 0.4f
+      && gamepad.axis(hierro::GamepadAxis::LeftX, 0.6f) == 0.f,
+    "Gamepad axes apply the requested deadzone"
+  );
+
+  hierro::App app;
+  app.add_plugin<hierro::InputPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  auto& events = app.world().resource<hierro::Events<hierro::FileDropEvent>>();
+  events.send(hierro::FileDropEvent { { "a.gltf", "b.wav" } });
+  test::check(
+    events.current().size() == 1 && events.current().front().paths.size() == 2,
+    "FileDropEvent is registered and dispatched through Events"
+  );
+  return hierro::Ok();
+}
+
+#ifdef HIERRO_AUDIO
+hierro::Status run_audio_plugin() {
+  hierro::App app;
+  app.world().insert_resource<hierro::DebugPanelRegistry>();
+  app.add_plugin<hierro::AudioPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  auto& settings = app.world().resource<hierro::AudioSettings>();
+  auto& engine = app.world().resource<hierro::AudioEngine>();
+  test::check(
+    app.world().has_resource<hierro::AudioEngine>(),
+    "AudioPlugin installs an audio engine without requiring a window"
+  );
+  engine.set_master_volume(0.35f);
+  engine.set_muted(true);
+  settings.master_volume = 0.35f;
+  settings.muted = true;
+  test::check(
+    std::abs(engine.master_volume() - 0.35f) < 0.001f && engine.muted(),
+    "AudioEngine stores volume and mute state"
+  );
+  const auto no_device_play = engine.play_one_shot("hierro_missing_audio.wav");
+  test::check(
+    engine.device_ready() || no_device_play.has_value(),
+    "Audio headless playback degrades to a no-op"
+  );
+  auto* registry = app.world().try_resource<hierro::DebugPanelRegistry>();
+  bool has_audio_panel = false;
+  if (registry) {
+    has_audio_panel = std::any_of(
+      registry->panels().begin(),
+      registry->panels().end(),
+      [](const hierro::DebugPanelEntry& entry) { return entry.title == "Audio"; }
+    );
+  }
+  test::check(has_audio_panel, "AudioPlugin registers its debug panel when an overlay is present");
+  return hierro::Ok();
+}
+#endif
+
 hierro::Status run_debug_panels() {
   hierro::World world;
   hierro::DebugPanelRegistry registry;
@@ -999,6 +1086,10 @@ int main() {
   EXIT_IF_ERROR(run_event_cursors());
   EXIT_IF_ERROR(run_hierarchy_and_change_tracking());
   EXIT_IF_ERROR(run_input_plugin());
+  EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());
+#ifdef HIERRO_AUDIO
+  EXIT_IF_ERROR(run_audio_plugin());
+#endif
   EXIT_IF_ERROR(run_plugins_and_errors());
   EXIT_IF_ERROR(run_plugin_dependency_topology());
   EXIT_IF_ERROR(run_plugin_groups());

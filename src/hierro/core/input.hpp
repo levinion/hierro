@@ -2,7 +2,10 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/status.hpp"
+#include <array>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <glm/glm.hpp>
 #include <span>
 #include <string>
@@ -64,6 +67,8 @@ enum class Key : uint16_t {
   RightControl,
   LeftAlt,
   RightAlt,
+  LeftSuper,
+  RightSuper,
   Up,
   Down,
   Left,
@@ -113,6 +118,62 @@ struct TextInputEvent {
   uint32_t codepoint = 0;
 };
 
+struct FileDropEvent {
+  std::vector<std::filesystem::path> paths;
+};
+
+struct Clipboard {
+  std::function<std::string()> get_text;
+  std::function<void(std::string_view)> set_text;
+  std::string fallback_text;
+
+  std::string read() const;
+  void write(std::string_view text);
+};
+
+inline constexpr uint32_t kMaxGamepads = 4;
+
+enum class GamepadButton : uint8_t {
+  South = 0,
+  East,
+  West,
+  North,
+  LeftBumper,
+  RightBumper,
+  Back,
+  Start,
+  Guide,
+  LeftThumb,
+  RightThumb,
+  DpadUp,
+  DpadRight,
+  DpadDown,
+  DpadLeft,
+  Count,
+};
+
+enum class GamepadAxis : uint8_t {
+  LeftX = 0,
+  LeftY,
+  RightX,
+  RightY,
+  LeftTrigger,
+  RightTrigger,
+  Count,
+};
+
+struct GamepadState {
+  bool connected = false;
+  std::string name;
+  std::array<bool, static_cast<size_t>(GamepadButton::Count)> buttons {};
+  std::array<bool, static_cast<size_t>(GamepadButton::Count)> just_pressed {};
+  std::array<float, static_cast<size_t>(GamepadAxis::Count)> axes {};
+
+  bool pressed(GamepadButton button) const;
+  bool was_just_pressed(GamepadButton button) const;
+  float axis(GamepadAxis axis, float deadzone = 0.12f) const;
+};
+
 // Encodes a valid Unicode scalar value as UTF-8. Invalid scalar values are
 // replaced with U+FFFD so callers never receive malformed text.
 std::string encode_utf8(uint32_t codepoint);
@@ -123,6 +184,7 @@ struct InputBatch {
   std::vector<MouseMotionEvent> mouse_motions;
   std::vector<MouseScrollEvent> mouse_scrolls;
   std::vector<TextInputEvent> text_inputs;
+  std::vector<FileDropEvent> file_drops;
 };
 
 // Written by any UI frontend, read by gameplay/input plugins.
@@ -149,6 +211,8 @@ public:
   glm::vec2 mouse_delta() const;
   glm::vec2 scroll_delta() const;
   std::span<const uint32_t> text_inputs() const;
+  const GamepadState& gamepad(uint32_t index = 0) const;
+  GamepadState& gamepad(uint32_t index = 0);
 
   void begin_frame();
   void apply(const KeyEvent& event);
@@ -168,6 +232,7 @@ private:
   glm::vec2 mouse_delta_ { 0.f };
   glm::vec2 scroll_delta_ { 0.f };
   std::vector<uint32_t> text_inputs_;
+  std::array<GamepadState, kMaxGamepads> gamepads_;
 };
 
 class InputPlugin final: public Plugin {

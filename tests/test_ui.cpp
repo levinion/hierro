@@ -1271,6 +1271,31 @@ hierro::Status run_ui_text_input() {
     after_backspace.size() == 1 && after_backspace[0] == 0x4E2Du,
     "UiTextInput backspace removes one complete UTF-8 scalar"
   );
+
+  auto& clipboard = world.ensure_resource<hierro::Clipboard>();
+  clipboard.write("\xE6\x96\x87");
+  input.begin_frame();
+  input.apply(
+    hierro::KeyEvent { .key = hierro::Key::LeftControl, .state = hierro::ButtonState::Pressed }
+  );
+  input.apply(hierro::KeyEvent { .key = hierro::Key::V, .state = hierro::ButtonState::Pressed });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto after_paste = hierro::decode_utf8(text_input.value);
+  test::check(
+    after_paste.size() == 2 && after_paste[0] == 0x4E2Du && after_paste[1] == 0x6587u,
+    "UiTextInput pastes UTF-8 from the clipboard at the cursor"
+  );
+
+  clipboard.write("");
+  input.begin_frame();
+  input.apply(hierro::KeyEvent { .key = hierro::Key::C, .state = hierro::ButtonState::Pressed });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(
+    clipboard.read() == text_input.value,
+    "UiTextInput copies its focused value to the clipboard"
+  );
   return hierro::Ok();
 }
 

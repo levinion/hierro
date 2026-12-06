@@ -26,6 +26,11 @@ enum class PolygonMode : uint8_t {
   eLine,
 };
 
+enum class PrimitiveTopology : uint8_t {
+  eTriangleList = 0,
+  eLineList = 1,
+};
+
 enum class CompareOp : uint8_t {
   eLess,
   eLessOrEqual,
@@ -46,6 +51,7 @@ struct GraphicsPipelineState {
   CullMode cull_mode = CullMode::eNone;
   FrontFace front_face = FrontFace::eCounterClockwise;
   PolygonMode polygon_mode = PolygonMode::eFill;
+  PrimitiveTopology topology = PrimitiveTopology::eTriangleList;
   CompareOp depth_compare = CompareOp::eLess;
   bool depth_test = true; // Only applies when depth_format != eUndefined.
   bool depth_write = true; // Only applies when depth_format != eUndefined.

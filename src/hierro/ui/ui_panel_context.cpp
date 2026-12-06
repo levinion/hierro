@@ -1123,6 +1123,36 @@ bool UiPanelContext::text_input(
     }
     auto& cursor = impl.state->text_input_cursor;
     cursor = std::min(cursor, value.size());
+    const bool command = impl.input->pressed(Key::LeftControl)
+      || impl.input->pressed(Key::RightControl) || impl.input->pressed(Key::LeftSuper)
+      || impl.input->pressed(Key::RightSuper);
+    auto& clipboard = impl.world.ensure_resource<Clipboard>();
+    if (command && impl.input->just_pressed(Key::C)) {
+      clipboard.write(value);
+    }
+    if (command && impl.input->just_pressed(Key::V)) {
+      for (const uint32_t codepoint : decode_utf8(clipboard.read())) {
+        if (codepoint < 0x20u || codepoint == 0x7Fu) {
+          continue;
+        }
+        const auto encoded = encode_utf8(codepoint);
+        if (value.size() + encoded.size() > 256u) {
+          continue;
+        }
+        value.insert(cursor, encoded);
+        cursor += encoded.size();
+        if (impl.font) {
+          if (auto* render = impl.world.try_resource<RenderDevice>(); render) {
+            const std::array<uint32_t, 1> missing { codepoint };
+            (void)const_cast<FontAtlas*>(impl.font)->ensure_codepoints(
+              render->resources(),
+              missing
+            );
+          }
+        }
+      }
+      return submitted;
+    }
     if (impl.input->just_pressed(Key::Escape)) {
       impl.state->active_text_input_id = 0;
     } else {
@@ -1150,23 +1180,25 @@ bool UiPanelContext::text_input(
       if (impl.input->just_pressed(Key::Enter)) {
         submitted = true;
       }
-      for (const uint32_t codepoint : impl.input->text_inputs()) {
-        if (codepoint < 0x20u || codepoint == 0x7Fu) {
-          continue;
-        }
-        const auto encoded = encode_utf8(codepoint);
-        if (value.size() + encoded.size() > 256u) {
-          continue;
-        }
-        value.insert(cursor, encoded);
-        cursor += encoded.size();
-        if (impl.font) {
-          if (auto* render = impl.world.try_resource<RenderDevice>(); render) {
-            const std::array<uint32_t, 1> missing { codepoint };
-            (void)const_cast<FontAtlas*>(impl.font)->ensure_codepoints(
-              render->resources(),
-              missing
-            );
+      if (!command) {
+        for (const uint32_t codepoint : impl.input->text_inputs()) {
+          if (codepoint < 0x20u || codepoint == 0x7Fu) {
+            continue;
+          }
+          const auto encoded = encode_utf8(codepoint);
+          if (value.size() + encoded.size() > 256u) {
+            continue;
+          }
+          value.insert(cursor, encoded);
+          cursor += encoded.size();
+          if (impl.font) {
+            if (auto* render = impl.world.try_resource<RenderDevice>(); render) {
+              const std::array<uint32_t, 1> missing { codepoint };
+              (void)const_cast<FontAtlas*>(impl.font)->ensure_codepoints(
+                render->resources(),
+                missing
+              );
+            }
           }
         }
       }

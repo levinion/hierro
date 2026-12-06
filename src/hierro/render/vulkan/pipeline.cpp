@@ -214,8 +214,10 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
       .setVertexBindingDescriptionCount(0)
       .setVertexAttributeDescriptionCount(0);
 
-  auto input_assembly =
-    vk::PipelineInputAssemblyStateCreateInfo().setTopology(vk::PrimitiveTopology::eTriangleList);
+  const auto topology = desc.graphics.topology == PrimitiveTopology::eLineList
+    ? vk::PrimitiveTopology::eLineList
+    : vk::PrimitiveTopology::eTriangleList;
+  auto input_assembly = vk::PipelineInputAssemblyStateCreateInfo().setTopology(topology);
 
   auto rasterizer = vk::PipelineRasterizationStateCreateInfo()
                       .setDepthClampEnable(vk::False)

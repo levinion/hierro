@@ -7,6 +7,7 @@ option(HIERRO_BUILD_TESTS "Build unit tests" ON)
 option(HIERRO_BUILD_SCENE "Build optional EnTT-backed scene module" ON)
 option(HIERRO_BUILD_EXAMPLES "Build example executables" ON)
 option(HIERRO_BUILD_DEBUG_UI "Build native debug overlay module" ON)
+option(HIERRO_BUILD_AUDIO "Build miniaudio audio module" ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 23)
@@ -42,8 +43,19 @@ CPMAddPackage(
   GIT_TAG v1.14
   DOWNLOAD_ONLY YES
 )
+if(HIERRO_BUILD_AUDIO)
+  CPMAddPackage(
+    NAME miniaudio
+    GITHUB_REPOSITORY mackron/miniaudio
+    GIT_TAG 0.11.26
+    DOWNLOAD_ONLY YES
+  )
+endif()
 
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/core)
+if(HIERRO_BUILD_AUDIO)
+  add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/audio)
+endif()
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/window)
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/render)
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/ui)

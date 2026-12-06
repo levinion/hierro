@@ -2,8 +2,44 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/events.hpp"
 #include "hierro/core/world.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace hierro {
+
+std::string Clipboard::read() const {
+  return this->get_text ? this->get_text() : this->fallback_text;
+}
+
+void Clipboard::write(std::string_view text) {
+  this->fallback_text = std::string(text);
+  if (this->set_text) {
+    this->set_text(text);
+  }
+}
+
+bool GamepadState::pressed(GamepadButton button) const {
+  const auto index = static_cast<size_t>(button);
+  return index < this->buttons.size() && this->buttons[index];
+}
+
+bool GamepadState::was_just_pressed(GamepadButton button) const {
+  const auto index = static_cast<size_t>(button);
+  return index < this->just_pressed.size() && this->just_pressed[index];
+}
+
+float GamepadState::axis(GamepadAxis axis, float deadzone) const {
+  const auto index = static_cast<size_t>(axis);
+  if (index >= this->axes.size()) {
+    return 0.f;
+  }
+  const float value = this->axes[index];
+  const float threshold = std::clamp(deadzone, 0.f, 0.99f);
+  if (std::abs(value) <= threshold) {
+    return 0.f;
+  }
+  return std::copysign((std::abs(value) - threshold) / (1.f - threshold), value);
+}
 
 std::string encode_utf8(uint32_t codepoint) {
   if (codepoint > 0x10FFFFu || (codepoint >= 0xD800u && codepoint <= 0xDFFFu)) {
@@ -68,6 +104,16 @@ std::span<const uint32_t> Input::text_inputs() const {
   return this->text_inputs_;
 }
 
+const GamepadState& Input::gamepad(uint32_t index) const {
+  static const GamepadState empty;
+  return index < kMaxGamepads ? this->gamepads_[index] : empty;
+}
+
+GamepadState& Input::gamepad(uint32_t index) {
+  static GamepadState empty;
+  return index < kMaxGamepads ? this->gamepads_[index] : empty;
+}
+
 void Input::begin_frame() {
   this->just_pressed_keys_.clear();
   this->just_released_keys_.clear();
@@ -76,6 +122,9 @@ void Input::begin_frame() {
   this->mouse_delta_ = glm::vec2(0.f);
   this->scroll_delta_ = glm::vec2(0.f);
   this->text_inputs_.clear();
+  for (auto& gamepad : this->gamepads_) {
+    gamepad.just_pressed.fill(false);
+  }
 }
 
 void Input::apply(const KeyEvent& event) {
@@ -127,6 +176,8 @@ hierro::Status InputPlugin::build(App& app) {
   world.ensure_resource<Events<MouseMotionEvent>>();
   world.ensure_resource<Events<MouseScrollEvent>>();
   world.ensure_resource<Events<TextInputEvent>>();
+  world.ensure_resource<Events<FileDropEvent>>();
+  world.ensure_resource<Clipboard>();
 
   app.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
     auto& input = world.resource<Input>();

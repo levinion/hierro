@@ -47,12 +47,15 @@ set_tests_properties(hierro_test_scene2d PROPERTIES
   FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
 add_dependencies(hierro_test_scene2d
   hierro_shader_hierro_sprite_2d
+  hierro_shader_hierro_gizmo_2d
   hierro_shader_test_material_2d)
 add_custom_command(TARGET hierro_test_scene2d POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/test_material_2d.spv
     ${CMAKE_BINARY_DIR}/shaders/test_material_2d.bindless.spv
     ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
@@ -104,9 +107,14 @@ target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
 
 hierro_add_test(schedule test_schedule.cpp)
 
-# Core-only test: deliberately links neither hierro nor any rendering backend.
+# Core-only test: no rendering backend; links the optional audio module when present.
 add_executable(hierro_test_app_core test_app_core.cpp)
-target_link_libraries(hierro_test_app_core PRIVATE hierro::core)
+if(TARGET hierro::audio)
+  target_link_libraries(hierro_test_app_core PRIVATE hierro::audio)
+  target_compile_definitions(hierro_test_app_core PRIVATE HIERRO_AUDIO=1)
+else()
+  target_link_libraries(hierro_test_app_core PRIVATE hierro::core)
+endif()
 target_compile_options(hierro_test_app_core PRIVATE ${HIERRO_WARNINGS})
 add_test(NAME hierro_test_app_core COMMAND hierro_test_app_core)
 set_tests_properties(hierro_test_app_core PROPERTIES
@@ -132,6 +140,8 @@ if(HIERRO_BUILD_SCENE)
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_3d.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_3d.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz_cull.spv
@@ -177,6 +187,7 @@ if(HIERRO_BUILD_SCENE)
       hierro_shader_scene_mesh
       hierro_shader_hierro_scene_unlit
       hierro_shader_hierro_scene_occlusion
+      hierro_shader_hierro_gizmo_3d
       hierro_shader_hierro_scene_hiz
       hierro_shader_hierro_scene_hiz_cull
       hierro_shader_hierro_scene_ssr_trace

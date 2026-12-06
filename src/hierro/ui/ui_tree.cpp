@@ -760,6 +760,25 @@ namespace {
     }
   }
 
+  void append_clipboard_text(
+    std::string& value,
+    size_t& cursor,
+    std::string_view clipboard,
+    size_t max_length
+  ) {
+    for (const uint32_t codepoint : decode_utf8(clipboard)) {
+      if (codepoint < 0x20u || codepoint == 0x7Fu) {
+        continue;
+      }
+      const auto encoded = encode_utf8(codepoint);
+      if (value.size() + encoded.size() > max_length) {
+        continue;
+      }
+      value.insert(cursor, encoded);
+      cursor += encoded.size();
+    }
+  }
+
   void process_text_input(
     World& world,
     entt::registry& registry,
@@ -806,6 +825,20 @@ namespace {
     if (auto* capture = world.try_resource<UiInputCapture>(); capture) {
       capture->want_keyboard = true;
     }
+    const bool command = input->pressed(Key::LeftControl) || input->pressed(Key::RightControl)
+      || input->pressed(Key::LeftSuper) || input->pressed(Key::RightSuper);
+    auto* clipboard = world.try_resource<Clipboard>();
+    if (command && input->just_pressed(Key::C)) {
+      if (clipboard) {
+        clipboard->write(focused.value);
+      }
+    }
+    if (command && input->just_pressed(Key::V)) {
+      if (clipboard) {
+        append_clipboard_text(focused.value, focused.cursor, clipboard->read(), focused.max_length);
+      }
+      return;
+    }
     if (input->just_pressed(Key::Escape)) {
       focused.focused = false;
       focus->focused = entt::null;
@@ -835,16 +868,18 @@ namespace {
     if (input->just_pressed(Key::Enter)) {
       focused.submitted = true;
     }
-    for (const uint32_t codepoint : input->text_inputs()) {
-      if (codepoint < 0x20u || codepoint == 0x7Fu) {
-        continue;
+    if (!command) {
+      for (const uint32_t codepoint : input->text_inputs()) {
+        if (codepoint < 0x20u || codepoint == 0x7Fu) {
+          continue;
+        }
+        const auto encoded = encode_utf8(codepoint);
+        if (focused.value.size() + encoded.size() > focused.max_length) {
+          continue;
+        }
+        focused.value.insert(focused.cursor, encoded);
+        focused.cursor += encoded.size();
       }
-      const auto encoded = encode_utf8(codepoint);
-      if (focused.value.size() + encoded.size() > focused.max_length) {
-        continue;
-      }
-      focused.value.insert(focused.cursor, encoded);
-      focused.cursor += encoded.size();
     }
   }
 
@@ -908,6 +943,7 @@ void update_ui_tree(World& world) {
     }
   }
   world.ensure_resource<UiFocusState>();
+  world.ensure_resource<Clipboard>();
   ensure_ui_text_codepoints(world, registry);
   auto& queue = world.ensure_resource<UiDrawQueue>();
   auto& hits = world.ensure_resource<UiHitTestQueue>();
