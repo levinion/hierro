@@ -2,6 +2,7 @@
 #include "hierro/core/app.hpp"
 #include "hierro/scene/components.hpp"
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
@@ -11,6 +12,84 @@ namespace {
   bool has_valid_parent(const entt::registry& registry, entt::entity entity) {
     const auto* parent = registry.try_get<Parent>(entity);
     return parent && parent->entity != entt::null && registry.valid(parent->entity);
+  }
+
+  entt::entity primary_camera(const entt::registry& registry) {
+    entt::entity result = entt::null;
+    int32_t order = 0;
+    for (auto entity : registry.view<const Camera>()) {
+      const auto& camera = registry.get<Camera>(entity);
+      if (!camera.active || camera.target.kind != CameraTargetKind::PrimaryWindow) {
+        continue;
+      }
+      if (result == entt::null || camera.order < order) {
+        result = entity;
+        order = camera.order;
+      }
+    }
+    return result;
+  }
+
+  void update_billboards(entt::registry& registry) {
+    const auto camera_entity = primary_camera(registry);
+    if (
+      camera_entity == entt::null || !registry.valid(camera_entity)
+      || !registry.all_of<WorldTransform>(camera_entity)
+    ) {
+      return;
+    }
+    const glm::vec3 camera_position =
+      glm::vec3(registry.get<WorldTransform>(camera_entity).matrix[3]);
+    constexpr float kEpsilon = 1e-5f;
+    for (auto [entity, billboard] : registry.view<Billboard>().each()) {
+      if (entity == camera_entity || !registry.all_of<Transform, WorldTransform>(entity)) {
+        continue;
+      }
+      auto& world = registry.get<WorldTransform>(entity).matrix;
+      const glm::vec3 position = glm::vec3(world[3]);
+      const glm::vec3 scale(
+        glm::length(glm::vec3(world[0])),
+        glm::length(glm::vec3(world[1])),
+        glm::length(glm::vec3(world[2]))
+      );
+      glm::vec3 forward = camera_position - position;
+      if (billboard.mode == BillboardMode::CylindricalY) {
+        forward.y = 0.f;
+      }
+      if (glm::length(forward) < kEpsilon) {
+        forward = glm::vec3(world[2]);
+        if (billboard.mode == BillboardMode::CylindricalY) {
+          forward.y = 0.f;
+        }
+      }
+      if (glm::length(forward) < kEpsilon) {
+        forward = glm::vec3(0.f, 0.f, 1.f);
+      }
+      forward = glm::normalize(forward);
+      glm::vec3 right {};
+      glm::vec3 up {};
+      if (billboard.mode == BillboardMode::CylindricalY) {
+        up = glm::vec3(0.f, 1.f, 0.f);
+        right = glm::cross(up, forward);
+      } else {
+        const glm::vec3 reference = std::abs(glm::dot(forward, glm::vec3(0.f, 1.f, 0.f))) > 0.999f
+          ? glm::vec3(0.f, 0.f, 1.f)
+          : glm::vec3(0.f, 1.f, 0.f);
+        right = glm::cross(reference, forward);
+        up = glm::cross(forward, right);
+      }
+      if (glm::length(right) < kEpsilon || glm::length(up) < kEpsilon) {
+        continue;
+      }
+      right = glm::normalize(right);
+      up = glm::normalize(up);
+      glm::mat4 result(1.f);
+      result[0] = glm::vec4(right * scale.x, 0.f);
+      result[1] = glm::vec4(up * scale.y, 0.f);
+      result[2] = glm::vec4(forward * scale.z, 0.f);
+      result[3] = glm::vec4(position, 1.f);
+      world = result;
+    }
   }
 
 } // namespace
@@ -267,6 +346,7 @@ hierro::Status TransformPlugin::build(App& app) {
   app.add_system(Stage::PostUpdate, [](World& world) -> hierro::Status {
     update_world_transforms_incremental(world);
     update_visibility(world.registry());
+    update_billboards(world.registry());
     return hierro::Ok();
   });
   app.add_system(Stage::Last, [](World& world) -> hierro::Status {

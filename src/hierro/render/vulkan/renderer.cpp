@@ -410,6 +410,7 @@ RendererInternal::create_pipeline(Renderer& renderer, PipelineDesc desc) {
       .desc = std::move(desc),
       .resolved_spv = std::move(resolved_spv),
       .mtime = time_error ? std::filesystem::file_time_type {} : mtime,
+      .disk_present = !time_error,
       .pipeline = std::move(pipeline),
     }
   );
@@ -425,6 +426,7 @@ RendererInternal::reload_modified_pipelines(Renderer& renderer, bool force) {
     std::unique_ptr<Pipeline> replacement;
     std::filesystem::path resolved_spv;
     std::filesystem::file_time_type mtime {};
+    bool disk_present = false;
   };
 
   ShaderReloadResult result;
@@ -440,13 +442,15 @@ RendererInternal::reload_modified_pipelines(Renderer& renderer, bool force) {
     }
     std::error_code time_error;
     const auto mtime = std::filesystem::last_write_time(*resolved, time_error);
-    if (time_error) {
-      ++result.failed_pipelines;
-      result.last_error =
-        "cannot stat shader '" + resolved->string() + "': " + time_error.message();
+    const bool disk_present = !time_error;
+    if (!disk_present && !entry.disk_present) {
+      // Embedded-only pipeline: nothing to poll until a disk override appears.
       continue;
     }
-    if (!force && *resolved == entry.resolved_spv && mtime == entry.mtime) {
+    if (
+      !force && disk_present == entry.disk_present && *resolved == entry.resolved_spv
+      && (!disk_present || mtime == entry.mtime)
+    ) {
       continue;
     }
     auto replacement = create_pipeline_impl(
@@ -465,7 +469,8 @@ RendererInternal::reload_modified_pipelines(Renderer& renderer, bool force) {
         .entry = &entry,
         .replacement = std::move(*replacement),
         .resolved_spv = *resolved,
-        .mtime = mtime,
+        .mtime = disk_present ? mtime : std::filesystem::file_time_type {},
+        .disk_present = disk_present,
       }
     );
   }
@@ -480,6 +485,7 @@ RendererInternal::reload_modified_pipelines(Renderer& renderer, bool force) {
       // after the device has gone idle.
       item.entry->resolved_spv = std::move(item.resolved_spv);
       item.entry->mtime = item.mtime;
+      item.entry->disk_present = item.disk_present;
       ++result.reloaded_pipelines;
       (void)old_impl;
     }

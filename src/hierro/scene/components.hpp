@@ -3,6 +3,7 @@
 #include "hierro/core/handle.hpp"
 #include "hierro/core/hierarchy.hpp"
 #include "hierro/core/types.hpp"
+#include <algorithm>
 #include <array>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -76,6 +77,15 @@ struct Transform {
 
 struct WorldTransform {
   glm::mat4 matrix { 1.f };
+};
+
+enum class BillboardMode : uint8_t {
+  CylindricalY = 0, // Face the camera around the world Y axis.
+  Spherical = 1, // Face the camera from every direction.
+};
+
+struct Billboard {
+  BillboardMode mode = BillboardMode::CylindricalY;
 };
 
 enum class AlphaMode : uint8_t { Opaque = 0, Mask = 1, Blend = 2 };
@@ -164,6 +174,8 @@ struct CameraTarget {
   Format format = Format::eR8G8B8A8Srgb;
 };
 
+enum class CameraProjection : uint8_t { Perspective = 0, Orthographic = 1 };
+
 struct Camera {
   float fov_y_deg = 45.f;
   float near_plane = 0.1f;
@@ -173,9 +185,18 @@ struct Camera {
   CameraTarget target {};
   std::array<float, 4> clear_color { 0.04f, 0.05f, 0.08f, 1.f };
   RenderLayers layers = RenderLayers::layer(0);
+  CameraProjection projection = CameraProjection::Perspective;
+  float ortho_height = 10.f;
 
-  glm::mat4 projection(float aspect) const {
+  glm::mat4 projection_matrix(float aspect) const {
     const float safe_aspect = aspect > 0.f ? aspect : 1.f;
+    if (projection == CameraProjection::Orthographic) {
+      const float half_h = std::max(ortho_height, 0.0001f) * 0.5f;
+      const float half_w = half_h * safe_aspect;
+      auto proj = glm::ortho(-half_w, half_w, -half_h, half_h, near_plane, far_plane);
+      proj[1][1] *= -1.f; // Vulkan clip-space Y points down.
+      return proj;
+    }
     auto proj = glm::perspective(glm::radians(fov_y_deg), safe_aspect, near_plane, far_plane);
     proj[1][1] *= -1.f; // Vulkan clip-space Y points down.
     return proj;
@@ -185,6 +206,16 @@ struct Camera {
   perspective(float fov_y_deg = 60.f, float near_plane = 0.1f, float far_plane = 200.f) {
     Camera camera;
     camera.fov_y_deg = fov_y_deg;
+    camera.near_plane = near_plane;
+    camera.far_plane = far_plane;
+    return camera;
+  }
+
+  static Camera
+  orthographic(float ortho_height = 10.f, float near_plane = -100.f, float far_plane = 100.f) {
+    Camera camera;
+    camera.projection = CameraProjection::Orthographic;
+    camera.ortho_height = ortho_height;
     camera.near_plane = near_plane;
     camera.far_plane = far_plane;
     return camera;

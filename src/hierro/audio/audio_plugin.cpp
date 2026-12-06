@@ -14,13 +14,42 @@
 namespace hierro {
 
 struct AudioEngine::Impl {
+  struct PcmSound {
+    ma_audio_buffer buffer {};
+    ma_sound sound {};
+    bool buffer_initialized = false;
+    bool sound_initialized = false;
+
+    ~PcmSound() {
+      if (this->sound_initialized) {
+        ma_sound_uninit(&this->sound);
+        this->sound_initialized = false;
+      }
+      if (this->buffer_initialized) {
+        ma_audio_buffer_uninit(&this->buffer);
+        this->buffer_initialized = false;
+      }
+    }
+  };
+
   ma_engine engine {};
   ma_sound music {};
   bool engine_initialized = false;
   bool music_initialized = false;
   std::vector<std::unique_ptr<ma_sound>> one_shots;
+  std::vector<std::unique_ptr<PcmSound>> pcm_sounds;
   float master_volume = 1.f;
   bool muted = false;
+
+  void cleanup_finished_pcm() {
+    for (auto it = this->pcm_sounds.begin(); it != this->pcm_sounds.end();) {
+      if ((*it)->sound_initialized && !ma_sound_is_playing(&(*it)->sound)) {
+        it = this->pcm_sounds.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
 
   void apply_volume() {
     if (this->engine_initialized) {
@@ -38,6 +67,7 @@ AudioEngine::AudioEngine() : impl_(std::make_unique<Impl>()) {
 
 AudioEngine::~AudioEngine() {
   this->stop_music();
+  this->impl_->pcm_sounds.clear();
   for (auto& sound : this->impl_->one_shots) {
     ma_sound_uninit(sound.get());
   }
@@ -111,6 +141,60 @@ AudioEngine::play_one_shot(const std::filesystem::path& path, float volume, floa
   return hierro::Ok();
 }
 
+hierro::Status AudioEngine::play_pcm(
+  std::span<const float> samples,
+  uint32_t sample_rate,
+  uint32_t channels,
+  float volume
+) {
+  if (samples.empty()) {
+    return hierro::InvalidArgument("AudioEngine::play_pcm: empty sample buffer");
+  }
+  if (sample_rate < 8000u || sample_rate > 384000u) {
+    return hierro::InvalidArgument("AudioEngine::play_pcm: invalid sample rate");
+  }
+  if (channels == 0u || channels > 8u) {
+    return hierro::InvalidArgument("AudioEngine::play_pcm: invalid channel count");
+  }
+  if (samples.size() % channels != 0u) {
+    return hierro::InvalidArgument(
+      "AudioEngine::play_pcm: interleaved sample count is not frame aligned"
+    );
+  }
+  if (!this->impl_ || !this->impl_->engine_initialized) {
+    return hierro::Ok();
+  }
+  this->impl_->cleanup_finished_pcm();
+
+  auto pcm = std::make_unique<Impl::PcmSound>();
+  const uint64_t frames = static_cast<uint64_t>(samples.size() / channels);
+  const auto config =
+    ma_audio_buffer_config_init(ma_format_f32, channels, frames, samples.data(), nullptr);
+  if (ma_audio_buffer_init_copy(&config, &pcm->buffer) != MA_SUCCESS) {
+    return hierro::DeviceError("AudioEngine::play_pcm: failed to allocate PCM buffer");
+  }
+  pcm->buffer_initialized = true;
+  if (
+    ma_sound_init_from_data_source(
+      &this->impl_->engine,
+      static_cast<ma_data_source*>(&pcm->buffer.ref.ds),
+      0,
+      nullptr,
+      &pcm->sound
+    )
+    != MA_SUCCESS
+  ) {
+    return hierro::DeviceError("AudioEngine::play_pcm: failed to create sound");
+  }
+  pcm->sound_initialized = true;
+  ma_sound_set_volume(&pcm->sound, std::clamp(volume, 0.f, 1.f));
+  if (ma_sound_start(&pcm->sound) != MA_SUCCESS) {
+    return hierro::DeviceError("AudioEngine::play_pcm: failed to start sound");
+  }
+  this->impl_->pcm_sounds.push_back(std::move(pcm));
+  return hierro::Ok();
+}
+
 hierro::Status AudioEngine::play_music(const std::filesystem::path& path, float volume, bool loop) {
   if (!this->impl_ || !this->impl_->engine_initialized) {
     return hierro::Ok();
@@ -150,6 +234,12 @@ bool AudioEngine::music_playing() const {
   return this->impl_ && this->impl_->music_initialized && ma_sound_is_playing(&this->impl_->music);
 }
 
+void AudioEngine::update() {
+  if (this->impl_) {
+    this->impl_->cleanup_finished_pcm();
+  }
+}
+
 std::string_view AudioPlugin::name() const {
   return "audio";
 }
@@ -161,6 +251,11 @@ hierro::Status AudioPlugin::build(App& app) {
   world.ensure_resource<Assets<AudioClip>>();
   engine.set_master_volume(settings.master_volume);
   engine.set_muted(settings.muted);
+  app.add_system(Stage::Update, [](World& world) {
+    if (auto* engine = world.try_resource<AudioEngine>(); engine) {
+      engine->update();
+    }
+  });
   if (auto* server = world.try_resource<AssetServer>(); server) {
     server->register_loader<AudioClip>(
       { ".wav", ".mp3", ".ogg", ".flac" },

@@ -8,6 +8,7 @@ file(MAKE_DIRECTORY "${HIERRO_GENERATED_DIR}")
 execute_process(
   COMMAND ${CMAKE_COMMAND}
     -DEMBED=${HIERRO_EMBED_DEFAULT_FONT}
+    -DMODE=header
     -DINPUT_FILE=${HIERRO_DEFAULT_FONT_FILE}
     -DOUTPUT_FILE=${HIERRO_DEFAULT_FONT_HEADER}
     -P ${HIERRO_ROOT_DIR}/cmake/EmbedBinary.cmake
@@ -37,3 +38,4 @@ hierro_compile_slang(hierro_ui_blur
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_ui_blur.slang
   ENTRIES vertMain fragMain
   TARGET hierro_ui)
+hierro_finalize_embedded_shaders(hierro_ui)

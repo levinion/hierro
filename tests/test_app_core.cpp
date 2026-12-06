@@ -1016,6 +1016,21 @@ hierro::Status run_audio_plugin() {
     engine.device_ready() || no_device_play.has_value(),
     "Audio headless playback degrades to a no-op"
   );
+  std::vector<float> sine(4800);
+  for (size_t i = 0; i < sine.size(); ++i) {
+    sine[i] = 0.02f * std::sin(6.28318530718f * 440.f * float(i) / 48000.f);
+  }
+  const auto pcm_result = engine.play_pcm(std::span<const float>(sine), 48000, 1, 0.01f);
+  test::check(pcm_result.has_value(), "AudioEngine plays a 440 Hz in-memory PCM tone");
+  const auto empty_pcm = engine.play_pcm(std::span<const float> {});
+  const auto bad_rate = engine.play_pcm(std::span<const float>(sine), 0, 1);
+  const auto bad_channels = engine.play_pcm(std::span<const float>(sine), 48000, 0);
+  test::check(
+    !empty_pcm && empty_pcm.error().code == hierro::Code::InvalidArgument && !bad_rate
+      && bad_rate.error().code == hierro::Code::InvalidArgument && !bad_channels
+      && bad_channels.error().code == hierro::Code::InvalidArgument,
+    "AudioEngine::play_pcm rejects empty buffers and invalid formats"
+  );
   auto* registry = app.world().try_resource<hierro::DebugPanelRegistry>();
   bool has_audio_panel = false;
   if (registry) {

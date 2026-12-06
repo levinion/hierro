@@ -36,6 +36,7 @@ struct Renderer::Impl {
     PipelineDesc desc;
     std::filesystem::path resolved_spv;
     std::filesystem::file_time_type mtime {};
+    bool disk_present = false;
     std::unique_ptr<Pipeline> pipeline;
   };
 

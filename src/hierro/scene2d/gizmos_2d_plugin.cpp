@@ -85,8 +85,12 @@ hierro::Status Gizmos2dPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
+    ImageId target = this->config_.target;
+    if (const auto hdr = graph.find_image("scene2d.hdr"); hdr) {
+      target = *hdr;
+    }
     auto& pass = graph.add_pass("gizmos_2d");
-    pass.write_color(ColorAttachment { this->config_.target, LoadOp::eLoad, {} });
+    pass.write_color(ColorAttachment { target, LoadOp::eLoad, {} });
     if (auto* sprite_pass = graph.find_pass("sprite_2d"); sprite_pass) {
       pass.after(*sprite_pass);
     }

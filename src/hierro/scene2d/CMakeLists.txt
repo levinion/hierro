@@ -16,3 +16,8 @@ hierro_compile_slang(hierro_gizmo_2d
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_gizmo_2d.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene2d)
+hierro_compile_slang(hierro_post_2d
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_post_2d.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene2d)
+hierro_finalize_embedded_shaders(hierro_scene2d)

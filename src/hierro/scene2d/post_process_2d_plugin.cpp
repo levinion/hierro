@@ -1,0 +1,197 @@
+#include "hierro/scene2d/post_process_2d_plugin.hpp"
+#include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
+#include "hierro/render/context.hpp"
+#include "hierro/render/pass.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/scene2d/gizmos_2d_plugin.hpp"
+#include "hierro/scene2d/sprite_2d_plugin.hpp"
+#include <algorithm>
+#include <string>
+#include <utility>
+
+namespace hierro {
+namespace {
+  struct Post2dPush {
+    uint32_t src_tex = UINT32_MAX;
+    uint32_t src_samp = UINT32_MAX;
+    uint32_t bloom_tex = UINT32_MAX;
+    uint32_t bloom_samp = UINT32_MAX;
+    uint32_t mode = 3;
+    uint32_t enabled = 1;
+    uint32_t bloom_enabled = 1;
+    uint32_t pad0 = 0;
+    float inv_width = 0.f;
+    float inv_height = 0.f;
+    float threshold = 1.f;
+    float intensity = 0.25f;
+    float exposure = 1.f;
+    float pad1 = 0.f;
+  };
+
+  static_assert(sizeof(Post2dPush) == 56);
+} // namespace
+
+PostProcess2dPlugin::PostProcess2dPlugin(PostProcess2dConfig config) : config_(std::move(config)) {}
+
+std::string_view PostProcess2dPlugin::name() const {
+  return "post_process_2d";
+}
+
+std::vector<PluginId> PostProcess2dPlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>(), plugin_id<Sprite2dPlugin>() };
+}
+
+std::vector<PluginId> PostProcess2dPlugin::after_plugins() const {
+  return { plugin_id<Sprite2dPlugin>(), plugin_id<Gizmos2dPlugin>() };
+}
+
+hierro::Status PostProcess2dPlugin::build(App& app) {
+  auto& world = app.world();
+  world.ensure_resource<PostProcess2dSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "2D Post-Processing",
+      216,
+      false,
+      [](World& world, DebugUi& ui) {
+        auto* settings = world.try_resource<PostProcess2dSettings>();
+        if (!settings) {
+          return;
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        ui.checkbox("Bloom", settings->enable_bloom);
+        ui.slider_float("Exposure", settings->exposure, 0.1f, 4.f);
+        ui.slider_float("Bloom threshold", settings->bloom_threshold, 0.f, 4.f);
+        ui.slider_float("Bloom intensity", settings->bloom_intensity, 0.f, 1.f);
+      }
+    );
+  });
+  app.add_system(Stage::RenderExtract, [](World& world) {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return;
+    }
+    const auto* settings = world.try_resource<PostProcess2dSettings>();
+    if (!settings) {
+      return;
+    }
+    const bool bloom = settings->enabled && settings->enable_bloom;
+    for (const std::string_view name : {
+           "post2d_bloom_prefilter",
+           "post2d_bloom_x",
+           "post2d_bloom_y",
+         }) {
+      if (auto* pass = render->graph().find_pass(name); pass) {
+        pass->set_enabled(bloom);
+      }
+    }
+  });
+  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return hierro::Ok();
+    }
+    auto& graph = render->graph();
+    const auto hdr = graph.find_image(this->config_.hdr_image_name);
+    if (!hdr) {
+      graph.add_diagnostic("post_process_2d skipped: missing " + this->config_.hdr_image_name);
+      return hierro::Ok();
+    }
+    if (this->config_.target != SWAPCHAIN_ID && *hdr == this->config_.target) {
+      graph.add_diagnostic("post_process_2d skipped: input and output targets are the same");
+      return hierro::Ok();
+    }
+    if (this->config_.target != SWAPCHAIN_ID) {
+      graph.export_image(this->config_.target);
+    }
+
+    const auto bloom_a = graph.add_color_target_scaled(Format::eR16G16B16A16F, 2);
+    const auto bloom_b = graph.add_color_target_scaled(Format::eR16G16B16A16F, 2);
+    const auto bloom_c = graph.add_color_target_scaled(Format::eR16G16B16A16F, 2);
+    auto* world_ptr = &world;
+
+    const auto add_bloom_pass =
+      [&](std::string name, ImageId source, ImageId destination, uint32_t mode, uint32_t divisor)
+      -> hierro::Status {
+      auto& pass = graph.add_pass(std::move(name));
+      pass.read(source);
+      pass.write_color(ColorAttachment { destination, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
+      RETURN_IF_ERROR(pass.attach_pipeline(
+        this->config_.shader_path,
+        GraphicsPipelineState { .cull_mode = CullMode::eNone }
+      ));
+      pass.on_execute([world_ptr, source, mode, divisor](RenderContext& ctx) -> hierro::Status {
+        const auto* settings = world_ptr->try_resource<PostProcess2dSettings>();
+        auto* render = world_ptr->try_resource<RenderDevice>();
+        if (!settings || !render) {
+          return hierro::Ok();
+        }
+        ASSIGN_OR_RETURN(auto sampled, ctx.sampled(source));
+        const auto extent = render->get_renderer().get_extent();
+        Post2dPush push;
+        push.src_tex = sampled.image;
+        push.src_samp = sampled.sampler;
+        push.mode = mode;
+        push.threshold = settings->bloom_threshold;
+        push.inv_width = 1.f / float(std::max(1u, extent.width / divisor));
+        push.inv_height = 1.f / float(std::max(1u, extent.height / divisor));
+        ctx.push_data(push);
+        ctx.draw(3);
+        return hierro::Ok();
+      });
+      pass.set_enabled(true);
+      return hierro::Ok();
+    };
+
+    RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_prefilter", *hdr, bloom_a, 0, 1));
+    RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_x", bloom_a, bloom_b, 1, 2));
+    RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_y", bloom_b, bloom_c, 2, 2));
+
+    auto& composite = graph.add_pass("post2d_composite");
+    composite.read(*hdr);
+    composite.read(bloom_c);
+    if (this->config_.target == SWAPCHAIN_ID) {
+      composite.write_color(
+        ColorAttachment { SWAPCHAIN_ID, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
+      );
+    } else {
+      composite.write_color(
+        ColorAttachment { this->config_.target, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
+      );
+    }
+    RETURN_IF_ERROR(composite.attach_pipeline(
+      this->config_.shader_path,
+      GraphicsPipelineState { .cull_mode = CullMode::eNone }
+    ));
+    composite.on_execute(
+      [world_ptr, hdr = *hdr, bloom = bloom_c](RenderContext& ctx) -> hierro::Status {
+        const auto* settings = world_ptr->try_resource<PostProcess2dSettings>();
+        if (!settings) {
+          return hierro::Ok();
+        }
+        ASSIGN_OR_RETURN(auto scene, ctx.sampled(hdr));
+        ASSIGN_OR_RETURN(auto bloom_image, ctx.sampled(bloom));
+        Post2dPush push;
+        push.src_tex = scene.image;
+        push.src_samp = scene.sampler;
+        push.bloom_tex = bloom_image.image;
+        push.bloom_samp = bloom_image.sampler;
+        push.mode = 3;
+        push.enabled = settings->enabled ? 1u : 0u;
+        push.bloom_enabled = settings->enabled && settings->enable_bloom ? 1u : 0u;
+        push.threshold = settings->bloom_threshold;
+        push.intensity = settings->bloom_intensity;
+        push.exposure = settings->exposure;
+        ctx.push_data(push);
+        ctx.draw(3);
+        return hierro::Ok();
+      }
+    );
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro

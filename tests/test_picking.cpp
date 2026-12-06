@@ -31,7 +31,7 @@ hierro::Status materialize_cube(hierro::World& world, entt::entity& entity) {
 
 hierro::Status run_screen_ray() {
   hierro::Camera perspective;
-  auto projection = perspective.projection(1.f);
+  auto projection = perspective.projection_matrix(1.f);
   hierro::FrameCamera camera;
   camera.view = glm::lookAt(glm::vec3(0.f, 0.f, 5.f), glm::vec3(0.f), glm::vec3(0.f, 1.f, 0.f));
   camera.proj = projection;
@@ -73,6 +73,29 @@ hierro::Status run_picking_gizmo_highlight() {
   test::check(
     gizmos && gizmos->vertices.size() == 24,
     "PickingPlugin draws a selected entity AABB through Gizmos3d"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_orthographic_ray() {
+  const hierro::Camera orthographic = hierro::Camera::orthographic(10.f, -100.f, 100.f);
+  hierro::FrameCamera camera;
+  camera.view = glm::lookAt(glm::vec3(0.f, 0.f, 5.f), glm::vec3(0.f), glm::vec3(0.f, 1.f, 0.f));
+  camera.proj_unjittered = orthographic.projection_matrix(1.f);
+  camera.proj = camera.proj_unjittered;
+  camera.view_proj_unjittered = camera.proj_unjittered * camera.view;
+  camera.valid = true;
+  const hierro::Extent2D extent { 64, 64 };
+  const auto center = hierro::screen_point_to_ray(camera, { 32.f, 32.f }, extent);
+  const auto offset = hierro::screen_point_to_ray(camera, { 8.f, 8.f }, extent);
+  test::check(
+    glm::length(center.direction - glm::vec3(0.f, 0.f, -1.f)) < 0.001f,
+    "orthographic picking center ray follows the camera forward direction"
+  );
+  test::check(
+    glm::dot(center.direction, offset.direction) > 0.9999f
+      && std::abs(center.origin.x - offset.origin.x) > 0.001f,
+    "orthographic picking rays remain parallel across the screen"
   );
   return hierro::Ok();
 }
@@ -173,6 +196,7 @@ hierro::Status run_raycast_scene() {
 int main() {
   EXIT_IF_ERROR(run_screen_ray());
   EXIT_IF_ERROR(run_raycast_scene());
+  EXIT_IF_ERROR(run_orthographic_ray());
   EXIT_IF_ERROR(run_gizmos3d_render());
   EXIT_IF_ERROR(run_picking_gizmo_highlight());
   return test::report();

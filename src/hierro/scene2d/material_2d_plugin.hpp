@@ -13,6 +13,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/scene2d/components_2d.hpp"
+#include "hierro/scene2d/sprite_2d_plugin.hpp"
 #include <algorithm>
 #include <concepts>
 #include <filesystem>
@@ -77,6 +78,10 @@ public:
     return { plugin_id<RenderPlugin>() };
   }
 
+  std::vector<PluginId> after_plugins() const override {
+    return { plugin_id<Sprite2dPlugin>() };
+  }
+
   hierro::Status build(App& app) override {
     app.world().ensure_resource<Assets<M>>();
     app.world().ensure_resource<Events<AssetEvent<M>>>();
@@ -91,8 +96,14 @@ public:
       if constexpr (requires { prototype.blend_mode(); }) {
         blend = prototype.blend_mode();
       }
+      ImageId pass_target = this->target_;
+      bool using_hdr = false;
+      if (const auto hdr = graph.find_image("scene2d.hdr"); hdr) {
+        pass_target = *hdr;
+        using_hdr = true;
+      }
       auto& pass = graph.add_pass("material_2d_" + std::to_string(typeid(M).hash_code()));
-      if (this->target_ == SWAPCHAIN_ID) {
+      if (pass_target == SWAPCHAIN_ID) {
         pass.write_swapchain();
         pass.clear_color(
           this->clear_color_.r,
@@ -103,8 +114,8 @@ public:
       } else {
         pass.write_color(
           ColorAttachment {
-            this->target_,
-            LoadOp::eClear,
+            pass_target,
+            using_hdr ? LoadOp::eLoad : LoadOp::eClear,
             {
               this->clear_color_.r,
               this->clear_color_.g,

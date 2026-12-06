@@ -2,8 +2,10 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/status.hpp"
+#include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string_view>
 
 namespace hierro {
@@ -32,10 +34,20 @@ public:
   void set_muted(bool muted);
   hierro::Status
   play_one_shot(const std::filesystem::path& path, float volume = 1.f, float pitch = 1.f);
+  // Plays interleaved float PCM synthesized in memory. The samples are copied
+  // before returning, so the caller may release the span immediately.
+  hierro::Status play_pcm(
+    std::span<const float> samples,
+    uint32_t sample_rate = 48000,
+    uint32_t channels = 1,
+    float volume = 1.f
+  );
   hierro::Status
   play_music(const std::filesystem::path& path, float volume = 0.8f, bool loop = true);
   void stop_music();
   bool music_playing() const;
+  // Releases finished PCM buffers; AudioPlugin calls this every frame.
+  void update();
 
   struct Impl;
 

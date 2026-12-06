@@ -241,14 +241,9 @@ namespace {
   BindlessSetBackend::resolve_shader_path(const std::filesystem::path& path) const {
     auto bindless = path;
     bindless.replace_extension(".bindless.spv");
-    std::error_code error;
-    if (!std::filesystem::exists(bindless, error)) {
-      return hierro::NotFound(
-        "bindless shader not found: " + bindless.string()
-        + " (the device selected the bindless descriptor set backend; "
-          "rebuild the shaders so the .bindless.spv variant is generated)"
-      );
-    }
+    // Existence is checked by the pipeline loader: disk files take priority,
+    // then the embedded variant. Returning the logical path keeps hot reload
+    // able to pick up a file that appears later.
     return bindless;
   }
 

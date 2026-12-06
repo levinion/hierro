@@ -1,5 +1,6 @@
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/vertex.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace hierro {
@@ -161,6 +162,207 @@ MeshData MeshData::cube() {
   append_face(mesh, { -h, -h, -h }, { -h, -h, h }, { -h, h, h }, { -h, h, -h });
   append_face(mesh, { -h, h, h }, { h, h, h }, { h, h, -h }, { -h, h, -h });
   append_face(mesh, { -h, -h, -h }, { h, -h, -h }, { h, -h, h }, { -h, -h, h });
+  compute_tangents(mesh);
+  return mesh;
+}
+
+MeshData MeshData::plane(float width, float depth, uint32_t subdiv_x, uint32_t subdiv_z) {
+  MeshData mesh;
+  const uint32_t x_count = std::max(subdiv_x, 1u);
+  const uint32_t z_count = std::max(subdiv_z, 1u);
+  const float safe_width = width;
+  const float safe_depth = depth;
+  for (uint32_t z = 0; z <= z_count; ++z) {
+    const float v = float(z) / float(z_count);
+    for (uint32_t x = 0; x <= x_count; ++x) {
+      const float u = float(x) / float(x_count);
+      const glm::vec3 position((u - 0.5f) * safe_width, 0.f, (v - 0.5f) * safe_depth);
+      mesh.vertices.push_back(make_vertex(position, { u, v }, { 0.f, 1.f, 0.f }));
+    }
+  }
+  const uint32_t stride = x_count + 1;
+  for (uint32_t z = 0; z < z_count; ++z) {
+    for (uint32_t x = 0; x < x_count; ++x) {
+      const uint32_t a = z * stride + x;
+      const uint32_t b = a + 1;
+      const uint32_t c = a + stride + 1;
+      const uint32_t d = a + stride;
+      mesh.indices.insert(mesh.indices.end(), { a, d, c, a, c, b });
+    }
+  }
+  compute_tangents(mesh);
+  return mesh;
+}
+
+MeshData MeshData::cylinder(float radius, float height, uint32_t segments) {
+  MeshData mesh;
+  const uint32_t count = std::max(segments, 3u);
+  const float safe_radius = std::max(radius, 0.0001f);
+  const float safe_height = height;
+  constexpr float pi = 3.14159265358979323846f;
+  const float half_height = safe_height * 0.5f;
+  for (uint32_t i = 0; i <= count; ++i) {
+    const float u = float(i) / float(count);
+    const float theta = u * 2.f * pi;
+    const glm::vec3 normal(std::cos(theta), 0.f, std::sin(theta));
+    const glm::vec3 position = normal * safe_radius;
+    mesh.vertices.push_back(
+      make_vertex({ position.x, -half_height, position.z }, { u, 0.f }, normal)
+    );
+    mesh.vertices.push_back(
+      make_vertex({ position.x, half_height, position.z }, { u, 1.f }, normal)
+    );
+  }
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t a = i * 2;
+    const uint32_t b = a + 2;
+    mesh.indices.insert(mesh.indices.end(), { a, a + 1, b, a + 1, b + 1, b });
+  }
+  const uint32_t top_center = static_cast<uint32_t>(mesh.vertices.size());
+  mesh.vertices.push_back(
+    make_vertex({ 0.f, half_height, 0.f }, { 0.5f, 0.5f }, { 0.f, 1.f, 0.f })
+  );
+  const uint32_t top_ring = static_cast<uint32_t>(mesh.vertices.size());
+  for (uint32_t i = 0; i <= count; ++i) {
+    const float u = float(i) / float(count);
+    const float theta = u * 2.f * pi;
+    mesh.vertices.push_back(make_vertex(
+      { std::cos(theta) * safe_radius, half_height, std::sin(theta) * safe_radius },
+      { u, 0.f },
+      { 0.f, 1.f, 0.f }
+    ));
+  }
+  for (uint32_t i = 0; i < count; ++i) {
+    mesh.indices.insert(mesh.indices.end(), { top_center, top_ring + i + 1, top_ring + i });
+  }
+  const uint32_t bottom_center = static_cast<uint32_t>(mesh.vertices.size());
+  mesh.vertices.push_back(
+    make_vertex({ 0.f, -half_height, 0.f }, { 0.5f, 0.5f }, { 0.f, -1.f, 0.f })
+  );
+  const uint32_t bottom_ring = static_cast<uint32_t>(mesh.vertices.size());
+  for (uint32_t i = 0; i <= count; ++i) {
+    const float u = float(i) / float(count);
+    const float theta = u * 2.f * pi;
+    mesh.vertices.push_back(make_vertex(
+      { std::cos(theta) * safe_radius, -half_height, std::sin(theta) * safe_radius },
+      { u, 0.f },
+      { 0.f, -1.f, 0.f }
+    ));
+  }
+  for (uint32_t i = 0; i < count; ++i) {
+    mesh.indices.insert(
+      mesh.indices.end(),
+      { bottom_center, bottom_ring + i, bottom_ring + i + 1 }
+    );
+  }
+  compute_tangents(mesh);
+  return mesh;
+}
+
+MeshData MeshData::capsule(float radius, float height, uint32_t segments, uint32_t rings) {
+  MeshData mesh;
+  const uint32_t segment_count = std::max(segments, 3u);
+  const uint32_t ring_count = std::max(rings, 2u);
+  const float safe_radius = std::max(radius, 0.0001f);
+  const float body_height = std::max(height - safe_radius * 2.f, 0.f);
+  const float body_half = body_height * 0.5f;
+  constexpr float pi = 3.14159265358979323846f;
+
+  if (body_height > 0.f) {
+    for (uint32_t i = 0; i <= segment_count; ++i) {
+      const float u = float(i) / float(segment_count);
+      const float theta = u * 2.f * pi;
+      const glm::vec3 normal(std::cos(theta), 0.f, std::sin(theta));
+      const glm::vec3 position = normal * safe_radius;
+      mesh.vertices.push_back(
+        make_vertex({ position.x, -body_half, position.z }, { u, 0.f }, normal)
+      );
+      mesh.vertices.push_back(
+        make_vertex({ position.x, body_half, position.z }, { u, 1.f }, normal)
+      );
+    }
+    for (uint32_t i = 0; i < segment_count; ++i) {
+      const uint32_t a = i * 2;
+      const uint32_t b = a + 2;
+      mesh.indices.insert(mesh.indices.end(), { a, a + 1, b, a + 1, b + 1, b });
+    }
+  }
+
+  const auto append_hemisphere = [&](float center_y, bool top) {
+    const uint32_t first = static_cast<uint32_t>(mesh.vertices.size());
+    for (uint32_t ring = 0; ring <= ring_count; ++ring) {
+      const float t = float(ring) / float(ring_count);
+      const float phi = top ? t * pi * 0.5f : -pi * 0.5f + t * pi * 0.5f;
+      const float y = center_y + std::sin(phi) * safe_radius;
+      const float ring_radius = std::cos(phi) * safe_radius;
+      for (uint32_t segment = 0; segment <= segment_count; ++segment) {
+        const float u = float(segment) / float(segment_count);
+        const float theta = u * 2.f * pi;
+        const glm::vec3 normal(
+          std::cos(phi) * std::cos(theta),
+          std::sin(phi),
+          std::cos(phi) * std::sin(theta)
+        );
+        mesh.vertices.push_back(make_vertex(
+          { std::cos(theta) * ring_radius, y, std::sin(theta) * ring_radius },
+          { u, t },
+          normal
+        ));
+      }
+    }
+    const uint32_t stride = segment_count + 1;
+    for (uint32_t ring = 0; ring < ring_count; ++ring) {
+      for (uint32_t segment = 0; segment < segment_count; ++segment) {
+        const uint32_t a = first + ring * stride + segment;
+        const uint32_t b = a + stride;
+        mesh.indices.insert(mesh.indices.end(), { a, b, b + 1, a, b + 1, a + 1 });
+      }
+    }
+  };
+
+  append_hemisphere(-body_half, false);
+  append_hemisphere(body_half, true);
+  compute_tangents(mesh);
+  return mesh;
+}
+
+MeshData MeshData::torus(
+  float major_radius,
+  float minor_radius,
+  uint32_t major_segments,
+  uint32_t minor_segments
+) {
+  MeshData mesh;
+  const uint32_t major_count = std::max(major_segments, 3u);
+  const uint32_t minor_count = std::max(minor_segments, 3u);
+  const float safe_major = std::max(major_radius, 0.0001f);
+  const float safe_minor = std::max(minor_radius, 0.0001f);
+  constexpr float pi = 3.14159265358979323846f;
+  for (uint32_t major = 0; major <= major_count; ++major) {
+    const float u = float(major) / float(major_count);
+    const float theta = u * 2.f * pi;
+    for (uint32_t minor = 0; minor <= minor_count; ++minor) {
+      const float v = float(minor) / float(minor_count);
+      const float phi = v * 2.f * pi;
+      const glm::vec3 normal(
+        std::cos(phi) * std::cos(theta),
+        std::sin(phi),
+        std::cos(phi) * std::sin(theta)
+      );
+      const glm::vec3 center(std::cos(theta) * safe_major, 0.f, std::sin(theta) * safe_major);
+      mesh.vertices.push_back(make_vertex(center + normal * safe_minor, { u, v }, normal));
+    }
+  }
+  const uint32_t stride = minor_count + 1;
+  for (uint32_t major = 0; major < major_count; ++major) {
+    for (uint32_t minor = 0; minor < minor_count; ++minor) {
+      const uint32_t a = major * stride + minor;
+      const uint32_t b = a + stride;
+      const uint32_t c = b + 1;
+      const uint32_t d = a + 1;
+      mesh.indices.insert(mesh.indices.end(), { a, c, b, a, d, c });
+    }
+  }
   compute_tangents(mesh);
   return mesh;
 }

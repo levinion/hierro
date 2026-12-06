@@ -416,6 +416,115 @@ hierro::Status run_end_to_end() {
   return hierro::Ok();
 }
 
+hierro::Status run_orthographic_camera() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 32, 32 }));
+  hierro::World scene;
+  const auto camera_entity = create_entity(scene, "ortho_camera");
+  scene.registry().get<hierro::Transform>(camera_entity).position = { 0.f, 0.f, 5.f };
+  auto camera = hierro::Camera::orthographic(10.f, -100.f, 100.f);
+  test::check(
+    camera.projection == hierro::CameraProjection::Orthographic
+      && std::abs(camera.ortho_height - 10.f) < 0.001f,
+    "Camera::orthographic selects the orthographic projection"
+  );
+  scene.registry().emplace<hierro::Camera>(camera_entity, camera);
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 2.f));
+  const auto& frame = scene.registry().ctx().get<hierro::FrameCamera>();
+  const auto projection = camera.projection_matrix(2.f);
+  const auto center = projection * glm::vec4(0.f, 0.f, 0.f, 1.f);
+  const auto right = projection * glm::vec4(10.f, 0.f, 0.f, 1.f);
+  const auto top = projection * glm::vec4(0.f, 5.f, 0.f, 1.f);
+  test::check(
+    std::abs(center.x) < 0.001f && std::abs(center.y) < 0.001f
+      && std::abs(center.z - 0.5f) < 0.001f,
+    "orthographic projection maps the view center to [0,1] depth"
+  );
+  test::check(
+    std::abs(right.x - 1.f) < 0.001f && std::abs(top.y + 1.f) < 0.001f,
+    "orthographic projection uses the requested aspect and Vulkan Y flip"
+  );
+  test::check(
+    matrix_near(frame.proj_unjittered, projection),
+    "extract_scene forwards the orthographic projection to FrameCamera"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_billboards() {
+  hierro::App app;
+  app.add_plugin<hierro::TransformPlugin>();
+  const auto camera =
+    app.world().spawn(hierro::Transform::from_xyz(0.f, 6.f, 5.f), hierro::Camera {});
+  const auto cylindrical = app.world().spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 0.f }, .scale = { 2.f, 3.f, 4.f } },
+    hierro::Billboard { hierro::BillboardMode::CylindricalY }
+  );
+  const auto spherical = app.world().spawn(
+    hierro::Transform { .position = { 1.f, 2.f, 3.f } },
+    hierro::Billboard { hierro::BillboardMode::Spherical }
+  );
+  RETURN_IF_ERROR(app.update());
+  auto& registry = app.world().registry();
+  const auto camera_position = glm::vec3(registry.get<hierro::WorldTransform>(camera).matrix[3]);
+  const auto cylindrical_world = registry.get<hierro::WorldTransform>(cylindrical).matrix;
+  const glm::vec3 cylindrical_forward = glm::normalize(glm::vec3(cylindrical_world[2]));
+  glm::vec3 cylindrical_expected = camera_position - glm::vec3(cylindrical_world[3]);
+  cylindrical_expected.y = 0.f;
+  cylindrical_expected = glm::normalize(cylindrical_expected);
+  test::check(
+    glm::dot(cylindrical_forward, cylindrical_expected) > 0.999f
+      && std::abs(cylindrical_forward.y) < 0.001f,
+    "Billboard CylindricalY faces the camera around the world Y axis"
+  );
+  test::check(
+    std::abs(glm::length(glm::vec3(cylindrical_world[0])) - 2.f) < 0.001f
+      && std::abs(glm::length(glm::vec3(cylindrical_world[1])) - 3.f) < 0.001f
+      && std::abs(glm::length(glm::vec3(cylindrical_world[2])) - 4.f) < 0.001f,
+    "Billboard preserves world translation and scale"
+  );
+  const auto spherical_world = registry.get<hierro::WorldTransform>(spherical).matrix;
+  const glm::vec3 spherical_forward = glm::normalize(glm::vec3(spherical_world[2]));
+  const glm::vec3 spherical_expected =
+    glm::normalize(camera_position - glm::vec3(spherical_world[3]));
+  test::check(
+    glm::dot(spherical_forward, spherical_expected) > 0.999f,
+    "Billboard Spherical faces the camera from every direction"
+  );
+  return hierro::Ok();
+}
+
+void check_procedural_mesh(const char* name, const hierro::MeshData& mesh) {
+  const std::string triangle_message = std::string(name) + " has valid triangle data";
+  test::check(
+    !mesh.vertices.empty() && !mesh.indices.empty() && mesh.indices.size() % 3 == 0,
+    triangle_message.c_str()
+  );
+  bool valid = true;
+  for (const auto& vertex : mesh.vertices) {
+    const auto finite = [](const glm::vec3& value) {
+      return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    };
+    const glm::vec3 tangent(vertex.tangent);
+    valid = valid && finite(vertex.pos) && finite(vertex.normal) && finite(tangent)
+      && std::isfinite(vertex.tangent.w) && std::abs(glm::length(vertex.normal) - 1.f) < 0.01f
+      && std::abs(glm::length(tangent) - 1.f) < 0.01f;
+  }
+  for (const auto index : mesh.indices) {
+    valid = valid && index < mesh.vertices.size();
+  }
+  const std::string finite_message =
+    std::string(name) + " has finite normals, tangents and indices";
+  test::check(valid, finite_message.c_str());
+}
+
+hierro::Status run_procedural_meshes() {
+  check_procedural_mesh("plane", hierro::MeshData::plane(2.f, 3.f, 4, 2));
+  check_procedural_mesh("cylinder", hierro::MeshData::cylinder(0.5f, 2.f, 24));
+  check_procedural_mesh("capsule", hierro::MeshData::capsule(0.35f, 1.5f, 24, 8));
+  check_procedural_mesh("torus", hierro::MeshData::torus(0.5f, 0.2f, 24, 16));
+  return hierro::Ok();
+}
+
 hierro::Status run_secondary_cameras() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
   hierro::World scene;
@@ -1175,6 +1284,9 @@ int main() {
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_fly_camera());
   EXIT_IF_ERROR(run_transform_plugin());
+  EXIT_IF_ERROR(run_orthographic_camera());
+  EXIT_IF_ERROR(run_billboards());
+  EXIT_IF_ERROR(run_procedural_meshes());
   EXIT_IF_ERROR(run_incremental_transform());
   EXIT_IF_ERROR(run_visibility());
   EXIT_IF_ERROR(run_render_layers());

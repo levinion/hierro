@@ -15,6 +15,9 @@
 #include <utility>
 
 namespace hierro {
+namespace detail {
+  void hierro_embedded_shaders_hierro_scene();
+}
 
 MaterialHandle add_material(World& world, StandardMaterial material) {
   return world.ensure_resource<Assets<StandardMaterial>>().add(std::move(material));
@@ -200,7 +203,9 @@ struct ScenePlugin::State {
   bool connected_ = true;
 };
 
-ScenePlugin::ScenePlugin() = default;
+ScenePlugin::ScenePlugin() {
+  detail::hierro_embedded_shaders_hierro_scene();
+}
 
 ScenePlugin::~ScenePlugin() = default;
 

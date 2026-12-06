@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <glm/glm.hpp>
+#include <string>
 #include <vector>
 
 namespace hierro {
@@ -45,6 +46,8 @@ struct Sprite2dConfig {
   ImageId target = SWAPCHAIN_ID;
   std::filesystem::path shader_path = "shaders/hierro_sprite_2d.spv";
   glm::vec4 clear_color { 0.05f, 0.06f, 0.09f, 1.f };
+  bool hdr_target = false;
+  std::string hdr_image_name = "scene2d.hdr";
 };
 
 class Sprite2dPlugin final: public Plugin {

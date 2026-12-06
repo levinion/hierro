@@ -58,7 +58,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   frame_camera.near_plane = camera.near_plane;
   frame_camera.far_plane = camera.far_plane;
   frame_camera.aspect_ratio = safe_aspect;
-  frame_camera.proj_unjittered = camera.projection(safe_aspect);
+  frame_camera.proj_unjittered = camera.projection_matrix(safe_aspect);
   frame_camera.proj = frame_camera.proj_unjittered;
   frame_camera.view_proj_unjittered = frame_camera.proj_unjittered * frame_camera.view;
   frame_camera.valid = true;
@@ -90,7 +90,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     frame.format = secondary_camera.target.format;
     frame.clear_color = secondary_camera.clear_color;
     frame.view = glm::inverse(world);
-    frame.proj = secondary_camera.projection(secondary_aspect);
+    frame.proj = secondary_camera.projection_matrix(secondary_aspect);
     frame.camera_pos = glm::vec3(world[3]);
     frame.fov_y_deg = secondary_camera.fov_y_deg;
     frame.near_plane = secondary_camera.near_plane;

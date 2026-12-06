@@ -13,6 +13,10 @@
 #include <vector>
 
 namespace hierro {
+namespace detail {
+  void hierro_embedded_shaders_hierro_scene2d();
+}
+
 namespace {
   struct alignas(16) Sprite2dFrameUbo {
     glm::mat4 view_proj { 1.f };
@@ -109,7 +113,9 @@ struct Sprite2dPlugin::State {
 
 Sprite2dPlugin::Sprite2dPlugin(Sprite2dConfig config) :
   config_(std::move(config)),
-  state_(std::make_unique<State>()) {}
+  state_(std::make_unique<State>()) {
+  detail::hierro_embedded_shaders_hierro_scene2d();
+}
 
 Sprite2dPlugin::~Sprite2dPlugin() = default;
 
@@ -238,24 +244,23 @@ hierro::Status Sprite2dPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    auto& pass = graph.add_pass("sprite_2d");
-    if (this->config_.target == SWAPCHAIN_ID) {
-      pass.write_swapchain();
-      pass.clear_color(
-        this->config_.clear_color.r,
-        this->config_.clear_color.g,
-        this->config_.clear_color.b,
-        this->config_.clear_color.a
-      );
-    } else {
-      pass.write(this->config_.target);
-      pass.clear_color(
-        this->config_.clear_color.r,
-        this->config_.clear_color.g,
-        this->config_.clear_color.b,
-        this->config_.clear_color.a
-      );
+    ImageId render_target = this->config_.target;
+    if (this->config_.hdr_target) {
+      render_target = graph.add_color_target(Format::eR16G16B16A16F);
+      graph.bind_image(this->config_.hdr_image_name, render_target);
     }
+    auto& pass = graph.add_pass("sprite_2d");
+    if (render_target == SWAPCHAIN_ID) {
+      pass.write_swapchain();
+    } else {
+      pass.write(render_target);
+    }
+    pass.clear_color(
+      this->config_.clear_color.r,
+      this->config_.clear_color.g,
+      this->config_.clear_color.b,
+      this->config_.clear_color.a
+    );
     const GraphicsPipelineState alpha_state {
       .cull_mode = CullMode::eNone,
       .depth_test = false,

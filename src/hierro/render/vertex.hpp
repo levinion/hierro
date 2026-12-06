@@ -60,6 +60,17 @@ struct MeshData {
   static MeshData quad();
   static MeshData cube();
   static MeshData sphere(uint32_t sectors = 32, uint32_t stacks = 16);
+  static MeshData
+  plane(float width = 1.f, float depth = 1.f, uint32_t subdiv_x = 1, uint32_t subdiv_z = 1);
+  static MeshData cylinder(float radius = 0.5f, float height = 1.f, uint32_t segments = 24);
+  static MeshData
+  capsule(float radius = 0.35f, float height = 1.f, uint32_t segments = 24, uint32_t rings = 8);
+  static MeshData torus(
+    float major_radius = 0.5f,
+    float minor_radius = 0.2f,
+    uint32_t major_segments = 24,
+    uint32_t minor_segments = 16
+  );
 };
 
 // Builds per-vertex tangents from triangle positions and UV derivatives. Missing

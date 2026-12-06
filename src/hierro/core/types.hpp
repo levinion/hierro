@@ -23,6 +23,7 @@ enum class Format : uint32_t {
   eB8G8R8A8Unorm,
   eB8G8R8A8Srgb,
   eR16G16B16A16F, // HDR render targets (screen-space radiance, bloom, …)
+  eR16G16B16A16Sfloat = eR16G16B16A16F, // explicit float spelling
   eR32G32B32A32F, // full-precision HDR data (screen-space AOVs, env probes)
   eR32G32Sfloat, // two-channel float (BRDF LUT, Hi-Z min/max)
   eR32G32F = eR32G32Sfloat, // legacy alias

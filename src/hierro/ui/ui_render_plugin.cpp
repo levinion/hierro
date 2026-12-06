@@ -20,6 +20,10 @@
 #include <utility>
 
 namespace hierro {
+namespace detail {
+  void hierro_embedded_shaders_hierro_ui();
+}
+
 namespace {
   struct alignas(16) UiPush {
     GpuAddress verts = 0;
@@ -68,7 +72,9 @@ struct UiRenderPlugin::State {
 
 UiRenderPlugin::UiRenderPlugin(UiRenderConfig config) :
   config_(std::move(config)),
-  state_(std::make_unique<State>()) {}
+  state_(std::make_unique<State>()) {
+  detail::hierro_embedded_shaders_hierro_ui();
+}
 
 UiRenderPlugin::~UiRenderPlugin() = default;
 

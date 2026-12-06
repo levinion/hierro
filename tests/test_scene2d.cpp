@@ -1,14 +1,17 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/time.hpp"
+#include "hierro/render/embedded_shaders.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/scene2d.hpp"
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 #include "check.hpp"
@@ -25,6 +28,122 @@ hierro::Status add_target(hierro::App& app, hierro::ImageId& target) {
     return hierro::Ok();
   });
   target = hierro::ImageId { 1 };
+  return hierro::Ok();
+}
+
+struct CurrentPathGuard {
+  std::filesystem::path previous;
+
+  explicit CurrentPathGuard(const std::filesystem::path& next) {
+    std::error_code error;
+    this->previous = std::filesystem::current_path(error);
+    std::filesystem::current_path(next, error);
+  }
+
+  ~CurrentPathGuard() {
+    std::error_code error;
+    std::filesystem::current_path(this->previous, error);
+  }
+};
+
+hierro::Status run_embedded_shaders() {
+  const auto embedded = hierro::find_embedded_shader("shaders/hierro_sprite_2d.spv");
+  const auto embedded_bindless =
+    hierro::find_embedded_shader("shaders/hierro_sprite_2d.bindless.spv");
+  test::check(
+    embedded && !embedded->empty() && embedded_bindless && !embedded_bindless->empty(),
+    "engine shaders register both embedded SPIR-V variants"
+  );
+
+  hierro::App registration_app;
+  registration_app.add_plugin<hierro::TimePlugin>(0.016f);
+  registration_app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
+  hierro::ImageId registration_target;
+  RETURN_IF_ERROR(add_target(registration_app, registration_target));
+  registration_app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig {
+    .target = registration_target });
+  RETURN_IF_ERROR(registration_app.finish());
+
+  const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  std::error_code filesystem_error;
+  const auto directory =
+    std::filesystem::temp_directory_path(filesystem_error) / ("hierro_embedded_shader_" + unique);
+  if (filesystem_error) {
+    return hierro::IoError("failed to locate temporary directory");
+  }
+  if (!std::filesystem::create_directories(directory, filesystem_error) || filesystem_error) {
+    return hierro::IoError("failed to create embedded shader test directory");
+  }
+  {
+    CurrentPathGuard guard(directory);
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>(0.016f);
+    app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
+    hierro::ImageId target;
+    RETURN_IF_ERROR(add_target(app, target));
+    app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig { .target = target });
+    app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+      world.spawn(hierro::Camera2d {});
+      world.spawn(
+        hierro::Transform2d {},
+        hierro::Sprite { .size = { 20.f, 20.f }, .color = { 1.f, 0.2f, 0.1f, 1.f } }
+      );
+    });
+    RETURN_IF_ERROR(app.update());
+    auto* render = app.world().try_resource<hierro::RenderDevice>();
+    if (render) {
+      ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+      bool non_black = false;
+      for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+        non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
+          || snapshot.pixels[i + 2] != 0;
+      }
+      test::check(
+        non_black,
+        "Sprite2d renders from embedded SPIR-V with an empty working directory"
+      );
+    }
+  }
+  std::filesystem::remove_all(directory, filesystem_error);
+  return hierro::Ok();
+}
+
+hierro::Status run_hdr_post_process() {
+  constexpr uint32_t W = 64;
+  constexpr uint32_t H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  hierro::ImageId target;
+  RETURN_IF_ERROR(add_target(app, target));
+  app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig { .target = target,
+                                                                  .hdr_target = true });
+  app.add_plugin<hierro::PostProcess2dPlugin>(hierro::PostProcess2dConfig { .target = target });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+    world.spawn(hierro::Camera2d {});
+    world.spawn(
+      hierro::Transform2d {},
+      hierro::Sprite {
+        .size = { 24.f, 24.f },
+        .color = { 4.f, 0.5f, 0.2f, 1.f },
+      }
+    );
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(
+    render && render->graph().find_image("scene2d.hdr").has_value(),
+    "Sprite2dConfig hdr_target binds scene2d.hdr"
+  );
+  if (render) {
+    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    bool non_black = false;
+    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
+        || snapshot.pixels[i + 2] != 0;
+    }
+    test::check(non_black, "PostProcess2d completes an HDR bloom frame headlessly");
+  }
   return hierro::Ok();
 }
 
@@ -329,14 +448,60 @@ hierro::Status run_material2d() {
   return hierro::Ok();
 }
 
+hierro::Status run_material2d_hdr() {
+  constexpr uint32_t W = 64;
+  constexpr uint32_t H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  hierro::ImageId target;
+  RETURN_IF_ERROR(add_target(app, target));
+  app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig { .target = target,
+                                                                  .hdr_target = true });
+  app.add_plugin<hierro::Material2dPlugin<TestMaterial2d>>(target);
+  app.add_plugin<hierro::PostProcess2dPlugin>(hierro::PostProcess2dConfig { .target = target });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto& materials = world.ensure_resource<hierro::Assets<TestMaterial2d>>();
+    const auto material = materials.add(TestMaterial2d {});
+    world.spawn(hierro::Camera2d {});
+    world.spawn(
+      hierro::Transform2d {},
+      hierro::Quad2d<TestMaterial2d> {
+        .material = material,
+        .size = { 32.f, 32.f },
+      }
+    );
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(
+    render && render->graph().find_image("scene2d.hdr").has_value(),
+    "Material2dPlugin can target the named scene2d HDR image"
+  );
+  if (render) {
+    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    bool non_black = false;
+    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
+      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
+        || snapshot.pixels[i + 2] != 0;
+    }
+    test::check(non_black, "Material2dPlugin renders into the HDR target before PostProcess2d");
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
+  EXIT_IF_ERROR(run_embedded_shaders());
+  EXIT_IF_ERROR(run_hdr_post_process());
   EXIT_IF_ERROR(run_nearest_and_update());
   EXIT_IF_ERROR(run_camera2d());
   EXIT_IF_ERROR(run_sprite_batching());
   EXIT_IF_ERROR(run_gizmos2d());
   EXIT_IF_ERROR(run_particles());
   EXIT_IF_ERROR(run_material2d());
+  EXIT_IF_ERROR(run_material2d_hdr());
   return test::report();
 }

@@ -48,6 +48,7 @@ set_tests_properties(hierro_test_scene2d PROPERTIES
 add_dependencies(hierro_test_scene2d
   hierro_shader_hierro_sprite_2d
   hierro_shader_hierro_gizmo_2d
+  hierro_shader_hierro_post_2d
   hierro_shader_test_material_2d)
 add_custom_command(TARGET hierro_test_scene2d POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
@@ -56,6 +57,8 @@ add_custom_command(TARGET hierro_test_scene2d POST_BUILD
     ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/test_material_2d.spv
     ${CMAKE_BINARY_DIR}/shaders/test_material_2d.bindless.spv
     ${CMAKE_CURRENT_BINARY_DIR}/shaders/)

@@ -6,6 +6,7 @@
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/fs.hpp"
+#include "hierro/render/embedded_shaders.hpp"
 #include <cstring>
 
 namespace hierro {
@@ -143,7 +144,23 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
   auto& pipeline_state = PipelineInternal::get(*pipeline);
 
   ASSIGN_OR_RETURN(auto shader_path, descriptors.resolve_shader_path(desc.shader));
-  ASSIGN_OR_RETURN(auto shader_code, hierro::read_to_bytes(shader_path));
+  std::vector<char> shader_code;
+  if (auto disk_code = hierro::read_to_bytes(shader_path); disk_code) {
+    shader_code = std::move(*disk_code);
+  } else {
+    const std::string resolved_path = shader_path.generic_string();
+    std::optional<std::span<const uint8_t>> embedded = find_embedded_shader(resolved_path);
+    if (!embedded && !resolved_path.ends_with(".bindless.spv")) {
+      embedded = find_embedded_shader(desc.shader.generic_string());
+    }
+    if (!embedded) {
+      return hierro::NotFound("shader not found on disk or embedded: " + desc.shader.string());
+    }
+    shader_code.assign(
+      reinterpret_cast<const char*>(embedded->data()),
+      reinterpret_cast<const char*>(embedded->data() + embedded->size())
+    );
+  }
   if (shader_code.size() < sizeof(uint32_t)) {
     return hierro::InvalidArgument(
       "invalid SPIR-V shader '" + shader_path.string() + "': file is too short"
