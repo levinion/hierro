@@ -491,6 +491,34 @@ hierro::Status run_material2d_hdr() {
   return hierro::Ok();
 }
 
+hierro::Status run_compute_canvas2d() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
+  app.add_plugin<hierro::ComputeCanvas2dPlugin>(hierro::ComputeCanvas2dConfig {
+    .image_name = "test.compute",
+    .extent = { 32, 32 },
+    .shader_path = "shaders/compute_canvas_2d.spv",
+  });
+  for (uint32_t frame = 0; frame < 3; ++frame) {
+    RETURN_IF_ERROR(app.update());
+    auto* render = app.world().try_resource<hierro::RenderDevice>();
+    test::check(
+      render && render->graph().find_image("test.compute").has_value(),
+      "ComputeCanvas2dPlugin repeatedly exports its ping-pong image"
+    );
+  }
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (render) {
+    const auto output = render->graph().find_image("test.compute");
+    test::check(
+      output && render->graph().is_initialized(*output),
+      "ComputeCanvas2dPlugin runs the alternate compute canvas frames headlessly"
+    );
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -503,5 +531,6 @@ int main() {
   EXIT_IF_ERROR(run_particles());
   EXIT_IF_ERROR(run_material2d());
   EXIT_IF_ERROR(run_material2d_hdr());
+  EXIT_IF_ERROR(run_compute_canvas2d());
   return test::report();
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/scene2d/components_2d.hpp"
+#include "hierro/scene2d/compute_canvas_2d_plugin.hpp"
 #include "hierro/scene2d/gizmos_2d_plugin.hpp"
 #include "hierro/scene2d/material_2d_plugin.hpp"
 #include "hierro/scene2d/particle_2d_plugin.hpp"

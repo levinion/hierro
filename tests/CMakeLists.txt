@@ -38,6 +38,10 @@ hierro_compile_slang(ray_query
 hierro_compile_slang(test_material_2d
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_material_2d.slang
   ENTRIES vertMain fragMain)
+hierro_compile_slang(compute_canvas_2d
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/compute_canvas_2d.slang
+  ENTRIES compMain
+  NO_EMBED)
 
 add_executable(hierro_test_scene2d test_scene2d.cpp)
 target_link_libraries(hierro_test_scene2d PRIVATE hierro::scene2d)
@@ -49,7 +53,8 @@ add_dependencies(hierro_test_scene2d
   hierro_shader_hierro_sprite_2d
   hierro_shader_hierro_gizmo_2d
   hierro_shader_hierro_post_2d
-  hierro_shader_test_material_2d)
+  hierro_shader_test_material_2d
+  hierro_shader_compute_canvas_2d)
 add_custom_command(TARGET hierro_test_scene2d POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -61,6 +66,8 @@ add_custom_command(TARGET hierro_test_scene2d POST_BUILD
     ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/test_material_2d.spv
     ${CMAKE_BINARY_DIR}/shaders/test_material_2d.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/compute_canvas_2d.spv
+    ${CMAKE_BINARY_DIR}/shaders/compute_canvas_2d.bindless.spv
     ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
 
 add_executable(hierro_test_ui test_ui.cpp)

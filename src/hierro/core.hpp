@@ -9,6 +9,8 @@
 #include "hierro/core/plugin_group.hpp"
 #include "hierro/core/hierarchy.hpp"
 #include "hierro/core/change_tracking.hpp"
+#include "hierro/core/config.hpp"
+#include "hierro/core/procedural.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/core/parallel.hpp"
 #include "hierro/core/schedule.hpp"

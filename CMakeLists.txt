@@ -1,7 +1,7 @@
 set(NAME "hierro")
 set(VERSION 0.1.0)
 cmake_minimum_required(VERSION 3.10)
-project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
+project(${NAME} VERSION ${VERSION} LANGUAGES C CXX)
 
 option(HIERRO_BUILD_TESTS "Build unit tests" ON)
 option(HIERRO_BUILD_SCENE "Build optional EnTT-backed scene module" ON)
@@ -37,6 +37,12 @@ CPMAddPackage(
   DOWNLOAD_ONLY YES
 )
 CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
+CPMAddPackage(
+  NAME tomlc17
+  GITHUB_REPOSITORY cktan/tomlc17
+  GIT_TAG R261116
+  DOWNLOAD_ONLY YES
+)
 CPMAddPackage(
   NAME cgltf
   GITHUB_REPOSITORY jkuhlmann/cgltf

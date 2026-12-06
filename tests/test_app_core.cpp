@@ -1011,6 +1011,19 @@ hierro::Status run_audio_plugin() {
     std::abs(engine.master_volume() - 0.35f) < 0.001f && engine.muted(),
     "AudioEngine stores volume and mute state"
   );
+  engine.set_bus_volume(hierro::AudioBus::Music, 0.45f);
+  engine.set_bus_volume(hierro::AudioBus::Sfx, 0.6f);
+  engine.set_bus_volume(hierro::AudioBus::Ui, 0.25f);
+  settings.bus_volumes[static_cast<size_t>(hierro::AudioBus::Music)] = 0.45f;
+  settings.bus_volumes[static_cast<size_t>(hierro::AudioBus::Sfx)] = 0.6f;
+  settings.bus_volumes[static_cast<size_t>(hierro::AudioBus::Ui)] = 0.25f;
+  test::check(
+    std::abs(engine.bus_volume(hierro::AudioBus::Music) - 0.45f) < 0.001f
+      && std::abs(engine.bus_volume(hierro::AudioBus::Sfx) - 0.6f) < 0.001f
+      && std::abs(engine.bus_volume(hierro::AudioBus::Ui) - 0.25f) < 0.001f,
+    "AudioEngine stores independent Music/Sfx/Ui bus volumes"
+  );
+  engine.set_listener({ 1.f, 2.f, 3.f }, { 0.f, 0.f, -1.f }, { 0.f, 1.f, 0.f });
   const auto no_device_play = engine.play_one_shot("hierro_missing_audio.wav");
   test::check(
     engine.device_ready() || no_device_play.has_value(),
@@ -1031,6 +1044,37 @@ hierro::Status run_audio_plugin() {
       && bad_channels.error().code == hierro::Code::InvalidArgument,
     "AudioEngine::play_pcm rejects empty buffers and invalid formats"
   );
+  const auto spatial_pcm = engine.play_spatial_pcm(
+    std::span<const float>(sine),
+    { 2.f, 1.f, -4.f },
+    48000,
+    1,
+    0.01f,
+    1.f,
+    20.f,
+    hierro::AudioBus::Sfx
+  );
+  test::check(spatial_pcm.has_value(), "AudioEngine::play_spatial_pcm safely plays or no-ops");
+  const auto bad_spatial = engine.play_spatial_pcm(
+    std::span<const float>(sine),
+    { 0.f, 0.f, 0.f },
+    48000,
+    1,
+    0.01f,
+    20.f,
+    1.f
+  );
+  const auto empty_spatial_path = engine.play_spatial("", { 0.f, 0.f, 0.f });
+  test::check(
+    !bad_spatial && bad_spatial.error().code == hierro::Code::InvalidArgument && !empty_spatial_path
+      && empty_spatial_path.error().code == hierro::Code::InvalidArgument,
+    "AudioEngine spatial APIs reject invalid distances and paths"
+  );
+  engine.set_bus_volume(hierro::AudioBus::Master, 0.8f);
+  test::check(
+    std::abs(engine.bus_volume(hierro::AudioBus::Master) - 0.8f) < 0.001f,
+    "AudioEngine supports a master bus volume"
+  );
   auto* registry = app.world().try_resource<hierro::DebugPanelRegistry>();
   bool has_audio_panel = false;
   if (registry) {
@@ -1044,6 +1088,117 @@ hierro::Status run_audio_plugin() {
   return hierro::Ok();
 }
 #endif
+
+hierro::Status run_config_file() {
+  const auto empty = hierro::ConfigFile::parse("");
+  test::check(empty.has_value(), "ConfigFile parses an empty TOML document");
+  const auto parsed = hierro::ConfigFile::parse(R"toml(
+# a comment
+title = "hello \"world\" \\ path"
+
+[audio]
+master = 0.75
+muted = false
+
+[graphics]
+width = 1920
+)toml");
+  test::check(parsed.has_value(), "ConfigFile parses a standard TOML document");
+  if (!parsed) {
+    return hierro::Ok();
+  }
+  test::check(
+    parsed->get_string("", "title") == "hello \"world\" \\ path",
+    "ConfigFile decodes quoted and escaped strings"
+  );
+  test::check(
+    std::abs(parsed->get_float("audio", "master") - 0.75f) < 0.0001f,
+    "ConfigFile reads floating-point values"
+  );
+  test::check(
+    !parsed->get_bool("audio", "muted") && parsed->get_int("graphics", "width") == 1920,
+    "ConfigFile reads booleans and integers"
+  );
+  test::check(
+    parsed->get_int("audio", "master", 17) == 17,
+    "ConfigFile returns a fallback for a mismatched type"
+  );
+
+  hierro::ConfigFile edited = *parsed;
+  edited.set_bool("audio", "muted", true);
+  edited.set_int("graphics", "height", 1080);
+  edited.set_float("graphics", "scale", 1.5f);
+  edited.set_string("graphics", "name", "main \"view\" \\ path");
+  test::check(
+    edited.contains("graphics", "height") && edited.contains("graphics", "scale"),
+    "ConfigFile supports typed mutation"
+  );
+  const auto round_trip = hierro::ConfigFile::parse(edited.serialize());
+  test::check(round_trip.has_value(), "ConfigFile serializes to parseable TOML");
+  if (round_trip) {
+    test::check(
+      round_trip->get_bool("audio", "muted") && round_trip->get_int("graphics", "height") == 1080
+        && std::abs(round_trip->get_float("graphics", "scale") - 1.5f) < 0.0001f
+        && round_trip->get_string("graphics", "name") == "main \"view\" \\ path",
+      "ConfigFile TOML round-trip preserves all scalar types and escapes"
+    );
+  }
+  edited.erase("graphics", "name");
+  test::check(!edited.contains("graphics", "name"), "ConfigFile erases keys");
+
+  const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  const auto path = std::filesystem::temp_directory_path() / ("hierro_config_" + unique + ".toml");
+  RETURN_IF_ERROR(edited.save(path));
+  const auto loaded = hierro::ConfigFile::load(path);
+  std::error_code remove_error;
+  std::filesystem::remove(path, remove_error);
+  test::check(
+    loaded.has_value() && loaded->get_bool("audio", "muted")
+      && loaded->get_int("graphics", "height") == 1080,
+    "ConfigFile save/load preserves the edited document"
+  );
+  const auto invalid = hierro::ConfigFile::parse("[broken");
+  test::check(
+    !invalid && invalid.error().code == hierro::Code::InvalidArgument,
+    "ConfigFile reports invalid TOML as InvalidArgument"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_rng_and_noise() {
+  hierro::Rng first(0x123456789abcdef0ull);
+  hierro::Rng second(0x123456789abcdef0ull);
+  bool deterministic = true;
+  for (uint32_t i = 0; i < 32; ++i) {
+    deterministic = deterministic && first.next_u32() == second.next_u32();
+  }
+  test::check(deterministic, "Rng is deterministic for a fixed seed");
+  for (uint32_t i = 0; i < 32; ++i) {
+    const float value = first.next_float();
+    const int32_t integer = first.range_int(-7, 11);
+    deterministic = deterministic && value >= 0.f && value < 1.f && integer >= -7 && integer <= 11;
+  }
+  test::check(deterministic, "Rng float and integer ranges stay in bounds");
+  test::check(first.chance(0.f) == false && first.chance(1.f), "Rng chance honors its bounds");
+
+  const glm::vec2 p2 { 1.25f, -3.5f };
+  const glm::vec3 p3 { 1.25f, -3.5f, 7.75f };
+  const float a = hierro::noise::perlin2d(p2, 9);
+  const float b = hierro::noise::perlin2d(p2, 9);
+  test::check(a == b && std::isfinite(a), "perlin2d is deterministic and finite");
+  bool finite = true;
+  for (int i = 0; i < 16; ++i) {
+    const glm::vec2 point = p2 + glm::vec2(float(i) * 0.37f, float(i) * -0.11f);
+    const glm::vec3 point3 = p3 + glm::vec3(float(i) * 0.17f, float(i) * 0.23f, float(i) * -0.41f);
+    finite = finite && std::isfinite(hierro::noise::value2d(point, 3))
+      && std::isfinite(hierro::noise::perlin2d(point, 4))
+      && std::isfinite(hierro::noise::fbm2d(point, 5, 2.f, 0.5f, 6))
+      && std::isfinite(hierro::noise::value3d(point3, 7))
+      && std::isfinite(hierro::noise::fbm3d(point3, 5, 2.f, 0.5f, 8));
+  }
+  test::check(finite, "procedural value/perlin/FBM noise is deterministic and finite");
+  return hierro::Ok();
+}
 
 hierro::Status run_debug_panels() {
   hierro::World world;
@@ -1102,6 +1257,8 @@ int main() {
   EXIT_IF_ERROR(run_hierarchy_and_change_tracking());
   EXIT_IF_ERROR(run_input_plugin());
   EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());
+  EXIT_IF_ERROR(run_config_file());
+  EXIT_IF_ERROR(run_rng_and_noise());
 #ifdef HIERRO_AUDIO
   EXIT_IF_ERROR(run_audio_plugin());
 #endif
