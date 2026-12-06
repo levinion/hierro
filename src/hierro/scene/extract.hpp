@@ -4,7 +4,7 @@
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/scene/components.hpp"
-#include <entt/entt.hpp>
+#include <entt/entity/entity.hpp>
 #include "hierro/core/status.hpp"
 #include <cstdint>
 #include <array>

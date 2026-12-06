@@ -514,6 +514,7 @@ hierro::Status run_asset_server() {
   }
   test::check(added_event, "AssetServer emits an Added asset event");
 
+#if HIERRO_ENABLE_HOT_RELOAD
   events.clear();
   {
     std::ofstream output(text_path);
@@ -544,6 +545,7 @@ hierro::Status run_asset_server() {
       modified_event || (event.handle == handle && event.kind == hierro::AssetEventKind::Modified);
   }
   test::check(modified_event, "AssetServer emits a Modified asset event on hot reload");
+#endif
 
   const auto missing_path = directory / "missing.txt";
   const auto missing = server.load<AssetPayload>(world, missing_path);
@@ -1075,6 +1077,7 @@ hierro::Status run_audio_plugin() {
     std::abs(engine.bus_volume(hierro::AudioBus::Master) - 0.8f) < 0.001f,
     "AudioEngine supports a master bus volume"
   );
+  #if HIERRO_ENABLE_DEBUG_TOOLS
   auto* registry = app.world().try_resource<hierro::DebugPanelRegistry>();
   bool has_audio_panel = false;
   if (registry) {
@@ -1085,6 +1088,7 @@ hierro::Status run_audio_plugin() {
     );
   }
   test::check(has_audio_panel, "AudioPlugin registers its debug panel when an overlay is present");
+  #endif
   return hierro::Ok();
 }
 #endif

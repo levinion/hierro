@@ -232,6 +232,13 @@ if(HIERRO_BUILD_SCENE)
     hierro_add_scene_test(raytrace test_raytrace.cpp)
 endif()
 
+if(TARGET hierro::physics2d)
+  add_executable(hierro_test_physics2d test_physics2d.cpp)
+  target_link_libraries(hierro_test_physics2d PRIVATE hierro::physics2d)
+  target_compile_options(hierro_test_physics2d PRIVATE ${HIERRO_WARNINGS})
+  add_test(NAME hierro_test_physics2d COMMAND hierro_test_physics2d)
+endif()
+
 add_custom_target(hierro_tests)
 foreach(test_target
   hierro_test_ui
@@ -260,4 +267,7 @@ if(HIERRO_BUILD_SCENE)
     hierro_test_render_plugins
     hierro_test_picking
     hierro_test_raytrace)
+endif()
+if(TARGET hierro_test_physics2d)
+  add_dependencies(hierro_tests hierro_test_physics2d)
 endif()

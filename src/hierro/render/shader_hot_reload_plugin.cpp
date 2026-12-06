@@ -22,6 +22,10 @@ std::vector<PluginId> ShaderHotReloadPlugin::requires_plugins() const {
 hierro::Status ShaderHotReloadPlugin::build(App& app) {
   app.world().ensure_resource<ShaderHotReloadConfig>(this->config_);
   app.world().ensure_resource<ShaderHotReloadStatus>();
+#if !HIERRO_ENABLE_HOT_RELOAD
+  (void)this;
+  return hierro::Ok();
+#else
   this->last_poll_ = std::chrono::steady_clock::now();
 
   app.add_system(Stage::PreUpdate, [this](World& world) -> hierro::Status {
@@ -60,6 +64,7 @@ hierro::Status ShaderHotReloadPlugin::build(App& app) {
     return hierro::Ok();
   });
   return hierro::Ok();
+#endif
 }
 
 } // namespace hierro

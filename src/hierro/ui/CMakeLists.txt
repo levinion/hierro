@@ -29,6 +29,13 @@ target_compile_options(hierro_ui PRIVATE
   ${HIERRO_WARNINGS}
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
 )
+
+if(HIERRO_ENABLE_PCH)
+  target_precompile_headers(hierro_ui PRIVATE
+    "<entt/entt.hpp>"
+    "<glm/glm.hpp>"
+  )
+endif()
 include(${HIERRO_ROOT_DIR}/cmake/HierroSlang.cmake)
 hierro_compile_slang(hierro_ui
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_ui.slang

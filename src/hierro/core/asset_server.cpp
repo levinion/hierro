@@ -168,6 +168,7 @@ void AssetServer::Impl::poll(World& world) {
     record.mtime = std::filesystem::last_write_time(record.path, error);
   }
 
+#if HIERRO_ENABLE_HOT_RELOAD
   if (!this->hot_reload_) {
     return;
   }
@@ -193,6 +194,7 @@ void AssetServer::Impl::poll(World& world) {
       this->submit(record);
     }
   }
+#endif
 }
 
 AssetServerStats AssetServer::Impl::stats() const {
@@ -220,7 +222,11 @@ AssetServerStats AssetServer::Impl::stats() const {
 }
 
 bool AssetServer::hot_reload_enabled() const {
+#if HIERRO_ENABLE_HOT_RELOAD
   return this->impl_->hot_reload_;
+#else
+  return false;
+#endif
 }
 
 void AssetServer::poll(World& world) {
@@ -236,9 +242,15 @@ void AssetServer::set_hot_reload(bool enabled, float poll_interval_seconds) {
 }
 
 void AssetServer::Impl::set_hot_reload(bool enabled, float poll_interval_seconds) {
+#if HIERRO_ENABLE_HOT_RELOAD
   this->hot_reload_ = enabled;
   this->hot_reload_interval_ = std::max(poll_interval_seconds, 0.f);
   this->last_hot_reload_poll_ = std::chrono::steady_clock::now();
+#else
+  (void)enabled;
+  (void)poll_interval_seconds;
+  this->hot_reload_ = false;
+#endif
 }
 
 std::string_view AssetPlugin::name() const {

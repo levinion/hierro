@@ -4,7 +4,7 @@
 #include "hierro/core/types.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
-#include <entt/entt.hpp>
+#include <entt/entity/entity.hpp>
 #include <glm/glm.hpp>
 #include <optional>
 #include <string_view>

@@ -353,6 +353,7 @@ hierro::Status run_debug_registration_and_presets() {
     );
   }
 
+#if HIERRO_ENABLE_DEBUG_TOOLS
   {
     hierro::App occlusion_app;
     auto builder = hierro::DefaultPlugins::configure()
@@ -375,6 +376,7 @@ hierro::Status run_debug_registration_and_presets() {
                      });
     test::check(has_occlusion_panel, "OcclusionCullingPlugin registers its debug panel");
   }
+#endif
 
   hierro::App app;
   auto builder = hierro::DefaultPlugins::configure()
@@ -389,6 +391,7 @@ hierro::Status run_debug_registration_and_presets() {
   app.add_plugins(std::move(builder));
   RETURN_IF_ERROR(app.finish());
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+#if HIERRO_ENABLE_DEBUG_TOOLS
   auto* registry = app.world().try_resource<hierro::DebugPanelRegistry>();
   test::check(registry != nullptr, "DebugOverlayPlugin creates DebugPanelRegistry");
   if (registry) {
@@ -414,6 +417,7 @@ hierro::Status run_debug_registration_and_presets() {
     test::check(has_panel("Animation"), "AnimationPlugin registers its debug panel");
     test::check(has_panel("Picking & Entity"), "PickingPlugin registers its debug panel");
   }
+#endif
 
   hierro::CascadedShadowSettings shadows;
   hierro::apply_preset(shadows, hierro::ShadowPreset::Off);
@@ -463,6 +467,7 @@ hierro::Status run_debug_registration_and_presets() {
 }
 
 hierro::Status run_configured_plugins() {
+#if HIERRO_ENABLE_DEBUG_TOOLS
   {
     hierro::App occlusion_app;
     auto builder = hierro::DefaultPlugins::configure()
@@ -485,6 +490,7 @@ hierro::Status run_configured_plugins() {
                      });
     test::check(has_occlusion_panel, "OcclusionCullingPlugin registers its debug panel");
   }
+#endif
 
   hierro::App app;
   auto builder = hierro::DefaultPlugins::configure()

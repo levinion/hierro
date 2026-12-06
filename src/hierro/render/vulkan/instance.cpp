@@ -6,10 +6,10 @@
 #include <cstring>
 #include <spdlog/spdlog.h>
 
-#ifdef NDEBUG
-constexpr bool enable_validation_layers = false;
-#else
+#if HIERRO_ENABLE_VALIDATION
 constexpr bool enable_validation_layers = true;
+#else
+constexpr bool enable_validation_layers = false;
 #endif
 
 namespace {

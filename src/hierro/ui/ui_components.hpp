@@ -6,7 +6,7 @@
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_layout.hpp"
 #include <cstddef>
-#include <entt/entt.hpp>
+#include <entt/entity/entity.hpp>
 #include <cstdint>
 #include <optional>
 #include <string>

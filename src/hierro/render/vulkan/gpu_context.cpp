@@ -6,7 +6,7 @@
 
 namespace hierro {
 namespace {
-#ifndef NDEBUG
+#if HIERRO_ENABLE_VALIDATION
   void log_device_fault(vk::raii::Device& device) {
     auto proc =
       (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(*device, "vkGetDeviceFaultInfoEXT");

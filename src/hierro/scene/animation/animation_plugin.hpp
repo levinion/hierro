@@ -4,7 +4,7 @@
 #include "hierro/core/plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include <cstdint>
-#include <entt/entt.hpp>
+#include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
 #include <string>
 #include <string_view>

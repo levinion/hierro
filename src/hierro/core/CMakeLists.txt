@@ -9,4 +9,19 @@ target_compile_options(hierro_core PRIVATE
   ${HIERRO_WARNINGS}
   $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-fno-exceptions>
 )
+target_compile_definitions(hierro_core PUBLIC
+  HIERRO_ENABLE_DEBUG_TOOLS=${HIERRO_ENABLE_DEBUG_TOOLS_EXPR}
+  HIERRO_ENABLE_VALIDATION=${HIERRO_ENABLE_VALIDATION_EXPR}
+  HIERRO_ENABLE_HOT_RELOAD=${HIERRO_ENABLE_HOT_RELOAD_EXPR}
+)
+if(HIERRO_ENABLE_PCH)
+  target_precompile_headers(hierro_core PRIVATE
+    "$<$<COMPILE_LANGUAGE:CXX>:entt/entt.hpp>"
+    "$<$<COMPILE_LANGUAGE:CXX>:glm/glm.hpp>"
+    "$<$<COMPILE_LANGUAGE:CXX>:filesystem>"
+    "$<$<COMPILE_LANGUAGE:CXX>:vector>"
+    "$<$<COMPILE_LANGUAGE:CXX>:string>"
+    "$<$<COMPILE_LANGUAGE:CXX>:memory>"
+  )
+endif()
 set_property(TARGET hierro_core PROPERTY C_STANDARD 17)

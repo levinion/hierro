@@ -4,7 +4,7 @@
 #include "hierro/render/vertex.hpp"
 #include "hierro/scene/animation/animation_plugin.hpp"
 #include "hierro/scene/components.hpp"
-#include <entt/entt.hpp>
+#include <entt/entity/entity.hpp>
 #include <cstdint>
 #include <filesystem>
 #include <string>

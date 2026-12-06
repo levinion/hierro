@@ -19,6 +19,14 @@ target_compile_definitions(hierro PRIVATE
   VK_ENABLE_BETA_EXTENSIONS
   SPDLOG_NO_EXCEPTIONS
 )
+if(HIERRO_ENABLE_PCH)
+  target_precompile_headers(hierro PRIVATE
+    "<vulkan/vulkan.hpp>"
+    "<glm/glm.hpp>"
+    "<vector>"
+    "<string>"
+  )
+endif()
 
 find_package(Vulkan QUIET)
 if(Vulkan_FOUND)

@@ -11,6 +11,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef HIERRO_ENABLE_DEBUG_TOOLS
+  #define HIERRO_ENABLE_DEBUG_TOOLS 1
+#endif
+
 namespace hierro {
 
 class World;
@@ -115,17 +119,18 @@ private:
   std::vector<DebugPanelEntry> panels_;
 };
 
+#if HIERRO_ENABLE_DEBUG_TOOLS
 // Plugins call this from Stage::Startup. When DebugOverlayPlugin is absent the
 // registry resource does not exist, so no panel state or draw closure is kept.
 inline void register_debug_panel_if_present(
   World& world,
-  std::string title,
+  std::string_view title,
   int order,
   bool default_open,
   DebugPanelDraw draw
 ) {
   if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
-    registry->add_panel(std::move(title), order, default_open, std::move(draw));
+    registry->add_panel(std::string(title), order, default_open, std::move(draw));
   }
 }
 
@@ -135,15 +140,24 @@ template<typename Fn>
   requires(!std::is_same_v<std::remove_cvref_t<Fn>, DebugPanelDraw>)
 inline void register_debug_panel_if_present(
   World& world,
-  std::string title,
+  std::string_view title,
   int order,
   bool default_open,
   Fn&& draw
 ) {
   if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
     registry
-      ->add_panel(std::move(title), order, default_open, DebugPanelDraw(std::forward<Fn>(draw)));
+      ->add_panel(std::string(title), order, default_open, DebugPanelDraw(std::forward<Fn>(draw)));
   }
 }
+#else
+// In release builds the call is fully empty. No registry access, closure
+// construction, or title string materialization remains.
+inline void register_debug_panel_if_present(World&, std::string_view, int, bool, DebugPanelDraw) {}
+
+template<typename Fn>
+  requires(!std::is_same_v<std::remove_cvref_t<Fn>, DebugPanelDraw>)
+inline void register_debug_panel_if_present(World&, std::string_view, int, bool, Fn&&) {}
+#endif
 
 } // namespace hierro

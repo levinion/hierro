@@ -5,7 +5,6 @@
 #include "hierro/core/types.hpp"
 #include <algorithm>
 #include <array>
-#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>

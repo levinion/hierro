@@ -1,7 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include <entt/entt.hpp>
+#include <entt/entity/fwd.hpp>
 #include <string_view>
 
 namespace hierro {
