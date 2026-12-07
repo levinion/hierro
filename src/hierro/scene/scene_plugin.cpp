@@ -363,8 +363,33 @@ hierro::Status ScenePlugin::build(App& app) {
             root.error = "AssetServer committed an empty glTF scene";
             break;
           }
-          world.set_parent(scene->root, entity);
-          root.instance_root = scene->root;
+          // If the cached GltfScene root is already owned by another SceneRoot
+          // or was despawned by an earlier instance, instantiate a fresh copy so
+          // multiple SceneRoots sharing the same path never steal or corrupt each other.
+          entt::entity instance_root = scene->root;
+          const bool root_available =
+            registry.valid(instance_root) && !registry.all_of<Parent>(instance_root);
+          if (!root_available) {
+            const auto prefix = "scene_root_" + std::to_string(static_cast<uint64_t>(entity));
+            auto loaded = load_gltf(world, root.path, prefix);
+            if (!loaded) {
+              root.state = SceneRootState::Failed;
+              root.error = loaded.error().message;
+              if (this->state_) {
+                this->state_->pending_loads.erase(entity);
+              }
+              std::fprintf(
+                stderr,
+                "[scene] failed to instantiate %s: %s\n",
+                root.path.string().c_str(),
+                root.error.c_str()
+              );
+              break;
+            }
+            instance_root = loaded->root;
+          }
+          world.set_parent(instance_root, entity);
+          root.instance_root = instance_root;
           root.state = SceneRootState::Ready;
           if (this->state_) {
             this->state_->pending_loads.erase(entity);
