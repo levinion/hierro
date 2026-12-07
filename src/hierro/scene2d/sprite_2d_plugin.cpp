@@ -362,8 +362,10 @@ hierro::Status Sprite2dPlugin::build(App& app) {
           RETURN_IF_ERROR(ctx.bind_pipeline(
             batch.blend == BlendMode::eAdditive ? additive_pipeline : alpha_pipeline
           ));
-          ctx.push_data(Sprite2dPush { instances_address, frame_address });
-          ctx.draw(6, batch.count, 0, batch.first_instance);
+          const GpuAddress batch_instances = instances_address
+            + static_cast<GpuAddress>(batch.first_instance) * sizeof(SpriteInstanceGpu);
+          ctx.push_data(Sprite2dPush { batch_instances, frame_address });
+          ctx.draw(6, batch.count, 0, 0);
         }
         return hierro::Ok();
       }

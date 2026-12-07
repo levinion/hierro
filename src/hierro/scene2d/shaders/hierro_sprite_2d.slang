@@ -154,7 +154,7 @@ float arc_distance(float2 p, float2 size, float start_angle, float sweep, float 
     const float r2 = dot(p, p) / (radius * radius);
     const float falloff = max(input.shape_params.z, 0.0001);
     const float glow = exp(-r2 * falloff);
-    return float4(input.color.rgb * glow, input.color.a * glow);
+    return float4(input.color.rgb, input.color.a * glow);
   }
 
   float d = 0.0;

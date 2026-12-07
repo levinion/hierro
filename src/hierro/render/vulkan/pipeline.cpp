@@ -80,7 +80,7 @@ namespace {
       case BlendMode::eAdditive:
         return vk::PipelineColorBlendAttachmentState()
           .setBlendEnable(vk::True)
-          .setSrcColorBlendFactor(vk::BlendFactor::eOne)
+          .setSrcColorBlendFactor(vk::BlendFactor::eSrcAlpha)
           .setDstColorBlendFactor(vk::BlendFactor::eOne)
           .setColorBlendOp(vk::BlendOp::eAdd)
           .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)
