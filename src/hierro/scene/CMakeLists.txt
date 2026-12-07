@@ -44,6 +44,14 @@ hierro_compile_slang(hierro_scene_occlusion
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_occlusion.slang
   ENTRIES vertMain
   TARGET hierro_scene)
+hierro_compile_slang(hierro_scene_particle3d
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_particle3d.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene)
+hierro_compile_slang(hierro_scene_ribbon3d
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ribbon3d.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene)
 hierro_compile_slang(hierro_gizmo_3d
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_gizmo_3d.slang
   ENTRIES vertMain fragMain

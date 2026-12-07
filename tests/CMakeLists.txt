@@ -184,6 +184,10 @@ if(HIERRO_BUILD_SCENE)
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_particle3d.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_particle3d.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ribbon3d.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ribbon3d.bindless.spv
   )
 
   function(hierro_add_scene_test name source)
@@ -216,7 +220,9 @@ if(HIERRO_BUILD_SCENE)
       hierro_shader_hierro_scene_taa
       hierro_shader_hierro_scene_cluster_cull
       hierro_shader_hierro_scene_ssr_rt_fallback_sw
-      hierro_shader_hierro_scene_ssgi_rt_fallback_sw)
+      hierro_shader_hierro_scene_ssgi_rt_fallback_sw
+      hierro_shader_hierro_scene_particle3d
+      hierro_shader_hierro_scene_ribbon3d)
     add_custom_command(TARGET hierro_test_${name} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -230,6 +236,7 @@ if(HIERRO_BUILD_SCENE)
   hierro_add_scene_test(render_plugins test_render_plugins.cpp)
   hierro_add_scene_test(picking test_picking.cpp)
     hierro_add_scene_test(raytrace test_raytrace.cpp)
+  hierro_add_scene_test(effects3d test_effects3d.cpp)
 endif()
 
 if(TARGET hierro::physics2d)
@@ -266,7 +273,8 @@ if(HIERRO_BUILD_SCENE)
     hierro_test_culling
     hierro_test_render_plugins
     hierro_test_picking
-    hierro_test_raytrace)
+    hierro_test_raytrace
+    hierro_test_effects3d)
 endif()
 if(TARGET hierro_test_physics2d)
   add_dependencies(hierro_tests hierro_test_physics2d)

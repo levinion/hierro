@@ -410,6 +410,7 @@ hierro::Status run_debug_registration_and_presets() {
     test::check(has_panel("Clustered Lights"), "ClusteredLightPlugin registers its debug panel");
     test::check(has_panel("Skybox"), "SkyboxPlugin registers its debug panel");
     test::check(has_panel("Transparent Objects"), "TransparentPbrPlugin registers its debug panel");
+    test::check(has_panel("Effects 3D"), "Effects3dPlugin registers its debug panel");
     test::check(has_panel("Post-Processing"), "PostProcessPlugin registers its debug panel");
     test::check(has_panel("Anti-Aliasing (TAA)"), "TaaPlugin registers its debug panel");
     test::check(has_panel("SSR"), "SsrPlugin registers its debug panel");
@@ -922,6 +923,10 @@ hierro::Status run_default_plugins_headless() {
   test::check(
     app.has_plugin<hierro::TransparentPbrPlugin>(),
     "DefaultPlugins group expands TransparentPbrPlugin"
+  );
+  test::check(
+    app.has_plugin<hierro::Effects3dPlugin>(),
+    "DefaultPlugins group expands Effects3dPlugin"
   );
   test::check(
     app.has_plugin<hierro::ShaderHotReloadPlugin>(),

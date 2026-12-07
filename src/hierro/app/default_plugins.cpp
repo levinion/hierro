@@ -9,6 +9,7 @@
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
+#include "hierro/scene/effects/effects_3d.hpp"
 #include "hierro/scene/gizmos_3d_plugin.hpp"
 #include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
 #include "hierro/scene/pbr/clustered_light_plugin.hpp"
@@ -179,6 +180,7 @@ PluginGroupBuilder DefaultPlugins::build_default() {
     .add<ForwardPbrPlugin>()
     .add<ClusteredLightPlugin>()
     .add<TransparentPbrPlugin>()
+    .add<Effects3dPlugin>()
     .add<SkyboxPlugin>()
     .add<Gizmos3dPlugin>()
     .add<PostProcessPlugin>();
