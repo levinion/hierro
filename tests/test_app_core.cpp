@@ -1008,6 +1008,34 @@ hierro::Status run_audio_plugin() {
     app.world().has_resource<hierro::AudioEngine>(),
     "AudioPlugin installs an audio engine without requiring a window"
   );
+  test::check(
+    engine.music_cursor_seconds() == 0.0 && !engine.music_playing() && !engine.music_paused(),
+    "AudioEngine music timing queries are safe before a track is loaded"
+  );
+  engine.set_music_pitch(100.f);
+  test::check(
+    std::abs(engine.music_pitch() - 4.f) < 0.001f,
+    "AudioEngine clamps music pitch to the supported range"
+  );
+  engine.set_music_pitch(0.f);
+  test::check(
+    std::abs(engine.music_pitch() - 0.1f) < 0.001f,
+    "AudioEngine applies the lower music pitch bound"
+  );
+  engine.set_music_paused(true);
+  test::check(engine.music_paused(), "AudioEngine records a paused music request");
+  engine.set_music_paused(false);
+  test::check(!engine.music_paused(), "AudioEngine clears the paused music state");
+  engine.stop_music();
+  test::check(
+    engine.music_cursor_seconds() == 0.0,
+    "AudioEngine music cursor stays zero after a no-op stop"
+  );
+  const auto empty_music = engine.play_music("");
+  test::check(
+    !empty_music && empty_music.error().code == hierro::Code::InvalidArgument,
+    "AudioEngine::play_music rejects an empty path without touching music state"
+  );
   engine.set_master_volume(0.35f);
   engine.set_muted(true);
   settings.master_volume = 0.35f;

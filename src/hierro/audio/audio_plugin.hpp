@@ -86,6 +86,16 @@ public:
   // Music always uses AudioBus::Music; Master/Music bus changes apply live.
   void stop_music();
   bool music_playing() const;
+  bool music_paused() const;
+  // Playback cursor in seconds. Returns 0.0 when no music is loaded, making it
+  // safe to poll from rhythm-game sync code before the first track starts.
+  double music_cursor_seconds() const;
+  // Clamped to [0.1, 4.0]. The pitch is reset to 1.0 whenever a new track is
+  // loaded, so callers only need to set it for bullet-time effects.
+  void set_music_pitch(float pitch);
+  float music_pitch() const;
+  // Stops without rewinding the cursor; unpausing resumes from the same frame.
+  void set_music_paused(bool paused);
   // Releases finished PCM buffers; AudioPlugin calls this every frame.
   void update();
 

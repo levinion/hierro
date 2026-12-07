@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -73,9 +74,12 @@ struct AudioEngine::Impl {
 
   ma_engine engine {};
   ma_sound music {};
+  mutable std::mutex music_mutex;
   bool engine_initialized = false;
   bool music_initialized = false;
+  bool music_paused = false;
   float music_base_volume = 0.8f;
+  float music_pitch = 1.f;
   std::vector<OneShot> one_shots;
   std::vector<std::unique_ptr<PcmSound>> pcm_sounds;
   std::array<float, kAudioBusCount> bus_volumes { 1.f, 1.f, 1.f, 1.f };
@@ -110,9 +114,25 @@ struct AudioEngine::Impl {
         ma_sound_set_volume(&pcm->sound, this->sound_gain(pcm->bus, pcm->base_volume));
       }
     }
-    if (this->music_initialized) {
-      ma_sound_set_volume(&this->music, this->sound_gain(AudioBus::Music, this->music_base_volume));
+    {
+      std::lock_guard lock(this->music_mutex);
+      if (this->music_initialized) {
+        ma_sound_set_volume(
+          &this->music,
+          this->sound_gain(AudioBus::Music, this->music_base_volume)
+        );
+      }
     }
+  }
+
+  void stop_music_locked() {
+    if (!this->music_initialized) {
+      return;
+    }
+    ma_sound_stop(&this->music);
+    ma_sound_uninit(&this->music);
+    this->music_initialized = false;
+    this->music_paused = false;
   }
 
   void cleanup_finished_one_shots() {
@@ -423,7 +443,8 @@ hierro::Status AudioEngine::play_music(const std::filesystem::path& path, float 
   if (!this->impl_ || !this->impl_->engine_initialized) {
     return hierro::Ok();
   }
-  this->stop_music();
+  std::lock_guard lock(this->impl_->music_mutex);
+  this->impl_->stop_music_locked();
   const auto result = ma_sound_init_from_file(
     &this->impl_->engine,
     path.string().c_str(),
@@ -436,8 +457,11 @@ hierro::Status AudioEngine::play_music(const std::filesystem::path& path, float 
     return hierro::IoError("AudioEngine: failed to load " + path.string());
   }
   this->impl_->music_initialized = true;
+  this->impl_->music_paused = false;
   this->impl_->music_base_volume = std::clamp(volume, 0.f, 1.f);
+  this->impl_->music_pitch = 1.f;
   ma_sound_set_looping(&this->impl_->music, loop ? MA_TRUE : MA_FALSE);
+  ma_sound_set_pitch(&this->impl_->music, 1.f);
   ma_sound_set_volume(
     &this->impl_->music,
     this->impl_->sound_gain(AudioBus::Music, this->impl_->music_base_volume)
@@ -451,16 +475,79 @@ hierro::Status AudioEngine::play_music(const std::filesystem::path& path, float 
 }
 
 void AudioEngine::stop_music() {
-  if (!this->impl_ || !this->impl_->music_initialized) {
+  if (!this->impl_) {
     return;
   }
-  ma_sound_stop(&this->impl_->music);
-  ma_sound_uninit(&this->impl_->music);
-  this->impl_->music_initialized = false;
+  std::lock_guard lock(this->impl_->music_mutex);
+  this->impl_->stop_music_locked();
 }
 
 bool AudioEngine::music_playing() const {
-  return this->impl_ && this->impl_->music_initialized && ma_sound_is_playing(&this->impl_->music);
+  if (!this->impl_) {
+    return false;
+  }
+  std::lock_guard lock(this->impl_->music_mutex);
+  return this->impl_->music_initialized && !this->impl_->music_paused
+    && ma_sound_is_playing(&this->impl_->music);
+}
+
+bool AudioEngine::music_paused() const {
+  if (!this->impl_) {
+    return false;
+  }
+  std::lock_guard lock(this->impl_->music_mutex);
+  return this->impl_->music_paused;
+}
+
+double AudioEngine::music_cursor_seconds() const {
+  if (!this->impl_) {
+    return 0.0;
+  }
+  std::lock_guard lock(this->impl_->music_mutex);
+  if (!this->impl_->music_initialized) {
+    return 0.0;
+  }
+  float cursor = 0.f;
+  if (ma_sound_get_cursor_in_seconds(&this->impl_->music, &cursor) != MA_SUCCESS) {
+    return 0.0;
+  }
+  return static_cast<double>(cursor);
+}
+
+void AudioEngine::set_music_pitch(float pitch) {
+  if (!this->impl_) {
+    return;
+  }
+  std::lock_guard lock(this->impl_->music_mutex);
+  this->impl_->music_pitch = std::clamp(pitch, 0.1f, 4.f);
+  if (this->impl_->music_initialized) {
+    ma_sound_set_pitch(&this->impl_->music, this->impl_->music_pitch);
+  }
+}
+
+float AudioEngine::music_pitch() const {
+  if (!this->impl_) {
+    return 1.f;
+  }
+  std::lock_guard lock(this->impl_->music_mutex);
+  return this->impl_->music_pitch;
+}
+
+void AudioEngine::set_music_paused(bool paused) {
+  if (!this->impl_) {
+    return;
+  }
+  std::lock_guard lock(this->impl_->music_mutex);
+  if (!this->impl_->music_initialized) {
+    this->impl_->music_paused = paused;
+    return;
+  }
+  if (paused) {
+    ma_sound_stop(&this->impl_->music);
+  } else {
+    ma_sound_start(&this->impl_->music);
+  }
+  this->impl_->music_paused = paused;
 }
 
 void AudioEngine::update() {
