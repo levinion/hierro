@@ -45,6 +45,8 @@ struct alignas(16) SceneDrawUbo {
   glm::mat4 normal_matrix { 1.f };
   glm::vec4 base_color { 1.f };
   glm::vec4 emissive { 0.f };
+  glm::vec4 color_tint { 1.f };
+  glm::vec4 emissive_add { 0.f };
   float metallic = 0.f;
   float roughness = 0.5f;
   float normal_scale = 1.f;
@@ -61,7 +63,7 @@ struct alignas(16) SceneDrawUbo {
   uint64_t joint_matrices_address = 0;
 };
 
-static_assert(sizeof(SceneDrawUbo) == 224);
+static_assert(sizeof(SceneDrawUbo) == 256);
 
 struct ClusterPush {
   GpuAddress lights = 0;
@@ -105,6 +107,8 @@ inline SceneDrawUbo make_scene_draw_ubo(const DrawItem& draw) {
   ubo.normal_matrix = draw.normal_matrix;
   ubo.base_color = draw.base_color;
   ubo.emissive = glm::vec4(draw.emissive, 0.f);
+  ubo.color_tint = draw.color_tint;
+  ubo.emissive_add = draw.emissive_add;
   ubo.metallic = draw.metallic;
   ubo.roughness = draw.roughness;
   ubo.normal_scale = draw.normal_scale;

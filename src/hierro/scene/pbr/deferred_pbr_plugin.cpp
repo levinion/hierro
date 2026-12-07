@@ -25,6 +25,8 @@ namespace {
     glm::mat4 normal_matrix { 1.f };
     glm::vec4 base_color { 1.f };
     glm::vec4 emissive { 0.f };
+    glm::vec4 color_tint { 1.f };
+    glm::vec4 emissive_add { 0.f };
     glm::vec4 material_params { 0.f };
     uint32_t albedo_tex = UINT32_MAX;
     uint32_t albedo_samp = UINT32_MAX;
@@ -38,7 +40,7 @@ namespace {
     uint64_t joint_matrices_address = 0;
   };
 
-  static_assert(sizeof(DeferredGbufferUbo) == 352);
+  static_assert(sizeof(DeferredGbufferUbo) == 384);
 
   struct alignas(16) DeferredLightingUbo {
     glm::mat4 inv_view_proj { 1.f };
@@ -232,6 +234,8 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           ubo.normal_matrix = draw.normal_matrix;
           ubo.base_color = draw.base_color;
           ubo.emissive = glm::vec4(draw.emissive, 0.f);
+          ubo.color_tint = draw.color_tint;
+          ubo.emissive_add = draw.emissive_add;
           ubo.material_params = glm::vec4(
             draw.normal_scale,
             draw.albedo.image != UINT32_MAX && draw.albedo.sampler != UINT32_MAX ? 1.f : 0.f,

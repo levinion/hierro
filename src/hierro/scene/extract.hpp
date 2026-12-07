@@ -25,6 +25,8 @@ struct DrawItem {
   float metallic = 0.f;
   float roughness = 0.5f;
   glm::vec3 emissive { 0.f };
+  glm::vec4 color_tint { 1.f, 1.f, 1.f, 1.f };
+  glm::vec4 emissive_add { 0.f };
   MeshAddress mesh;
   MeshHandle mesh_handle;
   std::vector<glm::mat4> joint_matrices;

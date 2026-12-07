@@ -35,6 +35,8 @@ struct SceneDrawUbo {
   float4x4 normal_matrix;
   float4 base_color;
   float4 emissive;
+  float4 color_tint;
+  float4 emissive_add;
   float metallic;
   float roughness;
   float normal_scale;
@@ -143,6 +145,8 @@ float4 sample_albedo(SceneDrawUbo draw, VSOutput input) {
     SamplerState sampler = hierro_sampler(draw.albedo_samp);
     albedo *= texture.Sample(sampler, input.uv);
   }
+  albedo *= draw.color_tint;
+  albedo.rgb = lerp(albedo.rgb, float3(1.0, 1.0, 1.0), saturate(draw.emissive_add.a));
   return albedo;
 }
 
@@ -219,7 +223,7 @@ float4 shade_fragment(SceneFrameUbo frame, SceneDrawUbo draw, VSOutput input, fl
     frame.sun_color.rgb,
     frame.ibl_intensity
   );
-  float3 hdr = ibl + direct + draw.emissive.rgb;
+  float3 hdr = ibl + direct + draw.emissive.rgb + draw.emissive_add.rgb;
   if (frame.cascades.debug != 0u && frame.cascades.count > 0u) {
     hdr = lerp(hdr, cascade_debug_color(frame.cascades, frame.view, input.world_pos) * 0.6, 0.15);
   }

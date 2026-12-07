@@ -16,6 +16,8 @@ struct GbufferUbo {
   float4x4 normal_matrix;
   float4 base_color;
   float4 emissive;
+  float4 color_tint;
+  float4 emissive_add;
   float4 material_params; // x=normal_scale, y=has_albedo, z=has_mr, w=has_normal
   uint albedo_tex;
   uint albedo_samp;
@@ -112,6 +114,8 @@ float4 sample_albedo(GbufferUbo ubo, VSOut input) {
   if (ubo.material_params.y > 0.5) {
     albedo *= hierro_texture(ubo.albedo_tex).Sample(hierro_sampler(ubo.albedo_samp), input.uv);
   }
+  albedo *= ubo.color_tint;
+  albedo.rgb = lerp(albedo.rgb, float3(1.0, 1.0, 1.0), saturate(ubo.emissive_add.a));
   return albedo;
 }
 
@@ -130,7 +134,7 @@ GBufferOut shade_fragment(VSOut input, float4 albedo) {
   GBufferOut output;
   output.albedo_metallic = float4(albedo.rgb, metallic);
   output.normal_roughness = float4(normal, roughness);
-  output.emissive_mask = float4(ubo.emissive.rgb, 1.0);
+  output.emissive_mask = float4(ubo.emissive.rgb + ubo.emissive_add.rgb, 1.0);
   return output;
 }
 

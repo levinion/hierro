@@ -130,6 +130,14 @@ struct MeshRenderer {
   bool visible = true;
 };
 
+// Per-entity material override applied at shading time. color_tint multiplies
+// the sampled base color, emissive_add.rgb is added to emissive, and
+// emissive_add.a blends the final albedo toward white for hit flashes.
+struct MaterialTint {
+  glm::vec4 color_tint { 1.f, 1.f, 1.f, 1.f };
+  glm::vec4 emissive_add { 0.f, 0.f, 0.f, 0.f };
+};
+
 enum class Visibility : uint8_t {
   Inherited = 0,
   Hidden = 1,

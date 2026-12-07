@@ -231,6 +231,10 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     item.metallic = resolved.metallic;
     item.roughness = resolved.roughness;
     item.emissive = resolved.emissive;
+    if (const auto* tint = registry.try_get<MaterialTint>(entity); tint) {
+      item.color_tint = tint->color_tint;
+      item.emissive_add = tint->emissive_add;
+    }
     ASSIGN_OR_RETURN(item.albedo, resolve_texture(resolved.albedo_texture));
     ASSIGN_OR_RETURN(item.metallic_roughness, resolve_texture(resolved.metallic_roughness_texture));
     ASSIGN_OR_RETURN(item.normal_map, resolve_texture(resolved.normal_texture));
