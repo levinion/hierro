@@ -57,3 +57,23 @@ float ign(float2 pixel, float frame) {
     52.9829189 * frac(0.06711056 * pixel.x + 0.00583715 * pixel.y + frame * 0.61803398875)
   );
 }
+
+// Radial blur direction and edge weight. The blur is strongest near the
+// screen edge and fades to zero at the configured center.
+float2 radial_blur_direction(float2 uv, float2 center) {
+  const float2 delta = center - uv;
+  const float distance = length(delta);
+  return distance > 1e-5 ? delta / distance : float2(0.0, 0.0);
+}
+
+float radial_blur_edge(float2 uv, float2 center) {
+  return smoothstep(0.08, 0.65, length(uv - center));
+}
+
+// Smooth post-tonemap vignette mask in [0, 1]. softness widens the falloff.
+float vignette_mask(float2 uv, float softness) {
+  const float2 centered = (uv - 0.5) * 2.0;
+  const float distance = length(centered);
+  const float soft = clamp(softness, 0.01, 1.0);
+  return smoothstep(1.0 - soft, 1.0, distance);
+}

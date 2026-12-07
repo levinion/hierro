@@ -5,6 +5,7 @@
 #include "hierro/render/resource_id.hpp"
 #include <cstdint>
 #include <filesystem>
+#include <glm/glm.hpp>
 #include <string>
 #include <unordered_map>
 
@@ -29,6 +30,11 @@ struct PostProcessSettings {
   float bloom_threshold = 1.0f;
   float bloom_soft_knee = 0.5f;
   float bloom_intensity = 0.12f;
+  float radial_blur_strength = 0.f;
+  glm::vec2 radial_blur_center { 0.5f, 0.5f };
+  float vignette_strength = 0.f;
+  float vignette_softness = 0.45f;
+  glm::vec3 vignette_color { 0.f, 0.f, 0.f };
 };
 
 inline void apply_preset(PostProcessSettings& settings, PostProcessPreset preset) {
@@ -40,6 +46,8 @@ inline void apply_preset(PostProcessSettings& settings, PostProcessPreset preset
       settings.enable_bloom = false;
       settings.exposure = 1.f;
       settings.bloom_intensity = 0.f;
+      settings.radial_blur_strength = 0.f;
+      settings.vignette_strength = 0.f;
       break;
     case PostProcessPreset::Neutral:
       settings.enabled = true;
@@ -49,6 +57,8 @@ inline void apply_preset(PostProcessSettings& settings, PostProcessPreset preset
       settings.bloom_threshold = 1.f;
       settings.bloom_soft_knee = 0.5f;
       settings.bloom_intensity = 0.08f;
+      settings.radial_blur_strength = 0.f;
+      settings.vignette_strength = 0.f;
       break;
     case PostProcessPreset::Cinematic:
       settings.enabled = true;
@@ -58,6 +68,8 @@ inline void apply_preset(PostProcessSettings& settings, PostProcessPreset preset
       settings.bloom_threshold = 0.8f;
       settings.bloom_soft_knee = 0.65f;
       settings.bloom_intensity = 0.22f;
+      settings.radial_blur_strength = 0.f;
+      settings.vignette_strength = 0.f;
       break;
   }
 }

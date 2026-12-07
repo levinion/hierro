@@ -1117,6 +1117,11 @@ hierro::Status run_post_process_hdr() {
   post.enable_bloom = true;
   app.add_plugin<hierro::PostProcessPlugin>(post);
   app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
+  auto& settings = app.world().ensure_resource<hierro::PostProcessSettings>();
+  settings.radial_blur_strength = 0.75f;
+  settings.vignette_strength = 0.6f;
+  settings.vignette_softness = 0.3f;
+  settings.vignette_color = { 0.2f, 0.f, 0.f };
   RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();

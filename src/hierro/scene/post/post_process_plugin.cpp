@@ -39,10 +39,18 @@ namespace {
     float exposure = 1.f;
     float bloom_intensity = 0.12f;
     float has_bloom = 0.f;
+    float radial_blur_strength = 0.f;
+    float radial_center_x = 0.5f;
+    float radial_center_y = 0.5f;
+    float vignette_strength = 0.f;
+    float vignette_softness = 0.45f;
+    float vignette_r = 0.f;
+    float vignette_g = 0.f;
+    float vignette_b = 0.f;
     float pad0 = 0.f;
   };
 
-  static_assert(sizeof(TonemapPush) == 32);
+  static_assert(sizeof(TonemapPush) == 64);
 
   void push_bloom(RenderContext& ctx, const BloomPush& push) {
     ctx.push_data(push);
@@ -64,7 +72,8 @@ std::vector<PluginId> PostProcessPlugin::requires_plugins() const {
 }
 
 std::vector<std::string_view> PostProcessPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "ssr", "ssgi", "anti_aliasing", "transparent_renderer" };
+  return { "main_renderer",        "skybox",       "ssr", "ssgi", "anti_aliasing",
+           "transparent_renderer", "scene_effects" };
 }
 
 hierro::Status PostProcessPlugin::build(App& app) {
@@ -94,6 +103,14 @@ hierro::Status PostProcessPlugin::build(App& app) {
         }
         ui.slider_float("Bloom threshold", settings->bloom_threshold, 0.f, 4.f);
         ui.slider_float("Bloom intensity", settings->bloom_intensity, 0.f, 1.f);
+        ui.slider_float("Radial blur", settings->radial_blur_strength, 0.f, 1.f);
+        ui.slider_float("Radial blur center X", settings->radial_blur_center.x, 0.f, 1.f);
+        ui.slider_float("Radial blur center Y", settings->radial_blur_center.y, 0.f, 1.f);
+        ui.slider_float("Vignette", settings->vignette_strength, 0.f, 1.f);
+        ui.slider_float("Vignette softness", settings->vignette_softness, 0.f, 1.f);
+        ui.slider_float("Vignette red", settings->vignette_color.r, 0.f, 1.f);
+        ui.slider_float("Vignette green", settings->vignette_color.g, 0.f, 1.f);
+        ui.slider_float("Vignette blue", settings->vignette_color.b, 0.f, 1.f);
       }
     );
   });
@@ -288,6 +305,14 @@ hierro::Status PostProcessPlugin::build(App& app) {
         push.has_bloom =
           has_bloom && settings.enabled && settings.bloom_enabled && settings.enable_bloom ? 1.f
                                                                                            : 0.f;
+        push.radial_blur_strength = settings.enabled ? settings.radial_blur_strength : 0.f;
+        push.radial_center_x = settings.radial_blur_center.x;
+        push.radial_center_y = settings.radial_blur_center.y;
+        push.vignette_strength = settings.enabled ? settings.vignette_strength : 0.f;
+        push.vignette_softness = settings.vignette_softness;
+        push.vignette_r = settings.vignette_color.r;
+        push.vignette_g = settings.vignette_color.g;
+        push.vignette_b = settings.vignette_color.b;
         ctx.push_data(push);
         ctx.draw(3);
         return hierro::Ok();
