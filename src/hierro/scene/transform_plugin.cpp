@@ -9,6 +9,17 @@
 
 namespace hierro {
 namespace {
+  // Last local Transform observed by the propagation system. It is the
+  // backstop for callers that mutate registry.get<Transform>() directly and
+  // never reach World::mark_changed().
+  struct TransformSnapshotState {
+    std::unordered_map<entt::entity, Transform> last_local;
+  };
+
+  bool same_transform(const Transform& a, const Transform& b) {
+    return a.position == b.position && a.rotation == b.rotation && a.scale == b.scale;
+  }
+
   bool has_valid_parent(const entt::registry& registry, entt::entity entity) {
     const auto* parent = registry.try_get<Parent>(entity);
     return parent && parent->entity != entt::null && registry.valid(parent->entity);
@@ -142,6 +153,32 @@ void update_world_transforms(entt::registry& registry) {
 
 void update_world_transforms_incremental(World& world) {
   auto& registry = world.registry();
+  auto& snapshots = world.ensure_resource<TransformSnapshotState>();
+
+  // Drop snapshots whose entity lost Transform or was destroyed. EnTT entity
+  // ids carry a generation, so a recycled slot never compares equal to an old
+  // snapshot.
+  std::erase_if(snapshots.last_local, [&](const auto& entry) {
+    return !registry.valid(entry.first) || !registry.all_of<Transform>(entry.first);
+  });
+
+  std::unordered_set<entt::entity> dirty;
+  for (auto entity : registry.view<Transform>()) {
+    if (!registry.all_of<WorldTransform>(entity)) {
+      registry.emplace<WorldTransform>(entity);
+      dirty.insert(entity);
+    }
+    const auto& local = registry.get<Transform>(entity);
+    const auto found = snapshots.last_local.find(entity);
+    if (found == snapshots.last_local.end()) {
+      snapshots.last_local.emplace(entity, local);
+      dirty.insert(entity);
+    } else if (!same_transform(found->second, local)) {
+      found->second = local;
+      dirty.insert(entity);
+    }
+  }
+
   auto* transform_changes = world.try_change_tracker<Transform>();
   auto* parent_changes = world.try_change_tracker<Parent>();
   if (!transform_changes || !parent_changes) {
@@ -149,11 +186,6 @@ void update_world_transforms_incremental(World& world) {
     return;
   }
 
-  std::unordered_set<entt::entity> dirty;
-  for (auto entity : registry.view<Transform>(entt::exclude<WorldTransform>)) {
-    registry.emplace<WorldTransform>(entity);
-    dirty.insert(entity);
-  }
   if (!transform_changes->any() && !parent_changes->any() && dirty.empty()) {
     return;
   }
@@ -343,12 +375,17 @@ hierro::Status TransformPlugin::build(App& app) {
   for (auto entity : app.world().registry().view<Parent>()) {
     app.world().mark_changed<Parent>(entity);
   }
-  app.add_system(Stage::PostUpdate, [](World& world) -> hierro::Status {
-    update_world_transforms_incremental(world);
-    update_visibility(world.registry());
-    update_billboards(world.registry());
-    return hierro::Ok();
-  });
+  app
+    .add_system(
+      Stage::TransformPropagate,
+      [](World& world) -> hierro::Status {
+        update_world_transforms_incremental(world);
+        update_visibility(world.registry());
+        update_billboards(world.registry());
+        return hierro::Ok();
+      }
+    )
+    .in_set<TransformPlugin>();
   app.add_system(Stage::Last, [](World& world) -> hierro::Status {
     if (auto* tracker = world.try_change_tracker<Transform>(); tracker) {
       tracker->clear();

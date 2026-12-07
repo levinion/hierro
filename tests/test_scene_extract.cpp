@@ -166,7 +166,7 @@ hierro::Status run_transform_plugin() {
   const auto actual = registry.get<hierro::WorldTransform>(child).matrix;
   test::check(
     matrix_near(expected, actual),
-    "TransformPlugin updates WorldTransform in PostUpdate"
+    "TransformPlugin updates WorldTransform during TransformPropagate"
   );
   return hierro::Ok();
 }
@@ -179,20 +179,69 @@ hierro::Status run_incremental_transform() {
   const auto child = world.spawn(hierro::Transform { .position = { 0.f, 2.f, 0.f } });
   world.set_parent(child, parent);
 
+  bool push_post_update = true;
+  app.add_system(hierro::Stage::PostUpdate, [parent, &push_post_update](hierro::World& target) {
+    if (push_post_update) {
+      target.get_mut<hierro::Transform>(parent).position = { 5.f, 0.f, 0.f };
+    }
+  });
+
   RETURN_IF_ERROR(app.update());
   const auto first = world.registry().get<hierro::WorldTransform>(child).matrix;
   const auto expected_first = world.registry().get<hierro::Transform>(parent).matrix()
     * world.registry().get<hierro::Transform>(child).matrix();
   test::check(matrix_near(expected_first, first), "incremental transforms initialize children");
-
-  world.registry().get<hierro::Transform>(parent).position = { 3.f, 0.f, 0.f };
-  world.mark_changed<hierro::Transform>(parent);
-  RETURN_IF_ERROR(app.update());
-  const auto expected = world.registry().get<hierro::Transform>(parent).matrix()
-    * world.registry().get<hierro::Transform>(child).matrix();
   test::check(
-    matrix_near(expected, world.registry().get<hierro::WorldTransform>(child).matrix),
-    "incremental transforms propagate parent changes to children"
+    std::abs(expected_first[3].x - 5.f) < 0.0001f,
+    "PostUpdate Transform writes propagate in the same frame through TransformPropagate"
+  );
+  push_post_update = false;
+
+  auto child_follows = [&](float expected_x) -> bool {
+    const auto expected = world.registry().get<hierro::Transform>(parent).matrix()
+      * world.registry().get<hierro::Transform>(child).matrix();
+    return matrix_near(expected, world.registry().get<hierro::WorldTransform>(child).matrix)
+      && std::abs(expected[3].x - expected_x) < 0.0001f;
+  };
+
+  world.get_mut<hierro::Transform>(parent).position = { 7.f, 0.f, 0.f };
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    child_follows(7.f),
+    "World::get_mut marks the component dirty and propagates to children"
+  );
+
+  auto* mutable_parent = world.try_get_mut<hierro::Transform>(parent);
+  test::check(mutable_parent != nullptr, "World::try_get_mut resolves a live component");
+  if (mutable_parent) {
+    mutable_parent->position = { 9.f, 0.f, 0.f };
+  }
+  RETURN_IF_ERROR(app.update());
+  test::check(child_follows(9.f), "World::try_get_mut marks the component dirty");
+
+  const auto modified = world.modify<hierro::Transform>(parent, [](hierro::Transform& transform) {
+    transform.position = { 11.f, 0.f, 0.f };
+  });
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    modified && child_follows(11.f),
+    "World::modify runs the callback and marks the component dirty"
+  );
+
+  // Bypass get_mut/mark_changed entirely: the TransformPropagate snapshot
+  // backstop must still notice the raw write in this frame.
+  world.registry().get<hierro::Transform>(parent).position = { 13.f, 0.f, 0.f };
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    child_follows(13.f),
+    "direct registry.get<Transform> writes are caught by the propagation snapshot"
+  );
+
+  const auto bare = world.spawn();
+  test::check(
+    !world.modify<hierro::Transform>(bare, [](hierro::Transform&) {})
+      && world.try_get_mut<hierro::Transform>(bare) == nullptr,
+    "mutability helpers reject entities without the component"
   );
 
   // A clean frame must not overwrite derived data: this proves the O(1) early

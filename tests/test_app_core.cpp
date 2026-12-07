@@ -357,18 +357,21 @@ hierro::Status run_stage_order() {
   add(hierro::Stage::PreUpdate, "pre");
   add(hierro::Stage::Update, "update");
   add(hierro::Stage::PostUpdate, "post");
+  add(hierro::Stage::TransformPropagate, "propagate");
   add(hierro::Stage::RenderExtract, "extract");
   add(hierro::Stage::Render, "render");
   add(hierro::Stage::Last, "last");
 
   RETURN_IF_ERROR(app.update());
-  const std::vector<std::string> first_expected { "startup", "first",   "pre",    "update",
-                                                  "post",    "extract", "render", "last" };
+  const std::vector<std::string> first_expected {
+    "startup", "first", "pre", "update", "post", "propagate", "extract", "render", "last",
+  };
   test::check(order == first_expected, "Startup runs once before the first frame stages");
 
   RETURN_IF_ERROR(app.update());
-  const std::vector<std::string> second_expected { "first",   "pre",    "update", "post",
-                                                   "extract", "render", "last" };
+  const std::vector<std::string> second_expected {
+    "first", "pre", "update", "post", "propagate", "extract", "render", "last",
+  };
   auto expected = first_expected;
   expected.insert(expected.end(), second_expected.begin(), second_expected.end());
   test::check(

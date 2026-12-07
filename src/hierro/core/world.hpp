@@ -6,6 +6,7 @@
 #include "hierro/core/events.hpp"
 #include "hierro/core/hierarchy.hpp"
 #include <algorithm>
+#include <functional>
 #include <vector>
 #include <cstdio>
 #include <cstdlib>
@@ -104,6 +105,36 @@ public:
     if (this->registry_.valid(entity) && this->registry_.all_of<T>(entity)) {
       this->registry_.patch<T>(entity, [](T&) {});
     }
+  }
+
+  // Mutable component access that participates in change tracking. Prefer
+  // these helpers over registry.get<T>() so downstream derived state (for
+  // example TransformPropagate) sees the write in the same frame.
+  template<typename T>
+  T& get_mut(entt::entity entity) {
+    T& component = this->registry_.get<T>(entity);
+    this->mark_changed<T>(entity);
+    return component;
+  }
+
+  template<typename T>
+  T* try_get_mut(entt::entity entity) {
+    T* component = this->registry_.try_get<T>(entity);
+    if (component) {
+      this->mark_changed<T>(entity);
+    }
+    return component;
+  }
+
+  template<typename T, typename Fn>
+  bool modify(entt::entity entity, Fn&& fn) {
+    T* component = this->registry_.try_get<T>(entity);
+    if (!component) {
+      return false;
+    }
+    std::invoke(std::forward<Fn>(fn), *component);
+    this->mark_changed<T>(entity);
+    return true;
   }
 
   template<typename T, typename Fn>

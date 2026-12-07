@@ -435,10 +435,13 @@ hierro::Status AnimationPlugin::build(App& app) {
     )
     .after<TransformPlugin>();
 
-  app.add_system(
-       Stage::PostUpdate,
-       [pool](World& world) { update_joint_matrices(world, pool); }
-  ).after<TransformPlugin>();
+  app
+    .add_system(
+      Stage::TransformPropagate,
+      [pool](World& world) { update_joint_matrices(world, pool); }
+    )
+    .in_set<TransformPlugin>()
+    .after<TransformPlugin>();
 
   return hierro::Ok();
 }

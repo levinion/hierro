@@ -344,7 +344,8 @@ hierro::Status Schedule::run_frame(World& world) {
   }
 
   constexpr Stage stages[] = {
-    Stage::Update, Stage::PostUpdate, Stage::RenderExtract, Stage::Render, Stage::Last,
+    Stage::Update,        Stage::PostUpdate, Stage::TransformPropagate,
+    Stage::RenderExtract, Stage::Render,     Stage::Last,
   };
   for (const auto stage : stages) {
     RETURN_IF_ERROR(this->run_stage(stage, world));

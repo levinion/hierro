@@ -23,6 +23,7 @@ enum class Stage : uint8_t {
   FixedUpdate,
   Update,
   PostUpdate,
+  TransformPropagate,
   RenderExtract,
   Render,
   Last,
