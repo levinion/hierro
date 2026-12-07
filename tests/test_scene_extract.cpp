@@ -1042,11 +1042,11 @@ hierro::Status run_async_gltf_loading() {
   );
   RETURN_IF_ERROR(app.finish());
   auto& server = app.world().resource<hierro::AssetServer>();
-  const auto handle = server.load<hierro::GltfScene>(app.world(), gltf_path);
-  test::check(handle.valid(), "AssetServer returns a GltfScene handle");
+  const auto handle = server.load<hierro::GltfAsset>(app.world(), gltf_path);
+  test::check(handle.valid(), "AssetServer returns a GltfAsset handle");
   test::check(
     server.load_state(handle) == hierro::LoadState::Loading,
-    "GltfScene begins in Loading"
+    "GltfAsset begins in Loading"
   );
   for (uint32_t frame = 0; frame < 2000 && server.load_state(handle) == hierro::LoadState::Loading;
        ++frame) {
@@ -1055,20 +1055,24 @@ hierro::Status run_async_gltf_loading() {
   }
   test::check(
     server.load_state(handle) == hierro::LoadState::Loaded,
-    "AssetServer completes async glTF loading"
+    "AssetServer completes async glTF blueprint loading"
   );
-  auto* scenes = app.world().try_resource<hierro::Assets<hierro::GltfScene>>();
-  test::check(scenes != nullptr && scenes->contains(handle), "GltfScene is committed");
-  const auto* scene_asset = scenes ? scenes->get(handle) : nullptr;
+  auto* assets = app.world().try_resource<hierro::Assets<hierro::GltfAsset>>();
+  test::check(assets != nullptr && assets->contains(handle), "GltfAsset blueprint is committed");
+  const auto* asset = assets ? assets->get(handle) : nullptr;
   test::check(
-    scene_asset && scene_asset->path == gltf_path && scene_asset->entity_count == 2
-      && scene_asset->mesh_count == 1 && scene_asset->root != entt::null,
-    "GltfScene carries path, counts and the instance root"
+    asset && asset->path == gltf_path && asset->nodes.size() == 1 && asset->roots.size() == 1
+      && asset->meshes.size() == 1,
+    "GltfAsset carries path and CPU node topology"
+  );
+  test::check(
+    asset && asset->nodes[0].primitives.size() == 1 && asset->nodes[0].primitives[0].mesh.valid(),
+    "GltfAsset binds shared primitive handles"
   );
   const auto& events =
-    app.world().resource<hierro::Events<hierro::AssetEvent<hierro::GltfScene>>>();
+    app.world().resource<hierro::Events<hierro::AssetEvent<hierro::GltfAsset>>>();
   bool found = false;
-  const auto consume = [&](const hierro::AssetEvent<hierro::GltfScene>& value) {
+  const auto consume = [&](const hierro::AssetEvent<hierro::GltfAsset>& value) {
     found = found || (value.handle == handle && value.kind == hierro::AssetEventKind::Added);
   };
   for (const auto& value : events.previous()) {
@@ -1077,19 +1081,68 @@ hierro::Status run_async_gltf_loading() {
   for (const auto& value : events.current()) {
     consume(value);
   }
-  test::check(found, "AssetServer emits Added for the glTF scene");
+  test::check(found, "AssetServer emits Added for the glTF blueprint");
 
   auto loaded = hierro::load_gltf(app.world(), gltf_path, "sync");
   test::check(static_cast<bool>(loaded), "sync glTF wrapper still works");
-  if (loaded && scene_asset) {
+  if (loaded && asset) {
     test::check(
-      loaded->entities.size() == scene_asset->entity_count
-        && loaded->meshes.size() == scene_asset->mesh_count,
-      "async and sync glTF entity/mesh counts agree"
+      loaded->nodes.size() == asset->nodes.size() && loaded->meshes.size() == asset->meshes.size(),
+      "async and sync glTF node/mesh counts agree"
     );
   }
 
-  const auto missing = server.load<hierro::GltfScene>(app.world(), directory / "missing.gltf");
+  if (asset) {
+    ASSIGN_OR_RETURN(auto first, hierro::instantiate_gltf(app.world(), *asset));
+    ASSIGN_OR_RETURN(auto second, hierro::instantiate_gltf(app.world(), *asset));
+    test::check(
+      first.root != second.root && first.root != entt::null && second.root != entt::null,
+      "instantiate_gltf creates independent roots"
+    );
+    test::check(
+      std::find(first.entities.begin(), first.entities.end(), second.root) == first.entities.end()
+        && std::find(second.entities.begin(), second.entities.end(), first.root)
+          == second.entities.end(),
+      "instantiated glTF trees do not share entities"
+    );
+    test::check(
+      first.nodes.size() == asset->nodes.size() && second.nodes.size() == asset->nodes.size()
+        && first.nodes[0] != second.nodes[0],
+      "instantiated glTF node maps are independent"
+    );
+    const auto shared_mesh = asset->nodes[0].primitives[0].mesh;
+    const auto shared_material = asset->nodes[0].primitives[0].material;
+    const auto* first_renderer =
+      app.world().registry().try_get<hierro::MeshRenderer>(first.nodes[0]);
+    const auto* second_renderer =
+      app.world().registry().try_get<hierro::MeshRenderer>(second.nodes[0]);
+    test::check(
+      first_renderer && second_renderer && first_renderer->mesh == shared_mesh
+        && second_renderer->mesh == shared_mesh && first_renderer->material == shared_material
+        && second_renderer->material == shared_material,
+      "instances share blueprint mesh and material handles"
+    );
+
+    auto* render = app.world().try_resource<hierro::RenderDevice>();
+    const uint32_t mesh_refs = render ? render->resources().ref_count(shared_mesh) : 0u;
+    app.world().despawn_recursive(first.root);
+    const uint32_t mesh_refs_after_one = render ? render->resources().ref_count(shared_mesh) : 0u;
+    test::check(
+      render && render->resources().get(shared_mesh) != nullptr && mesh_refs_after_one < mesh_refs,
+      "destroying one instance only decrements shared mesh references"
+    );
+    test::check(
+      app.world().registry().valid(second.root) && app.world().registry().valid(second.nodes[0]),
+      "destroying one instance leaves the other tree intact"
+    );
+    app.world().despawn_recursive(second.root);
+    test::check(
+      render && render->resources().get(shared_mesh) != nullptr,
+      "the cached blueprint keeps shared GPU resources alive"
+    );
+  }
+
+  const auto missing = server.load<hierro::GltfAsset>(app.world(), directory / "missing.gltf");
   for (uint32_t frame = 0; frame < 2000 && server.load_state(missing) == hierro::LoadState::Loading;
        ++frame) {
     RETURN_IF_ERROR(app.update());
@@ -1101,6 +1154,8 @@ hierro::Status run_async_gltf_loading() {
   );
   test::check(!server.last_error(missing).empty(), "missing async glTF stores an error message");
 
+  auto* scene_render = app.world().try_resource<hierro::RenderDevice>();
+  const auto meshes_before_roots = scene_render ? scene_render->resources().stats().meshes : 0u;
   const auto sync_root = app.world().spawn(
     hierro::Transform {},
     hierro::Visibility::Hidden,
@@ -1112,6 +1167,7 @@ hierro::Status run_async_gltf_loading() {
     root.state == hierro::SceneRootState::Ready && root.instance_root != entt::null,
     "SceneRoot sync loading becomes Ready"
   );
+  test::check(root.handle == handle, "SceneRoot reuses the cached glTF blueprint");
   test::check(
     app.world().registry().try_get<hierro::Parent>(root.instance_root) != nullptr
       && app.world().registry().get<hierro::Parent>(root.instance_root).entity == sync_root,
@@ -1123,26 +1179,22 @@ hierro::Status run_async_gltf_loading() {
     inherited != nullptr && !inherited->visible,
     "SceneRoot hierarchy inherits Hidden visibility from its parent"
   );
+  const auto sync_instance_root = root.instance_root;
 
+  // The same path is already cached, so a second SceneRoot instantiates
+  // immediately instead of queueing another load.
   const auto async_root =
     app.world().spawn(hierro::Transform {}, hierro::SceneRoot(gltf_path, false));
   RETURN_IF_ERROR(app.update());
+  const auto& async_state = app.world().registry().get<hierro::SceneRoot>(async_root);
   test::check(
-    app.world().registry().get<hierro::SceneRoot>(async_root).state
-      == hierro::SceneRootState::Loading,
-    "SceneRoot async loading starts through AssetServer"
+    async_state.state == hierro::SceneRootState::Ready && async_state.instance_root != entt::null
+      && async_state.instance_root != sync_instance_root,
+    "second SceneRoot instantiates an independent tree from the cache"
   );
-  for (uint32_t frame = 0; frame < 2000
-       && app.world().registry().get<hierro::SceneRoot>(async_root).state
-         == hierro::SceneRootState::Loading;
-       ++frame) {
-    RETURN_IF_ERROR(app.update());
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
   test::check(
-    app.world().registry().get<hierro::SceneRoot>(async_root).state
-      == hierro::SceneRootState::Ready,
-    "SceneRoot async loading completes"
+    scene_render && scene_render->resources().stats().meshes == meshes_before_roots,
+    "SceneRoots sharing a path perform zero duplicate GPU mesh uploads"
   );
 
   const auto missing_root =
@@ -1176,11 +1228,11 @@ hierro::Status run_async_gltf_loading() {
     server.load_state(orphan_handle) == hierro::LoadState::Loaded,
     "orphan SceneRoot load completes after its entity is despawned"
   );
-  auto* orphan_scenes = app.world().try_resource<hierro::Assets<hierro::GltfScene>>();
-  const auto* orphan_scene = orphan_scenes ? orphan_scenes->get(orphan_handle) : nullptr;
+  auto* orphan_assets = app.world().try_resource<hierro::Assets<hierro::GltfAsset>>();
+  const auto* orphan_asset = orphan_assets ? orphan_assets->get(orphan_handle) : nullptr;
   test::check(
-    orphan_scene && !app.world().registry().valid(orphan_scene->root),
-    "orphan SceneRoot completion cleans up its detached instance root"
+    orphan_asset && orphan_asset->path == orphan_path && !orphan_asset->nodes.empty(),
+    "orphan SceneRoot completion caches a reusable blueprint without spawning entities"
   );
 
   std::filesystem::remove_all(directory, fs_error);

@@ -3,6 +3,7 @@
 #include "hierro/core/handle.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -102,6 +103,26 @@ public:
 
   size_t size() const {
     return this->size_;
+  }
+
+  template<typename Fn>
+  void each(Fn&& fn) {
+    for (uint32_t index = 0; index < this->slots_.size(); ++index) {
+      auto& slot = this->slots_[index];
+      if (slot.value) {
+        std::invoke(fn, Handle<T> { index, slot.generation }, *slot.value);
+      }
+    }
+  }
+
+  template<typename Fn>
+  void each(Fn&& fn) const {
+    for (uint32_t index = 0; index < this->slots_.size(); ++index) {
+      const auto& slot = this->slots_[index];
+      if (slot.value) {
+        std::invoke(fn, Handle<T> { index, slot.generation }, *slot.value);
+      }
+    }
   }
 
 private:

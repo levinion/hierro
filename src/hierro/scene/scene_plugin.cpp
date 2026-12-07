@@ -7,6 +7,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/core/debug_panel.hpp"
+#include <algorithm>
 #include <array>
 #include <unordered_map>
 #include <chrono>
@@ -132,6 +133,22 @@ struct ScenePlugin::State {
     (void)inserted;
   }
 
+  bool material_pinned(entt::registry& registry, MaterialHandle handle) const {
+    const auto* assets = registry.ctx().find<Assets<GltfAsset>>();
+    if (!assets) {
+      return false;
+    }
+    bool pinned = false;
+    assets->each([&](Handle<GltfAsset>, const GltfAsset& asset) {
+      if (pinned) {
+        return;
+      }
+      pinned =
+        std::find(asset.materials.begin(), asset.materials.end(), handle) != asset.materials.end();
+    });
+    return pinned;
+  }
+
   void release_material(entt::registry& registry, MaterialHandle handle) {
     if (!handle.valid()) {
       return;
@@ -143,6 +160,7 @@ struct ScenePlugin::State {
     if (--found->second.count > 0) {
       return;
     }
+    const bool pinned = this->material_pinned(registry, handle);
     if (found->second.textures_retained) {
       if (auto* resources = this->resources(registry); resources) {
         for (const auto texture : found->second.textures) {
@@ -151,8 +169,13 @@ struct ScenePlugin::State {
       }
     }
     this->material_refs.erase(found);
-    if (auto* assets = this->materials(registry); assets) {
-      assets->remove(handle);
+    // A cached glTF blueprint still owns this material even when the last
+    // SceneRoot instance is destroyed. The blueprint's texture retains keep
+    // the GPU resources alive until the blueprint itself is unloaded.
+    if (!pinned) {
+      if (auto* assets = this->materials(registry); assets) {
+        assets->remove(handle);
+      }
     }
   }
 
@@ -196,7 +219,7 @@ struct ScenePlugin::State {
 
   std::unordered_map<entt::entity, Binding> bindings;
   std::unordered_map<MaterialHandle, MaterialRef> material_refs;
-  std::unordered_map<entt::entity, Handle<GltfScene>> pending_loads;
+  std::unordered_map<entt::entity, Handle<GltfAsset>> pending_loads;
   entt::connection on_construct_;
   entt::connection on_update_;
   entt::connection on_destroy_;
@@ -211,13 +234,13 @@ ScenePlugin::~ScenePlugin() = default;
 
 hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<Assets<StandardMaterial>>();
-  app.world().ensure_resource<Assets<GltfScene>>();
-  app.add_event<AssetEvent<GltfScene>>();
+  app.world().ensure_resource<Assets<GltfAsset>>();
+  app.add_event<AssetEvent<GltfAsset>>();
   if (!this->state_) {
     this->state_ = std::make_unique<State>(app.world().registry());
   }
   if (auto* server = app.world().try_resource<AssetServer>(); server) {
-    server->register_loader<GltfScene, GltfLoadJob>(
+    server->register_loader<GltfAsset, GltfLoadJob>(
       { ".gltf", ".glb" },
       [](const std::filesystem::path& path) -> hierro::StatusOr<GltfLoadJob> {
         const auto started = std::chrono::steady_clock::now();
@@ -232,27 +255,73 @@ hierro::Status ScenePlugin::build(App& app) {
           std::chrono::duration<float>(elapsed).count() * 1000.f,
         };
       },
-      [](World& world, GltfLoadJob&& job) -> hierro::StatusOr<GltfScene> {
+      [](World& world, GltfLoadJob&& job) -> hierro::StatusOr<GltfAsset> {
         auto* render = world.try_resource<RenderDevice>();
         if (!render) {
           return hierro::FailedPrecondition("ScenePlugin glTF commit requires RenderDevice");
         }
-        auto loaded = commit_gltf(world, std::move(job.parsed));
-        if (!loaded) {
-          return std::unexpected(loaded.error());
+        auto asset = build_gltf_asset(world, std::move(job.parsed), "", true);
+        if (!asset) {
+          return std::unexpected(asset.error());
         }
-        return GltfScene {
-          std::move(job.path),
-          static_cast<uint32_t>(loaded->entities.size()),
-          static_cast<uint32_t>(loaded->meshes.size()),
-          static_cast<uint32_t>(loaded->textures.size()),
-          job.elapsed_ms,
-          loaded->root,
-        };
+        asset->path = job.path;
+        asset->elapsed_ms = job.elapsed_ms;
+        return std::move(*asset);
       }
     );
   }
-  app.add_system(Stage::PreUpdate, [this](World& world) -> hierro::Status {
+
+  const auto instantiate_from_handle =
+    [this](World& world, entt::entity entity, SceneRoot& root, Handle<GltfAsset> handle) -> bool {
+    auto* assets = world.try_resource<Assets<GltfAsset>>();
+    const auto* asset = assets ? assets->get(handle) : nullptr;
+    if (!asset) {
+      root.state = SceneRootState::Failed;
+      root.error = "cached glTF blueprint is not available";
+      if (this->state_) {
+        this->state_->pending_loads.erase(entity);
+      }
+      std::fprintf(
+        stderr,
+        "[scene] failed to instantiate %s: %s\n",
+        root.path.string().c_str(),
+        root.error.c_str()
+      );
+      return false;
+    }
+    auto instance = instantiate_gltf(world, *asset, entity);
+    if (!instance) {
+      root.state = SceneRootState::Failed;
+      root.error = instance.error().message;
+      if (this->state_) {
+        this->state_->pending_loads.erase(entity);
+      }
+      std::fprintf(
+        stderr,
+        "[scene] failed to instantiate %s: %s\n",
+        root.path.string().c_str(),
+        root.error.c_str()
+      );
+      return false;
+    }
+    root.handle = handle;
+    root.instance_root = instance->root;
+    root.state = SceneRootState::Ready;
+    if (this->state_) {
+      this->state_->pending_loads.erase(entity);
+    }
+    std::fprintf(
+      stderr,
+      "[scene] %s: entities=%u meshes=%u textures=%u\n",
+      asset->path.filename().string().c_str(),
+      static_cast<uint32_t>(instance->entities.size()),
+      static_cast<uint32_t>(asset->meshes.size()),
+      static_cast<uint32_t>(asset->textures.size())
+    );
+    return true;
+  };
+
+  app.add_system(Stage::PreUpdate, [this, instantiate_from_handle](World& world) -> hierro::Status {
     auto& registry = world.registry();
     auto view = registry.view<SceneRoot>();
     for (const auto entity : view) {
@@ -264,40 +333,18 @@ hierro::Status ScenePlugin::build(App& app) {
           std::fprintf(stderr, "[scene] failed to load scene root: %s\n", root.error.c_str());
           continue;
         }
-        if (root.sync) {
-          const auto prefix = "scene_root_" + std::to_string(static_cast<uint64_t>(entity));
-          auto loaded = load_gltf(world, root.path, prefix);
-          if (!loaded) {
-            root.state = SceneRootState::Failed;
-            root.error = loaded.error().message;
-            std::fprintf(
-              stderr,
-              "[scene] failed to load %s: %s\n",
-              root.path.string().c_str(),
-              root.error.c_str()
-            );
-            continue;
-          }
-          world.set_parent(loaded->root, entity);
-          root.instance_root = loaded->root;
-          root.state = SceneRootState::Ready;
-          std::fprintf(
-            stderr,
-            "[scene] %s: entities=%u meshes=%u textures=%u (sync)\n",
-            root.path.filename().string().c_str(),
-            static_cast<uint32_t>(loaded->entities.size()),
-            static_cast<uint32_t>(loaded->meshes.size()),
-            static_cast<uint32_t>(loaded->textures.size())
-          );
+        // Reuse a blueprint that was already uploaded by any other SceneRoot,
+        // whether it arrived synchronously or through AssetServer.
+        if (const auto cached = find_cached_gltf_asset(world, root.path); cached.valid()) {
+          (void)instantiate_from_handle(world, entity, root, cached);
           continue;
         }
         auto* server = world.try_resource<AssetServer>();
-        if (!server) {
-          const auto prefix = "scene_root_" + std::to_string(static_cast<uint64_t>(entity));
-          auto loaded = load_gltf(world, root.path, prefix);
-          if (!loaded) {
+        if (root.sync || !server) {
+          auto handle = load_gltf_asset(world, root.path);
+          if (!handle) {
             root.state = SceneRootState::Failed;
-            root.error = loaded.error().message;
+            root.error = handle.error().message;
             std::fprintf(
               stderr,
               "[scene] failed to load %s: %s\n",
@@ -306,20 +353,10 @@ hierro::Status ScenePlugin::build(App& app) {
             );
             continue;
           }
-          world.set_parent(loaded->root, entity);
-          root.instance_root = loaded->root;
-          root.state = SceneRootState::Ready;
-          std::fprintf(
-            stderr,
-            "[scene] %s: entities=%u meshes=%u textures=%u (no AssetServer)\n",
-            root.path.filename().string().c_str(),
-            static_cast<uint32_t>(loaded->entities.size()),
-            static_cast<uint32_t>(loaded->meshes.size()),
-            static_cast<uint32_t>(loaded->textures.size())
-          );
+          (void)instantiate_from_handle(world, entity, root, *handle);
           continue;
         }
-        root.handle = server->load<GltfScene>(world, root.path);
+        root.handle = server->load<GltfAsset>(world, root.path);
         if (!root.handle.valid()) {
           root.state = SceneRootState::Failed;
           root.error = "AssetServer could not start loading " + root.path.string();
@@ -352,59 +389,15 @@ hierro::Status ScenePlugin::build(App& app) {
       if (!root.handle.valid()) {
         root.state = SceneRootState::Failed;
         root.error = "SceneRoot has no valid asset handle";
+        if (this->state_) {
+          this->state_->pending_loads.erase(entity);
+        }
         continue;
       }
       switch (server->load_state(root.handle)) {
-        case LoadState::Loaded: {
-          auto* scenes = world.try_resource<Assets<GltfScene>>();
-          auto* scene = scenes ? scenes->get(root.handle) : nullptr;
-          if (!scene || scene->root == entt::null) {
-            root.state = SceneRootState::Failed;
-            root.error = "AssetServer committed an empty glTF scene";
-            break;
-          }
-          // If the cached GltfScene root is already owned by another SceneRoot
-          // or was despawned by an earlier instance, instantiate a fresh copy so
-          // multiple SceneRoots sharing the same path never steal or corrupt each other.
-          entt::entity instance_root = scene->root;
-          const bool root_available =
-            registry.valid(instance_root) && !registry.all_of<Parent>(instance_root);
-          if (!root_available) {
-            const auto prefix = "scene_root_" + std::to_string(static_cast<uint64_t>(entity));
-            auto loaded = load_gltf(world, root.path, prefix);
-            if (!loaded) {
-              root.state = SceneRootState::Failed;
-              root.error = loaded.error().message;
-              if (this->state_) {
-                this->state_->pending_loads.erase(entity);
-              }
-              std::fprintf(
-                stderr,
-                "[scene] failed to instantiate %s: %s\n",
-                root.path.string().c_str(),
-                root.error.c_str()
-              );
-              break;
-            }
-            instance_root = loaded->root;
-          }
-          world.set_parent(instance_root, entity);
-          root.instance_root = instance_root;
-          root.state = SceneRootState::Ready;
-          if (this->state_) {
-            this->state_->pending_loads.erase(entity);
-          }
-          std::fprintf(
-            stderr,
-            "[scene] %s: entities=%u meshes=%u textures=%u load=%.1f ms\n",
-            scene->path.filename().string().c_str(),
-            scene->entity_count,
-            scene->mesh_count,
-            scene->texture_count,
-            scene->elapsed_ms
-          );
+        case LoadState::Loaded:
+          (void)instantiate_from_handle(world, entity, root, root.handle);
           break;
-        }
         case LoadState::Failed:
           root.state = SceneRootState::Failed;
           root.error = server->last_error(root.handle);
@@ -424,8 +417,6 @@ hierro::Status ScenePlugin::build(App& app) {
       }
     }
     if (this->state_ && !this->state_->pending_loads.empty()) {
-      auto* server = world.try_resource<AssetServer>();
-      auto* scenes = world.try_resource<Assets<GltfScene>>();
       auto& pending = this->state_->pending_loads;
       for (auto it = pending.begin(); it != pending.end();) {
         const auto entity = it->first;
@@ -434,31 +425,7 @@ hierro::Status ScenePlugin::build(App& app) {
           ++it;
           continue;
         }
-        if (root) {
-          it = pending.erase(it);
-          continue;
-        }
-        if (!server) {
-          it = pending.erase(it);
-          continue;
-        }
-        const auto state = server->load_state(it->second);
-        if (state == LoadState::Loaded) {
-          auto* scene = scenes ? scenes->get(it->second) : nullptr;
-          if (scene && scene->root != entt::null && registry.valid(scene->root)) {
-            const auto* parent = registry.try_get<Parent>(scene->root);
-            const bool owned_by_live_scene = parent && registry.valid(parent->entity)
-              && registry.all_of<SceneRoot>(parent->entity);
-            if (!owned_by_live_scene) {
-              world.despawn_recursive(scene->root);
-            }
-          }
-          it = pending.erase(it);
-        } else if (state == LoadState::Failed || state == LoadState::NotLoaded) {
-          it = pending.erase(it);
-        } else {
-          ++it;
-        }
+        it = pending.erase(it);
       }
     }
     return hierro::Ok();

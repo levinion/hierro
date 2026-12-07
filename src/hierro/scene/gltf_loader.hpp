@@ -16,22 +16,60 @@ namespace hierro {
 
 class World;
 
-struct LoadedGltf {
+// One GPU-resident primitive binding shared by every instance of a blueprint.
+struct GltfPrimitive {
+  MeshHandle mesh {};
+  MaterialHandle material {};
+};
+
+// Immutable CPU node blueprint. Mesh/material handles and animation clips are
+// shared by all instances; only entity-local components are cloned.
+struct GltfNode {
+  std::string name;
+  Transform transform;
+  uint32_t parent = UINT32_MAX;
+  std::vector<uint32_t> children;
+  uint32_t skin_index = UINT32_MAX;
+  std::vector<GltfPrimitive> primitives;
+};
+
+struct GltfSkin {
+  std::vector<uint32_t> joints;
+  std::vector<glm::mat4> inverse_bind_matrices;
+};
+
+struct GltfAnimation {
+  std::string name;
+  Handle<AnimationClip> clip {};
+};
+
+// GPU-uploaded, CPU-resident glTF blueprint. Building it never creates World
+// entities; instantiate_gltf() clones an independent hierarchy on demand.
+struct GltfAsset {
+  std::filesystem::path path;
+  std::string name_prefix;
+  std::vector<GltfNode> nodes;
+  std::vector<uint32_t> roots;
+  std::vector<GltfSkin> skins;
+  std::vector<GltfAnimation> animations;
+  std::vector<MeshHandle> meshes;
+  std::vector<TextureHandle> textures;
+  std::vector<MaterialHandle> materials;
+  float elapsed_ms = 0.f;
+};
+
+// Lightweight per-SceneRoot clone of a GltfAsset. `nodes` maps blueprint node
+// indices to independent ECS entities for skinning and animation.
+struct SceneInstance {
   entt::entity root = entt::null;
   std::vector<entt::entity> entities;
+  std::vector<entt::entity> nodes;
   std::vector<MeshHandle> meshes;
   std::vector<TextureHandle> textures;
   std::vector<MaterialHandle> materials;
 };
 
-struct GltfScene {
-  std::filesystem::path path;
-  uint32_t entity_count = 0;
-  uint32_t mesh_count = 0;
-  uint32_t texture_count = 0;
-  float elapsed_ms = 0.f;
-  entt::entity root = entt::null;
-};
+using LoadedGltf = SceneInstance;
 
 enum class SceneRootState : uint8_t {
   Pending = 0,
@@ -54,7 +92,7 @@ struct SceneRoot {
   std::filesystem::path path;
   bool sync = false;
   SceneRootState state = SceneRootState::Pending;
-  Handle<GltfScene> handle {};
+  Handle<GltfAsset> handle {};
   entt::entity instance_root = entt::null;
   std::string error;
 };
@@ -125,6 +163,7 @@ struct ParsedNode {
 // Fully CPU-resident glTF, safe to produce on a worker thread. It contains no
 // Vulkan objects, World references, or ResourceManager handles.
 struct ParsedGltf {
+  std::filesystem::path source_path;
   std::string default_prefix;
   std::vector<ParsedImage> images;
   std::vector<ParsedMaterial> materials;
@@ -141,8 +180,33 @@ struct ParsedGltf {
 // World. Safe to call from a TaskPool worker.
 hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path);
 
-// Uploads parsed meshes/textures/materials and instantiates ECS entities on the
-// calling (main) thread.
+// Uploads parsed meshes/textures/materials/clips into a shared blueprint on
+// the calling (main) thread. Does not create World entities.
+///
+/// When `retain_resources` is true the blueprint pins its meshes and textures
+/// in ResourceManager so the cached asset outlives every instance.
+hierro::StatusOr<GltfAsset> build_gltf_asset(
+  World& world,
+  ParsedGltf parsed,
+  std::string_view name_prefix = "",
+  bool retain_resources = true
+);
+
+// Clones an independent ECS hierarchy from a shared blueprint. Pure CPU and
+// safe to call for every SceneRoot that references the same asset.
+hierro::StatusOr<SceneInstance>
+instantiate_gltf(World& world, const GltfAsset& asset, entt::entity parent_entity = entt::null);
+
+// Returns a live cached blueprint when `path` was already loaded, otherwise
+// parses/uploads it once and stores it in Assets<GltfAsset>.
+hierro::StatusOr<Handle<GltfAsset>>
+load_gltf_asset(World& world, const std::filesystem::path& path, std::string_view name_prefix = "");
+
+// Finds a live blueprint by source path without touching disk or the GPU.
+Handle<GltfAsset> find_cached_gltf_asset(World& world, const std::filesystem::path& path);
+
+// Backward-compatible convenience wrappers: build a blueprint and instantiate
+// one hierarchy immediately.
 hierro::StatusOr<LoadedGltf>
 commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix = "");
 

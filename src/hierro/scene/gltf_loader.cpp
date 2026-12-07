@@ -13,6 +13,7 @@
 #include <glm/gtx/matrix_decompose.hpp>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -126,6 +127,7 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
   }
 
   ParsedGltf parsed;
+  parsed.source_path = path;
   parsed.default_prefix = path.stem().string();
   if (parsed.default_prefix.empty()) {
     parsed.default_prefix = "gltf";
@@ -565,17 +567,42 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
   return parsed;
 }
 
-hierro::StatusOr<LoadedGltf>
-commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
+namespace {
+  std::atomic<uint64_t> g_gltf_prefix_serial { 0 };
+
+  std::string normalized_source_path(const std::filesystem::path& path) {
+    std::error_code error;
+    const auto absolute = std::filesystem::absolute(path, error);
+    const auto effective = error ? path : absolute;
+    const auto canonical = std::filesystem::weakly_canonical(effective, error);
+    if (!error) {
+      return canonical.generic_string();
+    }
+    return effective.lexically_normal().generic_string();
+  }
+} // namespace
+
+hierro::StatusOr<GltfAsset> build_gltf_asset(
+  World& world,
+  ParsedGltf parsed,
+  std::string_view name_prefix,
+  bool retain_resources
+) {
   ASSIGN_OR_RETURN(
     RenderDevice * render,
-    world.require_resource<RenderDevice>("commit_gltf requires RenderPlugin")
+    world.require_resource<RenderDevice>("build_gltf_asset requires RenderPlugin")
   );
   auto& renderer = render->get_renderer();
   auto& resources = render->resources();
   auto& material_assets = world.ensure_resource<Assets<StandardMaterial>>();
 
-  std::string prefix = name_prefix.empty() ? parsed.default_prefix : std::string(name_prefix);
+  std::string prefix;
+  if (name_prefix.empty()) {
+    prefix = parsed.default_prefix.empty() ? std::string("gltf") : parsed.default_prefix;
+    prefix += "_" + std::to_string(g_gltf_prefix_serial.fetch_add(1, std::memory_order_relaxed));
+  } else {
+    prefix = std::string(name_prefix);
+  }
   if (prefix.empty()) {
     prefix = "gltf";
   }
@@ -583,7 +610,10 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
     return prefix.empty() ? std::string(base) : prefix + "." + std::string(base);
   };
 
-  LoadedGltf loaded;
+  GltfAsset asset;
+  asset.path = parsed.source_path;
+  asset.name_prefix = prefix;
+
   std::unordered_map<uint64_t, TextureHandle> texture_cache;
   const auto upload_texture = [&](const ParsedTextureRef& ref) -> hierro::StatusOr<TextureHandle> {
     if (ref.image_index == UINT32_MAX) {
@@ -604,7 +634,7 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
       scoped_name("image_" + std::to_string(ref.image_index) + (ref.srgb ? "_srgb" : "_linear"));
     if (const auto existing = resources.find_texture(name)) {
       texture_cache.emplace(key, existing);
-      loaded.textures.push_back(existing);
+      asset.textures.push_back(existing);
       return existing;
     }
     ASSIGN_OR_RETURN(
@@ -622,11 +652,11 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
     );
     ASSIGN_OR_RETURN(auto handle, resources.add_texture(name, std::move(texture)));
     texture_cache.emplace(key, handle);
-    loaded.textures.push_back(handle);
+    asset.textures.push_back(handle);
     return handle;
   };
 
-  loaded.materials.reserve(parsed.materials.size());
+  asset.materials.reserve(parsed.materials.size());
   for (const auto& source : parsed.materials) {
     StandardMaterial material;
     material.base_color = source.base_color;
@@ -642,26 +672,21 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
       upload_texture(source.metallic_roughness)
     );
     ASSIGN_OR_RETURN(material.normal_texture, upload_texture(source.normal));
-    loaded.materials.push_back(material_assets.add(std::move(material)));
+    asset.materials.push_back(material_assets.add(std::move(material)));
   }
 
   std::vector<MeshHandle> mesh_handles(parsed.meshes.size());
-  loaded.meshes.reserve(parsed.meshes.size());
+  asset.meshes.reserve(parsed.meshes.size());
   for (size_t i = 0; i < parsed.meshes.size(); ++i) {
     auto& source = parsed.meshes[i];
     ASSIGN_OR_RETURN(
       mesh_handles[i],
       resources.add_mesh(scoped_name(source.name), std::move(source.data))
     );
-    loaded.meshes.push_back(mesh_handles[i]);
+    asset.meshes.push_back(mesh_handles[i]);
   }
 
-  struct Binding {
-    MeshHandle mesh;
-    MaterialHandle material;
-  };
-
-  std::vector<std::vector<Binding>> mesh_bindings(parsed.mesh_primitives.size());
+  std::vector<std::vector<GltfPrimitive>> mesh_bindings(parsed.mesh_primitives.size());
   for (size_t source_mesh = 0; source_mesh < parsed.mesh_primitives.size(); ++source_mesh) {
     auto& bindings = mesh_bindings[source_mesh];
     for (const auto mesh_index : parsed.mesh_primitives[source_mesh]) {
@@ -670,94 +695,44 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
       }
       MaterialHandle material;
       const auto material_index = parsed.meshes[mesh_index].material_index;
-      if (material_index < loaded.materials.size()) {
-        material = loaded.materials[material_index];
+      if (material_index < asset.materials.size()) {
+        material = asset.materials[material_index];
       }
-      bindings.push_back(Binding { mesh_handles[mesh_index], material });
+      bindings.push_back(GltfPrimitive { mesh_handles[mesh_index], material });
     }
   }
 
-  const auto root_name = prefix + "_root";
-  loaded.root = world.spawn(Transform {}, Name { root_name });
-  loaded.entities.push_back(loaded.root);
-
-  std::vector<entt::entity> node_entities;
-  node_entities.assign(parsed.nodes.size(), entt::null);
-  std::unordered_map<uint32_t, std::vector<entt::entity>> node_mesh_entities;
-  std::function<void(uint32_t, entt::entity)> import_node;
-  import_node = [&](uint32_t node_index, entt::entity parent) {
-    if (node_index >= parsed.nodes.size()) {
-      return;
-    }
-    const auto& source = parsed.nodes[node_index];
-    const auto node_name = scoped_name(source.name);
-    const auto entity = world.spawn(source.transform);
-    world.set_parent(entity, parent);
-    world.registry().emplace<Name>(entity, Name { node_name });
-    node_entities[node_index] = entity;
-    loaded.entities.push_back(entity);
-
-    if (source.source_mesh < mesh_bindings.size()) {
-      const auto& bindings = mesh_bindings[source.source_mesh];
-      if (bindings.size() == 1) {
-        world.registry().emplace<MeshRenderer>(
-          entity,
-          MeshRenderer { bindings[0].mesh, bindings[0].material, true }
-        );
-        node_mesh_entities[node_index].push_back(entity);
-      } else {
-        for (size_t i = 0; i < bindings.size(); ++i) {
-          const auto child = world.spawn(
-            Transform {},
-            Name { scoped_name(source.name + "_primitive_" + std::to_string(i)) }
-          );
-          world.set_parent(child, entity);
-          world.registry().emplace<MeshRenderer>(
-            child,
-            MeshRenderer { bindings[i].mesh, bindings[i].material, true }
-          );
-          node_mesh_entities[node_index].push_back(child);
-          loaded.entities.push_back(child);
-        }
-      }
-    }
-
-    for (const auto child : source.children) {
-      import_node(child, entity);
-    }
-  };
-
-  for (const auto root : parsed.roots) {
-    import_node(root, loaded.root);
-  }
-
+  asset.nodes.resize(parsed.nodes.size());
   for (size_t node_index = 0; node_index < parsed.nodes.size(); ++node_index) {
-    const auto skin_index = parsed.nodes[node_index].skin_index;
-    if (skin_index >= parsed.skins.size()) {
-      continue;
+    const auto& source = parsed.nodes[node_index];
+    auto& node = asset.nodes[node_index];
+    node.name = source.name;
+    node.transform = source.transform;
+    node.children = source.children;
+    node.skin_index = source.skin_index;
+    if (source.source_mesh < mesh_bindings.size()) {
+      node.primitives = mesh_bindings[source.source_mesh];
     }
-    const auto& source_skin = parsed.skins[skin_index];
-    SkinnedMesh skinned;
-    skinned.inverse_bind_matrices = source_skin.inverse_bind_matrices;
-    skinned.joints.reserve(source_skin.joints.size());
-    for (const auto joint : source_skin.joints) {
-      skinned.joints.push_back(joint < node_entities.size() ? node_entities[joint] : entt::null);
-    }
-    const auto found = node_mesh_entities.find(static_cast<uint32_t>(node_index));
-    if (found != node_mesh_entities.end()) {
-      for (const auto entity : found->second) {
-        world.registry().emplace_or_replace<SkinnedMesh>(entity, skinned);
+  }
+  for (size_t node_index = 0; node_index < asset.nodes.size(); ++node_index) {
+    for (const auto child : asset.nodes[node_index].children) {
+      if (child < asset.nodes.size()) {
+        asset.nodes[child].parent = static_cast<uint32_t>(node_index);
       }
     }
+  }
+  asset.roots = std::move(parsed.roots);
+  asset.skins.reserve(parsed.skins.size());
+  for (auto& source : parsed.skins) {
+    asset.skins.push_back(
+      GltfSkin { std::move(source.joints), std::move(source.inverse_bind_matrices) }
+    );
   }
 
   if (!parsed.animations.empty()) {
     auto& clip_assets = world.ensure_resource<Assets<AnimationClip>>();
-    AnimationPlayer player;
-    player.nodes = node_entities;
-    for (size_t animation_index = 0; animation_index < parsed.animations.size();
-         ++animation_index) {
-      const auto& source = parsed.animations[animation_index];
+    asset.animations.reserve(parsed.animations.size());
+    for (auto& source : parsed.animations) {
       AnimationClip clip;
       clip.name = source.name;
       clip.duration = source.duration;
@@ -772,15 +747,161 @@ commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
         channel.values = source_channel.values;
         clip.channels.push_back(std::move(channel));
       }
-      player.clip_names.push_back(clip.name);
-      player.clips.push_back(clip_assets.add(std::move(clip)));
+      const auto clip_name = clip.name;
+      auto handle = clip_assets.add(std::move(clip));
+      asset.animations.push_back(GltfAnimation { clip_name, handle });
+    }
+  }
+
+  if (retain_resources) {
+    for (const auto mesh : asset.meshes) {
+      resources.retain(mesh);
+    }
+    for (const auto texture : asset.textures) {
+      resources.retain(texture);
+    }
+  }
+  return asset;
+}
+
+hierro::StatusOr<SceneInstance>
+instantiate_gltf(World& world, const GltfAsset& asset, entt::entity parent_entity) {
+  auto& registry = world.registry();
+  const auto scoped_name = [&asset](std::string_view base) {
+    return asset.name_prefix.empty() ? std::string(base)
+                                     : asset.name_prefix + "." + std::string(base);
+  };
+
+  SceneInstance instance;
+  instance.meshes = asset.meshes;
+  instance.textures = asset.textures;
+  instance.materials = asset.materials;
+  instance.root = world.spawn(Transform {}, Name { asset.name_prefix + "_root" });
+  instance.entities.push_back(instance.root);
+  if (parent_entity != entt::null && registry.valid(parent_entity)) {
+    world.set_parent(instance.root, parent_entity);
+  }
+
+  instance.nodes.assign(asset.nodes.size(), entt::null);
+  std::vector<std::vector<entt::entity>> node_mesh_entities(asset.nodes.size());
+  std::function<void(uint32_t, entt::entity)> import_node =
+    [&](uint32_t node_index, entt::entity parent) {
+      if (node_index >= asset.nodes.size() || instance.nodes[node_index] != entt::null) {
+        return;
+      }
+      const auto& source = asset.nodes[node_index];
+      const auto entity = world.spawn(source.transform);
+      world.set_parent(entity, parent);
+      registry.emplace<Name>(entity, Name { scoped_name(source.name) });
+      instance.nodes[node_index] = entity;
+      instance.entities.push_back(entity);
+
+      if (source.primitives.size() == 1) {
+        registry.emplace<MeshRenderer>(
+          entity,
+          MeshRenderer {
+            source.primitives[0].mesh,
+            source.primitives[0].material,
+            true,
+          }
+        );
+        node_mesh_entities[node_index].push_back(entity);
+      } else if (source.primitives.size() > 1) {
+        for (size_t i = 0; i < source.primitives.size(); ++i) {
+          const auto child = world.spawn(
+            Transform {},
+            Name { scoped_name(source.name + "_primitive_" + std::to_string(i)) }
+          );
+          world.set_parent(child, entity);
+          registry.emplace<MeshRenderer>(
+            child,
+            MeshRenderer {
+              source.primitives[i].mesh,
+              source.primitives[i].material,
+              true,
+            }
+          );
+          node_mesh_entities[node_index].push_back(child);
+          instance.entities.push_back(child);
+        }
+      }
+
+      for (const auto child : source.children) {
+        import_node(child, entity);
+      }
+    };
+
+  for (const auto root : asset.roots) {
+    import_node(root, instance.root);
+  }
+
+  for (size_t node_index = 0; node_index < asset.nodes.size(); ++node_index) {
+    const auto skin_index = asset.nodes[node_index].skin_index;
+    if (skin_index >= asset.skins.size()) {
+      continue;
+    }
+    const auto& source_skin = asset.skins[skin_index];
+    SkinnedMesh skinned;
+    skinned.inverse_bind_matrices = source_skin.inverse_bind_matrices;
+    skinned.joints.reserve(source_skin.joints.size());
+    for (const auto joint : source_skin.joints) {
+      skinned.joints.push_back(joint < instance.nodes.size() ? instance.nodes[joint] : entt::null);
+    }
+    for (const auto entity : node_mesh_entities[node_index]) {
+      registry.emplace_or_replace<SkinnedMesh>(entity, skinned);
+    }
+  }
+
+  if (!asset.animations.empty()) {
+    AnimationPlayer player;
+    player.nodes = instance.nodes;
+    player.clip_names.reserve(asset.animations.size());
+    player.clips.reserve(asset.animations.size());
+    for (const auto& animation : asset.animations) {
+      player.clip_names.push_back(animation.name);
+      player.clips.push_back(animation.clip);
     }
     if (!player.clips.empty()) {
       player.play(0u, true);
     }
-    world.registry().emplace_or_replace<AnimationPlayer>(loaded.root, std::move(player));
+    registry.emplace_or_replace<AnimationPlayer>(instance.root, std::move(player));
   }
-  return loaded;
+  return instance;
+}
+
+Handle<GltfAsset> find_cached_gltf_asset(World& world, const std::filesystem::path& path) {
+  auto* assets = world.try_resource<Assets<GltfAsset>>();
+  if (!assets || path.empty()) {
+    return {};
+  }
+  const auto normalized = normalized_source_path(path);
+  Handle<GltfAsset> found {};
+  assets->each([&](Handle<GltfAsset> handle, const GltfAsset& asset) {
+    if (!found.valid() && !asset.path.empty() && normalized_source_path(asset.path) == normalized) {
+      found = handle;
+    }
+  });
+  return found;
+}
+
+hierro::StatusOr<Handle<GltfAsset>>
+load_gltf_asset(World& world, const std::filesystem::path& path, std::string_view name_prefix) {
+  if (path.empty()) {
+    return hierro::InvalidArgument("load_gltf_asset: empty path");
+  }
+  world.ensure_resource<Assets<GltfAsset>>();
+  if (const auto cached = find_cached_gltf_asset(world, path); cached.valid()) {
+    return cached;
+  }
+  ASSIGN_OR_RETURN(auto parsed, parse_gltf_cpu(path));
+  ASSIGN_OR_RETURN(auto asset, build_gltf_asset(world, std::move(parsed), name_prefix, true));
+  return world.ensure_resource<Assets<GltfAsset>>().add(std::move(asset));
+}
+
+hierro::StatusOr<LoadedGltf>
+commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
+  ASSIGN_OR_RETURN(auto asset, build_gltf_asset(world, std::move(parsed), name_prefix, false));
+  return instantiate_gltf(world, asset, entt::null);
 }
 
 hierro::StatusOr<LoadedGltf>
