@@ -10,3 +10,5 @@ endif()
 
 add_executable(scene main.cpp)
 target_link_libraries(scene PRIVATE hierro::app)
+target_compile_definitions(scene PRIVATE
+  HIERRO_EXAMPLE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../assets")
