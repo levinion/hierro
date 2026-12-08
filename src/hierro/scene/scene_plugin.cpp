@@ -1,5 +1,6 @@
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/core/assets.hpp"
 #include "hierro/core/asset_server.hpp"
@@ -12,7 +13,6 @@
 #include <unordered_map>
 #include <chrono>
 #include <memory>
-#include <cstdio>
 #include <utility>
 
 namespace hierro {
@@ -281,12 +281,7 @@ hierro::Status ScenePlugin::build(App& app) {
       if (this->state_) {
         this->state_->pending_loads.erase(entity);
       }
-      std::fprintf(
-        stderr,
-        "[scene] failed to instantiate %s: %s\n",
-        root.path.string().c_str(),
-        root.error.c_str()
-      );
+      hierro::log::error("scene", "failed to instantiate {}: {}", root.path.string(), root.error);
       return false;
     }
     auto instance = instantiate_gltf(world, *asset, entity);
@@ -296,12 +291,7 @@ hierro::Status ScenePlugin::build(App& app) {
       if (this->state_) {
         this->state_->pending_loads.erase(entity);
       }
-      std::fprintf(
-        stderr,
-        "[scene] failed to instantiate %s: %s\n",
-        root.path.string().c_str(),
-        root.error.c_str()
-      );
+      hierro::log::error("scene", "failed to instantiate {}: {}", root.path.string(), root.error);
       return false;
     }
     root.handle = handle;
@@ -310,10 +300,10 @@ hierro::Status ScenePlugin::build(App& app) {
     if (this->state_) {
       this->state_->pending_loads.erase(entity);
     }
-    std::fprintf(
-      stderr,
-      "[scene] %s: entities=%u meshes=%u textures=%u\n",
-      asset->path.filename().string().c_str(),
+    hierro::log::info(
+      "scene",
+      "{}: entities={} meshes={} textures={}",
+      asset->path.filename().string(),
       static_cast<uint32_t>(instance->entities.size()),
       static_cast<uint32_t>(asset->meshes.size()),
       static_cast<uint32_t>(asset->textures.size())
@@ -330,7 +320,7 @@ hierro::Status ScenePlugin::build(App& app) {
         if (root.path.empty()) {
           root.state = SceneRootState::Failed;
           root.error = "SceneRoot path is empty";
-          std::fprintf(stderr, "[scene] failed to load scene root: %s\n", root.error.c_str());
+          hierro::log::error("scene", "failed to load scene root: {}", root.error);
           continue;
         }
         // Reuse a blueprint that was already uploaded by any other SceneRoot,
@@ -345,12 +335,7 @@ hierro::Status ScenePlugin::build(App& app) {
           if (!handle) {
             root.state = SceneRootState::Failed;
             root.error = handle.error().message;
-            std::fprintf(
-              stderr,
-              "[scene] failed to load %s: %s\n",
-              root.path.string().c_str(),
-              root.error.c_str()
-            );
+            hierro::log::error("scene", "failed to load {}: {}", root.path.string(), root.error);
             continue;
           }
           (void)instantiate_from_handle(world, entity, root, *handle);
@@ -360,12 +345,7 @@ hierro::Status ScenePlugin::build(App& app) {
         if (!root.handle.valid()) {
           root.state = SceneRootState::Failed;
           root.error = "AssetServer could not start loading " + root.path.string();
-          std::fprintf(
-            stderr,
-            "[scene] failed to load %s: %s\n",
-            root.path.string().c_str(),
-            root.error.c_str()
-          );
+          hierro::log::error("scene", "failed to load {}: {}", root.path.string(), root.error);
           continue;
         }
         root.state = SceneRootState::Loading;
@@ -404,12 +384,7 @@ hierro::Status ScenePlugin::build(App& app) {
           if (this->state_) {
             this->state_->pending_loads.erase(entity);
           }
-          std::fprintf(
-            stderr,
-            "[scene] failed to load %s: %s\n",
-            root.path.string().c_str(),
-            root.error.c_str()
-          );
+          hierro::log::error("scene", "failed to load {}: {}", root.path.string(), root.error);
           break;
         case LoadState::NotLoaded:
         case LoadState::Loading:

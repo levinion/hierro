@@ -1,7 +1,7 @@
 #include "hierro/render/vulkan/gpu_context.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
-#include <spdlog/spdlog.h>
 #include <string>
 
 namespace hierro {
@@ -11,13 +11,14 @@ namespace {
     auto proc =
       (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(*device, "vkGetDeviceFaultInfoEXT");
     if (!proc) {
-      spdlog::error("[FAULT] vkGetDeviceFaultInfoEXT proc NOT available");
+      hierro::log::error("render", "[FAULT] vkGetDeviceFaultInfoEXT proc NOT available");
       return;
     }
     VkDeviceFaultCountsEXT counts {};
     counts.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT;
     VkResult fr = proc(*device, &counts, nullptr);
-    spdlog::error(
+    hierro::log::error(
+      "render",
       "[FAULT] device lost, query={}, addr={}, vendor={}, bin={}",
       (int)fr,
       counts.addressInfoCount,
@@ -36,13 +37,15 @@ namespace {
     info.pVendorInfos = vendor_infos.data();
     info.pVendorBinaryData = vendor_bin.data();
     VkResult fr2 = proc(*device, &counts, &info);
-    spdlog::error(
+    hierro::log::error(
+      "render",
       "[FAULT] detail={}, desc={}",
       (int)fr2,
       info.description[0] ? info.description : "<null>"
     );
     for (auto& a : addr_infos) {
-      spdlog::error(
+      hierro::log::error(
+        "render",
         "[FAULT] addr type={}, addr=0x{:x}, prec={}",
         (int)a.addressType,
         (uint64_t)a.reportedAddress,
@@ -50,7 +53,8 @@ namespace {
       );
     }
     for (auto& v : vendor_infos) {
-      spdlog::error(
+      hierro::log::error(
+        "render",
         "[FAULT] vendor desc={}, code={}, data=0x{:x}",
         v.description[0] ? v.description : "<null>",
         v.vendorFaultCode,

@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <format>
 #include <set>
-#include <spdlog/spdlog.h>
 
 namespace hierro {
 

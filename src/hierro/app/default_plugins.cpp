@@ -1,5 +1,6 @@
 #include "hierro/app/default_plugins.hpp"
 #include "hierro/core/asset_server.hpp"
+#include "hierro/core/log.hpp"
 #ifdef HIERRO_AUDIO
   #include "hierro/audio/audio_plugin.hpp"
 #endif
@@ -40,6 +41,7 @@ namespace hierro {
 
 PluginGroupBuilder DefaultPluginsConfig::build() const {
   auto builder = DefaultPlugins::build_default();
+  builder.set<LogPlugin>(this->log_config_);
   auto renderer = this->renderer_;
   auto aa = this->aa_;
   const bool rt = renderer == MainRendererMode::RayTrace;
@@ -161,7 +163,8 @@ PluginGroupBuilder DefaultPluginsConfig::build() const {
 
 PluginGroupBuilder DefaultPlugins::build_default() {
   PluginGroupBuilder builder;
-  builder.add<TimePlugin>()
+  builder.add<LogPlugin>()
+    .add<TimePlugin>()
     .add<InputPlugin>()
     .add<AssetPlugin>()
 #ifdef HIERRO_AUDIO

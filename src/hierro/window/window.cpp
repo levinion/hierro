@@ -1,8 +1,8 @@
 #include "hierro/window/window.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
 #include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
-#include <spdlog/spdlog.h>
 #include <cstdint>
 #include <iterator>
 #include <mutex>
@@ -21,7 +21,7 @@ namespace {
         return false;
       }
       glfwSetErrorCallback([](int code, const char* desc) {
-        spdlog::error("GLFW error {}: {}", code, desc ? desc : "<null>");
+        hierro::log::error("window", "GLFW error {}: {}", code, desc ? desc : "<null>");
       });
     }
     ++g_glfw_refcount;

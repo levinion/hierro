@@ -8,11 +8,11 @@
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/renderer.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <algorithm>
 #include <format>
-#include <spdlog/spdlog.h>
 
 namespace hierro {
 
@@ -52,7 +52,7 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
         need_realloc = true;
       }
       if (need_realloc) {
-        spdlog::debug("realloc {} reason: {}", this->describe(id), reason);
+        hierro::log::debug("render", "realloc {} reason: {}", this->describe(id), reason);
         auto retired = std::move(entry.owned);
         RendererInternal::scheduler(*this->renderer_)
           .defer_release([image = std::move(retired)]() mutable { image.reset(); });
@@ -66,7 +66,7 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
         // first frame, while there was no allocated image to trigger reallocation.
         info.setExtent(cur_ext);
       }
-      spdlog::debug("allocating {} format {}", this->describe(id), (int)info.format);
+      hierro::log::debug("render", "allocating {} format {}", this->describe(id), (int)info.format);
       ASSIGN_OR_RETURN(entry.owned, Image::init(RendererInternal::gpu(*this->renderer_), info));
       RendererInternal::gpu(*this->renderer_)
         .device->set_name(entry.owned->image, "rt:" + entry.name);

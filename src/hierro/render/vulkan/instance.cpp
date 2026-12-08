@@ -1,10 +1,10 @@
 #include "hierro/render/vulkan/instance.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/core/surface_provider.hpp"
 #include <algorithm>
 #include <cstring>
-#include <spdlog/spdlog.h>
 
 #if HIERRO_ENABLE_VALIDATION
 constexpr bool enable_validation_layers = true;
@@ -13,7 +13,7 @@ constexpr bool enable_validation_layers = false;
 #endif
 
 namespace {
-// Forwards VK_EXT_debug_utils messages to spdlog (and shows object names).
+// Forwards VK_EXT_debug_utils messages to hierro::log (and shows object names).
 VKAPI_ATTR vk::Bool32 VKAPI_CALL debug_utils_callback(
   vk::DebugUtilsMessageSeverityFlagBitsEXT severity,
   vk::DebugUtilsMessageTypeFlagsEXT /*type*/,
@@ -23,11 +23,11 @@ VKAPI_ATTR vk::Bool32 VKAPI_CALL debug_utils_callback(
   const char* id = (data && data->pMessageIdName) ? data->pMessageIdName : "unknown";
   const char* msg = (data && data->pMessage) ? data->pMessage : "";
   if (severity & vk::DebugUtilsMessageSeverityFlagBitsEXT::eError) {
-    spdlog::error("[validation] {}: {}", id, msg);
+    hierro::log::error("render", "[validation] {}: {}", id, msg);
   } else if (severity & vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning) {
-    spdlog::warn("[validation] {}: {}", id, msg);
+    hierro::log::warn("render", "[validation] {}: {}", id, msg);
   } else {
-    spdlog::debug("[validation] {}: {}", id, msg);
+    hierro::log::debug("render", "[validation] {}: {}", id, msg);
   }
   return vk::False;
 }
@@ -104,7 +104,7 @@ hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(const SurfaceProvider
       extensions.push_back(vk::EXTDebugUtilsExtensionName);
       instance->debug_utils_enabled = true;
     } else {
-      spdlog::warn("VK_EXT_debug_utils not available; object names disabled");
+      hierro::log::warn("render", "VK_EXT_debug_utils not available; object names disabled");
     }
   }
 
@@ -135,7 +135,10 @@ hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(const SurfaceProvider
   VK_ASSIGN_OR_RETURN(instance->instance, instance->context_.createInstance(create_info));
 
   if (instance->debug_utils_enabled) {
-    spdlog::debug("VK_EXT_debug_utils enabled; routing validation messages to spdlog");
+    hierro::log::debug(
+      "render",
+      "VK_EXT_debug_utils enabled; routing validation messages to hierro::log"
+    );
     auto messenger_info = vk::DebugUtilsMessengerCreateInfoEXT()
                             .setMessageSeverity(
                               vk::DebugUtilsMessageSeverityFlagBitsEXT::eError

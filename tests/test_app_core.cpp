@@ -4,6 +4,7 @@
 #endif
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1261,6 +1262,179 @@ hierro::Status run_debug_panels() {
   return hierro::Ok();
 }
 
+hierro::Status run_logging() {
+  using hierro::LogLevel;
+#ifdef _WIN32
+  _putenv_s("HIERRO_LOG", "");
+#else
+  unsetenv("HIERRO_LOG");
+#endif
+
+  hierro::log::clear_history();
+  hierro::LogConfig config;
+  config.default_level = LogLevel::Warn;
+  config.filter = "warn,render=debug";
+  config.history_capacity = 4;
+  hierro::log::configure(config);
+
+  test::check(
+    !hierro::log::should_log(LogLevel::Info, "scene")
+      && hierro::log::should_log(LogLevel::Debug, "render")
+      && !hierro::log::should_log(LogLevel::Trace, "render"),
+    "log filter honors module overrides"
+  );
+
+  hierro::log::info("scene", "hidden {}", 1);
+  hierro::log::debug("scene", "hidden debug");
+  hierro::log::debug("render", "visible {} 0x{:x}", 2, 255);
+  auto entries = hierro::log::recent_entries();
+  test::check(
+    entries.size() == 1 && entries[0].tag == "render" && entries[0].level == LogLevel::Debug
+      && entries[0].message == "visible 2 0xff",
+    "log filter drops module entries before they reach the ring buffer"
+  );
+
+  config.filter = "warn";
+  config.history_capacity = 3;
+  hierro::log::configure(config);
+  for (int i = 0; i < 5; ++i) {
+    hierro::log::warn("test", "entry {}", i);
+  }
+  entries = hierro::log::recent_entries();
+  test::check(
+    entries.size() == 3 && entries.front().message == "entry 2"
+      && entries.back().message == "entry 4",
+    "log ring buffer keeps only the configured number of recent entries"
+  );
+
+  hierro::log::clear_history();
+  test::check(hierro::log::recent_entries().empty(), "log clear_history empties the ring buffer");
+
+  config.filter = "info";
+  config.history_capacity = 64;
+  hierro::log::configure(config);
+  std::vector<std::thread> writers;
+  for (int thread_index = 0; thread_index < 4; ++thread_index) {
+    writers.emplace_back([thread_index] {
+      for (int i = 0; i < 16; ++i) {
+        hierro::log::info("concurrent", "t={} i={}", thread_index, i);
+      }
+    });
+  }
+  for (auto& writer : writers) {
+    writer.join();
+  }
+  entries = hierro::log::recent_entries();
+  bool concurrent_ok = entries.size() == 64;
+  for (const auto& entry : entries) {
+    concurrent_ok = concurrent_ok && entry.tag == "concurrent" && entry.level == LogLevel::Info
+      && !entry.message.empty();
+  }
+  test::check(concurrent_ok, "log ring buffer is safe under concurrent writers");
+  hierro::log::clear_history();
+
+  const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  const auto log_path = std::filesystem::temp_directory_path() / ("hierro_log_" + unique + ".log");
+  hierro::LogConfig file_config;
+  file_config.filter = "info";
+  file_config.file_path = log_path;
+  file_config.max_file_size = 1024;
+  file_config.max_files = 2;
+  file_config.history_capacity = 8;
+  hierro::log::configure(file_config);
+  hierro::log::error("file", "file sink ready");
+  hierro::log::configure(hierro::LogConfig {});
+
+  std::ifstream log_stream(log_path);
+  std::string log_contents;
+  std::string line;
+  while (std::getline(log_stream, line)) {
+    log_contents += line;
+    log_contents.push_back('\n');
+  }
+  log_stream.close();
+  std::error_code remove_error;
+  const bool removed = std::filesystem::remove(log_path, remove_error);
+  test::check(
+    log_contents.find("file sink ready") != std::string::npos && removed,
+    "log file sink writes and closes before reconfiguration"
+  );
+
+  hierro::App app;
+  app.world().insert_resource<hierro::DebugPanelRegistry>();
+  hierro::LogConfig plugin_config;
+  plugin_config.filter = "error,plugin=debug";
+  plugin_config.history_capacity = 16;
+  app.add_plugin<hierro::LogPlugin>(plugin_config);
+  RETURN_IF_ERROR(app.finish());
+  test::check(
+    hierro::log::should_log(LogLevel::Debug, "plugin")
+      && !hierro::log::should_log(LogLevel::Info, "scene"),
+    "LogPlugin applies its configuration during build"
+  );
+
+  hierro::log::clear_history();
+  RETURN_IF_ERROR(app.update());
+  const auto* registry = app.world().try_resource<hierro::DebugPanelRegistry>();
+  const hierro::DebugPanelEntry* log_panel = nullptr;
+  if (registry) {
+    for (const auto& panel : registry->panels()) {
+      if (panel.title == "Log") {
+        log_panel = &panel;
+      }
+    }
+  }
+  test::check(
+#if HIERRO_ENABLE_DEBUG_TOOLS
+    log_panel != nullptr,
+    "LogPlugin registers the native Log debug panel"
+#else
+    log_panel == nullptr,
+    "LogPlugin omits the Log debug panel when debug tools are disabled"
+#endif
+  );
+#if HIERRO_ENABLE_DEBUG_TOOLS
+  if (log_panel) {
+    MockDebugUi ui;
+    log_panel->draw(app.world(), ui);
+    test::check(ui.texts >= 1, "Log debug panel draws recent entries");
+  }
+#endif
+
+  hierro::LogConfig reconfigured;
+  reconfigured.filter = "debug,render=error";
+  hierro::log::configure(reconfigured);
+  test::check(
+    hierro::log::should_log(LogLevel::Debug, "scene")
+      && !hierro::log::should_log(LogLevel::Info, "render"),
+    "log configuration can be applied repeatedly"
+  );
+
+#ifdef _WIN32
+  _putenv_s("HIERRO_LOG", "error,scene=debug");
+#else
+  setenv("HIERRO_LOG", "error,scene=debug", 1);
+#endif
+  hierro::LogConfig environment_config;
+  environment_config.filter = "off";
+  hierro::log::configure(environment_config);
+  test::check(
+    hierro::log::should_log(LogLevel::Debug, "scene")
+      && hierro::log::should_log(LogLevel::Info, "scene")
+      && !hierro::log::should_log(LogLevel::Debug, "render"),
+    "HIERRO_LOG overrides the configured filter"
+  );
+#ifdef _WIN32
+  _putenv_s("HIERRO_LOG", "");
+#else
+  unsetenv("HIERRO_LOG");
+#endif
+
+  hierro::log::configure(hierro::LogConfig {});
+  hierro::log::clear_history();
+  return hierro::Ok();
+}
+
 hierro::Status run_time_and_exit() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
@@ -1301,6 +1475,7 @@ int main() {
   EXIT_IF_ERROR(run_plugin_dependency_topology());
   EXIT_IF_ERROR(run_plugin_groups());
   EXIT_IF_ERROR(run_debug_panels());
+  EXIT_IF_ERROR(run_logging());
   EXIT_IF_ERROR(run_time_and_exit());
   return test::report();
 }

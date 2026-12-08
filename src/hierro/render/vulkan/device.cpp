@@ -1,4 +1,5 @@
 #include "hierro/render/vulkan/instance.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/vulkan/device.hpp"
@@ -7,7 +8,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
-#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -384,17 +384,18 @@ hierro::Status Device::pick_physical_device() {
   this->device_fault_enabled = selected->support.device_fault;
   this->support_ = std::make_unique<DeviceSupport>(std::move(selected->support));
 
-  spdlog::info(
+  hierro::log::info(
+    "render",
     "GPU '{}' ({}) using binding model {}",
     this->support_->properties.deviceName.data(),
     vk::to_string(this->support_->properties.deviceType),
     binding_model_name(this->binding_model)
   );
   if (this->portability_subset_enabled) {
-    spdlog::debug("VK_KHR_portability_subset will be enabled");
+    hierro::log::debug("render", "VK_KHR_portability_subset will be enabled");
   }
   if (this->ray_query_enabled) {
-    spdlog::debug("hardware ray query enabled");
+    hierro::log::debug("render", "hardware ray query enabled");
   }
   return hierro::Ok();
 }

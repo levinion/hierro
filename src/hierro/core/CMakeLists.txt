@@ -5,6 +5,16 @@ add_library(hierro::core ALIAS hierro_core)
 target_include_directories(hierro_core PUBLIC ${HIERRO_ROOT_DIR}/src)
 target_include_directories(hierro_core PRIVATE ${tomlc17_SOURCE_DIR}/src)
 target_link_libraries(hierro_core PUBLIC EnTT::EnTT glm::glm)
+target_compile_definitions(hierro_core PRIVATE SPDLOG_NO_EXCEPTIONS)
+if(PkgConfig_FOUND)
+  pkg_check_modules(spdlog IMPORTED_TARGET spdlog)
+endif()
+if(PkgConfig_FOUND AND spdlog_FOUND)
+  target_link_libraries(hierro_core PRIVATE PkgConfig::spdlog)
+else()
+  find_package(spdlog CONFIG REQUIRED)
+  target_link_libraries(hierro_core PRIVATE spdlog::spdlog)
+endif()
 target_compile_options(hierro_core PRIVATE
   ${HIERRO_WARNINGS}
   $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-fno-exceptions>

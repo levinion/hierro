@@ -1,6 +1,6 @@
+#include "hierro/core/log.hpp"
 #include "hierro/core/types.hpp"
 #include "hierro/render/vulkan/format.hpp"
-#include <spdlog/spdlog.h>
 #include <vulkan/vulkan.hpp>
 
 namespace hierro {
@@ -32,7 +32,7 @@ vk::Format to_vk(Format f) {
     case Format::eD32SfloatS8Uint:
       return vk::Format::eD32SfloatS8Uint;
     default:
-      spdlog::warn("to_vk: unmapped Format {}", static_cast<uint32_t>(f));
+      hierro::log::warn("render", "to_vk: unmapped Format {}", static_cast<uint32_t>(f));
       return vk::Format::eUndefined;
   }
 }
@@ -64,7 +64,7 @@ Format from_vk(vk::Format f) {
     case vk::Format::eD32SfloatS8Uint:
       return Format::eD32SfloatS8Uint;
     default:
-      spdlog::warn("from_vk: unmapped vk::Format {}", static_cast<int>(f));
+      hierro::log::warn("render", "from_vk: unmapped vk::Format {}", static_cast<int>(f));
       return Format::eUndefined;
   }
 }

@@ -9,11 +9,11 @@
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/vertex.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
 #include <cstring>
 #include <format>
 #include <limits>
-#include <spdlog/spdlog.h>
 #include <string_view>
 #include <unordered_set>
 
@@ -548,7 +548,7 @@ void RendererInternal::push_data(
   size_t size
 ) {
   if (data == nullptr || size == 0 || size > 128 || (size % 4) != 0) {
-    spdlog::error("Renderer::push_data: invalid push data ({} bytes)", size);
+    hierro::log::error("render", "Renderer::push_data: invalid push data ({} bytes)", size);
     return;
   }
   get(renderer).descriptors->push_data(command_buffer, data, size);

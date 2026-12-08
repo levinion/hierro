@@ -7,7 +7,6 @@
 #include <limits>
 #include <algorithm>
 #include <cstring>
-#include <spdlog/spdlog.h>
 
 namespace hierro {
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hierro/core/log.hpp"
 #include "hierro/core/plugin_group.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/window/window.hpp"
@@ -103,6 +104,11 @@ public:
     return *this;
   }
 
+  DefaultPluginsConfig& log(LogConfig config) {
+    this->log_config_ = std::move(config);
+    return *this;
+  }
+
   PluginGroupBuilder build() const;
 
 private:
@@ -127,6 +133,7 @@ private:
   bool ssgi_rt_fallback_ = false;
   bool ui_ = true;
   bool debug_ui_ = true;
+  LogConfig log_config_ {};
 };
 
 class DefaultPlugins final: public PluginGroup {

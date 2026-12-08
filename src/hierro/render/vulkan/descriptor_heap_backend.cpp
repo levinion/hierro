@@ -3,11 +3,11 @@
 #include "hierro/render/vulkan/device.hpp"
 #include "hierro/render/vulkan/image.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/acceleration_structure.hpp"
 #include <limits>
-#include <spdlog/spdlog.h>
 
 namespace hierro {
 namespace {
@@ -187,7 +187,8 @@ namespace {
       this->sampler_heap_range_size_,
       "heap:sampler"
     ));
-    spdlog::debug(
+    hierro::log::debug(
+      "render",
       "DescriptorHeapBackend: imageSize={} samplerSize={} resHeap={} sampHeap={}",
       this->properties_.imageDescriptorSize,
       this->properties_.samplerDescriptorSize,
@@ -292,7 +293,8 @@ namespace {
   uint32_t DescriptorHeapBackend::alloc_resource(vk::DescriptorType type, const Image& image) {
     const uint32_t index = this->resource_slots_.allocate(this->resource_descriptor_limit_);
     if (index == UINT32_MAX) {
-      spdlog::error(
+      hierro::log::error(
+        "render",
         "DescriptorHeapBackend resource overflow (limit {})",
         this->resource_descriptor_limit_
       );
@@ -301,7 +303,11 @@ namespace {
     auto status = this->write_resource(index, type, image);
     if (!status) {
       this->resource_slots_.release(index);
-      spdlog::error("DescriptorHeapBackend resource write failed: {}", status.error().message);
+      hierro::log::error(
+        "render",
+        "DescriptorHeapBackend resource write failed: {}",
+        status.error().message
+      );
       return UINT32_MAX;
     }
     return index;
@@ -431,7 +437,8 @@ namespace {
       return *cached;
     }
     if (this->sampler_index_ >= this->sampler_descriptor_limit_) {
-      spdlog::error(
+      hierro::log::error(
+        "render",
         "DescriptorHeapBackend sampler overflow (limit {})",
         this->sampler_descriptor_limit_
       );
@@ -441,7 +448,11 @@ namespace {
     auto status = this->write_sampler(index, info);
     if (!status) {
       --this->sampler_index_;
-      spdlog::error("DescriptorHeapBackend sampler write failed: {}", status.error().message);
+      hierro::log::error(
+        "render",
+        "DescriptorHeapBackend sampler write failed: {}",
+        status.error().message
+      );
       return UINT32_MAX;
     }
     this->remember_sampler(info, index);

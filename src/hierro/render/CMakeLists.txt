@@ -17,7 +17,6 @@ target_compile_definitions(hierro PUBLIC
 target_compile_definitions(hierro PRIVATE
   VULKAN_HPP_NO_EXCEPTIONS
   VK_ENABLE_BETA_EXTENSIONS
-  SPDLOG_NO_EXCEPTIONS
 )
 if(HIERRO_ENABLE_PCH)
   target_precompile_headers(hierro PRIVATE
@@ -41,16 +40,6 @@ elseif(PkgConfig_FOUND)
   target_link_libraries(hierro PRIVATE PkgConfig::vulkan)
 else()
   message(FATAL_ERROR "Vulkan not found (install the LunarG SDK or Vulkan development files)")
-endif()
-
-if(PkgConfig_FOUND)
-  pkg_check_modules(spdlog IMPORTED_TARGET spdlog)
-endif()
-if(PkgConfig_FOUND AND spdlog_FOUND)
-  target_link_libraries(hierro PRIVATE PkgConfig::spdlog)
-else()
-  find_package(spdlog CONFIG REQUIRED)
-  target_link_libraries(hierro PRIVATE spdlog::spdlog)
 endif()
 
 target_link_libraries(hierro PUBLIC hierro::core glm::glm)
