@@ -247,6 +247,62 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
     parsed.materials.push_back(std::move(material));
   }
 
+  const auto default_range = [](float intensity) {
+    return std::clamp(std::sqrt(std::max(intensity, 0.f) / 0.01f), 5.f, 100.f);
+  };
+
+  parsed.lights.reserve(static_cast<size_t>(raw_data->lights_count));
+  for (cgltf_size i = 0; i < raw_data->lights_count; ++i) {
+    const auto& source = raw_data->lights[i];
+    GltfLight light;
+    light.color = { source.color[0], source.color[1], source.color[2] };
+    light.intensity = source.intensity;
+    light.range = source.range;
+    switch (source.type) {
+      case cgltf_light_type_point:
+        light.type = GltfLightType::Point;
+        if (light.range <= 0.f) {
+          light.range = default_range(light.intensity);
+        }
+        break;
+      case cgltf_light_type_spot:
+        light.type = GltfLightType::Spot;
+        if (light.range <= 0.f) {
+          light.range = default_range(light.intensity);
+        }
+        light.inner_cone_deg = glm::clamp(glm::degrees(source.spot_inner_cone_angle), 0.f, 89.9f);
+        light.outer_cone_deg = glm::clamp(glm::degrees(source.spot_outer_cone_angle), 0.f, 89.9f);
+        if (light.outer_cone_deg <= light.inner_cone_deg) {
+          light.outer_cone_deg = std::min(89.9f, std::max(light.inner_cone_deg + 1.f, 45.f));
+        }
+        break;
+      case cgltf_light_type_directional:
+      default:
+        light.type = GltfLightType::Directional;
+        break;
+    }
+    parsed.lights.push_back(light);
+  }
+
+  parsed.cameras.reserve(static_cast<size_t>(raw_data->cameras_count));
+  for (cgltf_size i = 0; i < raw_data->cameras_count; ++i) {
+    const auto& source = raw_data->cameras[i];
+    GltfCamera camera;
+    if (source.type == cgltf_camera_type_orthographic) {
+      camera.projection = GltfCameraProjection::Orthographic;
+      camera.ortho_height = std::max(source.data.orthographic.ymag * 2.f, 0.001f);
+      camera.near_plane = source.data.orthographic.znear;
+      camera.far_plane = source.data.orthographic.zfar;
+    } else {
+      const auto& perspective = source.data.perspective;
+      camera.projection = GltfCameraProjection::Perspective;
+      camera.fov_y_deg = glm::degrees(perspective.yfov);
+      camera.near_plane = perspective.znear;
+      camera.far_plane = perspective.has_zfar ? perspective.zfar : 200.f;
+    }
+    parsed.cameras.push_back(camera);
+  }
+
   parsed.mesh_primitives.resize(static_cast<size_t>(raw_data->meshes_count));
   for (cgltf_size mesh_index = 0; mesh_index < raw_data->meshes_count; ++mesh_index) {
     const auto& source_mesh = raw_data->meshes[mesh_index];
@@ -446,6 +502,12 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
     if (node->skin) {
       parsed_node.skin_index = static_cast<uint32_t>(node->skin - raw_data->skins);
     }
+    if (node->light) {
+      parsed_node.light_index = static_cast<uint32_t>(node->light - raw_data->lights);
+    }
+    if (node->camera) {
+      parsed_node.camera_index = static_cast<uint32_t>(node->camera - raw_data->cameras);
+    }
     parsed_node.children.reserve(static_cast<size_t>(node->children_count));
     for (cgltf_size child = 0; child < node->children_count; ++child) {
       parsed_node.children.push_back(
@@ -614,6 +676,8 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
   GltfAsset asset;
   asset.path = parsed.source_path;
   asset.name_prefix = prefix;
+  asset.lights = std::move(parsed.lights);
+  asset.cameras = std::move(parsed.cameras);
 
   std::unordered_map<uint64_t, Handle<TextureAsset>> texture_cache;
   const auto upload_texture =
@@ -719,6 +783,8 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
     node.transform = source.transform;
     node.children = source.children;
     node.skin_index = source.skin_index;
+    node.light_index = source.light_index;
+    node.camera_index = source.camera_index;
     if (source.source_mesh < mesh_bindings.size()) {
       node.primitives = mesh_bindings[source.source_mesh];
     }
@@ -772,8 +838,14 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
   return asset;
 }
 
-hierro::StatusOr<SceneInstance>
-instantiate_gltf(World& world, const GltfAsset& asset, entt::entity parent_entity) {
+hierro::StatusOr<SceneInstance> instantiate_gltf(
+  World& world,
+  const GltfAsset& asset,
+  entt::entity parent_entity,
+  bool spawn_lights,
+  bool spawn_cameras,
+  bool activate_cameras
+) {
   auto& registry = world.registry();
   const auto scoped_name = [&asset](std::string_view base) {
     return asset.name_prefix.empty() ? std::string(base)
@@ -803,6 +875,59 @@ instantiate_gltf(World& world, const GltfAsset& asset, entt::entity parent_entit
       registry.emplace<Name>(entity, Name { scoped_name(source.name) });
       instance.nodes[node_index] = entity;
       instance.entities.push_back(entity);
+
+      if (spawn_lights && source.light_index < asset.lights.size()) {
+        const auto& source_light = asset.lights[source.light_index];
+        switch (source_light.type) {
+          case GltfLightType::Directional: {
+            auto& light = registry.emplace<DirectionalLight>(entity);
+            light.direction = { 0.f, 0.f, -1.f };
+            light.color = source_light.color;
+            light.intensity = source_light.intensity;
+            break;
+          }
+          case GltfLightType::Point: {
+            registry.emplace<PointLight>(
+              entity,
+              PointLight {
+                source_light.color,
+                source_light.intensity,
+                source_light.range,
+              }
+            );
+            break;
+          }
+          case GltfLightType::Spot: {
+            registry.emplace<SpotLight>(
+              entity,
+              SpotLight {
+                source_light.color,
+                source_light.intensity,
+                source_light.range,
+                source_light.inner_cone_deg,
+                source_light.outer_cone_deg,
+              }
+            );
+            break;
+          }
+        }
+      }
+      if (spawn_cameras && source.camera_index < asset.cameras.size()) {
+        const auto& source_camera = asset.cameras[source.camera_index];
+        Camera camera = source_camera.projection == GltfCameraProjection::Orthographic
+          ? Camera::orthographic(
+              source_camera.ortho_height,
+              source_camera.near_plane,
+              source_camera.far_plane
+            )
+          : Camera::perspective(
+              source_camera.fov_y_deg,
+              source_camera.near_plane,
+              source_camera.far_plane
+            );
+        camera.active = activate_cameras;
+        registry.emplace<Camera>(entity, camera);
+      }
 
       if (source.primitives.size() == 1) {
         registry.emplace<MeshRenderer>(

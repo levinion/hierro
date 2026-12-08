@@ -122,7 +122,15 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       continue;
     }
     const auto& light = registry.get<DirectionalLight>(entity);
-    frame_lights.directional_dir = light.direction;
+    glm::vec3 direction = light.direction;
+    if (const auto* world = registry.try_get<WorldTransform>(entity); world) {
+      const glm::vec3 forward = glm::mat3(world->matrix) * glm::vec3(0.f, 0.f, -1.f);
+      const float length = glm::length(forward);
+      if (length > 1e-6f) {
+        direction = forward / length;
+      }
+    }
+    frame_lights.directional_dir = direction;
     frame_lights.directional_color = light.color;
     frame_lights.directional_intensity = light.intensity;
     frame_lights.cast_shadows = light.cast_shadows;

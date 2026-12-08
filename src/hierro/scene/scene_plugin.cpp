@@ -255,7 +255,14 @@ hierro::Status ScenePlugin::build(App& app) {
       hierro::log::error("scene", "failed to instantiate {}: {}", root.path.string(), root.error);
       return false;
     }
-    auto instance = instantiate_gltf(world, *asset, entity);
+    auto instance = instantiate_gltf(
+      world,
+      *asset,
+      entity,
+      root.spawn_lights,
+      root.spawn_cameras,
+      root.activate_cameras
+    );
     if (!instance) {
       root.state = SceneRootState::Failed;
       root.error = instance.error().message;

@@ -1285,6 +1285,196 @@ hierro::Status run_async_gltf_loading() {
   return hierro::Ok();
 }
 
+hierro::Status run_gltf_lights_and_cameras() {
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto path = std::filesystem::temp_directory_path()
+    / ("hierro_gltf_lights_" + std::to_string(unique) + ".gltf");
+  {
+    std::ofstream file(path);
+    file << R"({
+  "asset": { "version": "2.0" },
+  "extensionsUsed": [ "KHR_lights_punctual" ],
+  "extensions": {
+    "KHR_lights_punctual": {
+      "lights": [
+        { "type": "directional", "color": [ 1.0, 0.9, 0.8 ], "intensity": 2.0 },
+        { "type": "point", "color": [ 0.2, 0.8, 1.0 ], "intensity": 50.0 },
+        { "type": "spot", "color": [ 1.0, 1.0, 1.0 ], "intensity": 10.0, "range": 12.0,
+          "spot": { "innerConeAngle": 0.3, "outerConeAngle": 0.6 } }
+      ]
+    }
+  },
+  "cameras": [
+    { "type": "perspective",
+      "perspective": { "yfov": 1.0, "znear": 0.1, "zfar": 30.0 } },
+    { "type": "orthographic",
+      "orthographic": { "xmag": 4.0, "ymag": 3.0, "znear": 0.2, "zfar": 100.0 } }
+  ],
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0, 1, 2, 3, 4 ] } ],
+  "nodes": [
+    { "name": "sun", "rotation": [ 0.0, 0.7071068, 0.0, 0.7071068 ],
+      "extensions": { "KHR_lights_punctual": { "light": 0 } } },
+    { "name": "lamp", "translation": [ 1.0, 2.0, 3.0 ],
+      "extensions": { "KHR_lights_punctual": { "light": 1 } } },
+    { "name": "spot", "translation": [ 0.0, 3.0, 0.0 ],
+      "extensions": { "KHR_lights_punctual": { "light": 2 } } },
+    { "name": "perspective_camera", "camera": 0, "translation": [ 0.0, 0.0, 5.0 ] },
+    { "name": "orthographic_camera", "camera": 1, "translation": [ 0.0, 0.0, 6.0 ] }
+  ]
+})";
+    if (!file) {
+      return hierro::IoError("failed to write the glTF light/camera test file");
+    }
+  }
+
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  hierro::World scene;
+  scene.insert_resource<hierro::RenderDevice>(hierro::RenderDevice { std::move(renderer) });
+  ASSIGN_OR_RETURN(auto handle, hierro::load_gltf_asset(scene, path));
+  auto* assets = scene.try_resource<hierro::Assets<hierro::GltfAsset>>();
+  const auto* asset = assets ? assets->get(handle) : nullptr;
+  test::check(
+    asset && asset->lights.size() == 3 && asset->cameras.size() == 2,
+    "glTF blueprint imports KHR_lights_punctual lights and cameras"
+  );
+  if (!asset) {
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    return hierro::Ok();
+  }
+
+  std::array<uint32_t, 5> node_indices { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
+                                         UINT32_MAX };
+  for (size_t i = 0; i < asset->nodes.size(); ++i) {
+    const auto& name = asset->nodes[i].name;
+    if (name == "sun") {
+      node_indices[0] = static_cast<uint32_t>(i);
+    } else if (name == "lamp") {
+      node_indices[1] = static_cast<uint32_t>(i);
+    } else if (name == "spot") {
+      node_indices[2] = static_cast<uint32_t>(i);
+    } else if (name == "perspective_camera") {
+      node_indices[3] = static_cast<uint32_t>(i);
+    } else if (name == "orthographic_camera") {
+      node_indices[4] = static_cast<uint32_t>(i);
+    }
+  }
+  test::check(
+    std::all_of(node_indices.begin(), node_indices.end(), [](uint32_t index) {
+      return index != UINT32_MAX;
+    }),
+    "glTF light/camera nodes keep their source topology"
+  );
+
+  ASSIGN_OR_RETURN(
+    auto disabled,
+    hierro::instantiate_gltf(scene, *asset, entt::null, false, false, false)
+  );
+  auto& registry = scene.registry();
+  test::check(
+    registry.view<hierro::DirectionalLight>().empty()
+      && registry.view<hierro::PointLight>().empty() && registry.view<hierro::SpotLight>().empty()
+      && registry.view<hierro::Camera>().empty(),
+    "SceneRoot-style spawn flags suppress imported lights and cameras"
+  );
+  scene.despawn_recursive(disabled.root);
+
+  ASSIGN_OR_RETURN(auto first, hierro::instantiate_gltf(scene, *asset));
+  ASSIGN_OR_RETURN(auto second, hierro::instantiate_gltf(scene, *asset));
+  const auto sun = node_indices[0];
+  const auto lamp = node_indices[1];
+  const auto spot = node_indices[2];
+  const auto perspective = node_indices[3];
+  const auto orthographic = node_indices[4];
+  test::check(
+    first.nodes[sun] != entt::null && second.nodes[sun] != entt::null
+      && first.nodes[sun] != second.nodes[sun] && first.nodes[lamp] != second.nodes[lamp]
+      && first.nodes[spot] != second.nodes[spot] && first.nodes[perspective] != second.nodes[perspective]
+      && first.nodes[orthographic] != second.nodes[orthographic],
+    "shared glTF blueprints instantiate independent light and camera entities"
+  );
+  test::check(
+    registry.all_of<hierro::DirectionalLight>(first.nodes[sun])
+      && registry.all_of<hierro::PointLight>(first.nodes[lamp])
+      && registry.all_of<hierro::SpotLight>(first.nodes[spot])
+      && registry.all_of<hierro::Camera>(first.nodes[perspective])
+      && registry.all_of<hierro::Camera>(first.nodes[orthographic])
+      && registry.all_of<hierro::DirectionalLight>(second.nodes[sun]),
+    "instances mount all imported punctual lights and cameras"
+  );
+
+  const auto& sun_light = registry.get<hierro::DirectionalLight>(first.nodes[sun]);
+  const auto& lamp_light = registry.get<hierro::PointLight>(first.nodes[lamp]);
+  const auto& spot_light = registry.get<hierro::SpotLight>(first.nodes[spot]);
+  const auto& perspective_camera = registry.get<hierro::Camera>(first.nodes[perspective]);
+  const auto& orthographic_camera = registry.get<hierro::Camera>(first.nodes[orthographic]);
+  test::check(
+    std::abs(sun_light.intensity - 2.f) < 0.001f
+      && glm::length(sun_light.color - glm::vec3(1.f, 0.9f, 0.8f)) < 0.001f,
+    "directional glTF light imports color and intensity"
+  );
+  test::check(
+    std::abs(lamp_light.intensity - 50.f) < 0.001f && lamp_light.range >= 5.f
+      && lamp_light.range <= 100.f,
+    "point glTF light imports a sane fallback range"
+  );
+  test::check(
+    std::abs(spot_light.range - 12.f) < 0.001f
+      && std::abs(spot_light.inner_cone_deg - glm::degrees(0.3f)) < 0.01f
+      && std::abs(spot_light.outer_cone_deg - glm::degrees(0.6f)) < 0.01f,
+    "spot glTF light imports range and cone angles"
+  );
+  test::check(
+    perspective_camera.projection == hierro::CameraProjection::Perspective
+      && std::abs(perspective_camera.fov_y_deg - glm::degrees(1.f)) < 0.01f
+      && std::abs(perspective_camera.near_plane - 0.1f) < 0.001f
+      && std::abs(perspective_camera.far_plane - 30.f) < 0.001f
+      && !perspective_camera.active,
+    "perspective glTF camera imports projection and stays inactive by default"
+  );
+  test::check(
+    orthographic_camera.projection == hierro::CameraProjection::Orthographic
+      && std::abs(orthographic_camera.ortho_height - 6.f) < 0.001f
+      && std::abs(orthographic_camera.near_plane - 0.2f) < 0.001f
+      && std::abs(orthographic_camera.far_plane - 100.f) < 0.001f
+      && !orthographic_camera.active,
+    "orthographic glTF camera imports projection and stays inactive by default"
+  );
+
+  scene.registry().emplace<hierro::Camera>(create_entity(scene, "active_camera"));
+  ASSIGN_OR_RETURN(auto resources, scene.require_resource<hierro::RenderDevice>());
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources->resources(), 1.f));
+  const auto& frame_lights = scene.registry().ctx().get<hierro::FrameLights>();
+  test::check(
+    glm::length(frame_lights.directional_dir - glm::vec3(-1.f, 0.f, 0.f)) < 0.001f,
+    "directional glTF light follows its node's world -Z direction"
+  );
+
+  scene.despawn_recursive(first.root);
+  test::check(
+    registry.valid(second.root) && registry.all_of<hierro::DirectionalLight>(second.nodes[sun])
+      && registry.all_of<hierro::Camera>(second.nodes[orthographic]),
+    "destroying one glTF instance leaves the other lights and cameras intact"
+  );
+
+  ASSIGN_OR_RETURN(
+    auto activated,
+    hierro::instantiate_gltf(scene, *asset, entt::null, true, true, true)
+  );
+  test::check(
+    registry.get<hierro::Camera>(activated.nodes[perspective]).active
+      && registry.get<hierro::Camera>(activated.nodes[orthographic]).active,
+    "activate_cameras opts imported cameras into the render loop"
+  );
+  scene.despawn_recursive(activated.root);
+  scene.despawn_recursive(second.root);
+
+  std::error_code error;
+  std::filesystem::remove(path, error);
+  return hierro::Ok();
+}
+
 hierro::Status run_handle_first_materials() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
@@ -1553,6 +1743,7 @@ int main() {
   EXIT_IF_ERROR(run_glb_embedded_textures());
   EXIT_IF_ERROR(run_decoupled_extract());
   EXIT_IF_ERROR(run_handle_first_materials());
+  EXIT_IF_ERROR(run_gltf_lights_and_cameras());
   EXIT_IF_ERROR(run_async_gltf_loading());
   EXIT_IF_ERROR(run_local_lights_and_alpha_modes());
   EXIT_IF_ERROR(run_alpha_cutoff_extract());

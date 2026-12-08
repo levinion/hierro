@@ -30,7 +30,30 @@ struct GltfNode {
   uint32_t parent = UINT32_MAX;
   std::vector<uint32_t> children;
   uint32_t skin_index = UINT32_MAX;
+  uint32_t light_index = UINT32_MAX;
+  uint32_t camera_index = UINT32_MAX;
   std::vector<GltfPrimitive> primitives;
+};
+
+enum class GltfLightType : uint8_t { Directional = 0, Point = 1, Spot = 2 };
+
+struct GltfLight {
+  GltfLightType type = GltfLightType::Directional;
+  glm::vec3 color { 1.f };
+  float intensity = 1.f;
+  float range = 0.f;
+  float inner_cone_deg = 0.f;
+  float outer_cone_deg = 45.f;
+};
+
+enum class GltfCameraProjection : uint8_t { Perspective = 0, Orthographic = 1 };
+
+struct GltfCamera {
+  GltfCameraProjection projection = GltfCameraProjection::Perspective;
+  float fov_y_deg = 45.f;
+  float ortho_height = 10.f;
+  float near_plane = 0.1f;
+  float far_plane = 200.f;
 };
 
 struct GltfSkin {
@@ -52,6 +75,8 @@ struct GltfAsset {
   std::vector<uint32_t> roots;
   std::vector<GltfSkin> skins;
   std::vector<GltfAnimation> animations;
+  std::vector<GltfLight> lights;
+  std::vector<GltfCamera> cameras;
   std::vector<MeshHandle> meshes;
   std::vector<Handle<TextureAsset>> textures;
   std::vector<MaterialHandle> materials;
@@ -97,6 +122,9 @@ struct SceneRoot {
   Handle<GltfAsset> handle {};
   entt::entity instance_root = entt::null;
   std::string error;
+  bool spawn_lights = true;
+  bool spawn_cameras = true;
+  bool activate_cameras = false;
 };
 
 // CPU-only decoded image. `rgba` is tightly packed 8-bit RGBA, top-left origin.
@@ -159,6 +187,8 @@ struct ParsedNode {
   Transform transform;
   uint32_t source_mesh = UINT32_MAX;
   uint32_t skin_index = UINT32_MAX;
+  uint32_t light_index = UINT32_MAX;
+  uint32_t camera_index = UINT32_MAX;
   std::vector<uint32_t> children;
 };
 
@@ -175,6 +205,8 @@ struct ParsedGltf {
   std::vector<ParsedNode> nodes;
   std::vector<ParsedSkin> skins;
   std::vector<ParsedAnimation> animations;
+  std::vector<GltfLight> lights;
+  std::vector<GltfCamera> cameras;
   std::vector<uint32_t> roots;
 };
 
@@ -197,8 +229,14 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
 
 // Clones an independent ECS hierarchy from a shared blueprint. Pure CPU and
 // safe to call for every SceneRoot that references the same asset.
-hierro::StatusOr<SceneInstance>
-instantiate_gltf(World& world, const GltfAsset& asset, entt::entity parent_entity = entt::null);
+hierro::StatusOr<SceneInstance> instantiate_gltf(
+  World& world,
+  const GltfAsset& asset,
+  entt::entity parent_entity = entt::null,
+  bool spawn_lights = true,
+  bool spawn_cameras = true,
+  bool activate_cameras = false
+);
 
 // Returns a live cached blueprint when `path` was already loaded, otherwise
 // parses/uploads it once and stores it in Assets<GltfAsset>.
