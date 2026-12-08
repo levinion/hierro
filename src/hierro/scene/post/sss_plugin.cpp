@@ -6,6 +6,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
+#include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <glm/glm.hpp>
@@ -37,7 +38,7 @@ namespace {
 
   static_assert(sizeof(SssPush) == 24);
 
-  SssUbo make_ubo(World& world, const SssSettings& settings, uint64_t frame_index) {
+  SssUbo make_ubo(World& world, const ScreenSpaceShadows& settings, uint64_t frame_index) {
     const auto& camera = world.resource<FrameCamera>();
     const auto& lights = world.resource<FrameLights>();
     const auto extent = world.resource<RenderDevice>().get_renderer().get_extent();
@@ -95,7 +96,6 @@ std::vector<std::string_view> ScreenSpaceShadowsPlugin::after_slots() const {
 }
 
 hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
-  app.world().ensure_resource<SssSettings>();
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(
       world,
@@ -103,11 +103,25 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
       186,
       false,
       [](World& w, DebugUi& ui) {
-        auto* settings = w.try_resource<SssSettings>();
-        if (!settings) {
+        const auto camera = scene_internal::find_primary_camera_entity(w);
+        if (camera == entt::null) {
+          ui.text_muted("No active primary camera.");
           return;
         }
-        ui.checkbox("Enabled", settings->enabled);
+        auto* settings = w.registry().try_get<ScreenSpaceShadows>(camera);
+        bool enabled = settings && settings->enabled;
+        if (ui.checkbox("Enabled", enabled)) {
+          if (!settings && enabled) {
+            settings = &w.registry().emplace<ScreenSpaceShadows>(camera);
+          }
+          if (settings) {
+            settings->enabled = enabled;
+          }
+        }
+        if (!settings) {
+          ui.text_muted("ScreenSpaceShadows is not attached to the primary camera.");
+          return;
+        }
         ui.slider_float("Max distance", settings->max_distance, 0.1f, 20.f);
         int steps = static_cast<int>(settings->max_steps);
         if (ui.slider_int("Max steps", steps, 16, 64)) {
@@ -125,38 +139,17 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
   app
     .add_system(
       Stage::RenderExtract,
-      [this](World& world) -> hierro::Status {
-        auto* settings = world.try_resource<SssSettings>();
+      [](World& world) -> hierro::Status {
         auto* render = world.try_resource<RenderDevice>();
-        if (!settings || !render) {
+        if (!render) {
           return hierro::Ok();
         }
-        auto* camera = world.try_resource<FrameCamera>();
-        const uint32_t key = camera && camera->entity != entt::null
-          ? static_cast<uint32_t>(entt::to_integral(camera->entity))
-          : UINT32_MAX;
-        auto* component = camera && camera->entity != entt::null
-          ? world.registry().try_get<ScreenSpaceShadows>(camera->entity)
+        const auto camera = scene_internal::find_primary_camera_entity(world);
+        const auto* component = camera != entt::null
+          ? world.registry().try_get<ScreenSpaceShadows>(camera)
           : nullptr;
-        if (!component) {
-          this->synced_shadows_.erase(key);
-          settings->enabled = false;
-        } else {
-          const auto found = this->synced_shadows_.find(key);
-          if (found == this->synced_shadows_.end() || !(found->second == *component)) {
-            settings->enabled = component->enabled;
-            settings->max_distance = component->max_distance;
-            settings->max_steps = component->max_steps;
-            settings->thickness = component->thickness;
-            settings->normal_bias = component->normal_bias;
-            settings->intensity = component->intensity;
-            settings->edge_fade = component->edge_fade;
-            settings->debug_view = component->debug_view;
-            this->synced_shadows_.insert_or_assign(key, *component);
-          }
-        }
         if (auto* pass = render->graph().find_pass("screen_space_shadows")) {
-          pass->set_enabled(settings->enabled);
+          pass->set_enabled(component && component->enabled);
         }
         return hierro::Ok();
       }
@@ -188,10 +181,16 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
     ));
     pass.on_execute(
       [world_ptr, this, depth = *depth, normal = *normal](RenderContext& ctx) -> hierro::Status {
-        const auto& settings = world_ptr->resource<SssSettings>();
+        const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
+        const auto* settings = camera_entity != entt::null
+          ? world_ptr->registry().try_get<ScreenSpaceShadows>(camera_entity)
+          : nullptr;
+        if (!settings || !settings->enabled) {
+          return hierro::Ok();
+        }
         ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
-        const auto ubo = make_ubo(*world_ptr, settings, this->frame_index_);
+        const auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
         ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           SssPush {

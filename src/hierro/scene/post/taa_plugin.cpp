@@ -6,6 +6,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -70,7 +71,6 @@ std::vector<std::string_view> TaaPlugin::after_slots() const {
 }
 
 hierro::Status TaaPlugin::build(App& app) {
-  app.world().ensure_resource<TaaSettings>();
   app.world().ensure_resource<TaaState>();
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(
@@ -79,49 +79,34 @@ hierro::Status TaaPlugin::build(App& app) {
       150,
       false,
       [](World& w, DebugUi& ui) {
-        auto* settings = w.try_resource<TaaSettings>();
-        if (!settings) {
+        const auto camera = scene_internal::find_primary_camera_entity(w);
+        if (camera == entt::null) {
+          ui.text_muted("No active primary camera.");
           return;
         }
-        std::array<std::string_view, 3> presets { "Off", "Balanced", "Sharp" };
-        int preset = static_cast<int>(settings->preset);
-        if (ui.combo("Preset", preset, presets)) {
-          apply_preset(*settings, static_cast<TaaPreset>(preset));
+        auto* settings = w.registry().try_get<TemporalAntiAliasing>(camera);
+        bool enabled = settings && settings->enabled;
+        if (ui.checkbox("Enabled", enabled)) {
+          if (!settings && enabled) {
+            settings = &w.registry().emplace<TemporalAntiAliasing>(camera);
+          }
+          if (settings) {
+            settings->enabled = enabled;
+          }
         }
-        ui.checkbox("Enabled", settings->enabled);
+        if (!settings) {
+          ui.text_muted("TemporalAntiAliasing is not attached to the primary camera.");
+          return;
+        }
         if (ui.slider_float("History weight", settings->history_weight, 0.5f, 0.99f)) {
           settings->blend_factor = 1.f - settings->history_weight;
         }
+        ui.slider_float("Blend factor", settings->blend_factor, 0.01f, 0.5f);
         ui.text_muted("Higher history weight is softer; lower is sharper.");
       }
     );
   });
   app.world().ensure_resource<FrameTemporalCamera>();
-  app
-    .add_system(
-      Stage::RenderExtract,
-      [this](World& world) -> hierro::Status {
-        auto* camera = world.try_resource<FrameCamera>();
-        if (!camera || camera->entity == entt::null) {
-          return hierro::Ok();
-        }
-        const auto key = static_cast<uint32_t>(entt::to_integral(camera->entity));
-        auto* taa = world.registry().try_get<TemporalAntiAliasing>(camera->entity);
-        auto& settings = world.resource<TaaSettings>();
-        if (!taa) {
-          this->synced_taa_.erase(key);
-          settings.enabled = false;
-        } else {
-          const auto found = this->synced_taa_.find(key);
-          if (found == this->synced_taa_.end() || !(found->second == *taa)) {
-            settings.enabled = taa->enabled;
-            this->synced_taa_.insert_or_assign(key, *taa);
-          }
-        }
-        return hierro::Ok();
-      }
-    )
-    .after<ExtractCoreSet>();
   app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
     auto* camera = world.try_resource<FrameCamera>();
     if (!camera) {
@@ -132,10 +117,13 @@ hierro::Status TaaPlugin::build(App& app) {
     if (!state.active || !render) {
       return hierro::Ok();
     }
-    const auto& settings = world.resource<TaaSettings>();
+    const auto camera_entity = scene_internal::find_primary_camera_entity(world);
+    const auto* settings = camera_entity != entt::null
+      ? world.registry().try_get<TemporalAntiAliasing>(camera_entity)
+      : nullptr;
     auto& temporal = world.resource<FrameTemporalCamera>();
     auto& graph = render->graph();
-    if (!settings.enabled) {
+    if (!settings || !settings->enabled) {
       temporal.history_valid = false;
       if (this->registered_) {
         graph.bind_image(this->config_.output_color_name, this->input_color_);
@@ -175,7 +163,7 @@ hierro::Status TaaPlugin::build(App& app) {
     camera->proj[2][1] += temporal.jitter_ndc.y;
     ++temporal.frame_index;
     return hierro::Ok();
-  });
+  }).after<ExtractCoreSet>();
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
@@ -223,7 +211,13 @@ hierro::Status TaaPlugin::build(App& app) {
         auto& state = world_ptr->resource<TaaState>();
         auto& camera = world_ptr->resource<FrameCamera>();
         auto& temporal = world_ptr->resource<FrameTemporalCamera>();
-        const auto& settings = world_ptr->resource<TaaSettings>();
+        const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
+        const auto* settings = camera_entity != entt::null
+          ? world_ptr->registry().try_get<TemporalAntiAliasing>(camera_entity)
+          : nullptr;
+        if (!settings || !settings->enabled) {
+          return hierro::Ok();
+        }
         const auto extent = ctx.extent();
         const bool history_valid = state.valid && state.extent == extent && temporal.history_valid;
         state.extent = extent;
@@ -237,8 +231,8 @@ hierro::Status TaaPlugin::build(App& app) {
         ubo.params0 = glm::vec4(
           temporal.jitter_ndc.x,
           temporal.jitter_ndc.y,
-          settings.blend_factor,
-          settings.enabled ? 1.f : 0.f
+          settings->blend_factor,
+          settings->enabled ? 1.f : 0.f
         );
         ubo.params1 = glm::vec4(
           history_valid ? 1.f : 0.f,
@@ -259,8 +253,8 @@ hierro::Status TaaPlugin::build(App& app) {
           }
         );
         ctx.draw(3);
-        temporal.history_valid = settings.enabled;
-        if (settings.enabled) {
+        temporal.history_valid = settings->enabled;
+        if (settings->enabled) {
           temporal.prev_view_proj_unjittered = camera.view_proj_unjittered;
         }
         return hierro::Ok();
@@ -269,7 +263,7 @@ hierro::Status TaaPlugin::build(App& app) {
 
     graph.add_copy_pass("taa_copy_history", taa_output, taa_history);
     if (auto* history = graph.find_pass("taa_copy_history"); history) {
-      history->set_enabled(world.resource<TaaSettings>().enabled);
+      history->set_enabled(false);
     }
 
     this->input_color_ = *input_color;

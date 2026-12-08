@@ -367,10 +367,10 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         uint32_t ao_flags = 0;
         if (const auto image = graph.find_image(graph_slots::kAoFiltered); image) {
           ASSIGN_OR_RETURN(ao_image, ctx.sampled(*image));
-          if (
-            const auto* settings = world_ptr->try_resource<GtaoSettings>();
-            settings && settings->enabled
-          ) {
+          const auto* settings = camera.entity != entt::null
+            ? world_ptr->registry().try_get<AmbientOcclusion>(camera.entity)
+            : nullptr;
+          if (settings && settings->enabled) {
             ao_flags |= 1u;
             if (settings->multi_bounce) {
               ao_flags |= 2u;
@@ -384,10 +384,10 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         uint32_t sss_flags = 0;
         if (const auto image = graph.find_image(graph_slots::kScreenSpaceShadow); image) {
           ASSIGN_OR_RETURN(sss_image, ctx.sampled(*image));
-          if (
-            const auto* settings = world_ptr->try_resource<SssSettings>();
-            settings && settings->enabled
-          ) {
+          const auto* settings = camera.entity != entt::null
+            ? world_ptr->registry().try_get<ScreenSpaceShadows>(camera.entity)
+            : nullptr;
+          if (settings && settings->enabled) {
             sss_flags |= 1u;
             if (settings->debug_view) {
               sss_flags |= 2u;

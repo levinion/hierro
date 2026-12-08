@@ -5,6 +5,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <array>
@@ -49,7 +50,7 @@ namespace {
 
   static_assert(sizeof(GtaoBlurPush) == 32);
 
-  GtaoUbo make_ubo(World& world, const GtaoSettings& settings, uint64_t frame_index) {
+  GtaoUbo make_ubo(World& world, const AmbientOcclusion& settings, uint64_t frame_index) {
     const auto& camera = world.resource<FrameCamera>();
     const auto extent = world.resource<RenderDevice>().get_renderer().get_extent();
     GtaoUbo ubo;
@@ -99,7 +100,6 @@ std::vector<std::string_view> GtaoPlugin::after_slots() const {
 }
 
 hierro::Status GtaoPlugin::build(App& app) {
-  app.world().ensure_resource<GtaoSettings>();
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(
       world,
@@ -107,11 +107,25 @@ hierro::Status GtaoPlugin::build(App& app) {
       185,
       false,
       [](World& w, DebugUi& ui) {
-        auto* settings = w.try_resource<GtaoSettings>();
-        if (!settings) {
+        const auto camera = scene_internal::find_primary_camera_entity(w);
+        if (camera == entt::null) {
+          ui.text_muted("No active primary camera.");
           return;
         }
-        ui.checkbox("Enabled", settings->enabled);
+        auto* settings = w.registry().try_get<AmbientOcclusion>(camera);
+        bool enabled = settings && settings->enabled;
+        if (ui.checkbox("Enabled", enabled)) {
+          if (!settings && enabled) {
+            settings = &w.registry().emplace<AmbientOcclusion>(camera);
+          }
+          if (settings) {
+            settings->enabled = enabled;
+          }
+        }
+        if (!settings) {
+          ui.text_muted("AmbientOcclusion is not attached to the primary camera.");
+          return;
+        }
         ui.slider_float("Radius", settings->radius, 0.05f, 3.f);
         ui.slider_float("Intensity", settings->intensity, 0.f, 2.f);
         ui.slider_float("Power", settings->power, 0.25f, 4.f);
@@ -134,44 +148,22 @@ hierro::Status GtaoPlugin::build(App& app) {
   app
     .add_system(
       Stage::RenderExtract,
-      [this](World& world) -> hierro::Status {
-        auto* settings = world.try_resource<GtaoSettings>();
+      [](World& world) -> hierro::Status {
         auto* render = world.try_resource<RenderDevice>();
-        if (!settings || !render) {
+        if (!render) {
           return hierro::Ok();
         }
-        auto* camera = world.try_resource<FrameCamera>();
-        const uint32_t key = camera && camera->entity != entt::null
-          ? static_cast<uint32_t>(entt::to_integral(camera->entity))
-          : UINT32_MAX;
-        auto* component = camera && camera->entity != entt::null
-          ? world.registry().try_get<AmbientOcclusion>(camera->entity)
+        const auto camera = scene_internal::find_primary_camera_entity(world);
+        const auto* component = camera != entt::null
+          ? world.registry().try_get<AmbientOcclusion>(camera)
           : nullptr;
-        if (!component) {
-          this->synced_ao_.erase(key);
-          settings->enabled = false;
-        } else {
-          const auto found = this->synced_ao_.find(key);
-          if (found == this->synced_ao_.end() || !(found->second == *component)) {
-            settings->enabled = component->enabled;
-            settings->radius = component->radius;
-            settings->intensity = component->intensity;
-            settings->power = component->power;
-            settings->falloff = component->falloff;
-            settings->slice_count = component->slice_count;
-            settings->steps_per_slice = component->steps_per_slice;
-            settings->bilateral_blur = component->bilateral_blur;
-            settings->multi_bounce = component->multi_bounce;
-            settings->debug_view = component->debug_view;
-            this->synced_ao_.insert_or_assign(key, *component);
-          }
-        }
+        const bool enabled = component && component->enabled;
         auto& graph = render->graph();
         if (auto* pass = graph.find_pass("gtao")) {
-          pass->set_enabled(settings->enabled);
+          pass->set_enabled(enabled);
         }
         if (auto* blur = graph.find_pass("gtao_blur")) {
-          blur->set_enabled(settings->enabled);
+          blur->set_enabled(enabled);
         }
         return hierro::Ok();
       }
@@ -205,10 +197,16 @@ hierro::Status GtaoPlugin::build(App& app) {
     ));
     ao.on_execute(
       [world_ptr, this, depth = *depth, normal = *normal](RenderContext& ctx) -> hierro::Status {
-        const auto& settings = world_ptr->resource<GtaoSettings>();
+        const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
+        const auto* settings = camera_entity != entt::null
+          ? world_ptr->registry().try_get<AmbientOcclusion>(camera_entity)
+          : nullptr;
+        if (!settings || !settings->enabled) {
+          return hierro::Ok();
+        }
         ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
-        const auto ubo = make_ubo(*world_ptr, settings, this->frame_index_);
+        const auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
         ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           GtaoPush {
@@ -236,12 +234,18 @@ hierro::Status GtaoPlugin::build(App& app) {
       [world_ptr, this, raw, depth = *depth, normal = *normal](
         RenderContext& ctx
       ) -> hierro::Status {
-        const auto& settings = world_ptr->resource<GtaoSettings>();
+        const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
+        const auto* settings = camera_entity != entt::null
+          ? world_ptr->registry().try_get<AmbientOcclusion>(camera_entity)
+          : nullptr;
+        if (!settings || !settings->enabled) {
+          return hierro::Ok();
+        }
         ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
         ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
-        auto ubo = make_ubo(*world_ptr, settings, this->frame_index_);
-        ubo.params0.w = settings.bilateral_blur ? 1.f : 0.f;
+        auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
+        ubo.params0.w = settings->bilateral_blur ? 1.f : 0.f;
         ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           GtaoBlurPush {

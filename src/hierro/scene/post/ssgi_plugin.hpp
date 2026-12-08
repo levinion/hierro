@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <unordered_map>
 
 namespace hierro {
 
@@ -19,45 +18,15 @@ struct SsgiResolveSet {};
 
 struct ScreenSpaceGi {
   bool enabled = true;
-
-  bool operator==(const ScreenSpaceGi&) const = default;
-};
-
-enum class SsgiPreset : uint8_t { Off = 0, Performance = 1, Quality = 2 };
-
-struct SsgiSettings {
-  SsgiPreset preset = SsgiPreset::Quality;
-  bool enabled = false;
   float intensity = 1.2f;
   float max_distance = 25.f;
   float thickness = 0.5f;
   uint32_t max_steps = 12;
   float temporal_blend = 0.12f;
   bool debug_only = false;
-};
 
-inline void apply_preset(SsgiSettings& settings, SsgiPreset preset) {
-  settings.preset = preset;
-  switch (preset) {
-    case SsgiPreset::Off:
-      settings.enabled = false;
-      break;
-    case SsgiPreset::Performance:
-      settings.enabled = true;
-      settings.max_steps = 6;
-      settings.max_distance = 15.f;
-      settings.intensity = 0.8f;
-      settings.temporal_blend = 0.2f;
-      break;
-    case SsgiPreset::Quality:
-      settings.enabled = true;
-      settings.max_steps = 24;
-      settings.max_distance = 40.f;
-      settings.intensity = 1.5f;
-      settings.temporal_blend = 0.08f;
-      break;
-  }
-}
+  bool operator==(const ScreenSpaceGi&) const = default;
+};
 
 struct SsgiConfig {
   std::string input_color_name = std::string(graph_slots::kHdrColor);
@@ -87,7 +56,6 @@ private:
   SsgiConfig config_;
   struct State;
   std::unique_ptr<State> state_;
-  std::unordered_map<uint32_t, ScreenSpaceGi> synced_gi_;
 };
 
 } // namespace hierro

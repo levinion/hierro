@@ -5,6 +5,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_graph.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/render_data.hpp"
 #include "hierro/scene/scene_plugin.hpp"
@@ -18,6 +19,22 @@
 #include <utility>
 
 namespace hierro::scene_internal {
+
+inline entt::entity find_primary_camera_entity(World& world) {
+  entt::entity primary = entt::null;
+  int32_t primary_order = 0;
+  for (const auto entity : world.registry().view<const Camera>()) {
+    const auto& camera = world.registry().get<Camera>(entity);
+    if (!camera.active || camera.target.kind != CameraTargetKind::PrimaryWindow) {
+      continue;
+    }
+    if (primary == entt::null || camera.order < primary_order) {
+      primary = entity;
+      primary_order = camera.order;
+    }
+  }
+  return primary;
+}
 
 struct ScreenSpaceEffectState {
   bool active = false;

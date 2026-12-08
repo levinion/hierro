@@ -5,6 +5,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <array>
@@ -55,6 +56,16 @@ namespace {
   void push_bloom(RenderContext& ctx, const BloomPush& push) {
     ctx.push_data(push);
   }
+
+  const Bloom* active_bloom(World& world) {
+    const auto camera = scene_internal::find_primary_camera_entity(world);
+    return camera != entt::null ? world.registry().try_get<Bloom>(camera) : nullptr;
+  }
+
+  const PostProcess* active_post_process(World& world) {
+    const auto camera = scene_internal::find_primary_camera_entity(world);
+    return camera != entt::null ? world.registry().try_get<PostProcess>(camera) : nullptr;
+  }
 } // namespace
 
 PostProcessPlugin::PostProcessPlugin(PostProcessConfig config) : config_(std::move(config)) {}
@@ -77,7 +88,6 @@ std::vector<std::string_view> PostProcessPlugin::after_slots() const {
 }
 
 hierro::Status PostProcessPlugin::build(App& app) {
-  app.world().ensure_resource<PostProcessSettings>();
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(
       world,
@@ -85,32 +95,48 @@ hierro::Status PostProcessPlugin::build(App& app) {
       160,
       false,
       [](World& w, DebugUi& ui) {
-        auto* settings = w.try_resource<PostProcessSettings>();
-        if (!settings) {
+        const auto camera = scene_internal::find_primary_camera_entity(w);
+        if (camera == entt::null) {
+          ui.text_muted("No active primary camera.");
           return;
         }
-        std::array<std::string_view, 3> presets { "Off", "Neutral", "Cinematic" };
-        int preset = static_cast<int>(settings->preset);
-        if (ui.combo("Preset", preset, presets)) {
-          apply_preset(*settings, static_cast<PostProcessPreset>(preset));
+        auto* bloom = w.registry().try_get<Bloom>(camera);
+        bool bloom_enabled = bloom && bloom->enabled;
+        if (ui.checkbox("Bloom enabled", bloom_enabled)) {
+          if (!bloom && bloom_enabled) {
+            bloom = &w.registry().emplace<Bloom>(camera);
+          }
+          if (bloom) {
+            bloom->enabled = bloom_enabled;
+          }
         }
-        ui.checkbox("Enabled", settings->enabled);
-        ui.slider_float("Exposure", settings->exposure, 0.1f, 4.f);
-        bool bloom = settings->bloom_enabled && settings->enable_bloom;
-        if (ui.checkbox("Bloom enabled", bloom)) {
-          settings->bloom_enabled = bloom;
-          settings->enable_bloom = bloom;
+        if (bloom) {
+          ui.slider_float("Bloom threshold", bloom->threshold, 0.f, 4.f);
+          ui.slider_float("Bloom intensity", bloom->intensity, 0.f, 1.f);
         }
-        ui.slider_float("Bloom threshold", settings->bloom_threshold, 0.f, 4.f);
-        ui.slider_float("Bloom intensity", settings->bloom_intensity, 0.f, 1.f);
-        ui.slider_float("Radial blur", settings->radial_blur_strength, 0.f, 1.f);
-        ui.slider_float("Radial blur center X", settings->radial_blur_center.x, 0.f, 1.f);
-        ui.slider_float("Radial blur center Y", settings->radial_blur_center.y, 0.f, 1.f);
-        ui.slider_float("Vignette", settings->vignette_strength, 0.f, 1.f);
-        ui.slider_float("Vignette softness", settings->vignette_softness, 0.f, 1.f);
-        ui.slider_float("Vignette red", settings->vignette_color.r, 0.f, 1.f);
-        ui.slider_float("Vignette green", settings->vignette_color.g, 0.f, 1.f);
-        ui.slider_float("Vignette blue", settings->vignette_color.b, 0.f, 1.f);
+        auto* post = w.registry().try_get<PostProcess>(camera);
+        bool post_enabled = post && post->enabled;
+        if (ui.checkbox("Post-process enabled", post_enabled)) {
+          if (!post && post_enabled) {
+            post = &w.registry().emplace<PostProcess>(camera);
+          }
+          if (post) {
+            post->enabled = post_enabled;
+          }
+        }
+        if (!post) {
+          ui.text_muted("PostProcess is not attached to the primary camera.");
+          return;
+        }
+        ui.slider_float("Exposure", post->exposure, 0.1f, 4.f);
+        ui.slider_float("Radial blur", post->radial_blur_strength, 0.f, 1.f);
+        ui.slider_float("Radial blur center X", post->radial_blur_center.x, 0.f, 1.f);
+        ui.slider_float("Radial blur center Y", post->radial_blur_center.y, 0.f, 1.f);
+        ui.slider_float("Vignette", post->vignette_strength, 0.f, 1.f);
+        ui.slider_float("Vignette softness", post->vignette_softness, 0.f, 1.f);
+        ui.slider_float("Vignette red", post->vignette_color.r, 0.f, 1.f);
+        ui.slider_float("Vignette green", post->vignette_color.g, 0.f, 1.f);
+        ui.slider_float("Vignette blue", post->vignette_color.b, 0.f, 1.f);
       }
     );
   });
@@ -118,53 +144,12 @@ hierro::Status PostProcessPlugin::build(App& app) {
     .add_system(
       Stage::RenderExtract,
       [this](World& world) -> hierro::Status {
-        auto* camera = world.try_resource<FrameCamera>();
-        if (!camera || camera->entity == entt::null) {
-          return hierro::Ok();
-        }
-        const auto key = static_cast<uint32_t>(entt::to_integral(camera->entity));
-        auto* bloom = world.registry().try_get<Bloom>(camera->entity);
-        auto& settings = world.resource<PostProcessSettings>();
-        if (!bloom) {
-          this->synced_bloom_.erase(key);
-          settings.bloom_enabled = false;
-          settings.enable_bloom = false;
-          return hierro::Ok();
-        }
-        const auto found = this->synced_bloom_.find(key);
-        if (found == this->synced_bloom_.end()) {
-          settings.bloom_enabled = bloom->enabled;
-          settings.enable_bloom = bloom->enabled;
-          settings.bloom_intensity = bloom->intensity;
-          settings.bloom_threshold = bloom->threshold;
-        } else if (!(found->second == *bloom)) {
-          if (found->second.enabled != bloom->enabled) {
-            settings.bloom_enabled = bloom->enabled;
-            settings.enable_bloom = bloom->enabled;
-          }
-          if (found->second.intensity != bloom->intensity) {
-            settings.bloom_intensity = bloom->intensity;
-          }
-          if (found->second.threshold != bloom->threshold) {
-            settings.bloom_threshold = bloom->threshold;
-          }
-        }
-        this->synced_bloom_.insert_or_assign(key, *bloom);
-        return hierro::Ok();
-      }
-    )
-    .after<ExtractCoreSet>();
-  app
-    .add_system(
-      Stage::RenderExtract,
-      [this](World& world) {
-        const auto* settings = world.try_resource<PostProcessSettings>();
         auto* render = world.try_resource<RenderDevice>();
-        if (!settings || !render) {
-          return;
+        if (!render) {
+          return hierro::Ok();
         }
-        const bool bloom_enabled =
-          settings->enabled && settings->bloom_enabled && settings->enable_bloom;
+        const auto* bloom = active_bloom(world);
+        const bool bloom_enabled = bloom && bloom->enabled;
         auto& graph = render->graph();
         for (const std::string_view name : { "bloom_prefilter",
                                              "bloom_down_1",
@@ -184,6 +169,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
             }
           }
         }
+        return hierro::Ok();
       }
     )
     .after<ExtractCoreSet>();
@@ -246,7 +232,10 @@ hierro::Status PostProcessPlugin::build(App& app) {
           [src, aux, mode, scene_input, input_name = this->config_.input_color_name, world_ptr](
             RenderContext& ctx
           ) -> hierro::Status {
-            const auto& settings = world_ptr->resource<PostProcessSettings>();
+            const auto* settings = active_bloom(*world_ptr);
+            if (!settings || !settings->enabled) {
+              return hierro::Ok();
+            }
             ImageId source_id = src;
             if (scene_input) {
               const auto current =
@@ -270,8 +259,8 @@ hierro::Status PostProcessPlugin::build(App& app) {
             push.mode = mode;
             push.inv_width = 1.f / float(std::max(1u, extent.width));
             push.inv_height = 1.f / float(std::max(1u, extent.height));
-            push.threshold = settings.bloom_threshold;
-            push.soft_knee = settings.bloom_soft_knee;
+            push.threshold = settings->threshold;
+            push.soft_knee = 0.5f;
             push_bloom(ctx, push);
             ctx.draw(3);
             return hierro::Ok();
@@ -321,7 +310,8 @@ hierro::Status PostProcessPlugin::build(App& app) {
       [this, has_bloom, bloom_texture = has_bloom ? up[0] : INVALID_IMAGE_ID, world_ptr](
         RenderContext& ctx
       ) -> hierro::Status {
-        const auto& settings = world_ptr->resource<PostProcessSettings>();
+        const auto* bloom_settings = active_bloom(*world_ptr);
+        const auto* post_settings = active_post_process(*world_ptr);
         const auto current =
           world_ptr->resource<RenderDevice>().graph().find_image(this->config_.input_color_name);
         if (!current) {
@@ -337,19 +327,19 @@ hierro::Status PostProcessPlugin::build(App& app) {
         push.scene_samp = scene.sampler;
         push.bloom_tex = bloom.image;
         push.bloom_samp = bloom.sampler;
-        push.exposure = settings.enabled ? settings.exposure : 1.f;
-        push.bloom_intensity = settings.bloom_intensity;
-        push.has_bloom =
-          has_bloom && settings.enabled && settings.bloom_enabled && settings.enable_bloom ? 1.f
-                                                                                           : 0.f;
-        push.radial_blur_strength = settings.enabled ? settings.radial_blur_strength : 0.f;
-        push.radial_center_x = settings.radial_blur_center.x;
-        push.radial_center_y = settings.radial_blur_center.y;
-        push.vignette_strength = settings.enabled ? settings.vignette_strength : 0.f;
-        push.vignette_softness = settings.vignette_softness;
-        push.vignette_r = settings.vignette_color.r;
-        push.vignette_g = settings.vignette_color.g;
-        push.vignette_b = settings.vignette_color.b;
+        const bool post_enabled = post_settings && post_settings->enabled;
+        const bool bloom_enabled = bloom_settings && bloom_settings->enabled;
+        push.exposure = post_enabled ? post_settings->exposure : 1.f;
+        push.bloom_intensity = bloom_enabled ? bloom_settings->intensity : 0.f;
+        push.has_bloom = has_bloom && bloom_enabled ? 1.f : 0.f;
+        push.radial_blur_strength = post_enabled ? post_settings->radial_blur_strength : 0.f;
+        push.radial_center_x = post_enabled ? post_settings->radial_blur_center.x : 0.5f;
+        push.radial_center_y = post_enabled ? post_settings->radial_blur_center.y : 0.5f;
+        push.vignette_strength = post_enabled ? post_settings->vignette_strength : 0.f;
+        push.vignette_softness = post_enabled ? post_settings->vignette_softness : 0.45f;
+        push.vignette_r = post_enabled ? post_settings->vignette_color.r : 0.f;
+        push.vignette_g = post_enabled ? post_settings->vignette_color.g : 0.f;
+        push.vignette_b = post_enabled ? post_settings->vignette_color.b : 0.f;
         ctx.push_data(push);
         ctx.draw(3);
         return hierro::Ok();

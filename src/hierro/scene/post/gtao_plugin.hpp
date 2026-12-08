@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
-#include <unordered_map>
 
 namespace hierro {
 
@@ -23,19 +22,6 @@ struct AmbientOcclusion {
   bool debug_view = false;
 
   bool operator==(const AmbientOcclusion&) const = default;
-};
-
-struct GtaoSettings {
-  bool enabled = false;
-  float radius = 0.65f;
-  float intensity = 1.0f;
-  float power = 1.25f;
-  float falloff = 0.75f;
-  uint32_t slice_count = 3;
-  uint32_t steps_per_slice = 4;
-  bool bilateral_blur = true;
-  bool multi_bounce = true;
-  bool debug_view = false;
 };
 
 struct GtaoConfig {
@@ -61,7 +47,6 @@ public:
 private:
   GtaoConfig config_;
   uint64_t frame_index_ = 0;
-  std::unordered_map<uint32_t, AmbientOcclusion> synced_ao_;
 };
 
 } // namespace hierro

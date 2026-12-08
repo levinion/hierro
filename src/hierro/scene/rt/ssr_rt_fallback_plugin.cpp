@@ -134,7 +134,9 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
             const auto& camera = world_ptr->resource<FrameCamera>();
             const auto& lights = world_ptr->resource<FrameLights>();
             const auto& environment = world_ptr->resource<Environment>();
-            const auto& ssr_settings = world_ptr->resource<SsrSettings>();
+            const auto* ssr_settings = camera.entity != entt::null
+              ? world_ptr->registry().try_get<ScreenSpaceReflections>(camera.entity)
+              : nullptr;
             const auto* time = world_ptr->try_resource<Time>();
             const auto ubo = scene_internal::make_rt_fallback_ubo(
               ctx,
@@ -151,7 +153,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
               glm::vec4(
                 settings->trace_shadows ? 1.f : 0.f,
                 normal ? 1.f : 0.f,
-                ssr_settings.max_roughness,
+                ssr_settings ? ssr_settings->max_roughness : 0.65f,
                 0.f
               ),
               settings->max_steps

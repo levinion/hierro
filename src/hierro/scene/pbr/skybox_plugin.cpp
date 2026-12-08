@@ -8,7 +8,9 @@
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
+#include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include <algorithm>
 #include <glm/glm.hpp>
 #include <utility>
 
@@ -53,17 +55,51 @@ std::vector<std::string_view> SkyboxPlugin::after_slots() const {
 }
 
 hierro::Status SkyboxPlugin::build(App& app) {
-  app.world().ensure_resource<SkyboxSettings>();
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(world, "Skybox", 128, false, [](World& w, DebugUi& ui) {
-      auto* settings = w.try_resource<SkyboxSettings>();
-      if (!settings) {
+      const auto camera = scene_internal::find_primary_camera_entity(w);
+      if (camera == entt::null) {
+        ui.text_muted("No active primary camera.");
         return;
       }
-      ui.checkbox("Enabled", settings->enabled);
-      ui.text_muted("Disable for a faster sky-free comparison.");
+      auto* settings = w.registry().try_get<Skybox>(camera);
+      bool enabled = settings && settings->enabled;
+      if (ui.checkbox("Enabled", enabled)) {
+        if (!settings && enabled) {
+          settings = &w.registry().emplace<Skybox>(camera);
+        }
+        if (settings) {
+          settings->enabled = enabled;
+        }
+      }
+      if (!settings) {
+        ui.text_muted("Skybox is not attached to the primary camera.");
+        return;
+      }
+      ui.checkbox("Sun disk", settings->sun_disk);
+      ui.slider_float("Sky intensity", settings->intensity, 0.f, 2.f);
+      ui.slider_float("Sun intensity", settings->sun_intensity, 0.f, 4.f);
     });
   });
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [](World& world) -> hierro::Status {
+        auto* render = world.try_resource<RenderDevice>();
+        if (!render) {
+          return hierro::Ok();
+        }
+        const auto camera = scene_internal::find_primary_camera_entity(world);
+        const auto* skybox = camera != entt::null
+          ? world.registry().try_get<Skybox>(camera)
+          : nullptr;
+        if (auto* pass = render->graph().find_pass("mesh_skybox"); pass) {
+          pass->set_enabled(skybox && skybox->enabled);
+        }
+        return hierro::Ok();
+      }
+    )
+    .after<ExtractCoreSet>();
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -97,28 +133,38 @@ hierro::Status SkyboxPlugin::build(App& app) {
     };
     RETURN_IF_ERROR(skybox.attach_pipeline(this->config_.shader_path, state));
     skybox.on_execute([world_ptr, apply_tonemap](RenderContext& ctx) -> hierro::Status {
+      const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
+      const auto* settings = camera_entity != entt::null
+        ? world_ptr->registry().try_get<Skybox>(camera_entity)
+        : nullptr;
+      if (!settings || !settings->enabled) {
+        return hierro::Ok();
+      }
       const auto& camera = world_ptr->resource<FrameCamera>();
       const auto& lights = world_ptr->resource<FrameLights>();
       const auto& environment = world_ptr->resource<Environment>();
-      const auto* settings = world_ptr->try_resource<SkyboxSettings>();
-      if (!environment.draw_skybox || (settings && !settings->enabled)) {
-        return hierro::Ok();
-      }
       SceneSkyUbo ubo;
       ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
       ubo.camera_pos = glm::vec4(camera.camera_pos, apply_tonemap ? 1.f : 0.f);
-      ubo.sky_zenith = glm::vec4(environment.sky_zenith, 0.f);
-      ubo.sky_horizon = glm::vec4(environment.sky_horizon, 0.f);
-      ubo.ground_color = glm::vec4(environment.ground_color, 0.f);
+      const float intensity = std::max(settings->intensity, 0.f);
+      ubo.sky_zenith = glm::vec4(environment.sky_zenith * intensity, 0.f);
+      ubo.sky_horizon = glm::vec4(environment.sky_horizon * intensity, 0.f);
+      ubo.ground_color = glm::vec4(environment.ground_color * intensity, 0.f);
       const glm::vec4 sun_direction =
         scene_internal::normalized_light_direction(lights.directional_dir);
       ubo.sun_dir = glm::vec4(-sun_direction.x, -sun_direction.y, -sun_direction.z, 0.f);
-      ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
+      const float sun_intensity =
+        settings->sun_disk ? std::max(settings->sun_intensity, 0.f) : 0.f;
+      ubo.sun_color = glm::vec4(
+        lights.directional_color * lights.directional_intensity * sun_intensity,
+        1.f
+      );
       ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
       ctx.push_data(SceneSkyPush { ubo_address });
       ctx.draw(3);
       return hierro::Ok();
     });
+    skybox.set_enabled(false);
     return hierro::Ok();
   });
   return hierro::Ok();

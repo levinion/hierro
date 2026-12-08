@@ -27,10 +27,19 @@ namespace {
     };
   }
 
+  const ScreenSpaceGi& active_gi(World& world) {
+    static const ScreenSpaceGi fallback { .enabled = false };
+    const auto camera = scene_internal::find_primary_camera_entity(world);
+    const auto* settings = camera != entt::null
+      ? world.registry().try_get<ScreenSpaceGi>(camera)
+      : nullptr;
+    return settings ? *settings : fallback;
+  }
+
   scene_internal::ScreenSpaceParams make_params() {
     scene_internal::ScreenSpaceParams params;
     params.trace = [](World& world, const scene_internal::ScreenSpaceFrameInfo& info) {
-      const auto& settings = world.resource<SsgiSettings>();
+      const auto& settings = active_gi(world);
       return scene_internal::ScreenSpaceUboPair {
         glm::vec4(
           settings.max_distance,
@@ -47,7 +56,7 @@ namespace {
       };
     };
     params.denoise = [](World& world, const scene_internal::ScreenSpaceFrameInfo& info) {
-      const auto& settings = world.resource<SsgiSettings>();
+      const auto& settings = active_gi(world);
       const auto extent = world.resource<RenderDevice>().get_renderer().get_extent();
       return scene_internal::ScreenSpaceUboPair {
         glm::vec4(
@@ -65,7 +74,7 @@ namespace {
       };
     };
     params.composite = [](World& world, const scene_internal::ScreenSpaceFrameInfo& info) {
-      const auto& settings = world.resource<SsgiSettings>();
+      const auto& settings = active_gi(world);
       return scene_internal::ScreenSpaceUboPair {
         glm::vec4(settings.intensity, settings.debug_only ? 1.f : 0.f, 0.f, 0.f),
         glm::vec4(
@@ -105,19 +114,27 @@ std::vector<std::string_view> SsgiPlugin::after_slots() const {
 }
 
 hierro::Status SsgiPlugin::build(App& app) {
-  app.world().ensure_resource<SsgiSettings>();
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(world, "SSGI", 190, false, [](World& w, DebugUi& ui) {
-      auto* settings = w.try_resource<SsgiSettings>();
-      if (!settings) {
+      const auto camera = scene_internal::find_primary_camera_entity(w);
+      if (camera == entt::null) {
+        ui.text_muted("No active primary camera.");
         return;
       }
-      std::array<std::string_view, 3> presets { "Off", "Performance", "Quality" };
-      int preset = static_cast<int>(settings->preset);
-      if (ui.combo("Preset", preset, presets)) {
-        apply_preset(*settings, static_cast<SsgiPreset>(preset));
+      auto* settings = w.registry().try_get<ScreenSpaceGi>(camera);
+      bool enabled = settings && settings->enabled;
+      if (ui.checkbox("Enabled", enabled)) {
+        if (!settings && enabled) {
+          settings = &w.registry().emplace<ScreenSpaceGi>(camera);
+        }
+        if (settings) {
+          settings->enabled = enabled;
+        }
       }
-      ui.checkbox("Enabled", settings->enabled);
+      if (!settings) {
+        ui.text_muted("ScreenSpaceGi is not attached to the primary camera.");
+        return;
+      }
       ui.slider_float("Intensity", settings->intensity, 0.f, 2.f);
       ui.slider_float("Max distance", settings->max_distance, 1.f, 100.f);
       int steps = static_cast<int>(settings->max_steps);
@@ -131,35 +148,16 @@ hierro::Status SsgiPlugin::build(App& app) {
     .add_system(
       Stage::RenderExtract,
       [this](World& world) -> hierro::Status {
-        auto& settings = world.resource<SsgiSettings>();
-        auto* camera = world.try_resource<FrameCamera>();
-        if (!camera || camera->entity == entt::null) {
-          settings.enabled = false;
-          scene_internal::set_screen_space_active(
-            world,
-            make_config(this->config_),
-            *this->state_,
-            false
-          );
-          return hierro::Ok();
-        }
-        const auto key = static_cast<uint32_t>(entt::to_integral(camera->entity));
-        auto* gi = world.registry().try_get<ScreenSpaceGi>(camera->entity);
-        if (!gi) {
-          this->synced_gi_.erase(key);
-          settings.enabled = false;
-        } else {
-          const auto found = this->synced_gi_.find(key);
-          if (found == this->synced_gi_.end() || !(found->second == *gi)) {
-            settings.enabled = gi->enabled;
-            this->synced_gi_.insert_or_assign(key, *gi);
-          }
-        }
+        const auto camera = scene_internal::find_primary_camera_entity(world);
+        const auto* gi = camera != entt::null
+          ? world.registry().try_get<ScreenSpaceGi>(camera)
+          : nullptr;
+        const bool enabled = gi && gi->enabled;
         scene_internal::set_screen_space_active(
           world,
           make_config(this->config_),
           *this->state_,
-          settings.enabled
+          enabled
         );
         return hierro::Ok();
       }

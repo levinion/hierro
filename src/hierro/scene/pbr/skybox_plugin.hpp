@@ -7,8 +7,13 @@
 
 namespace hierro {
 
-struct SkyboxSettings {
+struct Skybox {
   bool enabled = true;
+  bool sun_disk = true;
+  float intensity = 1.0f;
+  float sun_intensity = 1.0f;
+
+  bool operator==(const Skybox&) const = default;
 };
 
 struct SkyboxConfig {

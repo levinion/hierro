@@ -217,7 +217,8 @@ hierro::Status setup_transparent_scene(hierro::World& world) {
 hierro::Status setup_skybox_scene(hierro::World& world) {
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
-    hierro::Camera {}
+    hierro::Camera {},
+    hierro::Skybox {}
   );
   auto& environment = world.resource<hierro::Environment>();
   environment.draw_skybox = true;
@@ -433,32 +434,20 @@ hierro::Status run_debug_registration_and_presets() {
     "ShadowPreset::High restores four cascades"
   );
 
-  hierro::PostProcessSettings post;
-  hierro::apply_preset(post, hierro::PostProcessPreset::Off);
-  test::check(!post.enabled && !post.bloom_enabled, "PostProcessPreset::Off disables effects");
-  hierro::apply_preset(post, hierro::PostProcessPreset::Cinematic);
-  test::check(post.enabled && post.bloom_enabled, "Cinematic preset enables bloom");
-
-  hierro::TaaSettings taa;
-  hierro::apply_preset(taa, hierro::TaaPreset::Sharp);
+  hierro::PostProcess post;
   test::check(
-    taa.enabled && taa.history_weight < 0.9f && taa.blend_factor > 0.1f,
-    "TaaPreset::Sharp favors current-frame detail"
+    post.enabled && post.exposure == 1.f && post.radial_blur_strength == 0.f
+      && post.vignette_strength == 0.f,
+    "PostProcess camera defaults preserve standard exposure with zero-cost effects"
   );
-  hierro::apply_preset(taa, hierro::TaaPreset::Off);
-  test::check(!taa.enabled, "TaaPreset::Off disables TAA");
-
-  hierro::SsrSettings ssr;
-  hierro::apply_preset(ssr, hierro::SsrPreset::Performance);
-  test::check(ssr.enabled && ssr.max_steps == 8, "SSR performance preset lowers ray steps");
-  hierro::apply_preset(ssr, hierro::SsrPreset::Off);
-  test::check(!ssr.enabled, "SSR Off preset disables reflections");
-
-  hierro::SsgiSettings ssgi;
-  hierro::apply_preset(ssgi, hierro::SsgiPreset::Quality);
-  test::check(ssgi.enabled && ssgi.max_steps == 24, "SSGI quality preset raises ray steps");
-  hierro::apply_preset(ssgi, hierro::SsgiPreset::Off);
-  test::check(!ssgi.enabled, "SSGI Off preset disables GI");
+  hierro::TemporalAntiAliasing taa;
+  test::check(taa.enabled && taa.history_weight == 0.9f, "TAA camera defaults are balanced");
+  hierro::ScreenSpaceReflections ssr;
+  test::check(ssr.enabled && ssr.max_steps == 16, "SSR camera defaults are valid");
+  hierro::ScreenSpaceGi ssgi;
+  test::check(ssgi.enabled && ssgi.max_steps == 12, "SSGI camera defaults are valid");
+  hierro::Skybox skybox;
+  test::check(skybox.enabled && skybox.sun_disk, "Skybox camera defaults render the sun disk");
 
   hierro::RayTraceSettings ray;
   hierro::apply_preset(ray, hierro::RayTracePreset::Draft);
@@ -525,29 +514,57 @@ hierro::Status run_configured_plugins() {
     hierro::WorldTransform {},
     hierro::Camera::perspective(),
     hierro::Bloom { .enabled = true, .intensity = 0.2f, .threshold = 2.f },
+    hierro::PostProcess { .exposure = 1.3f, .vignette_strength = 0.4f },
+    hierro::AmbientOcclusion {},
+    hierro::ScreenSpaceShadows {},
     hierro::ScreenSpaceReflections { .enabled = false },
     hierro::ScreenSpaceGi { .enabled = false },
-    hierro::TemporalAntiAliasing { .enabled = false }
+    hierro::TemporalAntiAliasing { .enabled = false },
+    hierro::Skybox { .enabled = false }
   );
-  (void)camera;
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("camera-first test requires RenderDevice");
+  }
+  const auto pass_enabled = [&](std::string_view name) {
+    auto* pass = render->graph().find_pass(name);
+    return pass && pass->enabled();
+  };
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+  test::check(pass_enabled("gtao"), "camera component enables GTAO pass");
+  test::check(pass_enabled("gtao_blur"), "camera component enables GTAO blur pass");
+  test::check(pass_enabled("screen_space_shadows"), "camera component enables SSS pass");
+  test::check(pass_enabled("bloom_prefilter"), "camera component enables bloom pass");
+  test::check(
+    !pass_enabled("ssr_trace") && !pass_enabled("ssgi_trace") && !pass_enabled("taa_resolve")
+      && !pass_enabled("mesh_skybox"),
+    "disabled camera components keep their passes disabled"
+  );
+  const auto& post = app.world().registry().get<hierro::PostProcess>(camera);
+  test::check(
+    std::abs(post.exposure - 1.3f) < 0.001f && std::abs(post.vignette_strength - 0.4f) < 0.001f,
+    "PostProcess camera component is the unmodified runtime source of truth"
+  );
+
+  auto& registry = app.world().registry();
+  registry.get<hierro::AmbientOcclusion>(camera).enabled = false;
+  registry.get<hierro::ScreenSpaceShadows>(camera).enabled = false;
+  registry.get<hierro::Bloom>(camera).enabled = false;
+  registry.get<hierro::ScreenSpaceReflections>(camera).enabled = true;
+  registry.get<hierro::ScreenSpaceGi>(camera).enabled = true;
+  registry.get<hierro::TemporalAntiAliasing>(camera).enabled = true;
+  registry.get<hierro::Skybox>(camera).enabled = true;
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
   test::check(
-    app.world().resource<hierro::PostProcessSettings>().bloom_intensity == 0.2f
-      && app.world().resource<hierro::PostProcessSettings>().bloom_threshold == 2.f,
-    "Bloom component drives PostProcessSettings"
+    !pass_enabled("gtao") && !pass_enabled("gtao_blur") && !pass_enabled("screen_space_shadows")
+      && !pass_enabled("bloom_prefilter"),
+    "disabling camera components disables their passes without stale settings"
   );
-  test::check(
-    !app.world().resource<hierro::SsrSettings>().enabled
-      && !app.world().resource<hierro::SsgiSettings>().enabled
-      && !app.world().resource<hierro::TaaSettings>().enabled,
-    "screen-space and TAA components drive their settings"
-  );
-  app.world().resource<hierro::PostProcessSettings>().bloom_intensity = 0.77f;
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
-  test::check(
-    app.world().resource<hierro::PostProcessSettings>().bloom_intensity == 0.77f,
-    "camera component sync does not overwrite manual settings changes"
-  );
+  test::check(pass_enabled("ssr_trace"), "enabled SSR component enables trace pass");
+  test::check(pass_enabled("ssgi_trace"), "enabled SSGI component enables trace pass");
+  test::check(pass_enabled("taa_resolve"), "enabled TAA component enables resolve pass");
+  test::check(pass_enabled("mesh_skybox"), "enabled Skybox component enables sky pass");
 
   const auto pbr_children = hierro::PbrPlugin::build_group(
     hierro::PbrConfig { .renderer = hierro::MainRendererMode::Deferred }
@@ -664,7 +681,15 @@ hierro::Status run_runtime_toggles() {
   app.world().resource<hierro::FrustumCullingSettings>().enabled = false;
   app.world().resource<hierro::CascadedShadowSettings>().enabled = false;
   app.world().resource<hierro::ClusteredLightSettings>().enabled = false;
-  app.world().resource<hierro::SkyboxSettings>().enabled = false;
+  {
+    auto view = app.world().registry().view<hierro::Camera>();
+    if (!view.empty()) {
+      app.world().registry().emplace_or_replace<hierro::Skybox>(
+        *view.begin(),
+        hierro::Skybox { .enabled = false }
+      );
+    }
+  }
   app.world().resource<hierro::TransparentPbrSettings>().enabled = false;
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
@@ -1120,11 +1145,21 @@ hierro::Status run_post_process_hdr() {
   post.enable_bloom = true;
   app.add_plugin<hierro::PostProcessPlugin>(post);
   app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
-  auto& settings = app.world().ensure_resource<hierro::PostProcessSettings>();
-  settings.radial_blur_strength = 0.75f;
-  settings.vignette_strength = 0.6f;
-  settings.vignette_softness = 0.3f;
-  settings.vignette_color = { 0.2f, 0.f, 0.f };
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+    auto view = world.registry().view<hierro::Camera>();
+    if (!view.empty()) {
+      world.registry().emplace_or_replace<hierro::PostProcess>(
+        *view.begin(),
+        hierro::PostProcess {
+          .exposure = 1.f,
+          .radial_blur_strength = 0.75f,
+          .vignette_strength = 0.6f,
+          .vignette_softness = 0.3f,
+          .vignette_color = { 0.2f, 0.f, 0.f },
+        }
+      );
+    }
+  });
   RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
@@ -1139,6 +1174,16 @@ hierro::Status run_post_process_hdr() {
     }
   }
   test::check(non_black, "post-process HDR output is not black");
+  auto camera_view = app.world().registry().view<hierro::Camera>();
+  if (!camera_view.empty()) {
+    app.world().registry().get<hierro::PostProcess>(*camera_view.begin()).enabled = false;
+    RETURN_IF_ERROR(app.update());
+    ASSIGN_OR_RETURN(auto without_post, render->get_renderer().snapshot(hierro::ImageId { 2 }));
+    test::check(
+      without_post.pixels != snapshot.pixels,
+      "PostProcess camera component directly changes tonemap output"
+    );
+  }
   return hierro::Ok();
 }
 
@@ -1217,7 +1262,8 @@ hierro::Status run_taa_jitter() {
   );
 
   const glm::vec2 disabled_jitter = second_temporal.jitter_ndc;
-  app.world().resource<hierro::TaaSettings>().enabled = false;
+  auto camera_view = app.world().registry().view<hierro::Camera>();
+  app.world().registry().get<hierro::TemporalAntiAliasing>(*camera_view.begin()).enabled = false;
   RETURN_IF_ERROR(app.update());
   test::check(
     second_temporal.jitter_ndc == disabled_jitter && !second_temporal.history_valid,

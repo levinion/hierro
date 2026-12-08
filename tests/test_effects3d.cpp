@@ -177,7 +177,7 @@ hierro::Status run_ribbon_queue() {
 }
 
 hierro::Status run_post_process_defaults() {
-  hierro::PostProcessSettings settings;
+  hierro::PostProcess settings;
   test::check(
     settings.radial_blur_strength == 0.f && settings.vignette_strength == 0.f,
     "radial blur and vignette are zero-cost by default"

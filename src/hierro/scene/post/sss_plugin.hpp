@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
-#include <unordered_map>
 
 namespace hierro {
 
@@ -21,17 +20,6 @@ struct ScreenSpaceShadows {
   bool debug_view = false;
 
   bool operator==(const ScreenSpaceShadows&) const = default;
-};
-
-struct SssSettings {
-  bool enabled = false;
-  float max_distance = 4.0f;
-  uint32_t max_steps = 32;
-  float thickness = 0.15f;
-  float normal_bias = 0.015f;
-  float intensity = 1.0f;
-  float edge_fade = 0.08f;
-  bool debug_view = false;
 };
 
 struct SssConfig {
@@ -55,7 +43,6 @@ public:
 private:
   SssConfig config_;
   uint64_t frame_index_ = 0;
-  std::unordered_map<uint32_t, ScreenSpaceShadows> synced_shadows_;
 };
 
 } // namespace hierro
