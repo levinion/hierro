@@ -180,8 +180,6 @@ if(HIERRO_BUILD_SCENE)
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.bindless.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer_inject.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer_inject.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao_blur.spv
@@ -224,7 +222,6 @@ if(HIERRO_BUILD_SCENE)
       hierro_shader_hierro_scene_bloom
       hierro_shader_hierro_scene_tonemap
       hierro_shader_hierro_scene_gbuffer
-      hierro_shader_hierro_scene_gbuffer_inject
       hierro_shader_hierro_scene_gtao
       hierro_shader_hierro_scene_gtao_blur
       hierro_shader_hierro_scene_sss

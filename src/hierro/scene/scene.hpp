@@ -5,6 +5,7 @@
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/fly_camera_plugin.hpp"
 #include "hierro/scene/gltf_loader.hpp"
+#include "hierro/scene/pbr_plugin.hpp"
 #include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
 #include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"

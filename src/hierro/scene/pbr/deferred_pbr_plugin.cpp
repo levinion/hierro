@@ -93,30 +93,6 @@ namespace {
 
   static_assert(sizeof(DeferredLightingPush) == 112);
 
-  struct alignas(16) ExternalGbufferUbo {
-    glm::mat4 view { 1.f };
-    glm::mat4 proj { 1.f };
-    glm::mat4 inv_view { 1.f };
-    glm::vec4 params0 { 0.f };
-    glm::vec4 params1 { 0.f };
-  };
-
-  static_assert(sizeof(ExternalGbufferUbo) == 224);
-
-  struct ExternalGbufferPush {
-    uint32_t albedo_tex = UINT32_MAX;
-    uint32_t albedo_samp = UINT32_MAX;
-    uint32_t normal_tex = UINT32_MAX;
-    uint32_t normal_samp = UINT32_MAX;
-    uint32_t emissive_tex = UINT32_MAX;
-    uint32_t emissive_samp = UINT32_MAX;
-    uint32_t depth_tex = UINT32_MAX;
-    uint32_t depth_samp = UINT32_MAX;
-    GpuAddress ubo = 0;
-  };
-
-  static_assert(sizeof(ExternalGbufferPush) == 40);
-
   struct SceneMeshPush {
     GpuAddress verts = 0;
     GpuAddress indices = 0;
@@ -146,31 +122,6 @@ std::vector<std::string_view> DeferredPbrPlugin::after_slots() const {
 }
 
 hierro::Status DeferredPbrPlugin::build(App& app) {
-  app.world().ensure_resource<ExternalGBufferInput>();
-  app
-    .add_system(
-      Stage::RenderExtract,
-      [](World& world) -> hierro::Status {
-        auto* input = world.try_resource<ExternalGBufferInput>();
-        auto* render = world.try_resource<RenderDevice>();
-        if (!input || !render) {
-          return hierro::Ok();
-        }
-        auto& graph = render->graph();
-        const bool replace = input->enabled && input->replace_scene_geometry
-          && graph.find_pass("external_gbuffer_inject") != nullptr;
-        if (auto* gbuffer = graph.find_pass("deferred_gbuffer"); gbuffer) {
-          gbuffer->set_enabled(!replace);
-        }
-        if (replace) {
-          if (auto* phase2 = graph.find_pass("deferred_gbuffer_phase2"); phase2) {
-            phase2->set_enabled(false);
-          }
-        }
-        return hierro::Ok();
-      }
-    )
-    .after<ExtractCoreSet>();
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -201,254 +152,174 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
       apply_tonemap = color_target == SWAPCHAIN_ID;
     }
 
-    auto g_albedo = graph.add_color_target(Format::eR8G8B8A8Unorm);
-    auto g_normal = graph.add_color_target(Format::eR16G16B16A16F);
-    auto g_emissive = graph.add_color_target(Format::eR16G16B16A16F);
-    auto depth = graph.add_depth_target(Format::eD32Sfloat);
+    const auto external_albedo = graph.find_image(graph_slots::kGBufferAlbedo);
+    const auto external_normal = graph.find_image(graph_slots::kGBufferNormal);
+    const auto external_material = graph.find_image(graph_slots::kGBufferMaterial);
+    const auto external_depth = graph.find_image(graph_slots::kMainDepth);
+    const bool external_gbuffer =
+      external_albedo && external_normal && external_material && external_depth;
+
+    ImageId g_albedo =
+      external_gbuffer ? *external_albedo : graph.add_color_target(Format::eR8G8B8A8Unorm);
+    ImageId g_normal =
+      external_gbuffer ? *external_normal : graph.add_color_target(Format::eR16G16B16A16F);
+    ImageId g_emissive =
+      external_gbuffer ? *external_material : graph.add_color_target(Format::eR16G16B16A16F);
+    ImageId depth = external_gbuffer ? *external_depth : graph.add_depth_target(Format::eD32Sfloat);
     graph.bind_image(this->config_.color_output_name, color_target);
     graph.bind_image(this->config_.depth_output_name, depth);
     graph.bind_image(std::string(graph_slots::kGBufferAlbedo), g_albedo);
     graph.bind_image(std::string(graph_slots::kGBufferNormal), g_normal);
     graph.bind_image(std::string(graph_slots::kGBufferMaterial), g_emissive);
 
-    auto& gbuffer = graph.add_pass("deferred_gbuffer");
-    gbuffer.write_color(ColorAttachment { g_albedo, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
-      .write_color(ColorAttachment { g_normal, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
-      .write_color(ColorAttachment { g_emissive, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
-      .write(depth)
-      .clear_depth(1.f);
-    RETURN_IF_ERROR(gbuffer.attach_pipeline(
-      this->config_.gbuffer_shader_path,
-      GraphicsPipelineState {
-        .cull_mode = CullMode::eBack,
-        .fragment_entry = "fragMain",
-      }
-    ));
-    ASSIGN_OR_RETURN(
-      auto* gbuffer_mask_pipeline,
-      gbuffer.create_pipeline(
+    if (!external_gbuffer) {
+      auto& gbuffer = graph.add_pass("deferred_gbuffer");
+      gbuffer.write_color(ColorAttachment { g_albedo, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
+        .write_color(ColorAttachment { g_normal, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
+        .write_color(ColorAttachment { g_emissive, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
+        .write(depth)
+        .clear_depth(1.f);
+      RETURN_IF_ERROR(gbuffer.attach_pipeline(
         this->config_.gbuffer_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
-          .fragment_entry = "fragMaskMain",
+          .fragment_entry = "fragMain",
         }
-      )
-    );
-    auto& gbuffer_phase2 = graph.add_pass("deferred_gbuffer_phase2");
-    gbuffer_phase2.write_color(ColorAttachment { g_albedo, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
-      .write_color(ColorAttachment { g_normal, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
-      .write_color(ColorAttachment { g_emissive, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
-      .write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
-    RETURN_IF_ERROR(gbuffer_phase2.attach_pipeline(
-      this->config_.gbuffer_shader_path,
-      GraphicsPipelineState {
-        .cull_mode = CullMode::eBack,
-        .fragment_entry = "fragMain",
-      }
-    ));
-    ASSIGN_OR_RETURN(
-      auto* gbuffer_phase2_mask_pipeline,
-      gbuffer_phase2.create_pipeline(
+      ));
+      ASSIGN_OR_RETURN(
+        auto* gbuffer_mask_pipeline,
+        gbuffer.create_pipeline(
+          this->config_.gbuffer_shader_path,
+          GraphicsPipelineState {
+            .cull_mode = CullMode::eBack,
+            .fragment_entry = "fragMaskMain",
+          }
+        )
+      );
+      auto& gbuffer_phase2 = graph.add_pass("deferred_gbuffer_phase2");
+      gbuffer_phase2
+        .write_color(ColorAttachment { g_albedo, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
+        .write_color(ColorAttachment { g_normal, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
+        .write_color(ColorAttachment { g_emissive, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
+        .write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
+      RETURN_IF_ERROR(gbuffer_phase2.attach_pipeline(
         this->config_.gbuffer_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
-          .fragment_entry = "fragMaskMain",
+          .fragment_entry = "fragMain",
         }
-      )
-    );
-    gbuffer_phase2.set_enabled(false);
+      ));
+      ASSIGN_OR_RETURN(
+        auto* gbuffer_phase2_mask_pipeline,
+        gbuffer_phase2.create_pipeline(
+          this->config_.gbuffer_shader_path,
+          GraphicsPipelineState {
+            .cull_mode = CullMode::eBack,
+            .fragment_entry = "fragMaskMain",
+          }
+        )
+      );
+      gbuffer_phase2.set_enabled(false);
 
-    const auto draw_gbuffer =
-      [world_ptr,
-       gbuffer_mask_pipeline,
-       gbuffer_phase2_mask_pipeline](RenderContext& ctx, bool phase2) -> hierro::Status {
-      const auto& camera = world_ptr->resource<FrameCamera>();
-      const auto& draws = world_ptr->resource<FrameDraws>();
-      const auto& visible_draws = world_ptr->resource<VisibleDraws>();
-      const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
-      const bool use_indirect = indirect && indirect->active && indirect->max_draws > 0;
-      const Buffer* commands = nullptr;
-      if (use_indirect) {
-        commands = phase2 ? indirect->phase2_commands : indirect->phase1_commands;
-      }
-      if (phase2 && !commands) {
-        return hierro::Ok();
-      }
-      const auto draw_batch = [&](bool masked) -> hierro::Status {
+      const auto draw_gbuffer =
+        [world_ptr,
+         gbuffer_mask_pipeline,
+         gbuffer_phase2_mask_pipeline](RenderContext& ctx, bool phase2) -> hierro::Status {
+        const auto& camera = world_ptr->resource<FrameCamera>();
+        const auto& draws = world_ptr->resource<FrameDraws>();
+        const auto& visible_draws = world_ptr->resource<VisibleDraws>();
+        const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
+        const bool use_indirect = indirect && indirect->active && indirect->max_draws > 0;
+        const Buffer* commands = nullptr;
+        if (use_indirect) {
+          commands = phase2 ? indirect->phase2_commands : indirect->phase1_commands;
+        }
+        if (phase2 && !commands) {
+          return hierro::Ok();
+        }
+        const auto draw_batch = [&](bool masked) -> hierro::Status {
+          for (const uint32_t draw_index : visible_draws.visible) {
+            if (draw_index >= draws.items.size()) {
+              continue;
+            }
+            const auto& draw = draws.items[draw_index];
+            if (
+              draw.alpha_mode == AlphaMode::Blend || (draw.alpha_mode == AlphaMode::Mask) != masked
+            ) {
+              continue;
+            }
+            DeferredGbufferUbo ubo;
+            ubo.model = draw.model;
+            ubo.view = camera.view;
+            ubo.proj = camera.proj;
+            ubo.normal_matrix = draw.normal_matrix;
+            ubo.base_color = draw.base_color;
+            ubo.emissive = glm::vec4(draw.emissive, 0.f);
+            ubo.color_tint = draw.color_tint;
+            ubo.emissive_add = draw.emissive_add;
+            ubo.material_params = glm::vec4(
+              draw.normal_scale,
+              draw.albedo.image != UINT32_MAX && draw.albedo.sampler != UINT32_MAX ? 1.f : 0.f,
+              draw.metallic_roughness.image != UINT32_MAX
+                  && draw.metallic_roughness.sampler != UINT32_MAX
+                ? 1.f
+                : 0.f,
+              draw.normal_map.image != UINT32_MAX && draw.normal_map.sampler != UINT32_MAX ? 1.f
+                                                                                           : 0.f
+            );
+            ubo.albedo_tex = draw.albedo.image;
+            ubo.albedo_samp = draw.albedo.sampler;
+            ubo.mr_tex = draw.metallic_roughness.image;
+            ubo.mr_samp = draw.metallic_roughness.sampler;
+            ubo.normal_tex = draw.normal_map.image;
+            ubo.normal_samp = draw.normal_map.sampler;
+            ubo.alpha_cutoff = draw.alpha_cutoff;
+            ASSIGN_OR_RETURN(
+              auto joint_matrices_address,
+              scene_internal::upload_joint_matrices(ctx, draw)
+            );
+            ubo.skinning_valid = draw.mesh.skin_weights != 0 && joint_matrices_address != 0
+                && !draw.joint_matrices.empty()
+              ? 1u
+              : 0u;
+            ubo.skin_weights_address = draw.mesh.skin_weights;
+            ubo.joint_matrices_address = joint_matrices_address;
+            ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+            ctx.push_data(SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
+            if (commands && draw_index < indirect->max_draws) {
+              ctx.draw_indirect(*commands, uint64_t(draw_index) * sizeof(DrawIndirectCommand), 1);
+            } else if (!phase2) {
+              ctx.draw(draw.mesh.index_count);
+            }
+          }
+          return hierro::Ok();
+        };
+
+        RETURN_IF_ERROR(draw_batch(false));
+        bool has_masked = false;
         for (const uint32_t draw_index : visible_draws.visible) {
-          if (draw_index >= draws.items.size()) {
-            continue;
-          }
-          const auto& draw = draws.items[draw_index];
           if (
-            draw.alpha_mode == AlphaMode::Blend || (draw.alpha_mode == AlphaMode::Mask) != masked
+            draw_index < draws.items.size() && draws.items[draw_index].alpha_mode == AlphaMode::Mask
           ) {
-            continue;
+            has_masked = true;
+            break;
           }
-          DeferredGbufferUbo ubo;
-          ubo.model = draw.model;
-          ubo.view = camera.view;
-          ubo.proj = camera.proj;
-          ubo.normal_matrix = draw.normal_matrix;
-          ubo.base_color = draw.base_color;
-          ubo.emissive = glm::vec4(draw.emissive, 0.f);
-          ubo.color_tint = draw.color_tint;
-          ubo.emissive_add = draw.emissive_add;
-          ubo.material_params = glm::vec4(
-            draw.normal_scale,
-            draw.albedo.image != UINT32_MAX && draw.albedo.sampler != UINT32_MAX ? 1.f : 0.f,
-            draw.metallic_roughness.image != UINT32_MAX
-                && draw.metallic_roughness.sampler != UINT32_MAX
-              ? 1.f
-              : 0.f,
-            draw.normal_map.image != UINT32_MAX && draw.normal_map.sampler != UINT32_MAX ? 1.f : 0.f
+        }
+        if (has_masked) {
+          RETURN_IF_ERROR(
+            ctx.bind_pipeline(phase2 ? gbuffer_phase2_mask_pipeline : gbuffer_mask_pipeline)
           );
-          ubo.albedo_tex = draw.albedo.image;
-          ubo.albedo_samp = draw.albedo.sampler;
-          ubo.mr_tex = draw.metallic_roughness.image;
-          ubo.mr_samp = draw.metallic_roughness.sampler;
-          ubo.normal_tex = draw.normal_map.image;
-          ubo.normal_samp = draw.normal_map.sampler;
-          ubo.alpha_cutoff = draw.alpha_cutoff;
-          ASSIGN_OR_RETURN(
-            auto joint_matrices_address,
-            scene_internal::upload_joint_matrices(ctx, draw)
-          );
-          ubo.skinning_valid = draw.mesh.skin_weights != 0 && joint_matrices_address != 0
-              && !draw.joint_matrices.empty()
-            ? 1u
-            : 0u;
-          ubo.skin_weights_address = draw.mesh.skin_weights;
-          ubo.joint_matrices_address = joint_matrices_address;
-          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-          ctx.push_data(SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
-          if (commands && draw_index < indirect->max_draws) {
-            ctx.draw_indirect(*commands, uint64_t(draw_index) * sizeof(DrawIndirectCommand), 1);
-          } else if (!phase2) {
-            ctx.draw(draw.mesh.index_count);
-          }
+          RETURN_IF_ERROR(draw_batch(true));
         }
         return hierro::Ok();
       };
 
-      RETURN_IF_ERROR(draw_batch(false));
-      bool has_masked = false;
-      for (const uint32_t draw_index : visible_draws.visible) {
-        if (
-          draw_index < draws.items.size() && draws.items[draw_index].alpha_mode == AlphaMode::Mask
-        ) {
-          has_masked = true;
-          break;
-        }
-      }
-      if (has_masked) {
-        RETURN_IF_ERROR(
-          ctx.bind_pipeline(phase2 ? gbuffer_phase2_mask_pipeline : gbuffer_mask_pipeline)
-        );
-        RETURN_IF_ERROR(draw_batch(true));
-      }
-      return hierro::Ok();
-    };
-
-    gbuffer.on_execute([draw_gbuffer](RenderContext& ctx) -> hierro::Status {
-      return draw_gbuffer(ctx, false);
-    });
-    gbuffer_phase2.on_execute([draw_gbuffer](RenderContext& ctx) -> hierro::Status {
-      return draw_gbuffer(ctx, true);
-    });
-
-    const auto* external = world.try_resource<ExternalGBufferInput>();
-    if (
-      external && external->enabled && external->albedo_metallic.valid()
-      && external->normal_roughness.valid() && external->depth.valid()
-    ) {
-      const auto external_albedo =
-        graph.add_texture("scene.external_gbuffer.albedo", external->albedo_metallic);
-      const auto external_normal =
-        graph.add_texture("scene.external_gbuffer.normal", external->normal_roughness);
-      const auto external_depth =
-        graph.add_texture("scene.external_gbuffer.depth", external->depth);
-      if (!external_albedo || !external_normal || !external_depth) {
-        graph.add_diagnostic("external_gbuffer_inject skipped: invalid external texture handle");
-      } else {
-        const bool has_emissive = external->emissive_mask.valid();
-        const auto external_emissive = has_emissive
-          ? graph.add_texture("scene.external_gbuffer.emissive", external->emissive_mask)
-          : hierro::StatusOr<ImageId>(INVALID_IMAGE_ID);
-        if (has_emissive && !external_emissive) {
-          graph.add_diagnostic("external_gbuffer_inject: invalid emissive texture handle");
-        }
-        const bool replace = external->replace_scene_geometry;
-        const LoadOp color_load = replace ? LoadOp::eClear : LoadOp::eLoad;
-        const LoadOp depth_load = replace ? LoadOp::eClear : LoadOp::eLoad;
-        const ExternalGBufferInput input = *external;
-        auto& inject = graph.add_pass("external_gbuffer_inject");
-        inject.read(*external_albedo, *external_normal, *external_depth);
-        if (has_emissive && external_emissive) {
-          inject.read(*external_emissive);
-        }
-        inject.write_color(ColorAttachment { g_albedo, color_load, { 0.f, 0.f, 0.f, 0.f } })
-          .write_color(ColorAttachment { g_normal, color_load, { 0.f, 0.f, 0.f, 0.f } })
-          .write_color(ColorAttachment { g_emissive, color_load, { 0.f, 0.f, 0.f, 0.f } })
-          .write_depth(DepthAttachment { depth, depth_load, 1.f, 0 });
-        RETURN_IF_ERROR(inject.attach_pipeline(
-          this->config_.external_gbuffer_shader_path,
-          GraphicsPipelineState { .cull_mode = CullMode::eNone }
-        ));
-        inject.on_execute(
-          [world_ptr,
-           input,
-           albedo = *external_albedo,
-           normal = *external_normal,
-           emissive = has_emissive && external_emissive ? *external_emissive : INVALID_IMAGE_ID,
-           depth_image = *external_depth](RenderContext& ctx) -> hierro::Status {
-            const auto& camera = world_ptr->resource<FrameCamera>();
-            ASSIGN_OR_RETURN(auto albedo_sample, ctx.sampled(albedo));
-            ASSIGN_OR_RETURN(auto normal_sample, ctx.sampled(normal));
-            ASSIGN_OR_RETURN(auto depth_sample, ctx.sampled(depth_image));
-            SampledImage emissive_sample {};
-            if (emissive != INVALID_IMAGE_ID) {
-              ASSIGN_OR_RETURN(emissive_sample, ctx.sampled(emissive));
-            }
-            ExternalGbufferUbo ubo;
-            ubo.view = camera.view;
-            ubo.proj = camera.proj;
-            ubo.inv_view = glm::inverse(camera.view);
-            ubo.params0 = glm::vec4(
-              input.normal_space == ExternalNormalSpace::View ? 1.f : 0.f,
-              input.normal_packed_01 ? 1.f : 0.f,
-              input.depth_mode == ExternalDepthMode::LinearView ? 1.f : 0.f,
-              input.depth_near
-            );
-            ubo.params1 = glm::vec4(
-              input.depth_far,
-              input.default_metallic,
-              input.default_roughness,
-              emissive != INVALID_IMAGE_ID ? 1.f : 0.f
-            );
-            ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-            ctx.push_data(
-              ExternalGbufferPush {
-                albedo_sample.image,
-                albedo_sample.sampler,
-                normal_sample.image,
-                normal_sample.sampler,
-                emissive_sample.image,
-                emissive_sample.sampler,
-                depth_sample.image,
-                depth_sample.sampler,
-                ubo_address,
-              }
-            );
-            ctx.draw(3);
-            return hierro::Ok();
-          }
-        );
-        if (replace) {
-          gbuffer.set_enabled(false);
-          gbuffer_phase2.set_enabled(false);
-        }
-      }
+      gbuffer.on_execute([draw_gbuffer](RenderContext& ctx) -> hierro::Status {
+        return draw_gbuffer(ctx, false);
+      });
+      gbuffer_phase2.on_execute([draw_gbuffer](RenderContext& ctx) -> hierro::Status {
+        return draw_gbuffer(ctx, true);
+      });
     }
 
     auto& lighting = graph.add_pass("deferred_lighting");

@@ -27,7 +27,7 @@ enum class SsgiPreset : uint8_t { Off = 0, Performance = 1, Quality = 2 };
 
 struct SsgiSettings {
   SsgiPreset preset = SsgiPreset::Quality;
-  bool enabled = true;
+  bool enabled = false;
   float intensity = 1.2f;
   float max_distance = 25.f;
   float thickness = 0.5f;

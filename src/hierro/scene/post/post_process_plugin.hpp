@@ -25,8 +25,8 @@ struct PostProcessSettings {
   PostProcessPreset preset = PostProcessPreset::Neutral;
   bool enabled = true;
   float exposure = 1.0f;
-  bool bloom_enabled = true;
-  bool enable_bloom = true;
+  bool bloom_enabled = false;
+  bool enable_bloom = false;
   float bloom_threshold = 1.0f;
   float bloom_soft_knee = 0.5f;
   float bloom_intensity = 0.12f;

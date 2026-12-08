@@ -106,7 +106,6 @@ hierro::Status run_default_plugins_raytrace() {
   config.windowed = false;
   config.render = hierro::RenderConfig { 8, 8 };
   config.renderer = hierro::MainRendererMode::RayTrace;
-  config.rt_backend = hierro::RayTraceBackend::Software;
   ASSIGN_OR_RETURN(auto default_builder, hierro::test_support::build_default_plugins(config));
   app.add_plugins(std::move(default_builder));
   RETURN_IF_ERROR(app.finish());

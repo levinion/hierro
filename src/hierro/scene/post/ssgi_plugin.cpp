@@ -131,22 +131,36 @@ hierro::Status SsgiPlugin::build(App& app) {
     .add_system(
       Stage::RenderExtract,
       [this](World& world) -> hierro::Status {
+        auto& settings = world.resource<SsgiSettings>();
         auto* camera = world.try_resource<FrameCamera>();
         if (!camera || camera->entity == entt::null) {
+          settings.enabled = false;
+          scene_internal::set_screen_space_active(
+            world,
+            make_config(this->config_),
+            *this->state_,
+            false
+          );
           return hierro::Ok();
         }
         const auto key = static_cast<uint32_t>(entt::to_integral(camera->entity));
         auto* gi = world.registry().try_get<ScreenSpaceGi>(camera->entity);
-        auto& settings = world.resource<SsgiSettings>();
         if (!gi) {
           this->synced_gi_.erase(key);
-          return hierro::Ok();
+          settings.enabled = false;
+        } else {
+          const auto found = this->synced_gi_.find(key);
+          if (found == this->synced_gi_.end() || !(found->second == *gi)) {
+            settings.enabled = gi->enabled;
+            this->synced_gi_.insert_or_assign(key, *gi);
+          }
         }
-        const auto found = this->synced_gi_.find(key);
-        if (found == this->synced_gi_.end() || !(found->second == *gi)) {
-          settings.enabled = gi->enabled;
-          this->synced_gi_.insert_or_assign(key, *gi);
-        }
+        scene_internal::set_screen_space_active(
+          world,
+          make_config(this->config_),
+          *this->state_,
+          settings.enabled
+        );
         return hierro::Ok();
       }
     )

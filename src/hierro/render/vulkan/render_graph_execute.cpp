@@ -281,6 +281,19 @@ hierro::StatusOr<ImageId> RenderGraph::add_texture(std::string_view name, Textur
   return this->impl_->add_texture(name, *texture);
 }
 
+ImageId RenderGraph::import_texture(const Texture& texture, std::string_view name) {
+  // The graph only samples imported textures; the mutable handle is required by
+  // the existing borrow bookkeeping.
+  return this->impl_->add_texture(name, const_cast<Texture&>(texture));
+}
+
+ImageId RenderGraph::import_texture(ImageId id, std::string_view name) {
+  if (!name.empty()) {
+    this->bind_image(name, id);
+  }
+  return id;
+}
+
 BufferId RenderGraph::add_buffer(std::string_view name, Buffer& buffer) {
   return this->impl_->add_buffer(name, buffer);
 }

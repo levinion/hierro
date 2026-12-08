@@ -21,6 +21,9 @@ namespace hierro::scene_internal {
 
 struct ScreenSpaceEffectState {
   bool active = false;
+  bool registered = false;
+  ImageId input_color = INVALID_IMAGE_ID;
+  ImageId output_color = INVALID_IMAGE_ID;
   Extent2D extent {};
   glm::mat4 prev_view_proj { 1.f };
   uint64_t frame_index = 0;
@@ -187,6 +190,33 @@ namespace detail {
   }
 } // namespace detail
 
+inline void set_screen_space_active(
+  World& world,
+  const ScreenSpaceEffectConfig& config,
+  ScreenSpaceEffectState& state,
+  bool enabled
+) {
+  auto* render = world.try_resource<RenderDevice>();
+  if (!render || !state.registered) {
+    return;
+  }
+  auto& graph = render->graph();
+  if (enabled && state.output_color != INVALID_IMAGE_ID) {
+    graph.bind_image(config.output_color_name, state.output_color);
+  } else if (!enabled && state.input_color != INVALID_IMAGE_ID) {
+    graph.bind_image(config.output_color_name, state.input_color);
+  }
+  for (const auto& name : { config.pass_prefix + "_trace",
+                            config.pass_prefix + "_denoise",
+                            config.pass_prefix + "_composite",
+                            config.pass_prefix + "_copy_history",
+                            config.pass_prefix + "_rt_fallback" }) {
+    if (auto* pass = graph.find_pass(name); pass) {
+      pass->set_enabled(enabled);
+    }
+  }
+}
+
 inline SystemBuilder build_screen_space_trace(
   App& app,
   ScreenSpaceEffectConfig config,
@@ -319,6 +349,9 @@ inline SystemBuilder build_screen_space_resolve(
       graph.export_image(history);
       const auto output = graph.add_color_target(config.color_format);
       graph.bind_image(config.output_color_name, output);
+      state_ptr->input_color = *input;
+      state_ptr->output_color = output;
+      state_ptr->registered = true;
 
       auto& denoise = graph.add_pass(config.pass_prefix + "_denoise");
       denoise.read(raw, hiz_input, history);

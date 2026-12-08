@@ -61,11 +61,6 @@ hierro_compile_slang(hierro_scene_gbuffer
   ENTRIES vertMain fragMain fragMaskMain
   TARGET hierro_scene
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_skinning.slang)
-hierro_compile_slang(hierro_scene_gbuffer_inject
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_gbuffer_inject.slang
-  ENTRIES vertMain fragMain
-  TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 hierro_compile_slang(hierro_scene_gtao
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_gtao.slang
   ENTRIES vertMain fragMain

@@ -127,6 +127,8 @@ hierro::Status PostProcessPlugin::build(App& app) {
         auto& settings = world.resource<PostProcessSettings>();
         if (!bloom) {
           this->synced_bloom_.erase(key);
+          settings.bloom_enabled = false;
+          settings.enable_bloom = false;
           return hierro::Ok();
         }
         const auto found = this->synced_bloom_.find(key);
@@ -155,7 +157,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
   app
     .add_system(
       Stage::RenderExtract,
-      [](World& world) {
+      [this](World& world) {
         const auto* settings = world.try_resource<PostProcessSettings>();
         auto* render = world.try_resource<RenderDevice>();
         if (!settings || !render) {
@@ -173,6 +175,13 @@ hierro::Status PostProcessPlugin::build(App& app) {
                                              "bloom_up_2" }) {
           if (auto* pass = graph.find_pass(name); pass) {
             pass->set_enabled(bloom_enabled);
+          }
+        }
+        if (const auto current = graph.find_image(this->config_.input_color_name); current) {
+          for (const std::string_view name : { "bloom_prefilter", "post_tonemap" }) {
+            if (auto* pass = graph.find_pass(name); pass) {
+              pass->set_dynamic_read(*current);
+            }
           }
         }
       }
@@ -208,24 +217,46 @@ hierro::Status PostProcessPlugin::build(App& app) {
         up[i] = graph.add_color_target_scaled(Format::eR16G16B16A16F, 2u << i);
       }
 
-      const auto add_bloom_pass =
-        [&](std::string name, ImageId src, ImageId aux, ImageId dst, uint32_t mode) {
-          auto& pass = graph.add_pass(name);
+      const auto add_bloom_pass = [&](
+                                    std::string name,
+                                    ImageId src,
+                                    ImageId aux,
+                                    ImageId dst,
+                                    uint32_t mode,
+                                    bool scene_input = false
+                                  ) {
+        auto& pass = graph.add_pass(name);
+        if (scene_input) {
+          pass.set_dynamic_read(src);
+        } else {
           pass.read(src);
-          if (aux != INVALID_IMAGE_ID) {
-            pass.read(aux);
-          }
-          pass.write_color(ColorAttachment { dst, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
-          auto status = pass.attach_pipeline(
-            this->config_.bloom_shader_path,
-            GraphicsPipelineState { .cull_mode = CullMode::eNone }
-          );
-          if (!status) {
-            return status;
-          }
-          pass.on_execute([src, aux, mode, world_ptr](RenderContext& ctx) -> hierro::Status {
+        }
+        if (aux != INVALID_IMAGE_ID) {
+          pass.read(aux);
+        }
+        pass.write_color(ColorAttachment { dst, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
+        auto status = pass.attach_pipeline(
+          this->config_.bloom_shader_path,
+          GraphicsPipelineState { .cull_mode = CullMode::eNone }
+        );
+        if (!status) {
+          return status;
+        }
+        pass.on_execute(
+          [src, aux, mode, scene_input, input_name = this->config_.input_color_name, world_ptr](
+            RenderContext& ctx
+          ) -> hierro::Status {
             const auto& settings = world_ptr->resource<PostProcessSettings>();
-            ASSIGN_OR_RETURN(auto source, ctx.sampled(src));
+            ImageId source_id = src;
+            if (scene_input) {
+              const auto current =
+                world_ptr->resource<RenderDevice>().graph().find_image(input_name);
+              if (!current) {
+                return hierro::NotFound("post_process: missing " + input_name);
+              }
+              source_id = *current;
+            }
+            ASSIGN_OR_RETURN(auto source, ctx.sampled(source_id));
             SampledImage secondary {};
             if (aux != INVALID_IMAGE_ID) {
               ASSIGN_OR_RETURN(secondary, ctx.sampled(aux));
@@ -244,12 +275,13 @@ hierro::Status PostProcessPlugin::build(App& app) {
             push_bloom(ctx, push);
             ctx.draw(3);
             return hierro::Ok();
-          });
-          return hierro::Ok();
-        };
+          }
+        );
+        return hierro::Ok();
+      };
 
       RETURN_IF_ERROR(
-        add_bloom_pass("bloom_prefilter", *input_color, INVALID_IMAGE_ID, down[0], 0)
+        add_bloom_pass("bloom_prefilter", *input_color, INVALID_IMAGE_ID, down[0], 0, true)
       );
       for (uint32_t i = 1; i < down.size(); ++i) {
         RETURN_IF_ERROR(add_bloom_pass(
@@ -273,7 +305,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
     }
 
     auto& tonemap = graph.add_pass("post_tonemap");
-    tonemap.read(*input_color);
+    tonemap.set_dynamic_read(*input_color);
     if (has_bloom) {
       tonemap.read(up[0]);
     }
@@ -286,11 +318,16 @@ hierro::Status PostProcessPlugin::build(App& app) {
     ));
     graph.bind_image(this->config_.output_color_name, this->config_.output_target);
     tonemap.on_execute(
-      [input_color, has_bloom, bloom_texture = has_bloom ? up[0] : INVALID_IMAGE_ID, world_ptr](
+      [this, has_bloom, bloom_texture = has_bloom ? up[0] : INVALID_IMAGE_ID, world_ptr](
         RenderContext& ctx
       ) -> hierro::Status {
         const auto& settings = world_ptr->resource<PostProcessSettings>();
-        ASSIGN_OR_RETURN(auto scene, ctx.sampled(*input_color));
+        const auto current =
+          world_ptr->resource<RenderDevice>().graph().find_image(this->config_.input_color_name);
+        if (!current) {
+          return hierro::NotFound("post_process: missing " + this->config_.input_color_name);
+        }
+        ASSIGN_OR_RETURN(auto scene, ctx.sampled(*current));
         SampledImage bloom {};
         if (has_bloom) {
           ASSIGN_OR_RETURN(bloom, ctx.sampled(bloom_texture));

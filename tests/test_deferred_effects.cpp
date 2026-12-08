@@ -1,6 +1,7 @@
 #include "scene_test_support.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
+#include "hierro/scene/pbr_plugin.hpp"
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/sss_plugin.hpp"
 
@@ -13,9 +14,9 @@ constexpr float kFarPlane = 20.f;
 constexpr float kNearDepth = 3.8f;
 constexpr float kFarDepth = 4.f;
 
-struct ExternalGBufferSetup final: hierro::Plugin {
+struct TestColorTargetPlugin final: hierro::Plugin {
   std::string_view name() const override {
-    return "external_gbuffer_test_setup";
+    return "external_gbuffer_test_target";
   }
 
   std::vector<hierro::PluginId> requires_plugins() const override {
@@ -25,26 +26,54 @@ struct ExternalGBufferSetup final: hierro::Plugin {
   hierro::Status build(hierro::App& app) override {
     auto* render = app.world().try_resource<hierro::RenderDevice>();
     if (!render) {
-      return hierro::FailedPrecondition("external G-Buffer setup requires RenderPlugin");
+      return hierro::FailedPrecondition("external G-Buffer target requires RenderPlugin");
+    }
+    (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    return hierro::Ok();
+  }
+};
+
+struct ExternalGBufferUpstream final: hierro::Plugin {
+  std::string_view name() const override {
+    return "external_gbuffer_upstream";
+  }
+
+  std::vector<hierro::PluginId> requires_plugins() const override {
+    return {
+      hierro::plugin_id<hierro::RenderPlugin>(),
+      hierro::plugin_id<TestColorTargetPlugin>(),
+    };
+  }
+
+  hierro::Status build(hierro::App& app) override {
+    auto* render = app.world().try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("external G-Buffer upstream requires RenderPlugin");
     }
 
     std::vector<uint8_t> albedo(kW * kH * 4);
-    std::vector<uint8_t> normal(kW * kH * 4);
+    std::vector<float> normal(kW * kH * 4);
+    std::vector<uint8_t> material(kW * kH * 4);
     std::vector<float> depth(kW * kH);
     for (uint32_t y = 0; y < kH; ++y) {
       for (uint32_t x = 0; x < kW; ++x) {
         const size_t pixel = size_t(y) * kW + x;
         const bool near_half = x < kW / 2;
-        const uint8_t height = near_half ? 230 : 150;
+        const uint8_t height = near_half ? 230 : 170;
         albedo[pixel * 4 + 0] = height;
         albedo[pixel * 4 + 1] = near_half ? 170 : 130;
         albedo[pixel * 4 + 2] = 90;
         albedo[pixel * 4 + 3] = 0; // metallic
-        normal[pixel * 4 + 0] = 128; // world +Z packed
-        normal[pixel * 4 + 1] = 128;
-        normal[pixel * 4 + 2] = 255;
-        normal[pixel * 4 + 3] = 205; // roughness ~= 0.8
-        depth[pixel] = near_half ? kNearDepth : kFarDepth;
+        normal[pixel * 4 + 0] = 0.f; // world +Z
+        normal[pixel * 4 + 1] = 0.f;
+        normal[pixel * 4 + 2] = 1.f;
+        normal[pixel * 4 + 3] = 0.8f;
+        material[pixel * 4 + 0] = 0;
+        material[pixel * 4 + 1] = 0;
+        material[pixel * 4 + 2] = 0;
+        material[pixel * 4 + 3] = 255; // valid geometry
+        const float linear = near_half ? kNearDepth : kFarDepth;
+        depth[pixel] = kFarPlane * (linear - kNearPlane) / (linear * (kFarPlane - kNearPlane));
       }
     }
 
@@ -56,14 +85,25 @@ struct ExternalGBufferSetup final: hierro::Plugin {
     albedo_desc.filter = hierro::TextureFilter::eNearest;
     ASSIGN_OR_RETURN(
       auto albedo_handle,
-      render->resources().create_texture("test.external.albedo", albedo_desc)
+      render->resources().create_texture("test.upstream.albedo", albedo_desc)
     );
 
-    hierro::TextureDesc normal_desc = albedo_desc;
+    hierro::TextureDesc normal_desc;
+    normal_desc.width = kW;
+    normal_desc.height = kH;
+    normal_desc.format = hierro::Format::eR32G32B32A32F;
     normal_desc.data = normal.data();
+    normal_desc.filter = hierro::TextureFilter::eNearest;
     ASSIGN_OR_RETURN(
       auto normal_handle,
-      render->resources().create_texture("test.external.normal", normal_desc)
+      render->resources().create_texture("test.upstream.normal", normal_desc)
+    );
+
+    hierro::TextureDesc material_desc = albedo_desc;
+    material_desc.data = material.data();
+    ASSIGN_OR_RETURN(
+      auto material_handle,
+      render->resources().create_texture("test.upstream.material", material_desc)
     );
 
     hierro::TextureDesc depth_desc;
@@ -74,35 +114,37 @@ struct ExternalGBufferSetup final: hierro::Plugin {
     depth_desc.filter = hierro::TextureFilter::eNearest;
     ASSIGN_OR_RETURN(
       auto depth_handle,
-      render->resources().create_texture("test.external.depth", depth_desc)
+      render->resources().create_texture("test.upstream.depth", depth_desc)
     );
 
-    hierro::ExternalGBufferInput input;
-    input.enabled = true;
-    input.replace_scene_geometry = true;
-    input.albedo_metallic = albedo_handle;
-    input.normal_roughness = normal_handle;
-    input.depth = depth_handle;
-    input.normal_space = hierro::ExternalNormalSpace::World;
-    input.normal_packed_01 = true;
-    input.depth_mode = hierro::ExternalDepthMode::LinearView;
-    input.depth_near = kNearPlane;
-    input.depth_far = kFarPlane;
-    input.default_metallic = 0.f;
-    input.default_roughness = 0.8f;
-    app.insert_resource<hierro::ExternalGBufferInput>(input);
+    auto* albedo_texture = render->resources().get(albedo_handle);
+    auto* normal_texture = render->resources().get(normal_handle);
+    auto* material_texture = render->resources().get(material_handle);
+    auto* depth_texture = render->resources().get(depth_handle);
+    if (!albedo_texture || !normal_texture || !material_texture || !depth_texture) {
+      return hierro::FailedPrecondition("external G-Buffer textures were not retained");
+    }
+
+    auto& graph = render->graph();
+    const auto albedo_image = graph.import_texture(*albedo_texture, "external.albedo");
+    const auto normal_image = graph.import_texture(*normal_texture, "external.normal");
+    const auto material_image = graph.import_texture(*material_texture, "external.material");
+    const auto depth_image = graph.import_texture(*depth_texture, "external.depth");
+    graph.bind_image(hierro::graph_slots::kGBufferAlbedo, albedo_image);
+    graph.bind_image(hierro::graph_slots::kGBufferNormal, normal_image);
+    graph.bind_image(hierro::graph_slots::kGBufferMaterial, material_image);
+    graph.bind_image(hierro::graph_slots::kMainDepth, depth_image);
     return hierro::Ok();
   }
 };
 
 hierro::Status setup_external_scene(hierro::World& world) {
-  const auto camera = world.spawn(
+  world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 0.f }, { 0.f, 0.f, -1.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera::perspective(50.f, kNearPlane, kFarPlane),
     hierro::AmbientOcclusion {},
-    hierro::ScreenSpaceShadows { .max_distance = 8.f, .max_steps = 64, .thickness = 1.f }
+    hierro::ScreenSpaceShadows { .max_distance = 8.f, .max_steps = 64, .thickness = 2.f }
   );
-  (void)camera;
   hierro::DirectionalLight light;
   light.direction = glm::normalize(glm::vec3(0.95f, 0.f, -0.312f));
   light.color = { 1.f, 0.92f, 0.82f };
@@ -138,14 +180,6 @@ size_t changed_pixels(const hierro::Snapshot& a, const hierro::Snapshot& b, int 
 }
 
 hierro::Status run_external_gbuffer_effects() {
-  hierro::ExternalGBufferInput defaults;
-  test::check(
-    !defaults.enabled && defaults.replace_scene_geometry
-      && defaults.normal_space == hierro::ExternalNormalSpace::World
-      && defaults.depth_mode == hierro::ExternalDepthMode::Ndc01 && defaults.depth_near == 0.1f
-      && defaults.depth_far == 100.f,
-    "ExternalGBufferInput defaults are stable"
-  );
   hierro::AmbientOcclusion ao_defaults;
   test::check(
     ao_defaults.enabled && ao_defaults.radius == 0.65f && ao_defaults.slice_count == 3
@@ -167,8 +201,9 @@ hierro::Status run_external_gbuffer_effects() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { kW, kH });
-  const auto color = add_test_color_target(app);
-  app.add_plugin<ExternalGBufferSetup>();
+  app.add_plugin<TestColorTargetPlugin>();
+  app.add_plugin<ExternalGBufferUpstream>();
+  constexpr auto color = hierro::ImageId { 1 };
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::TransformPlugin>();
   hierro::DeferredPbrConfig deferred;
@@ -186,21 +221,22 @@ hierro::Status run_external_gbuffer_effects() {
   }
   auto& graph = render->graph();
   test::check(
-    graph.find_image(hierro::graph_slots::kGBufferMaterial).has_value()
+    graph.find_image(hierro::graph_slots::kGBufferAlbedo).has_value()
+      && graph.find_image(hierro::graph_slots::kGBufferNormal).has_value()
+      && graph.find_image(hierro::graph_slots::kGBufferMaterial).has_value()
+      && graph.find_image(hierro::graph_slots::kMainDepth).has_value()
       && graph.find_image(hierro::graph_slots::kAoRaw).has_value()
       && graph.find_image(hierro::graph_slots::kAoFiltered).has_value()
       && graph.find_image(hierro::graph_slots::kScreenSpaceShadow).has_value(),
-    "deferred graph binds external G-Buffer injection, AO and screen-space shadow slots"
+    "standard G-Buffer slots drive AO and screen-space shadow consumers"
   );
   test::check(
-    graph.find_pass("external_gbuffer_inject") != nullptr && graph.find_pass("gtao") != nullptr
+    graph.find_pass("deferred_gbuffer") == nullptr
+      && graph.find_pass("deferred_gbuffer_phase2") == nullptr && graph.find_pass("gtao") != nullptr
       && graph.find_pass("gtao_blur") != nullptr
       && graph.find_pass("screen_space_shadows") != nullptr,
-    "deferred effects register their render passes"
+    "pre-bound G-Buffer slots skip geometry passes while effects still register"
   );
-  if (auto* gbuffer = graph.find_pass("deferred_gbuffer"); gbuffer) {
-    test::check(!gbuffer->enabled(), "external G-Buffer replacement skips scene geometry");
-  }
 
   ASSIGN_OR_RETURN(auto both, render->get_renderer().snapshot(color));
   test::check(luma_sum(both) > 0, "external 2.5D G-Buffer produces a non-black frame");
@@ -237,9 +273,43 @@ hierro::Status run_external_gbuffer_effects() {
   return hierro::Ok();
 }
 
+hierro::Status run_camera_effect_opt_in() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
+  app.add_plugin<hierro::PbrPlugin>(hierro::PbrConfig { .renderer =
+                                                          hierro::MainRendererMode::Deferred });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+    world.spawn(hierro::Transform {}, hierro::Camera {});
+  });
+  RETURN_IF_ERROR(app.finish());
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("opt-in test requires RenderDevice");
+  }
+  auto& graph = render->graph();
+  for (const std::string_view name : { "ssr_trace",
+                                       "ssgi_trace",
+                                       "gtao",
+                                       "screen_space_shadows",
+                                       "taa_resolve",
+                                       "taa_copy_history",
+                                       "bloom_prefilter" }) {
+    auto* pass = graph.find_pass(name);
+    const auto message = std::string(name) + " is disabled without a camera component";
+    test::check(pass != nullptr && !pass->enabled(), message.c_str());
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run_external_gbuffer_effects());
+  EXIT_IF_ERROR(run_camera_effect_opt_in());
   return test::report();
 }

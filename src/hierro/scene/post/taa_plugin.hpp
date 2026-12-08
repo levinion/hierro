@@ -21,7 +21,7 @@ enum class TaaPreset : uint8_t { Off = 0, Balanced = 1, Sharp = 2 };
 
 struct TaaSettings {
   TaaPreset preset = TaaPreset::Balanced;
-  bool enabled = true;
+  bool enabled = false;
   float history_weight = 0.9f;
   float blend_factor = 0.1f;
 };
@@ -74,6 +74,9 @@ public:
 
 private:
   TaaConfig config_;
+  ImageId input_color_ = INVALID_IMAGE_ID;
+  ImageId output_color_ = INVALID_IMAGE_ID;
+  bool registered_ = false;
   std::unordered_map<uint32_t, TemporalAntiAliasing> synced_taa_;
 };
 

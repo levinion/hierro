@@ -3,6 +3,7 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/asset_server.hpp"
 #include "hierro/core/input.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/time.hpp"
 #include <cstddef>
@@ -22,6 +23,17 @@ public:
   virtual ~PluginGroup() = default;
   virtual std::string_view name() const = 0;
   virtual PluginGroupBuilder build() const = 0;
+
+  template<typename P, typename... Args>
+  PluginGroupBuilder set(Args&&... args) const;
+  template<typename P>
+  PluginGroupBuilder disable() const;
+  template<typename P>
+  PluginGroupBuilder enable() const;
+  template<typename P, typename... Args>
+  PluginGroupBuilder add(Args&&... args) const;
+  template<typename Old, typename New, typename... Args>
+  PluginGroupBuilder replace(Args&&... args) const;
 };
 
 class PluginGroupBuilder {
@@ -34,14 +46,21 @@ public:
 
   template<typename P, typename... Args>
     requires std::derived_from<P, Plugin>
-  PluginGroupBuilder& add(Args&&... args) {
+  PluginGroupBuilder& add(Args&&... args) & {
     this->replace_entry<P>(std::forward<Args>(args)...);
     return *this;
   }
 
   template<typename P, typename... Args>
     requires std::derived_from<P, Plugin>
-  PluginGroupBuilder& set(Args&&... args) {
+  PluginGroupBuilder&& add(Args&&... args) && {
+    this->add<P>(std::forward<Args>(args)...);
+    return std::move(*this);
+  }
+
+  template<typename P, typename... Args>
+    requires std::derived_from<P, Plugin>
+  PluginGroupBuilder& set(Args&&... args) & {
     const auto id = plugin_id<P>();
     for (auto& entry : this->entries_) {
       if (entry.id == id) {
@@ -55,9 +74,16 @@ public:
     return *this;
   }
 
+  template<typename P, typename... Args>
+    requires std::derived_from<P, Plugin>
+  PluginGroupBuilder&& set(Args&&... args) && {
+    this->set<P>(std::forward<Args>(args)...);
+    return std::move(*this);
+  }
+
   template<typename P>
     requires std::derived_from<P, Plugin>
-  PluginGroupBuilder& disable() {
+  PluginGroupBuilder& disable() & {
     const auto id = plugin_id<P>();
     for (auto& entry : this->entries_) {
       if (entry.id == id) {
@@ -70,7 +96,14 @@ public:
 
   template<typename P>
     requires std::derived_from<P, Plugin>
-  PluginGroupBuilder& enable() {
+  PluginGroupBuilder&& disable() && {
+    this->disable<P>();
+    return std::move(*this);
+  }
+
+  template<typename P>
+    requires std::derived_from<P, Plugin>
+  PluginGroupBuilder& enable() & {
     const auto id = plugin_id<P>();
     for (auto& entry : this->entries_) {
       if (entry.id == id) {
@@ -81,9 +114,16 @@ public:
     return *this;
   }
 
+  template<typename P>
+    requires std::derived_from<P, Plugin>
+  PluginGroupBuilder&& enable() && {
+    this->enable<P>();
+    return std::move(*this);
+  }
+
   template<typename Old, typename New, typename... Args>
     requires std::derived_from<Old, Plugin> && std::derived_from<New, Plugin>
-  PluginGroupBuilder& replace(Args&&... args) {
+  PluginGroupBuilder& replace(Args&&... args) & {
     const auto old_id = plugin_id<Old>();
     const auto new_id = plugin_id<New>();
     size_t old_index = this->entries_.size();
@@ -111,6 +151,13 @@ public:
       return *this;
     }
     return this->set<New>(std::forward<Args>(args)...);
+  }
+
+  template<typename Old, typename New, typename... Args>
+    requires std::derived_from<Old, Plugin> && std::derived_from<New, Plugin>
+  PluginGroupBuilder&& replace(Args&&... args) && {
+    this->replace<Old, New>(std::forward<Args>(args)...);
+    return std::move(*this);
   }
 
   template<typename P>
@@ -169,6 +216,41 @@ inline hierro::Status PluginGroupBuilder::finish(App& app) {
   return hierro::Ok();
 }
 
+template<typename P, typename... Args>
+PluginGroupBuilder PluginGroup::set(Args&&... args) const {
+  auto builder = this->build();
+  builder.set<P>(std::forward<Args>(args)...);
+  return builder;
+}
+
+template<typename P>
+PluginGroupBuilder PluginGroup::disable() const {
+  auto builder = this->build();
+  builder.disable<P>();
+  return builder;
+}
+
+template<typename P>
+PluginGroupBuilder PluginGroup::enable() const {
+  auto builder = this->build();
+  builder.enable<P>();
+  return builder;
+}
+
+template<typename P, typename... Args>
+PluginGroupBuilder PluginGroup::add(Args&&... args) const {
+  auto builder = this->build();
+  builder.add<P>(std::forward<Args>(args)...);
+  return builder;
+}
+
+template<typename Old, typename New, typename... Args>
+PluginGroupBuilder PluginGroup::replace(Args&&... args) const {
+  auto builder = this->build();
+  builder.replace<Old, New>(std::forward<Args>(args)...);
+  return builder;
+}
+
 class MinimalPlugins final: public PluginGroup {
 public:
   std::string_view name() const override {
@@ -177,7 +259,7 @@ public:
 
   PluginGroupBuilder build() const override {
     PluginGroupBuilder builder;
-    builder.add<TimePlugin>().add<InputPlugin>().add<AssetPlugin>();
+    builder.add<LogPlugin>().add<TimePlugin>().add<InputPlugin>().add<AssetPlugin>();
     return builder;
   }
 };

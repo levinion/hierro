@@ -27,7 +27,7 @@ enum class SsrPreset : uint8_t { Off = 0, Performance = 1, Quality = 2 };
 
 struct SsrSettings {
   SsrPreset preset = SsrPreset::Quality;
-  bool enabled = true;
+  bool enabled = false;
   float intensity = 1.0f;
   float max_roughness = 0.65f;
   float max_distance = 25.f;

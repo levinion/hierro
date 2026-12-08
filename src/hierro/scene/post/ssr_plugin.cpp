@@ -131,22 +131,36 @@ hierro::Status SsrPlugin::build(App& app) {
     .add_system(
       Stage::RenderExtract,
       [this](World& world) -> hierro::Status {
+        auto& settings = world.resource<SsrSettings>();
         auto* camera = world.try_resource<FrameCamera>();
         if (!camera || camera->entity == entt::null) {
+          settings.enabled = false;
+          scene_internal::set_screen_space_active(
+            world,
+            make_config(this->config_),
+            *this->state_,
+            false
+          );
           return hierro::Ok();
         }
         const auto key = static_cast<uint32_t>(entt::to_integral(camera->entity));
         auto* reflections = world.registry().try_get<ScreenSpaceReflections>(camera->entity);
-        auto& settings = world.resource<SsrSettings>();
         if (!reflections) {
           this->synced_reflections_.erase(key);
-          return hierro::Ok();
+          settings.enabled = false;
+        } else {
+          const auto found = this->synced_reflections_.find(key);
+          if (found == this->synced_reflections_.end() || !(found->second == *reflections)) {
+            settings.enabled = reflections->enabled;
+            this->synced_reflections_.insert_or_assign(key, *reflections);
+          }
         }
-        const auto found = this->synced_reflections_.find(key);
-        if (found == this->synced_reflections_.end() || !(found->second == *reflections)) {
-          settings.enabled = reflections->enabled;
-          this->synced_reflections_.insert_or_assign(key, *reflections);
-        }
+        scene_internal::set_screen_space_active(
+          world,
+          make_config(this->config_),
+          *this->state_,
+          settings.enabled
+        );
         return hierro::Ok();
       }
     )

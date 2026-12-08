@@ -174,7 +174,12 @@ struct MeshPluginState {
   const auto red_material = materials.add(red);
   const auto green_material = materials.add(green);
 
-  world.spawn(hierro::Transform { .position = { 0.f, 0.f, 2.f } }, hierro::Camera {});
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 2.f } },
+    hierro::Camera {},
+    hierro::ScreenSpaceReflections {},
+    hierro::ScreenSpaceGi {}
+  );
 
   entt::entity first = entt::null;
   for (float x : { -0.35f, 0.35f }) {

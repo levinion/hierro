@@ -56,6 +56,11 @@ public:
   // Borrows a texture; writes are unsupported.
   ImageId add_texture(std::string_view name, Texture& texture);
   hierro::StatusOr<ImageId> add_texture(std::string_view name, TextureHandle handle);
+  // Imports an existing GPU texture into the graph as a read-only image.
+  ImageId import_texture(const Texture& texture, std::string_view name = {});
+  // Reuses an already registered image id, optionally exposing it through a
+  // named slot for cross-plugin consumers.
+  ImageId import_texture(ImageId id, std::string_view name = {});
   // Borrows a buffer for graph dependency/barrier tracking.
   BufferId add_buffer(std::string_view name, Buffer& buffer);
 

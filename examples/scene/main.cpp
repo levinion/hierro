@@ -140,18 +140,15 @@ int main(int argc, char** argv) {
                                   : std::filesystem::path("examples/assets/sponza/Sponza.gltf");
   const auto scene_path = resolve_scene_path(requested);
   if (scene_path.empty()) {
-    std::fprintf(stderr, "Sponza glTF not found: %s\n", requested.string().c_str());
+    hierro::log::error("scene", "Sponza glTF not found: {}", requested.string());
     return 1;
   }
 
   const auto fox_path = resolve_scene_path("examples/assets/fox/Fox.glb");
-  auto plugins = hierro::DefaultPlugins::configure()
-                   .renderer(hierro::MainRendererMode::Deferred)
-                   .aa(hierro::AntiAliasingMode::Taa)
-                   .occlusion(hierro::OcclusionCullingMode::HiZ)
-                   .ssr(true)
-                   .ssgi(true)
-                   .build();
+  hierro::PbrConfig pbr;
+  pbr.renderer = hierro::MainRendererMode::Deferred;
+  pbr.occlusion = hierro::OcclusionCullingMode::HiZ;
+  auto plugins = hierro::DefaultPlugins {}.set<hierro::PbrPlugin>(pbr);
 
   hierro::App app;
   app.add_plugins(std::move(plugins))

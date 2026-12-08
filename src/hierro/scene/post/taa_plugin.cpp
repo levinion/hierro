@@ -110,47 +110,52 @@ hierro::Status TaaPlugin::build(App& app) {
         auto& settings = world.resource<TaaSettings>();
         if (!taa) {
           this->synced_taa_.erase(key);
-          return hierro::Ok();
-        }
-        const auto found = this->synced_taa_.find(key);
-        if (found == this->synced_taa_.end() || !(found->second == *taa)) {
-          settings.enabled = taa->enabled;
-          this->synced_taa_.insert_or_assign(key, *taa);
+          settings.enabled = false;
+        } else {
+          const auto found = this->synced_taa_.find(key);
+          if (found == this->synced_taa_.end() || !(found->second == *taa)) {
+            settings.enabled = taa->enabled;
+            this->synced_taa_.insert_or_assign(key, *taa);
+          }
         }
         return hierro::Ok();
       }
     )
     .after<ExtractCoreSet>();
-  app.add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
+  app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
     auto* camera = world.try_resource<FrameCamera>();
     if (!camera) {
       return hierro::Ok();
     }
     const auto& state = world.resource<TaaState>();
-    if (!state.active) {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!state.active || !render) {
       return hierro::Ok();
     }
     const auto& settings = world.resource<TaaSettings>();
     auto& temporal = world.resource<FrameTemporalCamera>();
+    auto& graph = render->graph();
     if (!settings.enabled) {
       temporal.history_valid = false;
-      if (auto* render = world.try_resource<RenderDevice>(); render) {
-        if (auto* resolve = render->graph().find_pass("taa_resolve"); resolve) {
-          resolve->set_enabled(true);
-        }
-        if (auto* history = render->graph().find_pass("taa_copy_history"); history) {
-          history->set_enabled(false);
-        }
+      if (this->registered_) {
+        graph.bind_image(this->config_.output_color_name, this->input_color_);
+      }
+      if (auto* resolve = graph.find_pass("taa_resolve"); resolve) {
+        resolve->set_enabled(false);
+      }
+      if (auto* history = graph.find_pass("taa_copy_history"); history) {
+        history->set_enabled(false);
       }
       return hierro::Ok();
     }
-    if (auto* render = world.try_resource<RenderDevice>(); render) {
-      if (auto* resolve = render->graph().find_pass("taa_resolve"); resolve) {
-        resolve->set_enabled(true);
-      }
-      if (auto* history = render->graph().find_pass("taa_copy_history"); history) {
-        history->set_enabled(true);
-      }
+    if (this->registered_) {
+      graph.bind_image(this->config_.output_color_name, this->output_color_);
+    }
+    if (auto* resolve = graph.find_pass("taa_resolve"); resolve) {
+      resolve->set_enabled(true);
+    }
+    if (auto* history = graph.find_pass("taa_copy_history"); history) {
+      history->set_enabled(true);
     }
     if (temporal.frame_index == 0) {
       temporal.prev_view_proj_unjittered = camera->view_proj_unjittered;
@@ -267,6 +272,9 @@ hierro::Status TaaPlugin::build(App& app) {
       history->set_enabled(world.resource<TaaSettings>().enabled);
     }
 
+    this->input_color_ = *input_color;
+    this->output_color_ = taa_output;
+    this->registered_ = true;
     world.resource<TaaState>().active = true;
     return hierro::Ok();
   });
