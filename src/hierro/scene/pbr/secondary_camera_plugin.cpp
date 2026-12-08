@@ -216,7 +216,12 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
               ) {
                 continue;
               }
-              const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
+              ASSIGN_OR_RETURN(
+                auto joint_matrices_address,
+                scene_internal::upload_joint_matrices(ctx, draw)
+              );
+              const auto draw_ubo =
+                scene_internal::make_scene_draw_ubo(draw, joint_matrices_address);
               ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
               ctx.push_data(
                 scene_internal::SceneMeshPush {
@@ -263,7 +268,12 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
             RETURN_IF_ERROR(ctx.bind_pipeline(blend_pipeline));
             for (const uint32_t index : transparent) {
               const auto& draw = draws->all_items[index];
-              const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
+              ASSIGN_OR_RETURN(
+                auto joint_matrices_address,
+                scene_internal::upload_joint_matrices(ctx, draw)
+              );
+              const auto draw_ubo =
+                scene_internal::make_scene_draw_ubo(draw, joint_matrices_address);
               ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
               ctx.push_data(
                 scene_internal::SceneMeshPush {

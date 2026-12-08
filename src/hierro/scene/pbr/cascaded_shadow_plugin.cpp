@@ -282,13 +282,15 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
             ubo.albedo_tex = draw.albedo.image;
             ubo.albedo_samp = draw.albedo.sampler;
             ubo.alpha_cutoff = draw.alpha_cutoff;
-            ubo.skinning_valid =
-              draw.mesh.skin_weights != 0 && !draw.joint_matrices.empty() ? 1u : 0u;
-            ubo.skin_weights_address = draw.mesh.skin_weights;
             ASSIGN_OR_RETURN(
               auto joint_matrices_address,
               scene_internal::upload_joint_matrices(ctx, draw)
             );
+            ubo.skinning_valid = draw.mesh.skin_weights != 0 && joint_matrices_address != 0
+                && !draw.joint_matrices.empty()
+              ? 1u
+              : 0u;
+            ubo.skin_weights_address = draw.mesh.skin_weights;
             ubo.joint_matrices_address = joint_matrices_address;
             ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
             ctx.push_data(ShadowPush { draw.mesh.verts, draw.mesh.indices, ubo_address });

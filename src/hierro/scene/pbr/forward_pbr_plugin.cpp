@@ -227,12 +227,11 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
           ) {
             continue;
           }
-          auto draw_ubo = scene_internal::make_scene_draw_ubo(draw);
           ASSIGN_OR_RETURN(
             auto joint_matrices_address,
             scene_internal::upload_joint_matrices(ctx, draw)
           );
-          draw_ubo.joint_matrices_address = joint_matrices_address;
+          const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw, joint_matrices_address);
           ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
           ctx.push_data(
             scene_internal::SceneMeshPush {

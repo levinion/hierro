@@ -1,6 +1,7 @@
 #include "scene_test_support.hpp"
 #include "hierro/scene/animation/animation_plugin.hpp"
 #include "hierro/scene/gltf_loader.hpp"
+#include "hierro/scene/pbr/secondary_camera_plugin.hpp"
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -428,6 +429,104 @@ hierro::Status run_headless_skinning(bool deferred) {
   return hierro::Ok();
 }
 
+hierro::Status run_secondary_camera_skinning() {
+  const auto asset = write_skin_asset();
+  constexpr uint32_t W = 64;
+  constexpr uint32_t H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.25f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::AnimationPlugin>();
+  hierro::ForwardPbrConfig forward;
+  forward.target = color;
+  forward.hdr_target = false;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  hierro::SecondaryCameraConfig secondary;
+  secondary.targets.push_back(
+    hierro::SecondaryCameraTargetSpec {
+      .image_name = "camera.pip",
+      .extent = { 64, 64 },
+      .format = hierro::Format::eR8G8B8A8Srgb,
+      .draw_skybox = false,
+    }
+  );
+  app.add_plugin<hierro::SecondaryCameraPlugin>(secondary);
+  app.add_system(hierro::Stage::Startup, [asset](hierro::World& world) -> hierro::Status {
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+      hierro::Camera {}
+    );
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+      hierro::Camera::offscreen("camera.pip", { 64, 64 })
+    );
+    hierro::DirectionalLight light;
+    light.direction = { -0.3f, -1.f, -0.2f };
+    light.intensity = 3.f;
+    light.cast_shadows = false;
+    world.spawn(light);
+    world.spawn(hierro::Transform {}, hierro::SceneRoot { asset.gltf, true });
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.finish());
+  RETURN_IF_ERROR(app.update());
+  RETURN_IF_ERROR(app.update());
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  const auto pip_image = render->graph().find_image("camera.pip");
+  test::check(pip_image.has_value(), "secondary camera skinning publishes its RenderGraph image");
+  ASSIGN_OR_RETURN(auto opaque_pose, render->get_renderer().snapshot(*pip_image));
+
+  auto& player = app.world().registry().get<hierro::AnimationPlayer>(
+    *app.world().registry().view<hierro::AnimationPlayer>().begin()
+  );
+  player.time = 0.f;
+  player.playing = false;
+  RETURN_IF_ERROR(app.update());
+  ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().snapshot(*pip_image));
+  size_t changed_pixels = 0;
+  for (size_t i = 0; i + 3 < opaque_pose.pixels.size(); i += 4) {
+    if (
+      opaque_pose.pixels[i] != rest_pose.pixels[i]
+      || opaque_pose.pixels[i + 1] != rest_pose.pixels[i + 1]
+      || opaque_pose.pixels[i + 2] != rest_pose.pixels[i + 2]
+    ) {
+      ++changed_pixels;
+    }
+  }
+  test::check(
+    changed_pixels > 8,
+    "secondary camera renders deformed skinned mesh without null joint-matrix reads"
+  );
+
+  // Also exercise the secondary camera's alpha-blended batch with a skinned draw.
+  auto& materials = app.world().resource<hierro::Assets<hierro::StandardMaterial>>();
+  for (const auto entity :
+       app.world().registry().view<hierro::SkinnedMesh, hierro::MeshRenderer>()) {
+    const auto& mesh_renderer = app.world().registry().get<hierro::MeshRenderer>(entity);
+    if (auto* material = materials.get(mesh_renderer.material); material) {
+      material->alpha_mode = hierro::AlphaMode::Blend;
+      material->base_color.a = 0.6f;
+    }
+  }
+  RETURN_IF_ERROR(app.update());
+  ASSIGN_OR_RETURN(auto blend_pose, render->get_renderer().snapshot(*pip_image));
+  bool blend_non_black = false;
+  for (size_t i = 0; i + 2 < blend_pose.pixels.size(); i += 4) {
+    if (
+      blend_pose.pixels[i] != 0 || blend_pose.pixels[i + 1] != 0 || blend_pose.pixels[i + 2] != 0
+    ) {
+      blend_non_black = true;
+      break;
+    }
+  }
+  test::check(blend_non_black, "secondary camera renders alpha-blended skinned meshes");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -435,5 +534,6 @@ int main() {
   EXIT_IF_ERROR(run_skin_lifecycle_and_crossfade());
   EXIT_IF_ERROR(run_headless_skinning(false));
   EXIT_IF_ERROR(run_headless_skinning(true));
+  EXIT_IF_ERROR(run_secondary_camera_skinning());
   return test::report();
 }

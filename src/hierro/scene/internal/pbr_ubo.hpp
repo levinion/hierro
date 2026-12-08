@@ -101,7 +101,7 @@ inline ClusterPush make_cluster_push(const FrameClusteredLights* clustered) {
   return push;
 }
 
-inline SceneDrawUbo make_scene_draw_ubo(const DrawItem& draw) {
+inline SceneDrawUbo make_scene_draw_ubo(const DrawItem& draw, GpuAddress joint_matrices_address) {
   SceneDrawUbo ubo;
   ubo.model = draw.model;
   ubo.normal_matrix = draw.normal_matrix;
@@ -119,14 +119,17 @@ inline SceneDrawUbo make_scene_draw_ubo(const DrawItem& draw) {
   ubo.mr_samp = draw.metallic_roughness.sampler;
   ubo.normal_tex = draw.normal_map.image;
   ubo.normal_samp = draw.normal_map.sampler;
-  ubo.skinning_valid = draw.mesh.skin_weights != 0 && !draw.joint_matrices.empty() ? 1u : 0u;
+  ubo.skinning_valid =
+    draw.mesh.skin_weights != 0 && joint_matrices_address != 0 && !draw.joint_matrices.empty() ? 1u
+                                                                                               : 0u;
   ubo.skin_weights_address = draw.mesh.skin_weights;
+  ubo.joint_matrices_address = joint_matrices_address;
   return ubo;
 }
 
 inline hierro::StatusOr<GpuAddress>
 upload_joint_matrices(RenderContext& ctx, const DrawItem& draw) {
-  if (draw.joint_matrices.empty()) {
+  if (draw.mesh.skin_weights == 0 || draw.joint_matrices.empty()) {
     return GpuAddress(0);
   }
   return ctx.upload_transient(
