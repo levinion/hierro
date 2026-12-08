@@ -34,6 +34,7 @@ struct DeviceSupport {
   bool fill_mode_non_solid = false;
   bool dynamic_rendering = false;
   bool synchronization2 = false;
+  bool shader_demote_to_helper_invocation = false;
   bool buffer_device_address = false;
   bool shader_draw_parameters = false;
   bool multi_draw_indirect = false;
@@ -174,6 +175,7 @@ query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceK
   support.fill_mode_non_solid = features2.features.fillModeNonSolid == vk::True;
   support.dynamic_rendering = v13.dynamicRendering == vk::True;
   support.synchronization2 = v13.synchronization2 == vk::True;
+  support.shader_demote_to_helper_invocation = v13.shaderDemoteToHelperInvocation == vk::True;
   support.buffer_device_address = v12.bufferDeviceAddress == vk::True;
   support.runtime_descriptor_array = v12.runtimeDescriptorArray == vk::True;
   support.shader_draw_parameters = v11.shaderDrawParameters == vk::True;
@@ -454,6 +456,9 @@ hierro::Status Device::create_logical_device() {
   auto v13 = vk::PhysicalDeviceVulkan13Features().setDynamicRendering(vk::True).setSynchronization2(
     vk::True
   );
+  if (support.shader_demote_to_helper_invocation) {
+    v13.setShaderDemoteToHelperInvocation(vk::True);
+  }
   auto v12 =
     vk::PhysicalDeviceVulkan12Features().setRuntimeDescriptorArray(vk::True).setBufferDeviceAddress(
       vk::True
