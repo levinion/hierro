@@ -1070,9 +1070,10 @@ hierro::Status run_async_gltf_loading() {
   auto* assets = app.world().try_resource<hierro::Assets<hierro::GltfAsset>>();
   test::check(assets != nullptr && assets->contains(handle), "GltfAsset blueprint is committed");
   const auto* asset = assets ? assets->get(handle) : nullptr;
+  const auto canonical_gltf_path = std::filesystem::weakly_canonical(gltf_path, fs_error);
   test::check(
-    asset && asset->path == gltf_path && asset->nodes.size() == 1 && asset->roots.size() == 1
-      && asset->meshes.size() == 1,
+    asset && asset->path == canonical_gltf_path && asset->nodes.size() == 1
+      && asset->roots.size() == 1 && asset->meshes.size() == 1,
     "GltfAsset carries path and CPU node topology"
   );
   test::check(
@@ -1277,7 +1278,8 @@ hierro::Status run_async_gltf_loading() {
   auto* orphan_assets = app.world().try_resource<hierro::Assets<hierro::GltfAsset>>();
   const auto* orphan_asset = orphan_assets ? orphan_assets->get(orphan_handle) : nullptr;
   test::check(
-    orphan_asset && orphan_asset->path == orphan_path && !orphan_asset->nodes.empty(),
+    orphan_asset && orphan_asset->path == std::filesystem::weakly_canonical(orphan_path, fs_error)
+      && !orphan_asset->nodes.empty(),
     "orphan SceneRoot completion caches a reusable blueprint without spawning entities"
   );
 

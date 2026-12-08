@@ -4,6 +4,7 @@
 #include "hierro/core/debug_panel.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <system_error>
 
 namespace hierro {
@@ -238,6 +239,68 @@ AssetServerStats AssetServer::stats() const {
   return this->impl_->stats();
 }
 
+void AssetServer::add_root(std::filesystem::path root) {
+  if (root.empty()) {
+    return;
+  }
+  if (
+    std::find(this->impl_->roots_.begin(), this->impl_->roots_.end(), root)
+    == this->impl_->roots_.end()
+  ) {
+    this->impl_->roots_.push_back(std::move(root));
+  }
+}
+
+const std::vector<std::filesystem::path>& AssetServer::roots() const {
+  return this->impl_->roots_;
+}
+
+std::filesystem::path AssetServer::resolve_path(const std::filesystem::path& requested) const {
+  if (requested.empty()) {
+    return {};
+  }
+  std::error_code error;
+  const auto normalize = [](const std::filesystem::path& path) {
+    std::error_code normalize_error;
+    auto canonical = std::filesystem::weakly_canonical(path, normalize_error);
+    if (!normalize_error) {
+      return canonical;
+    }
+    return path.lexically_normal();
+  };
+  const auto is_file = [&](const std::filesystem::path& candidate) {
+    error.clear();
+    return std::filesystem::is_regular_file(candidate, error) && !error;
+  };
+  if (requested.is_absolute() && is_file(requested)) {
+    return normalize(requested);
+  }
+
+  std::vector<std::filesystem::path> roots;
+  if (const char* environment = std::getenv("HIERRO_ASSET_ROOT");
+      environment && environment[0] != '\0') {
+    roots.emplace_back(environment);
+  }
+  roots.insert(roots.end(), this->impl_->roots_.begin(), this->impl_->roots_.end());
+  const auto cwd = std::filesystem::current_path(error);
+  if (!error) {
+    roots.push_back(cwd);
+    roots.push_back(cwd / "assets");
+    roots.push_back(cwd.parent_path());
+    roots.push_back(cwd.parent_path() / "assets");
+  }
+  for (const auto& root : roots) {
+    if (root.empty()) {
+      continue;
+    }
+    const auto candidate = root / requested;
+    if (is_file(candidate)) {
+      return normalize(candidate);
+    }
+  }
+  return requested;
+}
+
 void AssetServer::set_hot_reload(bool enabled, float poll_interval_seconds) {
   this->impl_->set_hot_reload(enabled, poll_interval_seconds);
 }
@@ -254,6 +317,8 @@ void AssetServer::Impl::set_hot_reload(bool enabled, float poll_interval_seconds
 #endif
 }
 
+AssetPlugin::AssetPlugin(AssetConfig config) : config_(std::move(config)) {}
+
 std::string_view AssetPlugin::name() const {
   return "asset_server";
 }
@@ -261,6 +326,10 @@ std::string_view AssetPlugin::name() const {
 hierro::Status AssetPlugin::build(App& app) {
   auto& server = app.world().ensure_resource<AssetServer>();
   server.bind_task_pool(&app.task_pool());
+  for (const auto& root : this->config_.roots) {
+    server.add_root(root);
+  }
+  server.set_hot_reload(this->config_.hot_reload, this->config_.hot_reload_interval);
   app.world().ensure_resource<Assets<ConfigFile>>();
   server.register_loader<ConfigFile>(
     { ".toml" },

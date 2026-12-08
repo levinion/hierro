@@ -74,6 +74,10 @@ public:
   void poll(World& world);
   AssetServerStats stats() const;
 
+  void add_root(std::filesystem::path root);
+  const std::vector<std::filesystem::path>& roots() const;
+  std::filesystem::path resolve_path(const std::filesystem::path& requested) const;
+
   struct Impl;
 
 private:
@@ -135,6 +139,7 @@ struct AssetServer::Impl {
   std::unordered_map<size_t, std::unordered_map<std::string, Loader>> loaders_;
   std::unordered_map<std::string, Record> records_;
   std::unordered_map<std::string, std::string> records_by_path_;
+  std::vector<std::filesystem::path> roots_;
   bool hot_reload_ = false;
   float hot_reload_interval_ = 0.5f;
   std::chrono::steady_clock::time_point last_hot_reload_poll_ {};
@@ -242,7 +247,11 @@ Handle<T> AssetServer::load(World& world, const std::filesystem::path& path) {
   if (path.empty()) {
     return {};
   }
-  const auto normalized = Impl::normalize_path(path);
+  const auto resolved = this->resolve_path(path);
+  if (resolved.empty()) {
+    return {};
+  }
+  const auto normalized = Impl::normalize_path(resolved);
   if (auto* existing = this->impl_->find_path(typeid(T).hash_code(), normalized)) {
     return Handle<T> {
       static_cast<uint32_t>(existing->index),
@@ -259,7 +268,7 @@ Handle<T> AssetServer::load(World& world, const std::filesystem::path& path) {
   const auto handle = assets.reserve();
   if (!this->impl_->start(
         typeid(T).hash_code(),
-        path,
+        resolved,
         normalized,
         handle.index,
         handle.generation,
@@ -284,10 +293,21 @@ std::string AssetServer::last_error(Handle<T> handle) const {
   return record ? record->error : std::string {};
 }
 
+struct AssetConfig {
+  std::vector<std::filesystem::path> roots {};
+  bool hot_reload = true;
+  float hot_reload_interval = 0.25f;
+};
+
 class AssetPlugin final: public Plugin {
 public:
+  explicit AssetPlugin(AssetConfig config = {});
+
   std::string_view name() const override;
   hierro::Status build(App& app) override;
+
+private:
+  AssetConfig config_;
 };
 
 } // namespace hierro

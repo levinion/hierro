@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <chrono>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -166,6 +167,85 @@ hierro::Status run_texture_assets(hierro::AssetServer& server, hierro::World& wo
   return hierro::Ok();
 }
 
+hierro::Status run_asset_roots(hierro::AssetServer& server, hierro::World& world) {
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto base = std::filesystem::temp_directory_path()
+    / ("hierro_asset_roots_" + std::to_string(unique));
+  const auto root_a = base / "a";
+  const auto root_b = base / "b";
+  const auto env_root = base / "env";
+  std::error_code error;
+  std::filesystem::create_directories(root_a, error);
+  std::filesystem::create_directories(root_b, error);
+  std::filesystem::create_directories(env_root, error);
+  const auto write_config = [&](const std::filesystem::path& path, const char* value) {
+    std::ofstream output(path);
+    output << "[asset]\nvalue = " << value << "\n";
+  };
+  write_config(root_a / "shared.toml", "0.25");
+  write_config(root_b / "shared.toml", "0.75");
+  write_config(env_root / "shared.toml", "0.5");
+  write_config(root_b / "fallback.toml", "1.0");
+
+  hierro::App configured_app;
+  configured_app.add_plugin<hierro::AssetPlugin>(
+    hierro::AssetConfig { .roots = { root_a }, .hot_reload = false }
+  );
+  RETURN_IF_ERROR(configured_app.finish());
+  auto& configured_server = configured_app.world().resource<hierro::AssetServer>();
+  test::check(
+    configured_server.roots().size() == 1 && configured_server.roots().front() == root_a,
+    "AssetPlugin(AssetConfig) installs configured roots on AssetServer"
+  );
+  test::check(
+    configured_server.resolve_path("shared.toml")
+      == std::filesystem::weakly_canonical(root_a / "shared.toml"),
+    "AssetPlugin roots resolve relative loader paths"
+  );
+
+  server.add_root(root_a);
+  server.add_root(root_b);
+  test::check(server.roots().size() >= 2, "AssetServer stores configured roots");
+  test::check(
+    server.resolve_path("shared.toml")
+      == std::filesystem::weakly_canonical(root_a / "shared.toml"),
+    "resolve_path honors the configured root priority"
+  );
+  test::check(
+    server.resolve_path("fallback.toml")
+      == std::filesystem::weakly_canonical(root_b / "fallback.toml"),
+    "resolve_path falls through to later roots"
+  );
+
+  const auto relative = server.load<hierro::ConfigFile>(world, "shared.toml");
+  const auto absolute = server.load<hierro::ConfigFile>(world, root_a / "shared.toml");
+  test::check(
+    relative.valid() && relative == absolute,
+    "relative and absolute paths deduplicate after root resolution"
+  );
+  RETURN_IF_ERROR(wait_loaded(server, world, relative));
+  const auto* config = world.resource<hierro::Assets<hierro::ConfigFile>>().get(relative);
+  test::check(
+    config && std::abs(config->get_float("asset", "value") - 0.25f) < 0.0001f,
+    "AssetServer loads the file from the highest-priority root"
+  );
+
+  setenv("HIERRO_ASSET_ROOT", env_root.string().c_str(), 1);
+  test::check(
+    server.resolve_path("shared.toml")
+      == std::filesystem::weakly_canonical(env_root / "shared.toml"),
+    "HIERRO_ASSET_ROOT takes precedence over configured roots"
+  );
+  unsetenv("HIERRO_ASSET_ROOT");
+  test::check(
+    server.resolve_path("missing.toml") == std::filesystem::path("missing.toml"),
+    "resolve_path preserves unresolved paths for a clear loader error"
+  );
+
+  std::filesystem::remove_all(base, error);
+  return hierro::Ok();
+}
+
 hierro::Status run_programmatic_texture_assets(hierro::World& world) {
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
@@ -257,6 +337,7 @@ int main() {
 
   auto& server = app.world().resource<hierro::AssetServer>();
   EXIT_IF_ERROR(run_config_hot_reload(server, app.world()));
+  EXIT_IF_ERROR(run_asset_roots(server, app.world()));
   EXIT_IF_ERROR(run_texture_assets(server, app.world()));
   EXIT_IF_ERROR(run_programmatic_texture_assets(app.world()));
   EXIT_IF_ERROR(run_font_asset(server, app.world()));
