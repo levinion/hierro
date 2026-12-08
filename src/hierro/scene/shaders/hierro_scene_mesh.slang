@@ -26,6 +26,10 @@ struct SceneFrameUbo {
   float shadow_bias;
   uint local_light_count;
   uint apply_tonemap;
+  uint diffuse_model;
+  uint pad2;
+  uint pad3;
+  uint pad4;
   LocalLightData local_lights[32];
   CascadeData cascades;
 };
@@ -184,7 +188,8 @@ float4 shade_fragment(SceneFrameUbo frame, SceneDrawUbo draw, VSOutput input, fl
     normal,
     view_dir,
     directional_light_dir,
-    frame.light_color.rgb * visibility
+    frame.light_color.rgb * visibility,
+    frame.diffuse_model
   );
 
   const float view_z = -mul(frame.view, float4(input.world_pos, 1.0)).z;
@@ -206,7 +211,8 @@ float4 shade_fragment(SceneFrameUbo frame, SceneDrawUbo draw, VSOutput input, fl
     f0,
     normal,
     view_dir,
-    input.world_pos
+    input.world_pos,
+    frame.diffuse_model
   );
 
   const float3 ibl = environment_lighting(
@@ -221,7 +227,8 @@ float4 shade_fragment(SceneFrameUbo frame, SceneDrawUbo draw, VSOutput input, fl
     frame.ground_color.rgb,
     frame.sun_dir.xyz,
     frame.sun_color.rgb,
-    frame.ibl_intensity
+    frame.ibl_intensity,
+    frame.diffuse_model
   );
   float3 hdr = ibl + direct + draw.emissive.rgb + draw.emissive_add.rgb;
   if (frame.cascades.debug != 0u && frame.cascades.count > 0u) {

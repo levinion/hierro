@@ -21,6 +21,8 @@ namespace texture_data {
       case vk::Format::eR8G8B8A8Unorm:
       case vk::Format::eR8G8B8A8Srgb:
         return 4;
+      case vk::Format::eR8Unorm:
+        return 1;
       default:
         return std::nullopt;
     }

@@ -429,6 +429,11 @@ hierro::Status ScenePlugin::build(App& app) {
         }
         if (auto* environment = w.try_resource<Environment>(); environment) {
           ui.slider_float("IBL intensity", environment->ibl_intensity, 0.f, 2.f);
+          const std::array<std::string_view, 3> diffuse_models { "Eon", "Burley", "Lambert" };
+          int diffuse_model = static_cast<int>(environment->diffuse_model);
+          if (ui.combo("Diffuse model", diffuse_model, diffuse_models)) {
+            environment->diffuse_model = static_cast<DiffuseModel>(diffuse_model);
+          }
         }
         auto sun_view = w.registry().view<DirectionalLight>();
         if (!sun_view.empty()) {

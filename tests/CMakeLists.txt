@@ -180,6 +180,14 @@ if(HIERRO_BUILD_SCENE)
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer_inject.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer_inject.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao_blur.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao_blur.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_sss.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_sss.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.spv
@@ -216,6 +224,10 @@ if(HIERRO_BUILD_SCENE)
       hierro_shader_hierro_scene_bloom
       hierro_shader_hierro_scene_tonemap
       hierro_shader_hierro_scene_gbuffer
+      hierro_shader_hierro_scene_gbuffer_inject
+      hierro_shader_hierro_scene_gtao
+      hierro_shader_hierro_scene_gtao_blur
+      hierro_shader_hierro_scene_sss
       hierro_shader_hierro_scene_deferred_lighting
       hierro_shader_hierro_scene_taa
       hierro_shader_hierro_scene_cluster_cull
@@ -237,6 +249,7 @@ if(HIERRO_BUILD_SCENE)
   hierro_add_scene_test(picking test_picking.cpp)
     hierro_add_scene_test(raytrace test_raytrace.cpp)
   hierro_add_scene_test(effects3d test_effects3d.cpp)
+  hierro_add_scene_test(deferred_effects test_deferred_effects.cpp)
 endif()
 
 if(TARGET hierro::physics2d)
@@ -274,7 +287,8 @@ if(HIERRO_BUILD_SCENE)
     hierro_test_render_plugins
     hierro_test_picking
     hierro_test_raytrace
-    hierro_test_effects3d)
+    hierro_test_effects3d
+    hierro_test_deferred_effects)
 endif()
 if(TARGET hierro_test_physics2d)
   add_dependencies(hierro_tests hierro_test_physics2d)

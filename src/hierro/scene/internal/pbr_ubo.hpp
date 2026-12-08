@@ -34,11 +34,15 @@ struct alignas(16) SceneFrameUbo {
   float shadow_bias = 0.0005f;
   uint32_t local_light_count = 0;
   uint32_t apply_tonemap = 0;
+  uint32_t diffuse_model = 0;
+  uint32_t pad2 = 0;
+  uint32_t pad3 = 0;
+  uint32_t pad4 = 0;
   alignas(16) std::array<LocalLightData, kFallbackLocalLights> local_lights {};
   alignas(16) CascadeUboData cascades {};
 };
 
-static_assert(sizeof(SceneFrameUbo) == 2672);
+static_assert(sizeof(SceneFrameUbo) == 2688);
 
 struct alignas(16) SceneDrawUbo {
   glm::mat4 model { 1.f };
@@ -169,6 +173,7 @@ inline void fill_scene_frame_ubo(
     frame.local_lights[i] = lights.local_lights[i];
   }
   frame.apply_tonemap = apply_tonemap ? 1u : 0u;
+  frame.diffuse_model = static_cast<uint32_t>(environment.diffuse_model);
   fill_cascade_ubo(frame.cascades, cascades, active_cascades, resolutions, shadows);
 }
 

@@ -99,6 +99,16 @@ public:
     return *this;
   }
 
+  DefaultPluginsConfig& ao(bool enabled = true) {
+    this->ao_ = enabled;
+    return *this;
+  }
+
+  DefaultPluginsConfig& screen_space_shadows(bool enabled = true) {
+    this->screen_space_shadows_ = enabled;
+    return *this;
+  }
+
   DefaultPluginsConfig& debug_ui(bool enabled = true) {
     this->debug_ui_ = enabled;
     return *this;
@@ -133,6 +143,8 @@ private:
   bool ssgi_rt_fallback_ = false;
   bool ui_ = true;
   bool debug_ui_ = true;
+  bool ao_ = true;
+  bool screen_space_shadows_ = true;
   LogConfig log_config_ {};
 };
 

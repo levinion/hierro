@@ -263,12 +263,19 @@ struct SpotLight {
   float outer_cone_deg = 35.f;
 };
 
+enum class DiffuseModel : uint8_t {
+  Eon = 0,
+  Burley = 1,
+  Lambert = 2,
+};
+
 struct Environment {
   glm::vec3 sky_zenith { 0.12f, 0.32f, 0.72f };
   glm::vec3 sky_horizon { 0.60f, 0.76f, 0.92f };
   glm::vec3 ground_color { 0.14f, 0.12f, 0.11f };
   float ibl_intensity = 0.85f;
   bool draw_skybox = true;
+  DiffuseModel diffuse_model = DiffuseModel::Eon;
 };
 
 } // namespace hierro

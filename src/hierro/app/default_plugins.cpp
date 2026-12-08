@@ -19,8 +19,10 @@
 #include "hierro/scene/pbr/skybox_plugin.hpp"
 #include "hierro/scene/pbr/transparent_pbr_plugin.hpp"
 #include "hierro/scene/picking/picking_plugin.hpp"
+#include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/post/post_process_plugin.hpp"
+#include "hierro/scene/post/sss_plugin.hpp"
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/scene/post/taa_plugin.hpp"
@@ -112,6 +114,12 @@ PluginGroupBuilder DefaultPluginsConfig::build() const {
   if (!this->frustum_culling_ || rt) {
     builder.disable<FrustumCullingPlugin>();
   }
+  if (renderer != MainRendererMode::Deferred || !this->ao_) {
+    builder.disable<GtaoPlugin>();
+  }
+  if (renderer != MainRendererMode::Deferred || !this->screen_space_shadows_) {
+    builder.disable<ScreenSpaceShadowsPlugin>();
+  }
 
   if (this->occlusion_ == OcclusionCullingMode::None || rt) {
     builder.disable<OcclusionCullingPlugin>();
@@ -186,7 +194,9 @@ PluginGroupBuilder DefaultPlugins::build_default() {
     .add<Effects3dPlugin>()
     .add<SkyboxPlugin>()
     .add<Gizmos3dPlugin>()
-    .add<PostProcessPlugin>();
+    .add<PostProcessPlugin>()
+    .add<GtaoPlugin>()
+    .add<ScreenSpaceShadowsPlugin>();
   return builder;
 }
 

@@ -18,6 +18,7 @@ enum class SampleCount : uint8_t { e1 = 1, e2 = 2, e4 = 4, e8 = 8 };
 
 enum class Format : uint32_t {
   eUndefined = 0,
+  eR8Unorm,
   eR8G8B8A8Unorm,
   eR8G8B8A8Srgb,
   eB8G8R8A8Unorm,

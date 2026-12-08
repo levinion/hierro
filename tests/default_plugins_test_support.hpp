@@ -2,6 +2,8 @@
 
 #include "hierro/scene.hpp"
 #include "hierro/default_plugins.hpp"
+#include "hierro/scene/post/gtao_plugin.hpp"
+#include "hierro/scene/post/sss_plugin.hpp"
 #include "hierro/core/function.hpp"
 
 namespace hierro::test_support {
@@ -19,6 +21,8 @@ struct DefaultPluginsOptions {
   bool enable_shadows = true;
   bool enable_clustered_lights = true;
   bool enable_transparent_pbr = true;
+  bool enable_ao = true;
+  bool enable_screen_space_shadows = true;
   bool enable_shader_hot_reload = true;
   bool enable_frustum_culling = true;
   bool enable_occlusion_culling = true;
@@ -64,6 +68,12 @@ build_default_plugins(const DefaultPluginsOptions& options) {
     builder.disable<TaaPlugin>();
   }
   if (options.renderer == MainRendererMode::Deferred) {
+    if (!options.enable_ao) {
+      builder.disable<GtaoPlugin>();
+    }
+    if (!options.enable_screen_space_shadows) {
+      builder.disable<ScreenSpaceShadowsPlugin>();
+    }
     DeferredPbrConfig deferred;
     deferred.hdr_target = options.enable_post_process;
     builder.replace<ForwardPbrPlugin, DeferredPbrPlugin>(deferred);
@@ -73,6 +83,8 @@ build_default_plugins(const DefaultPluginsOptions& options) {
     forward.samples = options.aa == AntiAliasingMode::Msaa4x ? SampleCount::e4 : SampleCount::e1;
     builder.set<ForwardPbrPlugin>(forward);
   } else {
+    builder.disable<GtaoPlugin>();
+    builder.disable<ScreenSpaceShadowsPlugin>();
     builder.disable<ForwardPbrPlugin>();
     builder.disable<SkyboxPlugin>();
     builder.disable<ClusteredLightPlugin>();

@@ -9,6 +9,8 @@ vk::Format to_vk(Format f) {
   switch (f) {
     case Format::eUndefined:
       return vk::Format::eUndefined;
+    case Format::eR8Unorm:
+      return vk::Format::eR8Unorm;
     case Format::eR8G8B8A8Unorm:
       return vk::Format::eR8G8B8A8Unorm;
     case Format::eR8G8B8A8Srgb:
@@ -41,6 +43,8 @@ Format from_vk(vk::Format f) {
   switch (f) {
     case vk::Format::eUndefined:
       return Format::eUndefined;
+    case vk::Format::eR8Unorm:
+      return Format::eR8Unorm;
     case vk::Format::eR8G8B8A8Unorm:
       return Format::eR8G8B8A8Unorm;
     case vk::Format::eR8G8B8A8Srgb:

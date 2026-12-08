@@ -126,6 +126,82 @@ float point_light_attenuation(float distance_to_light, float range) {
   return window / (distance_to_light * distance_to_light + 0.01);
 }
 
+float distribution_ggx(float ndoth, float a2) {
+  const float denominator = ndoth * ndoth * (a2 - 1.0) + 1.0;
+  return a2 / max(3.14159265359 * denominator * denominator, 1e-6);
+}
+
+float visibility_smith_ggx_correlated(float ndotv, float ndotl, float a) {
+  const float a2 = a * a;
+  const float lambda_v = ndotl * sqrt(ndotv * ndotv * (1.0 - a2) + a2);
+  const float lambda_l = ndotv * sqrt(ndotl * ndotl * (1.0 - a2) + a2);
+  return 0.5 / max(lambda_v + lambda_l, 1e-5);
+}
+
+float3 fresnel_schlick(float3 f0, float vdot_h) {
+  return f0 + (1.0 - f0) * pow(saturate(1.0 - vdot_h), 5.0);
+}
+
+float3 diffuse_lambert(float3 albedo) {
+  return albedo / 3.14159265359;
+}
+
+float3 diffuse_burley(float3 albedo, float roughness, float ndotl, float ndotv, float ldotv) {
+  const float fd90 = 0.5 + 2.0 * roughness * ldotv * ldotv;
+  const float light_scatter = 1.0 + (fd90 - 1.0) * pow(1.0 - saturate(ndotl), 5.0);
+  const float view_scatter = 1.0 + (fd90 - 1.0) * pow(1.0 - saturate(ndotv), 5.0);
+  return albedo / 3.14159265359 * light_scatter * view_scatter;
+}
+
+float3 diffuse_eon(float3 albedo, float roughness, float ndotl, float ndotv, float ldotv) {
+  const float sigma = saturate(roughness);
+  const float sigma2 = sigma * sigma;
+  const float a_term = 1.0 / (1.0 + 0.5 * sigma2);
+  const float b_term = sigma2 / (sigma2 + 0.33);
+  const float sin_i = sqrt(saturate(1.0 - ndotl * ndotl));
+  const float sin_o = sqrt(saturate(1.0 - ndotv * ndotv));
+  const float max_cos = max(ndotl, ndotv);
+  const float cos_difference = max(ldotv - sin_i * sin_o, 0.0);
+  const float grazing = max_cos > 1e-4 ? cos_difference / max_cos : 0.0;
+  const float energy = 1.0 / (1.0 + b_term * 0.5);
+  return albedo / 3.14159265359 * saturate((a_term + b_term * grazing) * energy);
+}
+
+float3 eval_diffuse(
+  float3 albedo,
+  float roughness,
+  float ndotl,
+  float ndotv,
+  float ldotv,
+  uint diffuse_model
+) {
+  if (diffuse_model == 1u) {
+    return diffuse_burley(albedo, roughness, ndotl, ndotv, ldotv);
+  }
+  if (diffuse_model == 2u) {
+    return diffuse_lambert(albedo);
+  }
+  return diffuse_eon(albedo, roughness, ndotl, ndotv, ldotv);
+}
+
+float diffuse_ibl_factor(float roughness, float ndotv, uint diffuse_model) {
+  if (diffuse_model == 1u) {
+    const float fd90 = 0.5 + 2.0 * roughness * ndotv * ndotv;
+    return 1.0 + (fd90 - 1.0) * pow(1.0 - saturate(ndotv), 5.0);
+  }
+  if (diffuse_model == 2u) {
+    return 1.0;
+  }
+  return lerp(1.0, 1.0 / (1.0 + roughness * roughness), pow(1.0 - saturate(ndotv), 2.0));
+}
+
+float3 gtao_multi_bounce(float ao, float3 albedo) {
+  const float3 a = 2.0404 * albedo - 0.3324;
+  const float3 b = -4.7951 * albedo + 0.6417;
+  const float3 c = 2.7552 * albedo + 0.6903;
+  return max(float3(ao, ao, ao), ((float3(ao, ao, ao) * a + b) * ao + c) * ao);
+}
+
 float3 eval_pbr_light(
   float3 albedo,
   float metallic,
@@ -134,27 +210,32 @@ float3 eval_pbr_light(
   float3 normal,
   float3 view_dir,
   float3 light_dir,
-  float3 radiance
+  float3 radiance,
+  uint diffuse_model
 ) {
-  const float PI = 3.14159265359;
-  float ndotl = saturate(dot(normal, light_dir));
+  const float ndotl = saturate(dot(normal, light_dir));
   if (ndotl <= 0.0) {
     return float3(0.0, 0.0, 0.0);
   }
-  float3 half_dir = normalize(view_dir + light_dir + float3(1e-5, 0.0, 0.0));
-  float ndotv = saturate(dot(normal, view_dir)) + 0.0001;
-  float ndoth = saturate(dot(normal, half_dir));
-  float hdotv = saturate(dot(half_dir, view_dir));
+  const float3 half_dir = normalize(view_dir + light_dir + float3(1e-5, 0.0, 0.0));
+  const float ndotv = saturate(dot(normal, view_dir)) + 0.0001;
+  const float ndoth = saturate(dot(normal, half_dir));
+  const float hdotv = saturate(dot(half_dir, view_dir));
+  const float ldotv = saturate(dot(light_dir, view_dir));
 
-  float a = roughness * roughness;
-  float a2 = a * a;
-  float denominator = ndoth * ndoth * (a2 - 1.0) + 1.0;
-  float distribution = a2 / (PI * denominator * denominator);
-  float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-  float geometry = (ndotv / (ndotv * (1.0 - k) + k)) * (ndotl / (ndotl * (1.0 - k) + k));
-  float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - hdotv, 5.0);
-  float3 specular = (distribution * geometry * fresnel) / (4.0 * ndotv * ndotl + 0.0001);
-  float3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * albedo / PI;
+  const float a = roughness * roughness;
+  const float a2 = a * a;
+  const float distribution = distribution_ggx(ndoth, a2);
+  const float visibility = visibility_smith_ggx_correlated(ndotv, ndotl, a);
+  const float3 fresnel = fresnel_schlick(f0, hdotv);
+  const float3 fss_ess = fresnel * visibility;
+  const float e_ss = env_brdf_approx(float3(1.0, 1.0, 1.0), roughness, ndotv).x;
+  const float e_ms = saturate(1.0 - e_ss);
+  const float3 f_avg = f0 + (1.0 - f0) / 21.0;
+  const float3 fms = fss_ess * f_avg / max(1.0 - e_ms * f_avg, 1e-4);
+  const float3 specular = distribution * (fss_ess + fms);
+  const float3 diffuse = eval_diffuse(albedo, roughness, ndotl, ndotv, ldotv, diffuse_model)
+    * (1.0 - fresnel) * (1.0 - metallic);
   return (diffuse + specular) * radiance * ndotl;
 }
 
@@ -166,7 +247,8 @@ float3 eval_local_light(
   float3 f0,
   float3 normal,
   float3 view_dir,
-  float3 world_pos
+  float3 world_pos,
+  uint diffuse_model
 ) {
   const float range = light.position_range.w;
   const float3 to_light = light.position_range.xyz - world_pos;
@@ -188,7 +270,17 @@ float3 eval_local_light(
   if (light.type_outer_pad.x > 0.5) {
     radiance *= smoothstep(light.type_outer_pad.y, light.direction_inner.w, cone_dot);
   }
-  return eval_pbr_light(albedo, metallic, roughness, f0, normal, view_dir, light_dir, radiance);
+  return eval_pbr_light(
+    albedo,
+    metallic,
+    roughness,
+    f0,
+    normal,
+    view_dir,
+    light_dir,
+    radiance,
+    diffuse_model
+  );
 }
 
 float3 eval_local_lights(
@@ -209,7 +301,8 @@ float3 eval_local_lights(
   float3 f0,
   float3 normal,
   float3 view_dir,
-  float3 world_pos
+  float3 world_pos,
+  uint diffuse_model
 ) {
   float3 result = float3(0.0, 0.0, 0.0);
   if (cluster_valid != 0u) {
@@ -233,7 +326,8 @@ float3 eval_local_lights(
         f0,
         normal,
         view_dir,
-        world_pos
+        world_pos,
+        diffuse_model
       );
     }
   } else {
@@ -247,7 +341,8 @@ float3 eval_local_lights(
         f0,
         normal,
         view_dir,
-        world_pos
+        world_pos,
+        diffuse_model
       );
     }
   }
@@ -266,7 +361,8 @@ float3 environment_lighting(
   float3 ground_color,
   float3 sun_dir,
   float3 sun_color,
-  float ibl_intensity
+  float ibl_intensity,
+  uint diffuse_model
 ) {
   const float3 reflected = reflect(-view_dir, normal);
   const float3 sky = sample_sky_radiance(
@@ -279,8 +375,17 @@ float3 environment_lighting(
     sun_color
   );
   const float ndotv = saturate(dot(normal, view_dir));
-  const float3 specular = sky * env_brdf_approx(f0, roughness, ndotv);
+  const float3 specular_single = sky * env_brdf_approx(f0, roughness, ndotv);
+  const float e_ss = env_brdf_approx(float3(1.0, 1.0, 1.0), roughness, ndotv).x;
+  const float e_ms = saturate(1.0 - e_ss);
+  const float3 f_avg = f0 + (1.0 - f0) / 21.0;
+  const float3 specular_multi =
+    specular_single * f_avg / max(1.0 - e_ms * f_avg, 1e-4);
+  const float3 specular = specular_single + specular_multi;
+  const float3 specular_energy = saturate(env_brdf_approx(f0, roughness, ndotv));
+  const float3 diffuse_energy = saturate(1.0 - specular_energy);
   const float3 irradiance = environment_irradiance(normal, sky_zenith, sky_horizon, ground_color);
-  const float3 diffuse = irradiance * albedo * (1.0 - metallic);
+  const float3 diffuse = irradiance * albedo * (1.0 - metallic) * diffuse_energy
+    * diffuse_ibl_factor(roughness, ndotv, diffuse_model);
   return (diffuse + specular) * ibl_intensity;
 }

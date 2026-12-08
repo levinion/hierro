@@ -415,6 +415,11 @@ hierro::Status run_debug_registration_and_presets() {
     test::check(has_panel("Anti-Aliasing (TAA)"), "TaaPlugin registers its debug panel");
     test::check(has_panel("SSR"), "SsrPlugin registers its debug panel");
     test::check(has_panel("SSGI"), "SsgiPlugin registers its debug panel");
+    test::check(has_panel("Ambient Occlusion"), "GtaoPlugin registers its debug panel");
+    test::check(
+      has_panel("Screen-Space Shadows"),
+      "ScreenSpaceShadowsPlugin registers its debug panel"
+    );
     test::check(has_panel("Animation"), "AnimationPlugin registers its debug panel");
     test::check(has_panel("Picking & Entity"), "PickingPlugin registers its debug panel");
   }
@@ -509,7 +514,8 @@ hierro::Status run_configured_plugins() {
     !app.has_plugin<hierro::WindowPlugin>() && app.has_plugin<hierro::DeferredPbrPlugin>()
       && app.has_plugin<hierro::TaaPlugin>() && app.has_plugin<hierro::HiZPlugin>()
       && app.has_plugin<hierro::HiZCullingPlugin>() && app.has_plugin<hierro::SsrPlugin>()
-      && app.has_plugin<hierro::SsgiPlugin>(),
+      && app.has_plugin<hierro::SsgiPlugin>() && app.has_plugin<hierro::GtaoPlugin>()
+      && app.has_plugin<hierro::ScreenSpaceShadowsPlugin>(),
     "DefaultPlugins::configure assembles mutually compatible optional plugins"
   );
   test::check(
@@ -543,6 +549,18 @@ hierro::Status run_configured_plugins() {
   test::check(
     app.world().resource<hierro::PostProcessSettings>().bloom_intensity == 0.77f,
     "camera component sync does not overwrite manual settings changes"
+  );
+
+  auto no_deferred_effects = hierro::DefaultPlugins::configure()
+                               .headless(32, 32)
+                               .renderer(hierro::MainRendererMode::Deferred)
+                               .ao(false)
+                               .screen_space_shadows(false)
+                               .build();
+  test::check(
+    !no_deferred_effects.is_enabled<hierro::GtaoPlugin>()
+      && !no_deferred_effects.is_enabled<hierro::ScreenSpaceShadowsPlugin>(),
+    "DefaultPlugins::configure honors the AO and screen-space shadow toggles"
   );
 
   auto msaa = hierro::DefaultPlugins::configure()

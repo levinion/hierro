@@ -20,7 +20,7 @@ struct DeferredLightingUbo {
   uint use_shadow;
   uint local_light_count;
   uint apply_tonemap;
-  uint pad0;
+  uint diffuse_model;
   uint pad1;
   LocalLightData local_lights[32];
   CascadeData cascades;
@@ -45,6 +45,12 @@ struct Push {
   float cluster_z_scale;
   float cluster_z_bias;
   uint cluster_valid;
+  uint ao_tex;
+  uint ao_samp;
+  uint sss_tex;
+  uint sss_samp;
+  uint ao_flags;
+  uint sss_flags;
 };
 
 [[vk::push_constant]]
@@ -81,7 +87,7 @@ Push push;
   const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
 
   const float3 directional_light_dir = normalize(-ubo.light_dir.xyz);
-  const float visibility = cascaded_shadow_factor(
+  const float csm_visibility = cascaded_shadow_factor(
     ubo.cascades,
     ubo.view,
     world_pos,
@@ -89,6 +95,12 @@ Push push;
     directional_light_dir,
     ubo.shadow_bias
   );
+  float sss_visibility = 1.0;
+  if ((push.sss_flags & 1u) != 0u) {
+    sss_visibility = hierro_texture(push.sss_tex)
+                       .SampleLevel(hierro_sampler(push.sss_samp), input.uv, 0.0).r;
+  }
+  const float visibility = min(csm_visibility, sss_visibility);
   float3 direct = eval_pbr_light(
     albedo,
     metallic,
@@ -97,7 +109,8 @@ Push push;
     normal,
     view_dir,
     directional_light_dir,
-    ubo.light_color.rgb * visibility
+    ubo.light_color.rgb * visibility,
+    ubo.diffuse_model
   );
 
   const float view_z = -mul(ubo.view, float4(world_pos, 1.0)).z;
@@ -119,10 +132,11 @@ Push push;
     f0,
     normal,
     view_dir,
-    world_pos
+    world_pos,
+    ubo.diffuse_model
   );
 
-  const float3 ibl = environment_lighting(
+  float3 ibl = environment_lighting(
     albedo,
     metallic,
     roughness,
@@ -134,9 +148,24 @@ Push push;
     ubo.ground_color.rgb,
     ubo.sun_dir.xyz,
     ubo.sun_color.rgb,
-    ubo.ibl_intensity
+    ubo.ibl_intensity,
+    ubo.diffuse_model
   );
+  float ao = 1.0;
+  float3 ao_rgb = float3(1.0, 1.0, 1.0);
+  if ((push.ao_flags & 1u) != 0u) {
+    ao = hierro_texture(push.ao_tex)
+           .SampleLevel(hierro_sampler(push.ao_samp), input.uv, 0.0).r;
+    ao_rgb = (push.ao_flags & 2u) != 0u ? gtao_multi_bounce(ao, albedo) : float3(ao, ao, ao);
+    ibl *= ao_rgb;
+  }
   float3 hdr = ibl + direct + emissive_mask.rgb;
+  if ((push.ao_flags & 4u) != 0u) {
+    hdr = float3(ao, ao, ao);
+  }
+  if ((push.sss_flags & 2u) != 0u) {
+    hdr = float3(sss_visibility, sss_visibility, sss_visibility);
+  }
   if (ubo.cascades.debug != 0u && ubo.cascades.count > 0u) {
     hdr = lerp(hdr, cascade_debug_color(ubo.cascades, ubo.view, world_pos) * 0.6, 0.15);
   }

@@ -1,0 +1,110 @@
+#include "bindless.slang"
+#include "hierro_scene_screen.slang"
+
+struct SssUbo {
+  float4x4 inv_view_proj;
+  float4x4 view_proj;
+  float4x4 view;
+  float4 camera_pos;
+  float4 light_dir; // xyz = direction toward light, w = max distance
+  float4 params0;   // thickness, normal_bias, intensity, edge_fade
+  float4 params1;   // max_steps, frame, enabled, debug_view
+  float4 screen;    // inv_width, inv_height, near, far
+};
+
+struct Push {
+  uint depth_tex;
+  uint depth_samp;
+  uint normal_tex;
+  uint normal_samp;
+  SssUbo* ubo;
+};
+
+[[vk::push_constant]]
+Push push;
+
+[shader("vertex")]
+FullscreenVSOut vertMain(uint vid : SV_VertexID) {
+  return fullscreen_triangle(vid);
+}
+
+[shader("fragment")]
+float4 fragMain(FullscreenVSOut input) : SV_Target {
+  const SssUbo ubo = *push.ubo;
+  if (ubo.params1.z < 0.5) {
+    return float4(1.0, 1.0, 1.0, 1.0);
+  }
+  Texture2D<float4> depth_texture = hierro_texture(push.depth_tex);
+  SamplerState depth_sampler = hierro_sampler(push.depth_samp);
+  const float depth = depth_texture.SampleLevel(depth_sampler, input.uv, 0.0).r;
+  if (depth >= 0.99999) {
+    return float4(1.0, 1.0, 1.0, 1.0);
+  }
+  const float3 normal = normalize(
+    hierro_texture(push.normal_tex)
+      .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz
+  );
+  const float3 light_direction = normalize(ubo.light_dir.xyz);
+  const float ndotl = dot(normal, light_direction);
+  if (ndotl <= 0.0) {
+    return float4(1.0, 1.0, 1.0, 1.0);
+  }
+
+  const float3 world = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
+  const float3 origin =
+    world + normal * max(ubo.params0.y, 0.001) + light_direction * max(ubo.params0.y, 0.001);
+  const float jitter = ign(input.pos.xy, ubo.params1.y);
+  const uint steps = (uint)clamp(ubo.params1.x, 16.0, 64.0);
+  const float max_distance = max(ubo.light_dir.w, 0.01);
+  float visibility = 1.0;
+  float hit_distance = 0.0;
+  bool hit = false;
+  float previous_ray_linear = -1.0;
+  float previous_scene_linear = -1.0;
+  for (uint i = 0u; i < steps; ++i) {
+    const float t = ((float(i) + 0.5 + jitter) / float(steps)) * max_distance;
+    const float3 sample_world = origin + light_direction * t;
+    const float4 clip = mul(ubo.view_proj, float4(sample_world, 1.0));
+    if (clip.w <= 1e-5) {
+      continue;
+    }
+    const float2 sample_uv = clip.xy / clip.w * 0.5 + 0.5;
+    if (any(sample_uv < 0.0) || any(sample_uv > 1.0)) {
+      break;
+    }
+    const float scene_depth =
+      depth_texture.SampleLevel(depth_sampler, sample_uv, 0.0).r;
+    if (scene_depth >= 0.99999) {
+      continue;
+    }
+    const float ray_depth = clip.z / clip.w;
+    const float ray_linear = linearize_depth(ray_depth, ubo.screen.z, ubo.screen.w);
+    const float scene_linear =
+      linearize_depth(scene_depth, ubo.screen.z, ubo.screen.w);
+    const float delta = ray_linear - scene_linear;
+    const bool crossed = i > 0u && previous_ray_linear > previous_scene_linear
+      && ray_linear <= scene_linear;
+    const bool in_thickness = delta > 0.0 && delta < ubo.params0.x;
+    if (in_thickness || (crossed && abs(delta) < ubo.params0.x * 2.0)) {
+      hit = true;
+      hit_distance = t;
+      break;
+    }
+    previous_ray_linear = ray_linear;
+    previous_scene_linear = scene_linear;
+  }
+
+  if (hit) {
+    const float distance_fade = 1.0 - smoothstep(max_distance * 0.55, max_distance, hit_distance);
+    visibility = saturate(1.0 - distance_fade);
+    const float edge = min(min(input.uv.x, 1.0 - input.uv.x), min(input.uv.y, 1.0 - input.uv.y));
+    const float edge_fade = smoothstep(0.0, max(ubo.params0.w, 1e-4), edge);
+    visibility = lerp(1.0, visibility, edge_fade);
+  }
+
+  if (ubo.params1.w > 0.5) {
+    return float4(visibility, visibility, visibility, 1.0);
+  }
+  const float shadowed = lerp(1.0, visibility, saturate(ubo.params0.z));
+  return float4(shadowed, shadowed, shadowed, 1.0);
+}

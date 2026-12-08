@@ -52,6 +52,9 @@ namespace graph_slots {
   inline constexpr std::string_view kGBufferAlbedo = "scene.g_albedo";
   inline constexpr std::string_view kGBufferNormal = "scene.g_normal";
   inline constexpr std::string_view kGBufferMaterial = "scene.g_material";
+  inline constexpr std::string_view kAoRaw = "scene.ao.raw";
+  inline constexpr std::string_view kAoFiltered = "scene.ao.filtered";
+  inline constexpr std::string_view kScreenSpaceShadow = "scene.sss.shadow";
   inline constexpr std::string_view kHiZPrefix = "scene.hiz.";
   inline constexpr std::string_view kHiZ0 = "scene.hiz.0";
   inline constexpr std::string_view kHiZ1 = "scene.hiz.1";

@@ -8,6 +8,8 @@
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/lighting_ubo.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
+#include "hierro/scene/post/gtao_plugin.hpp"
+#include "hierro/scene/post/sss_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
 #include <algorithm>
@@ -60,7 +62,7 @@ namespace {
     uint32_t use_shadow = 0;
     uint32_t local_light_count = 0;
     uint32_t apply_tonemap = 0;
-    uint32_t pad0 = 0;
+    uint32_t diffuse_model = 0;
     uint32_t pad1 = 0;
     alignas(16) std::array<LocalLightData, scene_internal::kFallbackLocalLights> local_lights {};
     alignas(16) scene_internal::CascadeUboData cascades {};
@@ -81,9 +83,39 @@ namespace {
     uint32_t shadow_samp = UINT32_MAX;
     GpuAddress ubo = 0;
     scene_internal::ClusterPush cluster {};
+    uint32_t ao_tex = UINT32_MAX;
+    uint32_t ao_samp = UINT32_MAX;
+    uint32_t sss_tex = UINT32_MAX;
+    uint32_t sss_samp = UINT32_MAX;
+    uint32_t ao_flags = 0;
+    uint32_t sss_flags = 0;
   };
 
-  static_assert(sizeof(DeferredLightingPush) == 88);
+  static_assert(sizeof(DeferredLightingPush) == 112);
+
+  struct alignas(16) ExternalGbufferUbo {
+    glm::mat4 view { 1.f };
+    glm::mat4 proj { 1.f };
+    glm::mat4 inv_view { 1.f };
+    glm::vec4 params0 { 0.f };
+    glm::vec4 params1 { 0.f };
+  };
+
+  static_assert(sizeof(ExternalGbufferUbo) == 224);
+
+  struct ExternalGbufferPush {
+    uint32_t albedo_tex = UINT32_MAX;
+    uint32_t albedo_samp = UINT32_MAX;
+    uint32_t normal_tex = UINT32_MAX;
+    uint32_t normal_samp = UINT32_MAX;
+    uint32_t emissive_tex = UINT32_MAX;
+    uint32_t emissive_samp = UINT32_MAX;
+    uint32_t depth_tex = UINT32_MAX;
+    uint32_t depth_samp = UINT32_MAX;
+    GpuAddress ubo = 0;
+  };
+
+  static_assert(sizeof(ExternalGbufferPush) == 40);
 
   struct SceneMeshPush {
     GpuAddress verts = 0;
@@ -114,6 +146,31 @@ std::vector<std::string_view> DeferredPbrPlugin::after_slots() const {
 }
 
 hierro::Status DeferredPbrPlugin::build(App& app) {
+  app.world().ensure_resource<ExternalGBufferInput>();
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [](World& world) -> hierro::Status {
+        auto* input = world.try_resource<ExternalGBufferInput>();
+        auto* render = world.try_resource<RenderDevice>();
+        if (!input || !render) {
+          return hierro::Ok();
+        }
+        auto& graph = render->graph();
+        const bool replace = input->enabled && input->replace_scene_geometry
+          && graph.find_pass("external_gbuffer_inject") != nullptr;
+        if (auto* gbuffer = graph.find_pass("deferred_gbuffer"); gbuffer) {
+          gbuffer->set_enabled(!replace);
+        }
+        if (replace) {
+          if (auto* phase2 = graph.find_pass("deferred_gbuffer_phase2"); phase2) {
+            phase2->set_enabled(false);
+          }
+        }
+        return hierro::Ok();
+      }
+    )
+    .after<ExtractCoreSet>();
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -152,6 +209,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     graph.bind_image(this->config_.depth_output_name, depth);
     graph.bind_image(std::string(graph_slots::kGBufferAlbedo), g_albedo);
     graph.bind_image(std::string(graph_slots::kGBufferNormal), g_normal);
+    graph.bind_image(std::string(graph_slots::kGBufferMaterial), g_emissive);
 
     auto& gbuffer = graph.add_pass("deferred_gbuffer");
     gbuffer.write_color(ColorAttachment { g_albedo, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
@@ -299,6 +357,100 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
       return draw_gbuffer(ctx, true);
     });
 
+    const auto* external = world.try_resource<ExternalGBufferInput>();
+    if (
+      external && external->enabled && external->albedo_metallic.valid()
+      && external->normal_roughness.valid() && external->depth.valid()
+    ) {
+      const auto external_albedo =
+        graph.add_texture("scene.external_gbuffer.albedo", external->albedo_metallic);
+      const auto external_normal =
+        graph.add_texture("scene.external_gbuffer.normal", external->normal_roughness);
+      const auto external_depth =
+        graph.add_texture("scene.external_gbuffer.depth", external->depth);
+      if (!external_albedo || !external_normal || !external_depth) {
+        graph.add_diagnostic("external_gbuffer_inject skipped: invalid external texture handle");
+      } else {
+        const bool has_emissive = external->emissive_mask.valid();
+        const auto external_emissive = has_emissive
+          ? graph.add_texture("scene.external_gbuffer.emissive", external->emissive_mask)
+          : hierro::StatusOr<ImageId>(INVALID_IMAGE_ID);
+        if (has_emissive && !external_emissive) {
+          graph.add_diagnostic("external_gbuffer_inject: invalid emissive texture handle");
+        }
+        const bool replace = external->replace_scene_geometry;
+        const LoadOp color_load = replace ? LoadOp::eClear : LoadOp::eLoad;
+        const LoadOp depth_load = replace ? LoadOp::eClear : LoadOp::eLoad;
+        const ExternalGBufferInput input = *external;
+        auto& inject = graph.add_pass("external_gbuffer_inject");
+        inject.read(*external_albedo, *external_normal, *external_depth);
+        if (has_emissive && external_emissive) {
+          inject.read(*external_emissive);
+        }
+        inject.write_color(ColorAttachment { g_albedo, color_load, { 0.f, 0.f, 0.f, 0.f } })
+          .write_color(ColorAttachment { g_normal, color_load, { 0.f, 0.f, 0.f, 0.f } })
+          .write_color(ColorAttachment { g_emissive, color_load, { 0.f, 0.f, 0.f, 0.f } })
+          .write_depth(DepthAttachment { depth, depth_load, 1.f, 0 });
+        RETURN_IF_ERROR(inject.attach_pipeline(
+          this->config_.external_gbuffer_shader_path,
+          GraphicsPipelineState { .cull_mode = CullMode::eNone }
+        ));
+        inject.on_execute(
+          [world_ptr,
+           input,
+           albedo = *external_albedo,
+           normal = *external_normal,
+           emissive = has_emissive && external_emissive ? *external_emissive : INVALID_IMAGE_ID,
+           depth_image = *external_depth](RenderContext& ctx) -> hierro::Status {
+            const auto& camera = world_ptr->resource<FrameCamera>();
+            ASSIGN_OR_RETURN(auto albedo_sample, ctx.sampled(albedo));
+            ASSIGN_OR_RETURN(auto normal_sample, ctx.sampled(normal));
+            ASSIGN_OR_RETURN(auto depth_sample, ctx.sampled(depth_image));
+            SampledImage emissive_sample {};
+            if (emissive != INVALID_IMAGE_ID) {
+              ASSIGN_OR_RETURN(emissive_sample, ctx.sampled(emissive));
+            }
+            ExternalGbufferUbo ubo;
+            ubo.view = camera.view;
+            ubo.proj = camera.proj;
+            ubo.inv_view = glm::inverse(camera.view);
+            ubo.params0 = glm::vec4(
+              input.normal_space == ExternalNormalSpace::View ? 1.f : 0.f,
+              input.normal_packed_01 ? 1.f : 0.f,
+              input.depth_mode == ExternalDepthMode::LinearView ? 1.f : 0.f,
+              input.depth_near
+            );
+            ubo.params1 = glm::vec4(
+              input.depth_far,
+              input.default_metallic,
+              input.default_roughness,
+              emissive != INVALID_IMAGE_ID ? 1.f : 0.f
+            );
+            ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+            ctx.push_data(
+              ExternalGbufferPush {
+                albedo_sample.image,
+                albedo_sample.sampler,
+                normal_sample.image,
+                normal_sample.sampler,
+                emissive_sample.image,
+                emissive_sample.sampler,
+                depth_sample.image,
+                depth_sample.sampler,
+                ubo_address,
+              }
+            );
+            ctx.draw(3);
+            return hierro::Ok();
+          }
+        );
+        if (replace) {
+          gbuffer.set_enabled(false);
+          gbuffer_phase2.set_enabled(false);
+        }
+      }
+    }
+
     auto& lighting = graph.add_pass("deferred_lighting");
     const std::array<std::string_view, 5> cluster_buffer_names {
       "scene.cluster_grid",     "scene.cluster_indices",  "scene.cluster_lights.0",
@@ -339,6 +491,38 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         ASSIGN_OR_RETURN(auto normal, ctx.sampled(g_normal));
         ASSIGN_OR_RETURN(auto emissive, ctx.sampled(g_emissive));
         ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
+        const auto& graph = world_ptr->resource<RenderDevice>().graph();
+        SampledImage ao_image {};
+        uint32_t ao_flags = 0;
+        if (const auto image = graph.find_image(graph_slots::kAoFiltered); image) {
+          ASSIGN_OR_RETURN(ao_image, ctx.sampled(*image));
+          if (
+            const auto* settings = world_ptr->try_resource<GtaoSettings>();
+            settings && settings->enabled
+          ) {
+            ao_flags |= 1u;
+            if (settings->multi_bounce) {
+              ao_flags |= 2u;
+            }
+            if (settings->debug_view) {
+              ao_flags |= 4u;
+            }
+          }
+        }
+        SampledImage sss_image {};
+        uint32_t sss_flags = 0;
+        if (const auto image = graph.find_image(graph_slots::kScreenSpaceShadow); image) {
+          ASSIGN_OR_RETURN(sss_image, ctx.sampled(*image));
+          if (
+            const auto* settings = world_ptr->try_resource<SssSettings>();
+            settings && settings->enabled
+          ) {
+            sss_flags |= 1u;
+            if (settings->debug_view) {
+              sss_flags |= 2u;
+            }
+          }
+        }
         std::array<SampledImage, 4> shadows {};
         for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
           ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
@@ -375,6 +559,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           ubo.local_lights[i] = lights.local_lights[i];
         }
         ubo.apply_tonemap = apply_tonemap ? 1u : 0u;
+        ubo.diffuse_model = static_cast<uint32_t>(environment.diffuse_model);
         const uint32_t active_cascades =
           cascades && lights.cast_shadows ? std::min(shadow_cascade_count, cascades->count) : 0u;
         scene_internal::fill_cascade_ubo(
@@ -399,6 +584,12 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
             shadows[0].sampler,
             ubo_address,
             cluster,
+            ao_image.image,
+            ao_image.sampler,
+            sss_image.image,
+            sss_image.sampler,
+            ao_flags,
+            sss_flags,
           }
         );
         ctx.draw(3);

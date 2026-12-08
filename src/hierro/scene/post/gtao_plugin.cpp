@@ -1,0 +1,276 @@
+#include "hierro/scene/post/gtao_plugin.hpp"
+#include "hierro/core/app.hpp"
+#include "hierro/core/debug_panel.hpp"
+#include "hierro/render/context.hpp"
+#include "hierro/render/pass.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/extract.hpp"
+#include "hierro/scene/scene_plugin.hpp"
+#include <algorithm>
+#include <array>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <utility>
+
+namespace hierro {
+namespace {
+  struct alignas(16) GtaoUbo {
+    glm::mat4 view { 1.f };
+    glm::mat4 proj { 1.f };
+    glm::mat4 inv_view { 1.f };
+    glm::mat4 view_proj { 1.f };
+    glm::mat4 inv_view_proj { 1.f };
+    glm::vec4 params0 { 0.65f, 1.f, 1.25f, 0.75f };
+    glm::vec4 params1 { 3.f, 4.f, 0.f, 0.f };
+    glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.1f, 100.f };
+  };
+
+  static_assert(sizeof(GtaoUbo) == 368);
+
+  struct GtaoPush {
+    uint32_t depth_tex = UINT32_MAX;
+    uint32_t depth_samp = UINT32_MAX;
+    uint32_t normal_tex = UINT32_MAX;
+    uint32_t normal_samp = UINT32_MAX;
+    GpuAddress ubo = 0;
+  };
+
+  static_assert(sizeof(GtaoPush) == 24);
+
+  struct GtaoBlurPush {
+    uint32_t raw_tex = UINT32_MAX;
+    uint32_t raw_samp = UINT32_MAX;
+    uint32_t depth_tex = UINT32_MAX;
+    uint32_t depth_samp = UINT32_MAX;
+    uint32_t normal_tex = UINT32_MAX;
+    uint32_t normal_samp = UINT32_MAX;
+    GpuAddress ubo = 0;
+  };
+
+  static_assert(sizeof(GtaoBlurPush) == 32);
+
+  GtaoUbo make_ubo(World& world, const GtaoSettings& settings, uint64_t frame_index) {
+    const auto& camera = world.resource<FrameCamera>();
+    const auto extent = world.resource<RenderDevice>().get_renderer().get_extent();
+    GtaoUbo ubo;
+    ubo.view = camera.view;
+    ubo.proj = camera.proj;
+    ubo.inv_view = glm::inverse(camera.view);
+    ubo.view_proj = camera.proj * camera.view;
+    ubo.inv_view_proj = glm::inverse(ubo.view_proj);
+    ubo.params0 = glm::vec4(
+      std::max(settings.radius, 0.01f),
+      std::max(settings.intensity, 0.f),
+      std::max(settings.power, 0.01f),
+      std::clamp(settings.falloff, 0.f, 1.f)
+    );
+    ubo.params1 = glm::vec4(
+      float(std::clamp(settings.slice_count, 1u, 4u)),
+      float(std::clamp(settings.steps_per_slice, 2u, 6u)),
+      float(frame_index),
+      settings.enabled ? 1.f : 0.f
+    );
+    ubo.screen = glm::vec4(
+      1.f / float(std::max(extent.width, 1u)),
+      1.f / float(std::max(extent.height, 1u)),
+      camera.near_plane,
+      camera.far_plane
+    );
+    return ubo;
+  }
+} // namespace
+
+GtaoPlugin::GtaoPlugin(GtaoConfig config) : config_(std::move(config)) {}
+
+std::string_view GtaoPlugin::name() const {
+  return "gtao";
+}
+
+std::optional<std::string_view> GtaoPlugin::slot() const {
+  return "ao";
+}
+
+std::vector<PluginId> GtaoPlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
+}
+
+std::vector<std::string_view> GtaoPlugin::after_slots() const {
+  return { "main_renderer" };
+}
+
+hierro::Status GtaoPlugin::build(App& app) {
+  app.world().ensure_resource<GtaoSettings>();
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Ambient Occlusion",
+      185,
+      false,
+      [](World& w, DebugUi& ui) {
+        auto* settings = w.try_resource<GtaoSettings>();
+        if (!settings) {
+          return;
+        }
+        ui.checkbox("Enabled", settings->enabled);
+        ui.slider_float("Radius", settings->radius, 0.05f, 3.f);
+        ui.slider_float("Intensity", settings->intensity, 0.f, 2.f);
+        ui.slider_float("Power", settings->power, 0.25f, 4.f);
+        ui.slider_float("Falloff", settings->falloff, 0.f, 1.f);
+        int slices = static_cast<int>(settings->slice_count);
+        if (ui.slider_int("Slices", slices, 1, 4)) {
+          settings->slice_count = static_cast<uint32_t>(slices);
+        }
+        int steps = static_cast<int>(settings->steps_per_slice);
+        if (ui.slider_int("Steps / slice", steps, 2, 6)) {
+          settings->steps_per_slice = static_cast<uint32_t>(steps);
+        }
+        ui.checkbox("Bilateral blur", settings->bilateral_blur);
+        ui.checkbox("Multi-bounce", settings->multi_bounce);
+        ui.checkbox("Debug view", settings->debug_view);
+      }
+    );
+  });
+
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [this](World& world) -> hierro::Status {
+        auto* settings = world.try_resource<GtaoSettings>();
+        auto* render = world.try_resource<RenderDevice>();
+        if (!settings || !render) {
+          return hierro::Ok();
+        }
+        auto* camera = world.try_resource<FrameCamera>();
+        const uint32_t key = camera && camera->entity != entt::null
+          ? static_cast<uint32_t>(entt::to_integral(camera->entity))
+          : UINT32_MAX;
+        auto* component = camera && camera->entity != entt::null
+          ? world.registry().try_get<AmbientOcclusion>(camera->entity)
+          : nullptr;
+        if (!component) {
+          this->synced_ao_.erase(key);
+          settings->enabled = false;
+        } else {
+          const auto found = this->synced_ao_.find(key);
+          if (found == this->synced_ao_.end() || !(found->second == *component)) {
+            settings->enabled = component->enabled;
+            settings->radius = component->radius;
+            settings->intensity = component->intensity;
+            settings->power = component->power;
+            settings->falloff = component->falloff;
+            settings->slice_count = component->slice_count;
+            settings->steps_per_slice = component->steps_per_slice;
+            settings->bilateral_blur = component->bilateral_blur;
+            settings->multi_bounce = component->multi_bounce;
+            settings->debug_view = component->debug_view;
+            this->synced_ao_.insert_or_assign(key, *component);
+          }
+        }
+        auto& graph = render->graph();
+        if (auto* pass = graph.find_pass("gtao")) {
+          pass->set_enabled(settings->enabled);
+        }
+        if (auto* blur = graph.find_pass("gtao_blur")) {
+          blur->set_enabled(settings->enabled);
+        }
+        return hierro::Ok();
+      }
+    )
+    .after<ExtractCoreSet>();
+
+  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return hierro::Ok();
+    }
+    auto& graph = render->graph();
+    const auto depth = graph.find_image(this->config_.depth_input_name);
+    const auto normal = graph.find_image(this->config_.normal_input_name);
+    if (!depth || !normal) {
+      graph.add_diagnostic("gtao skipped: missing deferred depth or normal G-Buffer");
+      return hierro::Ok();
+    }
+    auto* world_ptr = &world;
+    const auto raw = graph.add_color_target(this->config_.ao_format);
+    const auto filtered = graph.add_color_target(this->config_.ao_format);
+    graph.bind_image(this->config_.raw_output_name, raw);
+    graph.bind_image(this->config_.filtered_output_name, filtered);
+
+    auto& ao = graph.add_pass("gtao");
+    ao.read(*depth, *normal);
+    ao.write_color(ColorAttachment { raw, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
+    RETURN_IF_ERROR(ao.attach_pipeline(
+      this->config_.shader_path,
+      GraphicsPipelineState { .cull_mode = CullMode::eNone }
+    ));
+    ao.on_execute(
+      [world_ptr, this, depth = *depth, normal = *normal](RenderContext& ctx) -> hierro::Status {
+        const auto& settings = world_ptr->resource<GtaoSettings>();
+        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
+        ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
+        const auto ubo = make_ubo(*world_ptr, settings, this->frame_index_);
+        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+        ctx.push_data(
+          GtaoPush {
+            depth_image.image,
+            depth_image.sampler,
+            normal_image.image,
+            normal_image.sampler,
+            ubo_address,
+          }
+        );
+        ctx.draw(3);
+        ++this->frame_index_;
+        return hierro::Ok();
+      }
+    );
+
+    auto& blur = graph.add_pass("gtao_blur");
+    blur.read(raw, *depth, *normal);
+    blur.write_color(ColorAttachment { filtered, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
+    RETURN_IF_ERROR(blur.attach_pipeline(
+      this->config_.blur_shader_path,
+      GraphicsPipelineState { .cull_mode = CullMode::eNone }
+    ));
+    blur.on_execute(
+      [world_ptr, this, raw, depth = *depth, normal = *normal](
+        RenderContext& ctx
+      ) -> hierro::Status {
+        const auto& settings = world_ptr->resource<GtaoSettings>();
+        ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
+        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
+        ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
+        auto ubo = make_ubo(*world_ptr, settings, this->frame_index_);
+        ubo.params0.w = settings.bilateral_blur ? 1.f : 0.f;
+        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+        ctx.push_data(
+          GtaoBlurPush {
+            raw_image.image,
+            raw_image.sampler,
+            depth_image.image,
+            depth_image.sampler,
+            normal_image.image,
+            normal_image.sampler,
+            ubo_address,
+          }
+        );
+        ctx.draw(3);
+        return hierro::Ok();
+      }
+    );
+
+    ao.set_enabled(false);
+    blur.set_enabled(false);
+
+    if (auto* lighting = graph.find_pass("deferred_lighting"); lighting) {
+      lighting->read(filtered);
+      lighting->after(blur);
+    } else {
+      graph.add_diagnostic("gtao skipped: deferred_lighting pass not found");
+    }
+    return hierro::Ok();
+  });
+  return hierro::Ok();
+}
+
+} // namespace hierro
