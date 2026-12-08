@@ -3,6 +3,7 @@
 #include "hierro/core/plugin.hpp"
 #include "hierro/render/renderer.hpp"
 #include "hierro/render/resource_manager.hpp"
+#include "hierro/render/texture_asset.hpp"
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -36,6 +37,7 @@ public:
   explicit RenderPlugin(RenderConfig config = {});
 
   std::string_view name() const override;
+  std::vector<PluginId> after_plugins() const override;
   std::vector<std::string_view> after_slots() const override;
   hierro::Status build(App& app) override;
 

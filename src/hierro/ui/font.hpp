@@ -52,6 +52,25 @@ public:
   FontAtlas& operator=(FontAtlas&&) noexcept = default;
   ~FontAtlas();
 
+  // Pure CPU decoding. No GPU or Vulkan calls are made; call upload() on the
+  // main thread before using the atlas for rendering.
+  static hierro::StatusOr<FontAtlas> parse_file(
+    const std::filesystem::path& ttf_path,
+    float pixel_height,
+    std::span<const uint32_t> extra_codepoints = {},
+    float logical_scale = 1.f
+  );
+  static hierro::StatusOr<FontAtlas> parse_memory(
+    std::span<const uint8_t> ttf_bytes,
+    float pixel_height,
+    std::span<const uint32_t> extra_codepoints = {},
+    float logical_scale = 1.f
+  );
+  // Uploads the parsed CPU atlas to GPU resources. Idempotent.
+  hierro::Status upload(ResourceManager& resources);
+  // Releases all atlas texture pages owned by this atlas.
+  void release_textures(ResourceManager& resources);
+
   static hierro::StatusOr<FontAtlas> load_from_file(
     ResourceManager& resources,
     const std::filesystem::path& ttf_path,

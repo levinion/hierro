@@ -1,5 +1,7 @@
 #include "hierro/ui/ui_render_plugin.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/asset_server.hpp"
+#include "hierro/core/assets.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/surface_provider.hpp"
 #include "hierro/render/context.hpp"
@@ -96,6 +98,31 @@ std::vector<std::string_view> UiRenderPlugin::after_slots() const {
 
 hierro::Status UiRenderPlugin::build(App& app) {
   app.world().ensure_resource<UiDrawQueue>();
+  app.world().ensure_resource<Assets<FontAtlas>>();
+  if (auto* server = app.world().try_resource<AssetServer>(); server) {
+    const float pixel_height = std::max(this->config_.font_size, 1.f);
+    server->register_loader<FontAtlas, FontAtlas>(
+      { ".ttf", ".otf" },
+      [pixel_height](const std::filesystem::path& path) -> hierro::StatusOr<FontAtlas> {
+        return FontAtlas::parse_file(path, pixel_height);
+      },
+      [](World& world, FontAtlas&& parsed, Handle<FontAtlas> handle)
+        -> hierro::StatusOr<FontAtlas> {
+        auto* render = world.try_resource<RenderDevice>();
+        if (!render) {
+          return hierro::FailedPrecondition("FontAtlas commit requires RenderDevice");
+        }
+        auto& resources = render->resources();
+        RETURN_IF_ERROR(parsed.upload(resources));
+        if (auto* assets = world.try_resource<Assets<FontAtlas>>(); assets) {
+          if (auto* previous = assets->get(handle); previous) {
+            previous->release_textures(resources);
+          }
+        }
+        return std::move(parsed);
+      }
+    );
+  }
   app.world().ensure_resource<UiInputCapture>();
   app.world().ensure_resource<UiHitTestQueue>();
   app.world().ensure_resource<UiFocusState>();

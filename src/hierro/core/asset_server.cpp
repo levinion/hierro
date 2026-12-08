@@ -1,5 +1,6 @@
 #include "hierro/core/asset_server.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/config.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include <algorithm>
 #include <cctype>
@@ -260,6 +261,13 @@ std::string_view AssetPlugin::name() const {
 hierro::Status AssetPlugin::build(App& app) {
   auto& server = app.world().ensure_resource<AssetServer>();
   server.bind_task_pool(&app.task_pool());
+  app.world().ensure_resource<Assets<ConfigFile>>();
+  server.register_loader<ConfigFile>(
+    { ".toml" },
+    [](const std::filesystem::path& path) -> hierro::StatusOr<ConfigFile> {
+      return ConfigFile::load(path);
+    }
+  );
   app.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
     if (auto* server = world.try_resource<AssetServer>()) {
       server->poll(world);

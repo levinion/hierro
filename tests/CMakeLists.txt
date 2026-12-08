@@ -116,6 +116,8 @@ hierro_add_test(app_loop test_app_loop.cpp)
 target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
 
 hierro_add_test(schedule test_schedule.cpp)
+hierro_add_test(asset_loaders test_asset_loaders.cpp)
+target_link_libraries(hierro_test_asset_loaders PRIVATE hierro::ui)
 
 # Core-only test: no rendering backend; links the optional audio module when present.
 add_executable(hierro_test_app_core test_app_core.cpp)
@@ -272,6 +274,7 @@ foreach(test_target
   hierro_test_app_loop
   hierro_test_app_core
   hierro_test_schedule
+  hierro_test_asset_loaders
   hierro_test_scene2d
 )
   add_dependencies(hierro_tests ${test_target})

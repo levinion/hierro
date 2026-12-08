@@ -1,5 +1,8 @@
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/core/assets.hpp"
 #include "hierro/core/app.hpp"
+#include "hierro/core/asset_server.hpp"
+#include "hierro/render/texture_asset.hpp"
 #include "hierro/core/surface_provider.hpp"
 #include <utility>
 
@@ -9,6 +12,10 @@ RenderPlugin::RenderPlugin(RenderConfig config) : config_(std::move(config)) {}
 
 std::string_view RenderPlugin::name() const {
   return "render";
+}
+
+std::vector<PluginId> RenderPlugin::after_plugins() const {
+  return { plugin_id<AssetPlugin>() };
 }
 
 std::vector<std::string_view> RenderPlugin::after_slots() const {
@@ -31,6 +38,10 @@ hierro::Status RenderPlugin::build(App& app) {
   }
 
   app.insert_resource<RenderDevice>(RenderDevice { std::move(renderer) });
+  app.world().ensure_resource<Assets<TextureAsset>>();
+  if (auto* server = app.world().try_resource<AssetServer>(); server) {
+    register_texture_asset_loader(*server);
+  }
   app.add_system(Stage::Render, [](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {

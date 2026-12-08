@@ -194,25 +194,36 @@ void AssetServer::register_loader(
     if (!typed) {
       return Internal("AssetServer: loader produced an invalid CPU payload");
     }
-    auto value = std::invoke(commit, world, std::move(*typed));
-    if (!value) {
-      return std::unexpected(value.error());
-    }
     const Handle<T> handle { static_cast<uint32_t>(index), generation };
-    const bool existed = assets->contains(handle);
-    if (!assets->set(handle, std::move(*value))) {
-      return Internal("AssetServer: reserved asset handle became stale");
+    const auto finish = [&](T&& value) -> Status {
+      const bool existed = assets->contains(handle);
+      if (!assets->set(handle, std::move(value))) {
+        return Internal("AssetServer: reserved asset handle became stale");
+      }
+      if (auto* events = world.try_resource<Events<AssetEvent<T>>>()) {
+        events->send(
+          AssetEvent<T> {
+            handle,
+            existed ? AssetEventKind::Modified : AssetEventKind::Added,
+            {},
+          }
+        );
+      }
+      return hierro::Ok();
+    };
+    if constexpr (std::is_invocable_v<CommitFnType&, World&, CpuData&&, Handle<T>>) {
+      auto value = std::invoke(commit, world, std::move(*typed), handle);
+      if (!value) {
+        return std::unexpected(value.error());
+      }
+      return finish(std::move(*value));
+    } else {
+      auto value = std::invoke(commit, world, std::move(*typed));
+      if (!value) {
+        return std::unexpected(value.error());
+      }
+      return finish(std::move(*value));
     }
-    if (auto* events = world.try_resource<Events<AssetEvent<T>>>()) {
-      events->send(
-        AssetEvent<T> {
-          handle,
-          existed ? AssetEventKind::Modified : AssetEventKind::Added,
-          {},
-        }
-      );
-    }
-    return hierro::Ok();
   };
   this->impl_->add_loader(typeid(T).hash_code(), extensions, std::move(loader));
 }

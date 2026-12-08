@@ -168,7 +168,12 @@ namespace {
     return next.fetch_add(1, std::memory_order_relaxed);
   }
 
-  hierro::StatusOr<SampledImage> upload_atlas(
+  struct UploadedAtlas {
+    TextureHandle handle {};
+    SampledImage sampled {};
+  };
+
+  hierro::StatusOr<UploadedAtlas> upload_atlas(
     ResourceManager& resources,
     std::vector<uint8_t> pixels,
     uint32_t width,
@@ -190,7 +195,7 @@ namespace {
       return hierro::Internal("font atlas texture was not registered");
     }
     ASSIGN_OR_RETURN(auto handles, texture->handles());
-    return SampledImage { handles.texture, handles.sampler };
+    return UploadedAtlas { handle, SampledImage { handles.texture, handles.sampler } };
   }
 
   FontGlyph make_packed_glyph(
@@ -245,10 +250,13 @@ struct FontAtlas::Impl {
   float line_height = 0.f;
   Extent2D atlas_extent {};
   std::unordered_map<uint32_t, SampledImage> glyph_textures;
+  std::vector<TextureHandle> texture_handles;
   std::vector<FontAtlas> fallbacks;
   std::vector<uint8_t> ttf_bytes;
+  std::vector<uint8_t> atlas_pixels;
   float pixel_height = 0.f;
   float logical_scale = 1.f;
+  bool parsed = false;
   bool valid = false;
 };
 
@@ -524,7 +532,7 @@ FontAtlas::ensure_codepoints(ResourceManager& resources, std::span<const uint32_
         stbtt_PackEnd(&pack);
         if (!packed_glyphs.empty()) {
           ASSIGN_OR_RETURN(
-            auto sampled,
+            auto uploaded,
             upload_atlas(
               resources,
               make_alpha_rgba(alpha_bitmap, page_width, page_height),
@@ -532,12 +540,13 @@ FontAtlas::ensure_codepoints(ResourceManager& resources, std::span<const uint32_
               page_height
             )
           );
+          this->impl_->texture_handles.push_back(uploaded.handle);
           for (const auto& [codepoint, packed] : packed_glyphs) {
             this->impl_->glyphs.insert_or_assign(
               codepoint,
               make_packed_glyph(packed, page_width, page_height, this->impl_->logical_scale)
             );
-            this->impl_->glyph_textures.insert_or_assign(codepoint, sampled);
+            this->impl_->glyph_textures.insert_or_assign(codepoint, uploaded.sampled);
           }
         }
       }
@@ -601,8 +610,22 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_ttf_memory(
   return load_from_memory(resources, ttf_bytes, pixel_height, extra_codepoints, logical_scale);
 }
 
-hierro::StatusOr<FontAtlas> FontAtlas::load_from_memory(
-  ResourceManager& resources,
+hierro::StatusOr<FontAtlas> FontAtlas::parse_file(
+  const std::filesystem::path& ttf_path,
+  float pixel_height,
+  std::span<const uint32_t> extra_codepoints,
+  float logical_scale
+) {
+  ASSIGN_OR_RETURN(auto bytes, hierro::read_to_bytes(ttf_path));
+  return parse_memory(
+    std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()),
+    pixel_height,
+    extra_codepoints,
+    logical_scale
+  );
+}
+
+hierro::StatusOr<FontAtlas> FontAtlas::parse_memory(
   std::span<const uint8_t> ttf_bytes,
   float pixel_height,
   std::span<const uint32_t> extra_codepoints,
@@ -712,15 +735,11 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_from_memory(
     add_glyph(codepoint, packed_glyph);
   }
 
-  ASSIGN_OR_RETURN(
-    auto sampled,
-    upload_atlas(resources, std::move(pixels), atlas_width, atlas_height)
-  );
   auto impl = std::make_shared<Impl>();
-  impl->sampled = sampled;
   impl->glyphs = std::move(glyphs);
   impl->atlas_extent = { atlas_width, atlas_height };
   impl->ttf_bytes = std::move(bytes);
+  impl->atlas_pixels = std::move(pixels);
   impl->pixel_height = pixel_height;
   impl->logical_scale = logical_scale;
   impl->ascent = float(ascent_raw) * scale;
@@ -737,12 +756,62 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_from_memory(
     impl->descent *= logical_scale;
     impl->line_height *= logical_scale;
   }
-  impl->valid = true;
+  impl->parsed = true;
   const auto fallback = impl->glyphs.find('?');
   if (fallback != impl->glyphs.end()) {
     impl->fallback = fallback->second;
   }
   return FontAtlas(std::move(impl));
+}
+
+hierro::Status FontAtlas::upload(ResourceManager& resources) {
+  if (!this->impl_ || !this->impl_->parsed) {
+    return hierro::FailedPrecondition("font atlas has not been parsed");
+  }
+  if (this->impl_->valid) {
+    return hierro::Ok();
+  }
+  ASSIGN_OR_RETURN(
+    auto uploaded,
+    upload_atlas(
+      resources,
+      std::move(this->impl_->atlas_pixels),
+      this->impl_->atlas_extent.width,
+      this->impl_->atlas_extent.height
+    )
+  );
+  this->impl_->sampled = uploaded.sampled;
+  this->impl_->texture_handles.push_back(uploaded.handle);
+  this->impl_->valid = true;
+  return hierro::Ok();
+}
+
+void FontAtlas::release_textures(ResourceManager& resources) {
+  if (!this->impl_) {
+    return;
+  }
+  for (const auto handle : this->impl_->texture_handles) {
+    (void)resources.destroy(handle);
+  }
+  this->impl_->texture_handles.clear();
+  this->impl_->sampled = {};
+  this->impl_->glyph_textures.clear();
+  this->impl_->valid = false;
+}
+
+hierro::StatusOr<FontAtlas> FontAtlas::load_from_memory(
+  ResourceManager& resources,
+  std::span<const uint8_t> ttf_bytes,
+  float pixel_height,
+  std::span<const uint32_t> extra_codepoints,
+  float logical_scale
+) {
+  ASSIGN_OR_RETURN(
+    auto atlas,
+    parse_memory(ttf_bytes, pixel_height, extra_codepoints, logical_scale)
+  );
+  RETURN_IF_ERROR(atlas.upload(resources));
+  return atlas;
 }
 
 hierro::StatusOr<FontAtlas>
@@ -798,16 +867,18 @@ FontAtlas::create_builtin_bitmap(ResourceManager& resources, uint32_t scale) {
     glyphs.emplace(codepoint, glyph);
   }
   ASSIGN_OR_RETURN(
-    auto sampled,
+    auto uploaded,
     upload_atlas(resources, std::move(pixels), atlas_width, atlas_height)
   );
   auto impl = std::make_shared<Impl>();
-  impl->sampled = sampled;
+  impl->sampled = uploaded.sampled;
+  impl->texture_handles.push_back(uploaded.handle);
   impl->glyphs = std::move(glyphs);
   impl->atlas_extent = { atlas_width, atlas_height };
   impl->ascent = float(7 * scale);
   impl->descent = float(scale);
   impl->line_height = float(9 * scale);
+  impl->parsed = true;
   impl->valid = true;
   const auto fallback = impl->glyphs.find('?');
   if (fallback != impl->glyphs.end()) {
