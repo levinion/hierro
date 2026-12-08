@@ -65,6 +65,8 @@ hierro::Status setup_ui_world(
   world.insert_resource<hierro::RenderDevice>(hierro::RenderDevice { std::move(renderer) });
   world.ensure_resource<hierro::UiDrawQueue>();
   world.ensure_resource<hierro::UiHitTestQueue>();
+  world.ensure_resource<hierro::Assets<hierro::TextureAsset>>();
+  world.ensure_resource<hierro::Assets<hierro::FontAtlas>>();
   world.ensure_resource<hierro::UiInputCapture>();
   world.ensure_resource<hierro::Input>();
   auto* render = world.try_resource<hierro::RenderDevice>();
@@ -687,6 +689,115 @@ hierro::Status run_declarative_fit_and_text() {
   test::check(
     label_rect.height >= uint32_t(std::lround(font.line_height())),
     "text layout keeps the complete line height"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_handle_first_ui_assets() {
+  hierro::World world;
+  RETURN_IF_ERROR(setup_ui_world(world, { 256, 256 }));
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("handle-first UI test requires RenderDevice");
+  }
+
+  constexpr std::array<uint8_t, 4> red { 255, 0, 0, 255 };
+  std::array<uint8_t, 16> blue {};
+  blue.fill(200);
+  ASSIGN_OR_RETURN(
+    auto red_asset,
+    hierro::add_texture(
+      world,
+      hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, red.data() }
+    )
+  );
+  ASSIGN_OR_RETURN(
+    auto blue_asset,
+    hierro::add_texture(
+      world,
+      hierro::TextureDesc { 2, 2, hierro::Format::eR8G8B8A8Unorm, blue.data() }
+    )
+  );
+
+  auto& texture_assets = world.resource<hierro::Assets<hierro::TextureAsset>>();
+  const auto loading_texture = texture_assets.reserve();
+  const auto image = world.spawn(
+    hierro::UiNode {},
+    hierro::UiImage { .texture = loading_texture }
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto& loading_image_rect = world.registry().get<hierro::UiComputedRect>(image).physical;
+  test::check(
+    loading_image_rect.width == 0 && loading_image_rect.height == 0,
+    "UiImage skips intrinsic sizing while its TextureAsset is loading"
+  );
+
+  texture_assets.set(
+    loading_texture,
+    hierro::TextureAsset { hierro::resolve_texture_handle(world, red_asset), 1, 1,
+                           hierro::Format::eR8G8B8A8Unorm, {} }
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto& loaded_image_rect = world.registry().get<hierro::UiComputedRect>(image).physical;
+  test::check(
+    loaded_image_rect.width == 1 && loaded_image_rect.height == 1,
+    "UiImage resolves a loaded TextureAsset for layout"
+  );
+
+  texture_assets.set(
+    loading_texture,
+    hierro::TextureAsset { hierro::resolve_texture_handle(world, blue_asset), 2, 2,
+                           hierro::Format::eR8G8B8A8Unorm, {} }
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto& reloaded_image_rect = world.registry().get<hierro::UiComputedRect>(image).physical;
+  test::check(
+    reloaded_image_rect.width == 2 && reloaded_image_rect.height == 2,
+    "UiImage picks up a hot-reloaded TextureAsset without component changes"
+  );
+
+  auto& fonts = world.resource<hierro::Assets<hierro::FontAtlas>>();
+  const auto loading_font = fonts.reserve();
+  auto text = hierro::UiText { "HELLO" };
+  text.font_handle = loading_font;
+  const auto label = world.spawn(hierro::UiNode {}, text);
+  const auto& default_font = world.resource<hierro::UiDefaultFont>().font;
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto& fallback_rect = world.registry().get<hierro::UiComputedRect>(label).physical;
+  test::check(
+    fallback_rect.width == uint32_t(std::lround(default_font.measure_text("HELLO").x)),
+    "UiText falls back to UiDefaultFont while its FontAtlas asset is loading"
+  );
+
+  auto font_a = hierro::FontAtlas::create_builtin_bitmap(render->resources(), 3);
+  auto font_b = hierro::FontAtlas::create_builtin_bitmap(render->resources(), 5);
+  if (!font_a || !font_b) {
+    return hierro::Internal("failed to create builtin font atlases for the UI test");
+  }
+  fonts.set(loading_font, std::move(*font_a));
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto* first_font = fonts.get(loading_font);
+  const auto& first_rect = world.registry().get<hierro::UiComputedRect>(label).physical;
+  test::check(
+    first_font && first_rect.width == uint32_t(std::lround(first_font->measure_text("HELLO").x)),
+    "UiText resolves a loaded FontAtlas for layout"
+  );
+  const auto first_width = first_rect.width;
+
+  fonts.set(loading_font, std::move(*font_b));
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto* second_font = fonts.get(loading_font);
+  const auto& second_rect = world.registry().get<hierro::UiComputedRect>(label).physical;
+  test::check(
+    second_font && second_rect.width == uint32_t(std::lround(second_font->measure_text("HELLO").x))
+      && second_rect.width != first_width,
+    "UiText hot reload switches to the latest FontAtlas automatically"
   );
   return hierro::Ok();
 }
@@ -1364,6 +1475,7 @@ int main() {
   EXIT_IF_ERROR(run_headless_blur());
   EXIT_IF_ERROR(run_declarative_anchors());
   EXIT_IF_ERROR(run_declarative_fit_and_text());
+  EXIT_IF_ERROR(run_handle_first_ui_assets());
   EXIT_IF_ERROR(run_declarative_hidden_subtree());
   EXIT_IF_ERROR(run_declarative_interaction());
   EXIT_IF_ERROR(run_declarative_headless_render());

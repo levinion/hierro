@@ -136,6 +136,62 @@ namespace {
   }
 } // namespace
 
+hierro::StatusOr<Handle<TextureAsset>>
+add_texture(World& world, const TextureDesc& desc, bool mipmapped) {
+  auto* render = world.try_resource<RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("add_texture requires RenderDevice");
+  }
+  const auto name = "asset:texture:" + std::to_string(next_texture_asset_id());
+  ASSIGN_OR_RETURN(
+    auto handle,
+    render->resources().create_texture(name, TextureDesc { desc.width, desc.height, desc.format,
+                                                           desc.data, desc.filter },
+                                       mipmapped)
+  );
+  const auto asset = register_texture_asset(world, handle, desc.width, desc.height, desc.format);
+  if (!asset.valid()) {
+    (void)render->resources().destroy(handle);
+    return hierro::Internal("add_texture could not register the texture asset");
+  }
+  return asset;
+}
+
+Handle<TextureAsset> register_texture_asset(
+  World& world,
+  TextureHandle handle,
+  uint32_t width,
+  uint32_t height,
+  Format format
+) {
+  if (!handle.valid()) {
+    return {};
+  }
+  auto& assets = world.ensure_resource<Assets<TextureAsset>>();
+  Handle<TextureAsset> existing {};
+  assets.each([&](Handle<TextureAsset> candidate, const TextureAsset& value) {
+    if (value.handle == handle) {
+      existing = candidate;
+    }
+  });
+  if (existing.valid()) {
+    return existing;
+  }
+  if (auto* render = world.try_resource<RenderDevice>(); render) {
+    render->resources().retain(handle);
+  }
+  return assets.add(TextureAsset { handle, width, height, format, {} });
+}
+
+TextureHandle resolve_texture_handle(const World& world, Handle<TextureAsset> handle) {
+  if (!handle.valid()) {
+    return {};
+  }
+  const auto* assets = world.try_resource<Assets<TextureAsset>>();
+  const auto* asset = assets ? assets->get(handle) : nullptr;
+  return asset ? asset->handle : TextureHandle {};
+}
+
 void register_texture_asset_loader(AssetServer& server) {
   server.register_loader<TextureAsset, TextureAssetCpu>(
     { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr" },

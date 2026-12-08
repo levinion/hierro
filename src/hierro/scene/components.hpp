@@ -3,6 +3,7 @@
 #include "hierro/core/handle.hpp"
 #include "hierro/core/hierarchy.hpp"
 #include "hierro/core/types.hpp"
+#include "hierro/render/texture_asset.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -94,9 +95,9 @@ struct StandardMaterial {
   float metallic = 0.0f;
   float roughness = 0.5f;
   glm::vec3 emissive { 0.f };
-  TextureHandle albedo_texture {};
-  TextureHandle metallic_roughness_texture {};
-  TextureHandle normal_texture {};
+  Handle<TextureAsset> albedo_texture {};
+  Handle<TextureAsset> metallic_roughness_texture {};
+  Handle<TextureAsset> normal_texture {};
   float normal_scale = 1.f;
   float alpha_cutoff = 0.f;
   AlphaMode alpha_mode = AlphaMode::Opaque;

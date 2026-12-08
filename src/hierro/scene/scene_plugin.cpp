@@ -65,8 +65,6 @@ struct ScenePlugin::State {
 
   struct MaterialRef {
     uint32_t count = 0;
-    bool textures_retained = false;
-    std::array<TextureHandle, 3> textures {};
   };
 
   explicit State(entt::registry& registry) :
@@ -106,31 +104,11 @@ struct ScenePlugin::State {
     return registry.ctx().find<Assets<StandardMaterial>>();
   }
 
-  void retain_material(entt::registry& registry, MaterialHandle handle) {
+  void retain_material(MaterialHandle handle) {
     if (!handle.valid()) {
       return;
     }
-    auto [found, inserted] = this->material_refs.try_emplace(handle);
-    auto& material = found->second;
-    if (!material.textures_retained) {
-      if (auto* resources = this->resources(registry); resources) {
-        if (auto* assets = this->materials(registry); assets) {
-          if (auto* source = assets->get(handle); source) {
-            material.textures = {
-              source->albedo_texture,
-              source->metallic_roughness_texture,
-              source->normal_texture,
-            };
-            for (const auto texture : material.textures) {
-              resources->retain(texture);
-            }
-          }
-        }
-        material.textures_retained = true;
-      }
-    }
-    ++material.count;
-    (void)inserted;
+    ++this->material_refs[handle].count;
   }
 
   bool material_pinned(entt::registry& registry, MaterialHandle handle) const {
@@ -161,17 +139,10 @@ struct ScenePlugin::State {
       return;
     }
     const bool pinned = this->material_pinned(registry, handle);
-    if (found->second.textures_retained) {
-      if (auto* resources = this->resources(registry); resources) {
-        for (const auto texture : found->second.textures) {
-          resources->release(texture);
-        }
-      }
-    }
     this->material_refs.erase(found);
     // A cached glTF blueprint still owns this material even when the last
-    // SceneRoot instance is destroyed. The blueprint's texture retains keep
-    // the GPU resources alive until the blueprint itself is unloaded.
+    // SceneRoot instance is destroyed. TextureAsset entries own the GPU
+    // texture references, so material teardown never leaves a dangling handle.
     if (!pinned) {
       if (auto* assets = this->materials(registry); assets) {
         assets->remove(handle);
@@ -186,7 +157,7 @@ struct ScenePlugin::State {
     }
     if (auto* resources = this->resources(registry); resources) {
       resources->retain(renderer.mesh);
-      this->retain_material(registry, renderer.material);
+      this->retain_material(renderer.material);
       resources->release(binding.mesh);
       this->release_material(registry, binding.material);
     }
@@ -303,7 +274,7 @@ hierro::Status ScenePlugin::build(App& app) {
     hierro::log::info(
       "scene",
       "{}: entities={} meshes={} textures={}",
-      asset->path.filename().string(),
+      (!root.path.empty() ? root.path : asset->path).filename().string(),
       static_cast<uint32_t>(instance->entities.size()),
       static_cast<uint32_t>(asset->meshes.size()),
       static_cast<uint32_t>(asset->textures.size())
@@ -317,6 +288,18 @@ hierro::Status ScenePlugin::build(App& app) {
     for (const auto entity : view) {
       auto& root = view.get<SceneRoot>(entity);
       if (root.state == SceneRootState::Pending) {
+        if (root.handle.valid()) {
+          const auto* assets = world.try_resource<Assets<GltfAsset>>();
+          if (assets && assets->get(root.handle)) {
+            (void)instantiate_from_handle(world, entity, root, root.handle);
+            continue;
+          }
+          root.state = SceneRootState::Loading;
+          if (this->state_) {
+            this->state_->pending_loads[entity] = root.handle;
+          }
+          continue;
+        }
         if (root.path.empty()) {
           root.state = SceneRootState::Failed;
           root.error = "SceneRoot path is empty";
@@ -357,21 +340,26 @@ hierro::Status ScenePlugin::build(App& app) {
       if (root.state != SceneRootState::Loading) {
         continue;
       }
-      auto* server = world.try_resource<AssetServer>();
-      if (!server) {
-        root.state = SceneRootState::Failed;
-        root.error = "AssetServer disappeared while loading " + root.path.string();
-        if (this->state_) {
-          this->state_->pending_loads.erase(entity);
-        }
-        continue;
-      }
       if (!root.handle.valid()) {
         root.state = SceneRootState::Failed;
         root.error = "SceneRoot has no valid asset handle";
         if (this->state_) {
           this->state_->pending_loads.erase(entity);
         }
+        continue;
+      }
+      // SceneRoot(handle) instances and AssetServer loads share the same
+      // publishing point: once the blueprint lands in Assets<GltfAsset>, every
+      // root clones its own hierarchy from the shared GPU-resident asset.
+      const auto* assets = world.try_resource<Assets<GltfAsset>>();
+      if (assets && assets->get(root.handle)) {
+        (void)instantiate_from_handle(world, entity, root, root.handle);
+        continue;
+      }
+      auto* server = world.try_resource<AssetServer>();
+      if (!server) {
+        // The handle may be produced by a custom producer that inserts into
+        // Assets<GltfAsset> directly; keep polling instead of failing.
         continue;
       }
       switch (server->load_state(root.handle)) {
@@ -384,7 +372,12 @@ hierro::Status ScenePlugin::build(App& app) {
           if (this->state_) {
             this->state_->pending_loads.erase(entity);
           }
-          hierro::log::error("scene", "failed to load {}: {}", root.path.string(), root.error);
+          hierro::log::error(
+            "scene",
+            "failed to load {}: {}",
+            root.path.empty() ? "<asset handle>" : root.path.string(),
+            root.error
+          );
           break;
         case LoadState::NotLoaded:
         case LoadState::Loading:

@@ -36,7 +36,7 @@ struct ParticleEmitter2d {
   float end_size = 2.f;
   BlendMode blend = BlendMode::eAdditive;
   float z_order = 1.f;
-  TextureHandle texture {};
+  Handle<TextureAsset> texture {};
 
   void burst(uint32_t count);
 

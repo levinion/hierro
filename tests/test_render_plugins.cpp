@@ -1855,17 +1855,17 @@ hierro::Status run_scene_resource_gc() {
 
   constexpr std::array<uint8_t, 4> pixel { 255, 255, 255, 255 };
   ASSIGN_OR_RETURN(
-    auto texture,
-    hierro::Texture::create(
-      *render->renderer,
-      { 1, 1, hierro::Format::eR8G8B8A8Unorm, pixel.data() }
+    auto texture_asset,
+    hierro::add_texture(
+      world,
+      hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, pixel.data() }
     )
   );
-  ASSIGN_OR_RETURN(auto texture_handle, resources.add_texture("gc_texture", std::move(texture)));
+  const auto texture_handle = hierro::resolve_texture_handle(world, texture_asset);
   ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("gc_mesh", hierro::MeshData::cube()));
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial material;
-  material.albedo_texture = texture_handle;
+  material.albedo_texture = texture_asset;
   const auto material_handle = materials.add(material);
   const auto setup_stats = resources.stats();
 
@@ -1876,7 +1876,7 @@ hierro::Status run_scene_resource_gc() {
   world.set_parent(child, parent);
   test::check(
     resources.ref_count(mesh) == 2 && resources.ref_count(texture_handle) == 1,
-    "ScenePlugin retains shared mesh and material textures per renderer entity"
+    "ScenePlugin retains shared meshes while TextureAsset owns the GPU texture"
   );
   test::check(
     resources.stats().meshes == setup_stats.meshes
@@ -1914,18 +1914,27 @@ hierro::Status run_scene_resource_gc() {
 
   world.despawn_recursive(parent);
   test::check(
-    resources.get(mesh_b) == nullptr && resources.get(texture_handle) == nullptr
-      && resources.ref_count(mesh_b) == 0 && resources.ref_count(texture_handle) == 0,
-    "recursive scene despawn releases mesh and material textures"
+    resources.get(mesh_b) == nullptr && resources.ref_count(mesh_b) == 0
+      && resources.get(texture_handle) != nullptr && resources.ref_count(texture_handle) == 1,
+    "recursive scene despawn releases meshes while the TextureAsset stays alive"
   );
   test::check(
-    resources.stats().meshes == initial.meshes && resources.stats().textures == initial.textures
-      && resources.stats().buffers == initial.buffers,
-    "scene GC returns GPU resource stats to their initial values"
+    resources.stats().meshes == initial.meshes
+      && resources.stats().textures == setup_stats.textures,
+    "scene GC returns mesh resources and keeps the registered texture asset"
   );
   test::check(
     !materials.contains(material_handle) && !materials.contains(material_b),
     "the last material reference removes the material asset"
+  );
+  auto& texture_assets = world.resource<hierro::Assets<hierro::TextureAsset>>();
+  test::check(
+    texture_assets.remove(texture_asset), "TextureAsset removal unregisters the asset"
+  );
+  resources.release(texture_handle);
+  test::check(
+    resources.get(texture_handle) == nullptr && resources.ref_count(texture_handle) == 0,
+    "releasing the final TextureAsset reference destroys the GPU texture"
   );
   for (uint32_t frame = 0; frame < 2; ++frame) {
     RETURN_IF_ERROR(render->renderer->render_frame());

@@ -3,6 +3,7 @@
 #include "hierro/core/time.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/resource_manager.hpp"
+#include "hierro/render/texture_asset.hpp"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -120,7 +121,10 @@ hierro::Status Particle2dPlugin::build(App& app) {
           if (!runtime) {
             continue;
           }
-          const auto texture = resolve_texture(render->resources(), emitter.texture);
+          const auto texture = resolve_texture(
+            render->resources(),
+            resolve_texture_handle(world, emitter.texture)
+          );
           for (const auto& particle : runtime->particles) {
             const float t = std::clamp(
               particle.lifetime > 0.f ? particle.age / particle.lifetime : 1.f,

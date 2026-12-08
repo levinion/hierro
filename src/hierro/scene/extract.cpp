@@ -180,7 +180,8 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   registry.ctx().insert_or_assign<FrameLights>(std::move(frame_lights));
 
   const auto* materials = registry.ctx().find<Assets<StandardMaterial>>();
-  auto resolve_texture = [&](TextureHandle handle) -> hierro::StatusOr<SampledImage> {
+  const auto* texture_assets = registry.ctx().find<Assets<TextureAsset>>();
+  const auto resolve_texture = [&](TextureHandle handle) -> hierro::StatusOr<SampledImage> {
     if (!handle.valid()) {
       return SampledImage {};
     }
@@ -190,6 +191,14 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     }
     ASSIGN_OR_RETURN(auto handles, texture->handles());
     return SampledImage { handles.texture, handles.sampler };
+  };
+  const auto resolve_material_texture =
+    [&](Handle<TextureAsset> handle) -> hierro::StatusOr<SampledImage> {
+    if (!handle.valid()) {
+      return SampledImage {};
+    }
+    const auto* asset = texture_assets ? texture_assets->get(handle) : nullptr;
+    return resolve_texture(asset ? asset->handle : TextureHandle {});
   };
 
   FrameDraws frame_draws;
@@ -235,9 +244,12 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       item.color_tint = tint->color_tint;
       item.emissive_add = tint->emissive_add;
     }
-    ASSIGN_OR_RETURN(item.albedo, resolve_texture(resolved.albedo_texture));
-    ASSIGN_OR_RETURN(item.metallic_roughness, resolve_texture(resolved.metallic_roughness_texture));
-    ASSIGN_OR_RETURN(item.normal_map, resolve_texture(resolved.normal_texture));
+    ASSIGN_OR_RETURN(item.albedo, resolve_material_texture(resolved.albedo_texture));
+    ASSIGN_OR_RETURN(
+      item.metallic_roughness,
+      resolve_material_texture(resolved.metallic_roughness_texture)
+    );
+    ASSIGN_OR_RETURN(item.normal_map, resolve_material_texture(resolved.normal_texture));
     item.normal_scale = resolved.normal_scale;
     item.alpha_cutoff = resolved.alpha_cutoff;
     item.alpha_mode = resolved.alpha_mode;

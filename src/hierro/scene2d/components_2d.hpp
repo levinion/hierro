@@ -4,6 +4,7 @@
 #include "hierro/core/types.hpp"
 #include "hierro/render/pipeline.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/render/texture_asset.hpp"
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -65,7 +66,7 @@ screen_to_world_2d(const Camera2d& camera, glm::vec2 screen_pos, Extent2D viewpo
 }
 
 struct Sprite {
-  TextureHandle texture {};
+  Handle<TextureAsset> texture {};
   glm::vec2 size { 32.f, 32.f };
   glm::vec4 color { 1.f };
   glm::vec4 uv_rect { 0.f, 0.f, 1.f, 1.f };
@@ -78,7 +79,7 @@ struct Sprite {
   bool soft_circle = false;
 
   static Sprite sheet_cell(
-    TextureHandle tex,
+    Handle<TextureAsset> tex,
     glm::vec2 size,
     uint32_t col,
     uint32_t row,
@@ -99,6 +100,8 @@ struct Sprite {
     return sprite;
   }
 };
+
+using Sprite2d = Sprite;
 
 enum class Shape2dKind : uint8_t {
   Circle = 0,

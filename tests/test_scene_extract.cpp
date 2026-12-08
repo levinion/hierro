@@ -955,10 +955,16 @@ hierro::Status run_glb_embedded_textures() {
     loaded.materials.empty() ? nullptr : materials.get(loaded.materials.front());
   test::check(material != nullptr, "GLB material is registered");
   if (material && render) {
-    auto* albedo = render->resources().get(material->albedo_texture);
-    auto* metallic_roughness = render->resources().get(material->metallic_roughness_texture);
-    test::check(albedo != nullptr, "GLB base color texture is uploaded");
-    test::check(metallic_roughness != nullptr, "GLB metallic-roughness texture is uploaded");
+    const auto albedo_handle = hierro::resolve_texture_handle(app.world(), material->albedo_texture);
+    const auto metallic_roughness_handle =
+      hierro::resolve_texture_handle(app.world(), material->metallic_roughness_texture);
+    const auto normal_handle = hierro::resolve_texture_handle(app.world(), material->normal_texture);
+    auto* albedo = render->resources().get(albedo_handle);
+    auto* metallic_roughness = render->resources().get(metallic_roughness_handle);
+    test::check(albedo != nullptr, "GLB base color texture asset resolves to a GPU texture");
+    test::check(
+      metallic_roughness != nullptr, "GLB metallic-roughness texture asset resolves"
+    );
     test::check(
       albedo != nullptr && albedo->info().format == hierro::Format::eR8G8B8A8Srgb,
       "GLB base color texture uses sRGB"
@@ -972,10 +978,14 @@ hierro::Status run_glb_embedded_textures() {
       material->normal_texture.valid() && std::abs(material->normal_scale - 0.5f) < 0.001f,
       "GLB normal texture and scale are imported"
     );
-    auto* normal = render->resources().get(material->normal_texture);
+    auto* normal = render->resources().get(normal_handle);
     test::check(
       normal != nullptr && normal->info().format == hierro::Format::eR8G8B8A8Unorm,
       "GLB normal texture uses linear UNORM"
+    );
+    test::check(
+      loaded.textures.size() == 2 && loaded.textures.front().valid(),
+      "GLB blueprint exposes TextureAsset handles"
     );
   }
   test::check(!loaded.meshes.empty(), "GLB imports its mesh");
@@ -1140,6 +1150,42 @@ hierro::Status run_async_gltf_loading() {
       render && render->resources().get(shared_mesh) != nullptr,
       "the cached blueprint keeps shared GPU resources alive"
     );
+
+    const auto handle_root_a = app.world().spawn(
+      hierro::Transform::from_xyz(2.f, 0.f, 0.f),
+      hierro::SceneRoot { handle }
+    );
+    const auto handle_root_b = app.world().spawn(
+      hierro::Transform::from_xyz(-2.f, 0.f, 0.f),
+      hierro::SceneRoot { handle }
+    );
+    RETURN_IF_ERROR(app.update());
+    auto& registry = app.world().registry();
+    const auto& root_a = registry.get<hierro::SceneRoot>(handle_root_a);
+    const auto& root_b = registry.get<hierro::SceneRoot>(handle_root_b);
+    const auto tree_a = root_a.instance_root;
+    const auto tree_b = root_b.instance_root;
+    test::check(
+      root_a.state == hierro::SceneRootState::Ready && root_b.state == hierro::SceneRootState::Ready,
+      "two SceneRoot(handle) instances sharing one GltfAsset become Ready"
+    );
+    test::check(
+      root_a.handle == handle && root_b.handle == handle && tree_a != entt::null
+        && tree_b != entt::null && tree_a != tree_b,
+      "shared SceneRoot handles instantiate independent entity trees"
+    );
+    test::check(
+      registry.valid(tree_a) && registry.valid(tree_b)
+        && registry.try_get<hierro::Parent>(tree_a) != nullptr
+        && registry.get<hierro::Parent>(tree_a).entity == handle_root_a
+        && registry.get<hierro::Parent>(tree_b).entity == handle_root_b,
+      "each shared SceneRoot attaches its own hierarchy under its own entity"
+    );
+    app.world().despawn_recursive(tree_a);
+    test::check(
+      registry.valid(tree_b) && registry.valid(handle_root_b),
+      "destroying one shared SceneRoot tree leaves the other instance intact"
+    );
   }
 
   const auto missing = server.load<hierro::GltfAsset>(app.world(), directory / "missing.gltf");
@@ -1236,6 +1282,116 @@ hierro::Status run_async_gltf_loading() {
   );
 
   std::filesystem::remove_all(directory, fs_error);
+  return hierro::Ok();
+}
+
+hierro::Status run_handle_first_materials() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  hierro::World scene;
+  scene.insert_resource<hierro::RenderDevice>(hierro::RenderDevice { std::move(renderer) });
+  auto* render = scene.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("handle-first material test requires RenderDevice");
+  }
+  auto& resources = render->resources();
+  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("handle_material_triangle", make_triangle()));
+
+  const auto camera = create_entity(scene, "camera");
+  scene.registry().emplace<hierro::Camera>(camera);
+  scene.registry().emplace<hierro::DirectionalLight>(create_entity(scene, "light"));
+
+  constexpr std::array<uint8_t, 4> red { 255, 0, 0, 255 };
+  constexpr std::array<uint8_t, 4> blue { 0, 0, 255, 255 };
+  ASSIGN_OR_RETURN(
+    auto red_asset,
+    hierro::add_texture(
+      scene,
+      hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, red.data() }
+    )
+  );
+  ASSIGN_OR_RETURN(
+    auto blue_asset,
+    hierro::add_texture(
+      scene,
+      hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, blue.data() }
+    )
+  );
+  const auto red_handle = hierro::resolve_texture_handle(scene, red_asset);
+  const auto blue_handle = hierro::resolve_texture_handle(scene, blue_asset);
+  auto* red_texture = resources.get(red_handle);
+  auto* blue_texture = resources.get(blue_handle);
+  test::check(
+    red_texture && blue_texture && red_handle != blue_handle,
+    "add_texture creates distinct TextureAsset handles with live GPU textures"
+  );
+  if (!red_texture || !blue_texture) {
+    return hierro::Ok();
+  }
+  ASSIGN_OR_RETURN(const auto red_sampled, red_texture->handles());
+  ASSIGN_OR_RETURN(const auto blue_sampled, blue_texture->handles());
+
+  auto& texture_assets = scene.ensure_resource<hierro::Assets<hierro::TextureAsset>>();
+  const auto material_asset = texture_assets.reserve();
+  auto& materials = scene.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial material;
+  material.albedo_texture = material_asset;
+  material.metallic_roughness_texture = material_asset;
+  material.normal_texture = material_asset;
+  const auto material_handle = materials.add(material);
+  scene.registry().emplace<hierro::MeshRenderer>(
+    create_entity(scene, "loading_material"),
+    hierro::MeshRenderer { mesh, material_handle, true }
+  );
+
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  const auto check_sampled = [&](const hierro::SampledImage& sampled, const hierro::TextureHandles& expected) {
+    return sampled.image == expected.texture && sampled.sampler == expected.sampler;
+  };
+  const auto empty = hierro::SampledImage {};
+  {
+    const auto& draw = scene.registry().ctx().get<hierro::FrameDraws>().items.front();
+    test::check(
+      draw.albedo.image == empty.image && draw.metallic_roughness.image == empty.image
+        && draw.normal_map.image == empty.image,
+      "StandardMaterial Handle<TextureAsset> falls back safely while loading"
+    );
+  }
+
+  test::check(
+    texture_assets.set(
+      material_asset,
+      hierro::TextureAsset { red_handle, 1, 1, hierro::Format::eR8G8B8A8Unorm, {} }
+    ),
+    "TextureAsset completes into the reserved StandardMaterial handle"
+  );
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  {
+    const auto& draw = scene.registry().ctx().get<hierro::FrameDraws>().items.front();
+    test::check(
+      check_sampled(draw.albedo, red_sampled)
+        && check_sampled(draw.metallic_roughness, red_sampled)
+        && check_sampled(draw.normal_map, red_sampled),
+      "StandardMaterial extraction resolves every loaded TextureAsset"
+    );
+  }
+
+  test::check(
+    texture_assets.set(
+      material_asset,
+      hierro::TextureAsset { blue_handle, 1, 1, hierro::Format::eR8G8B8A8Unorm, {} }
+    ),
+    "TextureAsset hot reload replaces the underlying GPU handle"
+  );
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  {
+    const auto& draw = scene.registry().ctx().get<hierro::FrameDraws>().items.front();
+    test::check(
+      check_sampled(draw.albedo, blue_sampled)
+        && check_sampled(draw.metallic_roughness, blue_sampled)
+        && check_sampled(draw.normal_map, blue_sampled),
+      "StandardMaterial extraction picks up hot-reloaded TextureAsset handles automatically"
+    );
+  }
   return hierro::Ok();
 }
 
@@ -1396,6 +1552,7 @@ int main() {
   EXIT_IF_ERROR(run_gltf_import());
   EXIT_IF_ERROR(run_glb_embedded_textures());
   EXIT_IF_ERROR(run_decoupled_extract());
+  EXIT_IF_ERROR(run_handle_first_materials());
   EXIT_IF_ERROR(run_async_gltf_loading());
   EXIT_IF_ERROR(run_local_lights_and_alpha_modes());
   EXIT_IF_ERROR(run_alpha_cutoff_extract());

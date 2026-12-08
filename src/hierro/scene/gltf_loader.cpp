@@ -8,6 +8,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/render/texture_asset.hpp"
 #include "hierro/render/vertex.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
@@ -614,47 +615,55 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
   asset.path = parsed.source_path;
   asset.name_prefix = prefix;
 
-  std::unordered_map<uint64_t, TextureHandle> texture_cache;
-  const auto upload_texture = [&](const ParsedTextureRef& ref) -> hierro::StatusOr<TextureHandle> {
-    if (ref.image_index == UINT32_MAX) {
-      return TextureHandle {};
-    }
-    if (ref.image_index >= parsed.images.size()) {
-      return hierro::Internal("glTF texture references an invalid image");
-    }
-    const auto& image = parsed.images[ref.image_index];
-    if (!image.valid()) {
-      return hierro::IoError("glTF texture image was not decoded");
-    }
-    const uint64_t key = (uint64_t(ref.image_index) << 1u) | (ref.srgb ? 1u : 0u);
-    if (const auto found = texture_cache.find(key); found != texture_cache.end()) {
-      return found->second;
-    }
-    const auto name =
-      scoped_name("image_" + std::to_string(ref.image_index) + (ref.srgb ? "_srgb" : "_linear"));
-    if (const auto existing = resources.find_texture(name)) {
-      texture_cache.emplace(key, existing);
-      asset.textures.push_back(existing);
-      return existing;
-    }
-    ASSIGN_OR_RETURN(
-      auto texture,
-      Texture::create(
-        renderer,
-        TextureDesc {
-          image.width,
-          image.height,
-          ref.srgb ? Format::eR8G8B8A8Srgb : Format::eR8G8B8A8Unorm,
-          image.rgba.data(),
-        },
-        true
-      )
-    );
-    ASSIGN_OR_RETURN(auto handle, resources.add_texture(name, std::move(texture)));
-    texture_cache.emplace(key, handle);
-    asset.textures.push_back(handle);
-    return handle;
-  };
+  std::unordered_map<uint64_t, Handle<TextureAsset>> texture_cache;
+  const auto upload_texture =
+    [&](const ParsedTextureRef& ref) -> hierro::StatusOr<Handle<TextureAsset>> {
+      if (ref.image_index == UINT32_MAX) {
+        return Handle<TextureAsset> {};
+      }
+      if (ref.image_index >= parsed.images.size()) {
+        return hierro::Internal("glTF texture references an invalid image");
+      }
+      const auto& image = parsed.images[ref.image_index];
+      if (!image.valid()) {
+        return hierro::IoError("glTF texture image was not decoded");
+      }
+      const uint64_t key = (uint64_t(ref.image_index) << 1u) | (ref.srgb ? 1u : 0u);
+      if (const auto found = texture_cache.find(key); found != texture_cache.end()) {
+        return found->second;
+      }
+      const auto format = ref.srgb ? Format::eR8G8B8A8Srgb : Format::eR8G8B8A8Unorm;
+      const auto name =
+        scoped_name("image_" + std::to_string(ref.image_index) + (ref.srgb ? "_srgb" : "_linear"));
+      if (const auto existing = resources.find_texture(name); existing.valid()) {
+        const auto texture =
+          register_texture_asset(world, existing, image.width, image.height, format);
+        if (!texture.valid()) {
+          return hierro::Internal("glTF could not register an existing texture asset");
+        }
+        texture_cache.emplace(key, texture);
+        asset.textures.push_back(texture);
+        return texture;
+      }
+      ASSIGN_OR_RETURN(
+        auto texture,
+        Texture::create(
+          renderer,
+          TextureDesc { image.width, image.height, format, image.rgba.data() },
+          true
+        )
+      );
+      ASSIGN_OR_RETURN(auto handle, resources.add_texture(name, std::move(texture)));
+      const auto texture_asset =
+        register_texture_asset(world, handle, image.width, image.height, format);
+      if (!texture_asset.valid()) {
+        (void)resources.destroy(handle);
+        return hierro::Internal("glTF could not register the uploaded texture asset");
+      }
+      texture_cache.emplace(key, texture_asset);
+      asset.textures.push_back(texture_asset);
+      return texture_asset;
+    };
 
   asset.materials.reserve(parsed.materials.size());
   for (const auto& source : parsed.materials) {
@@ -757,9 +766,8 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
     for (const auto mesh : asset.meshes) {
       resources.retain(mesh);
     }
-    for (const auto texture : asset.textures) {
-      resources.retain(texture);
-    }
+    // Textures are owned by their TextureAsset entries, which retain the GPU
+    // handle once and survive independent of any single GltfAsset instance.
   }
   return asset;
 }

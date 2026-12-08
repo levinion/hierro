@@ -1,4 +1,5 @@
 #include "hierro/ui/ui_tree.hpp"
+#include "hierro/core/assets.hpp"
 #include "hierro/core/hierarchy.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/surface_provider.hpp"
@@ -8,6 +9,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/render/texture_asset.hpp"
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_hit_test.hpp"
 #include <algorithm>
@@ -82,6 +84,13 @@ namespace {
   }
 
   const FontAtlas* resolve_font(World& world, const UiText& text) {
+    if (text.font_handle.valid()) {
+      if (const auto* assets = world.try_resource<Assets<FontAtlas>>(); assets) {
+        if (const auto* asset = assets->get(text.font_handle); asset && asset->valid()) {
+          return asset;
+        }
+      }
+    }
     if (text.font) {
       return text.font;
     }
@@ -131,9 +140,10 @@ namespace {
   ) {
     glm::vec2 result { 0.f };
     if (const auto* image = registry.try_get<UiImage>(entity); image && image->texture.valid()) {
+      const auto texture_handle = resolve_texture_handle(world, image->texture);
       auto* render = world.try_resource<RenderDevice>();
-      if (render) {
-        if (auto* texture = render->resources().get(image->texture); texture) {
+      if (render && texture_handle.valid()) {
+        if (auto* texture = render->resources().get(texture_handle); texture) {
           result = glm::vec2(float(texture->info().width), float(texture->info().height));
         }
       }
@@ -476,9 +486,10 @@ namespace {
     if (
       const auto* image = context.registry.try_get<UiImage>(entity); image && image->texture.valid()
     ) {
+      const auto texture_handle = resolve_texture_handle(context.world, image->texture);
       auto* render = context.world.try_resource<RenderDevice>();
-      if (render) {
-        if (auto* texture = render->resources().get(image->texture); texture) {
+      if (render && texture_handle.valid()) {
+        if (auto* texture = render->resources().get(texture_handle); texture) {
           if (auto handles = texture->handles(); handles) {
             builder.add_image(
               rect,
@@ -744,14 +755,25 @@ namespace {
 
   void ensure_ui_text_codepoints(World& world, entt::registry& registry) {
     auto* default_font = world.try_resource<UiDefaultFont>();
-    if (!default_font) {
-      return;
-    }
+    auto* font_assets = world.try_resource<Assets<FontAtlas>>();
     for (auto [entity, text] : registry.view<UiText>().each()) {
       (void)entity;
-      if (!text.font) {
-        ensure_font_text(world, default_font->font, text.text);
+      FontAtlas* font = nullptr;
+      if (font_assets && text.font_handle.valid()) {
+        font = font_assets->get(text.font_handle);
       }
+      if (!font && text.font) {
+        font = const_cast<FontAtlas*>(text.font);
+      }
+      if (!font && default_font) {
+        font = &default_font->font;
+      }
+      if (font) {
+        ensure_font_text(world, *font, text.text);
+      }
+    }
+    if (!default_font) {
+      return;
     }
     for (auto [entity, input] : registry.view<UiTextInput>().each()) {
       (void)entity;

@@ -2,6 +2,7 @@
 
 #include "hierro/core/handle.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/render/texture_asset.hpp"
 #include "hierro/ui/font.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_layout.hpp"
@@ -150,10 +151,11 @@ struct UiText {
   uint32_t color = 0xffffffffu;
   float scale = 1.f;
   const FontAtlas* font = nullptr; // nullptr = UiDefaultFont.
+  Handle<FontAtlas> font_handle {}; // Takes priority once the asset is loaded.
 };
 
 struct UiImage {
-  TextureHandle texture {};
+  Handle<TextureAsset> texture {};
   uint32_t tint = 0xffffffffu;
 };
 

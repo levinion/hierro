@@ -241,10 +241,14 @@ hierro::Status run_sprite_batching() {
         hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, white.data() }
       )
     );
+    const auto sprite_a = hierro::register_texture_asset(world, texture_a, 1, 1,
+                                                         hierro::Format::eR8G8B8A8Unorm);
+    const auto sprite_b = hierro::register_texture_asset(world, texture_b, 1, 1,
+                                                         hierro::Format::eR8G8B8A8Unorm);
     world.spawn(hierro::Camera2d {});
     for (uint32_t i = 0; i < 500; ++i) {
-      hierro::Sprite sprite;
-      sprite.texture = (i & 1u) != 0u ? texture_a : texture_b;
+      hierro::Sprite2d sprite;
+      sprite.texture = (i & 1u) != 0u ? sprite_a : sprite_b;
       sprite.size = { 2.f, 2.f };
       sprite.z_order = 0.f;
       world.spawn(
@@ -290,6 +294,98 @@ hierro::Status run_sprite_batching() {
     }
     test::check(non_black, "Sprite2d renders the alpha sprite batch headlessly");
   }
+  return hierro::Ok();
+}
+
+hierro::Status run_handle_first_sprite_asset() {
+  constexpr uint32_t W = 64;
+  constexpr uint32_t H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  hierro::ImageId target;
+  RETURN_IF_ERROR(add_target(app, target));
+  app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig { .target = target });
+  RETURN_IF_ERROR(app.finish());
+
+  auto& world = app.world();
+  constexpr std::array<uint8_t, 4> red { 255, 0, 0, 255 };
+  constexpr std::array<uint8_t, 4> green { 0, 255, 0, 255 };
+  ASSIGN_OR_RETURN(
+    auto red_asset,
+    hierro::add_texture(
+      world,
+      hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, red.data() }
+    )
+  );
+  ASSIGN_OR_RETURN(
+    auto green_asset,
+    hierro::add_texture(
+      world,
+      hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, green.data() }
+    )
+  );
+
+  auto& texture_assets = world.resource<hierro::Assets<hierro::TextureAsset>>();
+  const auto loading_texture = texture_assets.reserve();
+  world.spawn(hierro::Camera2d {});
+  world.spawn(
+    hierro::Transform2d {},
+    hierro::Sprite2d {
+      .texture = loading_texture,
+      .size = { 24.f, 24.f },
+      .color = { 1.f, 1.f, 1.f, 1.f },
+    }
+  );
+
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("handle-first sprite test requires RenderDevice");
+  }
+  const auto center_pixel = [&](const auto& snapshot) {
+    return &snapshot.pixels[(size_t(H / 2) * snapshot.width + W / 2) * 4];
+  };
+  const auto read_center = [&](uint8_t& r, uint8_t& g, uint8_t& b) -> hierro::Status {
+    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    const auto* pixel = center_pixel(snapshot);
+    r = pixel[0];
+    g = pixel[1];
+    b = pixel[2];
+    return hierro::Ok();
+  };
+
+  RETURN_IF_ERROR(app.update());
+  uint8_t r = 0;
+  uint8_t g = 0;
+  uint8_t b = 0;
+  RETURN_IF_ERROR(read_center(r, g, b));
+  test::check(
+    r > 200 && g > 200 && b > 200,
+    "Sprite2d falls back to untextured shading while its TextureAsset is loading"
+  );
+
+  texture_assets.set(
+    loading_texture,
+    hierro::TextureAsset { hierro::resolve_texture_handle(world, red_asset), 1, 1,
+                           hierro::Format::eR8G8B8A8Unorm, {} }
+  );
+  RETURN_IF_ERROR(app.update());
+  RETURN_IF_ERROR(read_center(r, g, b));
+  test::check(
+    r > 200 && g < 50 && b < 50, "Sprite2d resolves a loaded TextureAsset on the next frame"
+  );
+
+  texture_assets.set(
+    loading_texture,
+    hierro::TextureAsset { hierro::resolve_texture_handle(world, green_asset), 1, 1,
+                           hierro::Format::eR8G8B8A8Unorm, {} }
+  );
+  RETURN_IF_ERROR(app.update());
+  RETURN_IF_ERROR(read_center(r, g, b));
+  test::check(
+    g > 200 && r < 50 && b < 50,
+    "Sprite2d picks up a hot-reloaded TextureAsset without component changes"
+  );
   return hierro::Ok();
 }
 
@@ -674,6 +770,7 @@ int main() {
   EXIT_IF_ERROR(run_nearest_and_update());
   EXIT_IF_ERROR(run_camera2d());
   EXIT_IF_ERROR(run_sprite_batching());
+  EXIT_IF_ERROR(run_handle_first_sprite_asset());
   EXIT_IF_ERROR(run_gizmos2d());
   EXIT_IF_ERROR(run_particles());
   EXIT_IF_ERROR(run_material2d());

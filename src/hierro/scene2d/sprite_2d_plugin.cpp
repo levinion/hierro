@@ -6,6 +6,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/resource_manager.hpp"
+#include "hierro/render/texture_asset.hpp"
 #include <algorithm>
 #include <iterator>
 #include <string>
@@ -56,7 +57,6 @@ namespace {
     const Transform2d& transform,
     const Sprite& sprite
   ) {
-    (void)world;
     Sprite2dSubmission submission;
     auto& instance = submission.instance;
     const glm::vec2 scale = glm::abs(transform.scale);
@@ -80,7 +80,8 @@ namespace {
       sprite.anchor.y,
       sprite.soft_circle ? 1.f : 0.f
     );
-    const auto texture = resolve_texture(resources, sprite.texture);
+    const auto texture =
+      resolve_texture(resources, resolve_texture_handle(world, sprite.texture));
     instance.tex_index = texture.image;
     instance.samp_index = texture.sampler;
     submission.blend = sprite.blend;

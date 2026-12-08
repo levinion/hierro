@@ -166,6 +166,64 @@ hierro::Status run_texture_assets(hierro::AssetServer& server, hierro::World& wo
   return hierro::Ok();
 }
 
+hierro::Status run_programmatic_texture_assets(hierro::World& world) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("programmatic texture test requires RenderDevice");
+  }
+  constexpr std::array<uint8_t, 4> pixel { 255, 128, 32, 255 };
+  ASSIGN_OR_RETURN(
+    auto asset,
+    hierro::add_texture(
+      world,
+      hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, pixel.data() }
+    )
+  );
+  const auto handle = hierro::resolve_texture_handle(world, asset);
+  test::check(
+    asset.valid() && handle.valid() && render->resources().get(handle) != nullptr,
+    "add_texture registers a programmatic GPU texture as a TextureAsset"
+  );
+  const auto* value = world.resource<hierro::Assets<hierro::TextureAsset>>().get(asset);
+  test::check(
+    value && value->width == 1 && value->height == 1
+      && value->format == hierro::Format::eR8G8B8A8Unorm,
+    "add_texture records texture metadata in Assets<TextureAsset>"
+  );
+
+  ASSIGN_OR_RETURN(
+    auto raw,
+    render->resources().create_texture(
+      "wrapped_programmatic_texture",
+      hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, pixel.data() }
+    )
+  );
+  const auto wrapped = hierro::register_texture_asset(
+    world,
+    raw,
+    1,
+    1,
+    hierro::Format::eR8G8B8A8Unorm
+  );
+  test::check(
+    wrapped.valid() && hierro::resolve_texture_handle(world, wrapped) == raw,
+    "register_texture_asset wraps an existing low-level TextureHandle"
+  );
+  test::check(
+    hierro::register_texture_asset(world, raw) == wrapped
+      && render->resources().ref_count(raw) == 1,
+    "register_texture_asset deduplicates a TextureHandle without extra retains"
+  );
+
+  const auto loading = world.resource<hierro::Assets<hierro::TextureAsset>>().reserve();
+  test::check(
+    !hierro::resolve_texture_handle(world, loading).valid()
+      && !hierro::resolve_texture_handle(world, hierro::Handle<hierro::TextureAsset> {}).valid(),
+    "resolve_texture_handle safely returns empty for loading and invalid assets"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_font_asset(hierro::AssetServer& server, hierro::World& world) {
   const auto font_path = std::filesystem::path(__FILE__).parent_path().parent_path()
     / "src/hierro/ui/fonts/FiraMono-subset.ttf";
@@ -200,6 +258,7 @@ int main() {
   auto& server = app.world().resource<hierro::AssetServer>();
   EXIT_IF_ERROR(run_config_hot_reload(server, app.world()));
   EXIT_IF_ERROR(run_texture_assets(server, app.world()));
+  EXIT_IF_ERROR(run_programmatic_texture_assets(app.world()));
   EXIT_IF_ERROR(run_font_asset(server, app.world()));
   return test::report();
 }

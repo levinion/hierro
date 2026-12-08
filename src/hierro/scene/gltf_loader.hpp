@@ -53,7 +53,7 @@ struct GltfAsset {
   std::vector<GltfSkin> skins;
   std::vector<GltfAnimation> animations;
   std::vector<MeshHandle> meshes;
-  std::vector<TextureHandle> textures;
+  std::vector<Handle<TextureAsset>> textures;
   std::vector<MaterialHandle> materials;
   float elapsed_ms = 0.f;
 };
@@ -65,7 +65,7 @@ struct SceneInstance {
   std::vector<entt::entity> entities;
   std::vector<entt::entity> nodes;
   std::vector<MeshHandle> meshes;
-  std::vector<TextureHandle> textures;
+  std::vector<Handle<TextureAsset>> textures;
   std::vector<MaterialHandle> materials;
 };
 
@@ -88,6 +88,8 @@ struct SceneRoot {
   SceneRoot(std::filesystem::path scene_path, bool synchronous = false) :
     path(std::move(scene_path)),
     sync(synchronous) {}
+
+  explicit SceneRoot(Handle<GltfAsset> asset_handle) : handle(asset_handle) {}
 
   std::filesystem::path path;
   bool sync = false;
@@ -183,8 +185,9 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path);
 // Uploads parsed meshes/textures/materials/clips into a shared blueprint on
 // the calling (main) thread. Does not create World entities.
 ///
-/// When `retain_resources` is true the blueprint pins its meshes and textures
-/// in ResourceManager so the cached asset outlives every instance.
+/// When `retain_resources` is true the blueprint pins its meshes in
+/// ResourceManager. Texture handles live in Assets<TextureAsset>, which keeps
+/// their GPU resources alive independently of any single instance.
 hierro::StatusOr<GltfAsset> build_gltf_asset(
   World& world,
   ParsedGltf parsed,
