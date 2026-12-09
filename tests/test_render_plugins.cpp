@@ -11,7 +11,7 @@ using hierro::test_support::DefaultPluginsOptions;
 namespace {
 
 hierro::Status setup_pbr_scene(hierro::World& world) {
-  world.resource<hierro::Environment>().ibl_intensity = 0.f;
+  world.resource<hierro::Environment>().ambient_intensity = 0.f;
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("PBR test requires RenderPlugin");
@@ -51,7 +51,7 @@ hierro::Status setup_pbr_scene(hierro::World& world) {
 }
 
 hierro::Status setup_shadow_scene(hierro::World& world) {
-  world.resource<hierro::Environment>().ibl_intensity = 0.f;
+  world.resource<hierro::Environment>().ambient_intensity = 0.f;
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("shadow test requires RenderPlugin");
@@ -85,7 +85,7 @@ hierro::Status setup_shadow_scene(hierro::World& world) {
   return hierro::Ok();
 }
 
-hierro::Status setup_ibl_metal(hierro::World& world) {
+hierro::Status setup_flat_ambient(hierro::World& world) {
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("IBL test requires RenderPlugin");
@@ -95,18 +95,18 @@ hierro::Status setup_ibl_metal(hierro::World& world) {
     render->resources().add_mesh("ibl_sphere", hierro::MeshData::sphere())
   );
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
-  hierro::StandardMaterial metal;
-  metal.base_color = { 1.f, 1.f, 1.f, 1.f };
-  metal.metallic = 1.f;
-  metal.roughness = 0.1f;
-  world.spawn(hierro::Transform {}, hierro::MeshRenderer { sphere, materials.add(metal), true });
+  hierro::StandardMaterial dielectric;
+  dielectric.base_color = { 1.f, 1.f, 1.f, 1.f };
+  dielectric.metallic = 0.f;
+  dielectric.roughness = 0.5f;
+  world.spawn(hierro::Transform {}, hierro::MeshRenderer { sphere, materials.add(dielectric), true });
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera {}
   );
   auto& environment = world.resource<hierro::Environment>();
-  environment.ibl_intensity = 1.f;
-  environment.draw_skybox = false;
+  environment.ambient_color = { 1.f, 1.f, 1.f };
+  environment.ambient_intensity = 1.f;
   hierro::DirectionalLight light;
   light.intensity = 0.f;
   light.cast_shadows = false;
@@ -133,8 +133,7 @@ hierro::Status setup_point_light_scene(hierro::World& world) {
     hierro::Camera {}
   );
   auto& environment = world.resource<hierro::Environment>();
-  environment.ibl_intensity = 0.f;
-  environment.draw_skybox = false;
+  environment.ambient_intensity = 0.f;
   hierro::DirectionalLight light;
   light.intensity = 0.f;
   light.cast_shadows = false;
@@ -147,9 +146,8 @@ hierro::Status setup_point_light_scene(hierro::World& world) {
 }
 
 hierro::Status setup_transparent_scene(hierro::World& world) {
-  world.resource<hierro::Environment>().ibl_intensity = 0.f;
-  world.resource<hierro::Environment>().draw_skybox = false;
-  auto* render = world.try_resource<hierro::RenderDevice>();
+  world.resource<hierro::Environment>().ambient_intensity = 0.f;
+    auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("transparent test requires RenderPlugin");
   }
@@ -221,7 +219,7 @@ hierro::Status setup_skybox_scene(hierro::World& world) {
     hierro::Skybox {}
   );
   auto& environment = world.resource<hierro::Environment>();
-  environment.draw_skybox = true;
+  environment.background_color = { 0.05f, 0.10f, 0.20f };
   return hierro::Ok();
 }
 
@@ -703,14 +701,14 @@ hierro::Status run_runtime_toggles() {
   return hierro::Ok();
 }
 
-hierro::Status run_ibl_metal() {
+hierro::Status run_flat_ambient() {
   constexpr uint32_t W = 64, H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color);
-  app.add_system(hierro::Stage::Startup, setup_ibl_metal);
+  app.add_system(hierro::Stage::Startup, setup_flat_ambient);
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
 
@@ -718,7 +716,7 @@ hierro::Status run_ibl_metal() {
   const size_t center = (size_t(32) * snapshot.width + 32) * 4;
   const int luma = int(snapshot.pixels[center]) + int(snapshot.pixels[center + 1])
     + int(snapshot.pixels[center + 2]);
-  test::check(luma > 30, "metallic sphere reflects the procedural sky IBL");
+  test::check(luma > 30, "dielectric sphere receives flat diffuse ambient lighting");
   return hierro::Ok();
 }
 
@@ -771,8 +769,8 @@ hierro::Status run_skybox() {
   };
   const int top = sample(32, 4);
   const int bottom = sample(32, H - 5);
-  test::check(top > 15, "skybox renders a non-black sky");
-  test::check(std::abs(top - bottom) > 10, "skybox renders a vertical sky gradient");
+  test::check(top > 15, "skybox renders a non-black background");
+  test::check(std::abs(top - bottom) <= 2, "skybox renders a flat background color");
   return hierro::Ok();
 }
 
@@ -791,8 +789,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
     }
     render->graph().export_image(color);
     auto& environment = world.resource<hierro::Environment>();
-    environment.ibl_intensity = 0.f;
-    environment.draw_skybox = false;
+    environment.ambient_intensity = 0.f;
     return hierro::Ok();
   });
   app.add_plugin<hierro::ScenePlugin>();
@@ -1998,7 +1995,7 @@ int main() {
   EXIT_IF_ERROR(run_shadow_map());
   EXIT_IF_ERROR(run_forward_pbr_plugin());
   EXIT_IF_ERROR(run_runtime_toggles());
-  EXIT_IF_ERROR(run_ibl_metal());
+  EXIT_IF_ERROR(run_flat_ambient());
   EXIT_IF_ERROR(run_point_light());
   EXIT_IF_ERROR(run_skybox());
   EXIT_IF_ERROR(run_default_plugins_headless());

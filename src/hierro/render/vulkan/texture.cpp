@@ -70,7 +70,79 @@ namespace {
       mip_levels,
       format
     ));
-    impl.info = TextureInfo { desc.width, desc.height, desc.format, *texel_bytes };
+    impl.info = TextureInfo { desc.width, desc.height, desc.format, *texel_bytes, mip_levels, false };
+    return hierro::Ok();
+  }
+
+  hierro::Status initialize_cubemap(Texture& texture, const CubemapDesc& desc) {
+    auto& impl = TextureInternal::get(texture);
+    if (desc.face_size == 0 || desc.mip_levels == 0) {
+      return hierro::InvalidArgument("Texture::create_cubemap: invalid dimensions");
+    }
+    uint32_t max_mips = 1;
+    for (uint32_t size = desc.face_size; size > 1; size >>= 1) {
+      ++max_mips;
+    }
+    if (desc.mip_levels > max_mips) {
+      return hierro::InvalidArgument("Texture::create_cubemap: too many mip levels");
+    }
+    const vk::Format format = to_vk(desc.format);
+    const auto texel_bytes = texture_data::texel_size(format);
+    if (!texel_bytes) {
+      return hierro::InvalidArgument("Texture::create_cubemap: unsupported format");
+    }
+    ASSIGN_OR_RETURN(
+      impl.image,
+      Image::init(
+        *impl.gpu,
+        vk::ImageCreateInfo()
+          .setFlags(vk::ImageCreateFlagBits::eCubeCompatible)
+          .setImageType(vk::ImageType::e2D)
+          .setFormat(format)
+          .setExtent({ desc.face_size, desc.face_size, 1 })
+          .setArrayLayers(6)
+          .setTiling(vk::ImageTiling::eOptimal)
+          .setUsage(
+            vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled
+            | vk::ImageUsageFlagBits::eTransferSrc
+          )
+          .setSharingMode(vk::SharingMode::eExclusive)
+          .setMipLevels(desc.mip_levels)
+          .setSamples(vk::SampleCountFlagBits::e1)
+          .setInitialLayout(vk::ImageLayout::eUndefined)
+      )
+    );
+    RETURN_IF_ERROR(impl.transfer->upload_cubemap_image(
+      impl.image->image,
+      desc.face_size,
+      desc.mip_levels,
+      format,
+      desc.mip_face_data
+    ));
+    impl.info = TextureInfo {
+      desc.face_size,
+      desc.face_size,
+      desc.format,
+      *texel_bytes,
+      desc.mip_levels,
+      true,
+    };
+    const vk::Filter filter =
+      desc.filter == TextureFilter::eNearest ? vk::Filter::eNearest : vk::Filter::eLinear;
+    impl.sampler_info = vk::SamplerCreateInfo()
+                          .setMagFilter(filter)
+                          .setMinFilter(filter)
+                          .setMipmapMode(vk::SamplerMipmapMode::eLinear)
+                          .setAddressModeU(vk::SamplerAddressMode::eClampToEdge)
+                          .setAddressModeV(vk::SamplerAddressMode::eClampToEdge)
+                          .setAddressModeW(vk::SamplerAddressMode::eClampToEdge)
+                          .setMipLodBias(0.0f)
+                          .setAnisotropyEnable(vk::False)
+                          .setMaxAnisotropy(1.0f)
+                          .setCompareEnable(vk::False)
+                          .setCompareOp(vk::CompareOp::eAlways)
+                          .setMinLod(0.0f)
+                          .setMaxLod(float(desc.mip_levels));
     return hierro::Ok();
   }
 
@@ -256,6 +328,17 @@ hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::create(
   return texture;
 }
 
+hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::create_cubemap(
+  GpuContext& gpu,
+  TransferManager& transfer,
+  DescriptorBackend& descriptors,
+  const CubemapDesc& desc
+) {
+  auto texture = TextureInternal::create(gpu, transfer, descriptors);
+  RETURN_IF_ERROR(initialize_cubemap(*texture, desc));
+  return texture;
+}
+
 hierro::StatusOr<std::unique_ptr<Texture>>
 Texture::load(Renderer& renderer, const std::filesystem::path& path, bool srgb) {
   return TextureInternal::load(
@@ -286,6 +369,16 @@ Texture::create(Renderer& renderer, const TextureDesc& desc, bool mipmapped) {
     RendererInternal::descriptors(renderer),
     desc,
     mipmapped
+  );
+}
+
+hierro::StatusOr<std::unique_ptr<Texture>>
+Texture::create_cubemap(Renderer& renderer, const CubemapDesc& desc) {
+  return TextureInternal::create_cubemap(
+    RendererInternal::gpu(renderer),
+    RendererInternal::transfer(renderer),
+    RendererInternal::descriptors(renderer),
+    desc
   );
 }
 

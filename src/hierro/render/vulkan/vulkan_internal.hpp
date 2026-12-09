@@ -258,6 +258,12 @@ struct TextureInternal {
     const TextureDesc& desc,
     bool mipmapped = false
   );
+  static hierro::StatusOr<std::unique_ptr<Texture>> create_cubemap(
+    GpuContext& gpu,
+    TransferManager& transfer,
+    DescriptorBackend& descriptors,
+    const CubemapDesc& desc
+  );
   static Texture::Impl& get(Texture& texture);
   static const Texture::Impl& get(const Texture& texture);
 };

@@ -1,14 +1,9 @@
-#include "hierro_scene_sky.slang"
 #include "hierro_scene_screen.slang"
 
 struct SkyUbo {
   float4x4 inv_view_proj;
   float4 camera_pos;
-  float4 sky_zenith;
-  float4 sky_horizon;
-  float4 ground_color;
-  float4 sun_dir;
-  float4 sun_color;
+  float4 background_color;
 };
 
 struct Push {
@@ -17,8 +12,6 @@ struct Push {
 
 [[vk::push_constant]]
 Push push;
-
-
 
 [shader("vertex")]
 FullscreenVSOut vertMain(uint vid : SV_VertexID) {
@@ -30,19 +23,8 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 [shader("fragment")]
 float4 fragMain(FullscreenVSOut input) : SV_Target {
   SkyUbo ubo = *push.ubo;
-  const float3 near_world = reconstruct_world(ubo.inv_view_proj, input.uv, 0.0);
-  const float3 far_world = reconstruct_world(ubo.inv_view_proj, input.uv, 1.0);
-  const float3 direction = normalize(far_world - near_world);
-
-  const float3 color = sample_sky_radiance(
-    direction,
-    0.02,
-    ubo.sky_zenith.rgb,
-    ubo.sky_horizon.rgb,
-    ubo.ground_color.rgb,
-    ubo.sun_dir.xyz,
-    ubo.sun_color.rgb
-  );
+  (void)input;
+  const float3 color = ubo.background_color.rgb;
   const float3 output = ubo.camera_pos.w > 0.5 ? aces_filmic(color) : color;
   return float4(output, 1.0);
 }

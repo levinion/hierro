@@ -20,14 +20,10 @@ namespace {
   struct alignas(16) SecondarySkyUbo {
     glm::mat4 inv_view_proj { 1.f };
     glm::vec4 camera_pos { 0.f };
-    alignas(16) glm::vec4 sky_zenith { 0.f };
-    alignas(16) glm::vec4 sky_horizon { 0.f };
-    glm::vec4 ground_color { 0.f };
-    glm::vec4 sun_dir { 0.f, 1.f, 0.f, 0.f };
-    glm::vec4 sun_color { 1.f };
+    glm::vec4 background_color { 0.08f, 0.10f, 0.14f, 1.f };
   };
 
-  static_assert(sizeof(SecondarySkyUbo) == 160);
+  static_assert(sizeof(SecondarySkyUbo) == 96);
 
   struct SecondarySkyPush {
     GpuAddress ubo = 0;
@@ -309,9 +305,8 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       skybox.on_execute(
         [world_ptr, image_name = spec.image_name](RenderContext& ctx) -> hierro::Status {
           const auto* secondary = world_ptr->try_resource<FrameSecondaryCameras>();
-          const auto* lights = world_ptr->try_resource<FrameLights>();
           const auto* environment = world_ptr->try_resource<Environment>();
-          if (!secondary || !lights || !environment) {
+          if (!secondary || !environment) {
             return hierro::Ok();
           }
           const auto* frame = find_camera(*secondary, image_name);
@@ -322,12 +317,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
           SecondarySkyUbo ubo;
           ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
           ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
-          ubo.sky_zenith = glm::vec4(environment->sky_zenith, 0.f);
-          ubo.sky_horizon = glm::vec4(environment->sky_horizon, 0.f);
-          ubo.ground_color = glm::vec4(environment->ground_color, 0.f);
-          const glm::vec4 sun = scene_internal::normalized_light_direction(lights->directional_dir);
-          ubo.sun_dir = glm::vec4(-sun.x, -sun.y, -sun.z, 0.f);
-          ubo.sun_color = glm::vec4(lights->directional_color * lights->directional_intensity, 1.f);
+          ubo.background_color = glm::vec4(environment->background_color, 1.f);
           ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(SecondarySkyPush { ubo_address });
           ctx.draw(3);

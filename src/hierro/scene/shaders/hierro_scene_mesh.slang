@@ -1,6 +1,6 @@
 #include "bindless.slang"
-#include "hierro_scene_sky.slang"
 #include "hierro_scene_pbr.slang"
+#include "hierro_scene_screen.slang"
 #include "hierro_scene_skinning.slang"
 
 struct Vertex {
@@ -17,19 +17,11 @@ struct SceneFrameUbo {
   float4 camera_pos;
   float4 light_dir;
   float4 light_color;
-  float4 sky_zenith;
-  float4 sky_horizon;
-  float4 ground_color;
-  float4 sun_dir;
-  float4 sun_color;
-  float ibl_intensity;
+  float4 ambient_color; // rgb = ambient color, a = ambient intensity
   float shadow_bias;
   uint local_light_count;
   uint apply_tonemap;
   uint diffuse_model;
-  uint pad2;
-  uint pad3;
-  uint pad4;
   LocalLightData local_lights[32];
   CascadeData cascades;
 };
@@ -215,22 +207,13 @@ float4 shade_fragment(SceneFrameUbo frame, SceneDrawUbo draw, VSOutput input, fl
     frame.diffuse_model
   );
 
-  const float3 ibl = environment_lighting(
+  const float3 ambient = ambient_lighting(
     albedo.rgb,
     metallic,
-    roughness,
-    f0,
-    normal,
-    view_dir,
-    frame.sky_zenith.rgb,
-    frame.sky_horizon.rgb,
-    frame.ground_color.rgb,
-    frame.sun_dir.xyz,
-    frame.sun_color.rgb,
-    frame.ibl_intensity,
-    frame.diffuse_model
+    frame.ambient_color.rgb,
+    frame.ambient_color.a
   );
-  float3 hdr = ibl + direct + draw.emissive.rgb + draw.emissive_add.rgb;
+  float3 hdr = ambient + direct + draw.emissive.rgb + draw.emissive_add.rgb;
   if (frame.cascades.debug != 0u && frame.cascades.count > 0u) {
     hdr = lerp(hdr, cascade_debug_color(frame.cascades, frame.view, input.world_pos) * 0.6, 0.15);
   }

@@ -1,7 +1,6 @@
 // Shared CPU-independent path-tracing core. The hardware and software wrappers
 // provide trace_closest()/trace_any_hit(); everything else is identical.
 #include "bindless.slang"
-#include "hierro_scene_sky.slang"
 #include "hierro_scene_lights.slang"
 #include "hierro_scene_rt_types.slang"
 
@@ -12,9 +11,7 @@ struct RayTraceUbo {
   float4 camera_params; // near, far, aspect, tan_half_fov
   float4 sun_direction; // xyz direction to sun, w angular radius
   float4 sun_color;
-  float4 sky_zenith;
-  float4 sky_horizon;
-  float4 ground_color;
+  float4 background_color;
   float4 params; // max_bounces, spp, accum_frames, history_valid
   float4 params1; // frame, width, height, local_light_count
   LocalLightData local_lights[256];
@@ -188,16 +185,7 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
       ray_origin = hit.position + ray_direction * 0.0005;
     }
     if (!found) {
-      radiance += throughput
-        * sample_sky_radiance(
-                    ray_direction,
-                    0.0,
-                    ubo.sky_zenith.rgb,
-                    ubo.sky_horizon.rgb,
-                    ubo.ground_color.rgb,
-                    sun_dir,
-                    ubo.sun_color.rgb
-        );
+      radiance += throughput * ubo.background_color.rgb;
       break;
     }
 

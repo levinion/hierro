@@ -1,6 +1,12 @@
 #pragma once
 
-// Shared full-screen triangle and screen-space reconstruction helpers.
+// Shared full-screen triangle, tone mapping and screen-space reconstruction helpers.
+float3 aces_filmic(float3 color) {
+  color = max(color, float3(0.0, 0.0, 0.0));
+  color *= 0.6;
+  return (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+}
+
 struct FullscreenVSOut {
   float4 pos : SV_Position;
   float2 uv : TEXCOORD0;

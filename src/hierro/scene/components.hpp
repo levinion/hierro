@@ -271,11 +271,9 @@ enum class DiffuseModel : uint8_t {
 };
 
 struct Environment {
-  glm::vec3 sky_zenith { 0.12f, 0.32f, 0.72f };
-  glm::vec3 sky_horizon { 0.60f, 0.76f, 0.92f };
-  glm::vec3 ground_color { 0.14f, 0.12f, 0.11f };
-  float ibl_intensity = 0.85f;
-  bool draw_skybox = true;
+  glm::vec3 ambient_color { 1.f, 1.f, 1.f };
+  float ambient_intensity = 0.25f;
+  glm::vec3 background_color { 0.08f, 0.10f, 0.14f };
   DiffuseModel diffuse_model = DiffuseModel::Eon;
 };
 

@@ -1,5 +1,4 @@
 #include "bindless.slang"
-#include "hierro_scene_sky.slang"
 #include "hierro_scene_screen.slang"
 
 struct TonemapPush {

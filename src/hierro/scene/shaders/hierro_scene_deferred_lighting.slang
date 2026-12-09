@@ -9,19 +9,14 @@ struct DeferredLightingUbo {
   float4 light_dir;
   float4 light_color;
   float4 clear_color;
-  float4 sky_zenith;
-  float4 sky_horizon;
-  float4 ground_color;
-  float4 sun_dir;
-  float4 sun_color;
-  float ibl_intensity;
+  float4 ambient_color; // rgb = ambient color, a = ambient intensity
   float shadow_bias;
   float shadow_texel;
   uint use_shadow;
   uint local_light_count;
   uint apply_tonemap;
   uint diffuse_model;
-  uint pad1;
+  uint pad0;
   LocalLightData local_lights[32];
   CascadeData cascades;
 };
@@ -136,20 +131,11 @@ Push push;
     ubo.diffuse_model
   );
 
-  float3 ibl = environment_lighting(
+  float3 ambient = ambient_lighting(
     albedo,
     metallic,
-    roughness,
-    f0,
-    normal,
-    view_dir,
-    ubo.sky_zenith.rgb,
-    ubo.sky_horizon.rgb,
-    ubo.ground_color.rgb,
-    ubo.sun_dir.xyz,
-    ubo.sun_color.rgb,
-    ubo.ibl_intensity,
-    ubo.diffuse_model
+    ubo.ambient_color.rgb,
+    ubo.ambient_color.a
   );
   float ao = 1.0;
   float3 ao_rgb = float3(1.0, 1.0, 1.0);
@@ -157,9 +143,9 @@ Push push;
     ao = hierro_texture(push.ao_tex)
            .SampleLevel(hierro_sampler(push.ao_samp), input.uv, 0.0).r;
     ao_rgb = (push.ao_flags & 2u) != 0u ? gtao_multi_bounce(ao, albedo) : float3(ao, ao, ao);
-    ibl *= ao_rgb;
+    ambient *= ao_rgb;
   }
-  float3 hdr = ibl + direct + emissive_mask.rgb;
+  float3 hdr = ambient + direct + emissive_mask.rgb;
   if ((push.ao_flags & 4u) != 0u) {
     hdr = float3(ao, ao, ao);
   }

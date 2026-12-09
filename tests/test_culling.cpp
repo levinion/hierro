@@ -293,8 +293,7 @@ hierro::Status setup_hiz_scene(hierro::World& world) {
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
     hierro::Camera {}
   );
-  world.resource<hierro::Environment>().ibl_intensity = 0.f;
-  world.resource<hierro::Environment>().draw_skybox = false;
+  world.resource<hierro::Environment>().ambient_intensity = 0.f;
   world.spawn(
     hierro::DirectionalLight {
       .direction = { 0.f, 0.f, -1.f },
@@ -394,8 +393,7 @@ hierro::Status setup_hiz_large_projection_scene(hierro::World& world) {
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f }),
     hierro::Camera {}
   );
-  world.resource<hierro::Environment>().ibl_intensity = 0.f;
-  world.resource<hierro::Environment>().draw_skybox = false;
+  world.resource<hierro::Environment>().ambient_intensity = 0.f;
   world.spawn(
     hierro::DirectionalLight {
       .direction = { 0.f, 0.f, -1.f },

@@ -1,6 +1,5 @@
 #include "bindless.slang"
 #include "hierro_scene_screen.slang"
-#include "hierro_scene_sky.slang"
 #include "hierro_scene_rt_types.slang"
 
 struct RtFallbackUbo {
@@ -11,9 +10,7 @@ struct RtFallbackUbo {
   float4 params1; // trace_shadows, normal_available, max_roughness, is_ssgi
   float4 sun_dir;
   float4 sun_color;
-  float4 sky_zenith;
-  float4 sky_horizon;
-  float4 ground_color;
+  float4 background_color;
   float4 screen; // inv_half_width, inv_half_height, near_plane, far_plane
   float4 params2; // x=max trace steps
 };
@@ -64,30 +61,15 @@ float3 shade_fallback_hit(RtFallbackUbo ubo, RtHit hit, float3 view_dir, float m
       : 1.0;
   }
   const float3 sun = albedo * (1.0 / 3.14159265359) * ubo.sun_color.rgb * ndotl * visibility;
-  const float3 sky = sample_sky_radiance(
-    normal,
-    1.0,
-    ubo.sky_zenith.rgb,
-    ubo.sky_horizon.rgb,
-    ubo.ground_color.rgb,
-    sun_dir,
-    ubo.sun_color.rgb
-  );
-  const float3 ambient = albedo * sky * 0.08;
+  const float3 ambient = albedo * ubo.background_color.rgb * 0.08;
   (void)view_dir;
   return sun + ambient + instance.emissive_alpha.rgb;
 }
 
 float3 sample_sky_direction(RtFallbackUbo ubo, float3 direction, float roughness) {
-  return sample_sky_radiance(
-    direction,
-    roughness,
-    ubo.sky_zenith.rgb,
-    ubo.sky_horizon.rgb,
-    ubo.ground_color.rgb,
-    normalize(ubo.sun_dir.xyz),
-    ubo.sun_color.rgb
-  );
+  (void)direction;
+  (void)roughness;
+  return ubo.background_color.rgb;
 }
 
 float3 ssgi_direction(float2 pixel, float frame, float3 normal) {

@@ -25,24 +25,16 @@ struct alignas(16) SceneFrameUbo {
   glm::vec4 camera_pos { 0.f };
   glm::vec4 light_dir { 0.f, 0.f, 1.f, 0.f };
   glm::vec4 light_color { 1.f };
-  glm::vec4 sky_zenith { 0.f };
-  glm::vec4 sky_horizon { 0.f };
-  glm::vec4 ground_color { 0.f };
-  glm::vec4 sun_dir { 0.f, 1.f, 0.f, 0.f };
-  glm::vec4 sun_color { 1.f };
-  float ibl_intensity = 0.85f;
+  glm::vec4 ambient_color { 1.f, 1.f, 1.f, 0.25f };
   float shadow_bias = 0.0005f;
   uint32_t local_light_count = 0;
   uint32_t apply_tonemap = 0;
   uint32_t diffuse_model = 0;
-  uint32_t pad2 = 0;
-  uint32_t pad3 = 0;
-  uint32_t pad4 = 0;
   alignas(16) std::array<LocalLightData, kFallbackLocalLights> local_lights {};
   alignas(16) CascadeUboData cascades {};
 };
 
-static_assert(sizeof(SceneFrameUbo) == 2688);
+static_assert(sizeof(SceneFrameUbo) == 2608);
 
 struct alignas(16) SceneDrawUbo {
   glm::mat4 model { 1.f };
@@ -159,13 +151,8 @@ inline void fill_scene_frame_ubo(
   frame.camera_pos = glm::vec4(camera.camera_pos, 1.f);
   frame.light_dir = normalized_light_direction(lights.directional_dir);
   frame.light_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
-  frame.sky_zenith = glm::vec4(environment.sky_zenith, 0.f);
-  frame.sky_horizon = glm::vec4(environment.sky_horizon, 0.f);
-  frame.ground_color = glm::vec4(environment.ground_color, 0.f);
-  const glm::vec4 sun_direction = normalized_light_direction(lights.directional_dir);
-  frame.sun_dir = glm::vec4(-sun_direction.x, -sun_direction.y, -sun_direction.z, 0.f);
-  frame.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
-  frame.ibl_intensity = environment.ibl_intensity;
+  frame.ambient_color =
+    glm::vec4(environment.ambient_color, environment.ambient_intensity);
   frame.shadow_bias = lights.shadow_bias;
   frame.local_light_count =
     static_cast<uint32_t>(std::min<size_t>(lights.local_lights.size(), kFallbackLocalLights));

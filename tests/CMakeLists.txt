@@ -42,6 +42,10 @@ hierro_compile_slang(compute_canvas_2d
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/compute_canvas_2d.slang
   ENTRIES compMain
   NO_EMBED)
+hierro_compile_slang(cubemap_test
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/cubemap_test.slang
+  ENTRIES compMain
+  NO_EMBED)
 
 add_executable(hierro_test_scene2d test_scene2d.cpp)
 target_link_libraries(hierro_test_scene2d PRIVATE hierro::scene2d hierro::ui)
@@ -90,6 +94,13 @@ hierro_add_test(staging test_staging.cpp)
 hierro_add_test(resources test_resources.cpp)
 target_link_libraries(hierro_test_resources PRIVATE hierro::vulkan_native)
 target_include_directories(hierro_test_resources PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
+add_dependencies(hierro_test_resources hierro_shader_cubemap_test)
+add_custom_command(TARGET hierro_test_resources POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${CMAKE_BINARY_DIR}/shaders/cubemap_test.spv
+    ${CMAKE_BINARY_DIR}/shaders/cubemap_test.bindless.spv
+    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
 hierro_add_test(snapshot test_snapshot.cpp)
 hierro_add_test(compute test_compute.cpp)
 add_dependencies(hierro_test_compute hierro_shader_fill hierro_shader_fill_image hierro_shader_buffer_copy)

@@ -51,11 +51,16 @@ hierro::StatusOr<std::unique_ptr<Image>> Image::init(GpuContext& gpu, vk::ImageC
     aspect_flags = vk::ImageAspectFlagBits::eDepth;
   }
 
+  const bool cubemap = (info.flags & vk::ImageCreateFlagBits::eCubeCompatible)
+    == vk::ImageCreateFlagBits::eCubeCompatible;
+  const uint32_t layer_count = cubemap ? info.arrayLayers : 1u;
   image->image_view_info = vk::ImageViewCreateInfo()
                              .setImage(image->image)
-                             .setViewType(vk::ImageViewType::e2D)
+                             .setViewType(cubemap ? vk::ImageViewType::eCube : vk::ImageViewType::e2D)
                              .setFormat(info.format)
-                             .setSubresourceRange({ aspect_flags, 0, info.mipLevels, 0, 1 });
+                             .setSubresourceRange(
+                               { aspect_flags, 0, info.mipLevels, 0, layer_count }
+                             );
 
   VK_ASSIGN_OR_RETURN(
     image->image_view,

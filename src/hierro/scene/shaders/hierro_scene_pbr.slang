@@ -1,7 +1,6 @@
 #pragma once
 
 #include "bindless.slang"
-#include "hierro_scene_sky.slang"
 #include "hierro_scene_lights.slang"
 
 // Shared PBR primitives used by forward and deferred lighting.
@@ -142,6 +141,16 @@ float3 fresnel_schlick(float3 f0, float vdot_h) {
   return f0 + (1.0 - f0) * pow(saturate(1.0 - vdot_h), 5.0);
 }
 
+// Karis' analytic split-sum approximation, avoiding an external BRDF LUT.
+float3 env_brdf_approx(float3 f0, float roughness, float ndotv) {
+  const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
+  const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
+  const float4 r = roughness * c0 + c1;
+  const float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
+  const float2 ab = float2(-1.04, 1.04) * a004 + r.zw;
+  return f0 * ab.x + ab.y;
+}
+
 float3 diffuse_lambert(float3 albedo) {
   return albedo / 3.14159265359;
 }
@@ -182,17 +191,6 @@ float3 eval_diffuse(
     return diffuse_lambert(albedo);
   }
   return diffuse_eon(albedo, roughness, ndotl, ndotv, ldotv);
-}
-
-float diffuse_ibl_factor(float roughness, float ndotv, uint diffuse_model) {
-  if (diffuse_model == 1u) {
-    const float fd90 = 0.5 + 2.0 * roughness * ndotv * ndotv;
-    return 1.0 + (fd90 - 1.0) * pow(1.0 - saturate(ndotv), 5.0);
-  }
-  if (diffuse_model == 2u) {
-    return 1.0;
-  }
-  return lerp(1.0, 1.0 / (1.0 + roughness * roughness), pow(1.0 - saturate(ndotv), 2.0));
 }
 
 float3 gtao_multi_bounce(float ao, float3 albedo) {
@@ -349,43 +347,11 @@ float3 eval_local_lights(
   return result;
 }
 
-float3 environment_lighting(
+float3 ambient_lighting(
   float3 albedo,
   float metallic,
-  float roughness,
-  float3 f0,
-  float3 normal,
-  float3 view_dir,
-  float3 sky_zenith,
-  float3 sky_horizon,
-  float3 ground_color,
-  float3 sun_dir,
-  float3 sun_color,
-  float ibl_intensity,
-  uint diffuse_model
+  float3 ambient_color,
+  float ambient_intensity
 ) {
-  const float3 reflected = reflect(-view_dir, normal);
-  const float3 sky = sample_sky_radiance(
-    reflected,
-    roughness,
-    sky_zenith,
-    sky_horizon,
-    ground_color,
-    sun_dir,
-    sun_color
-  );
-  const float ndotv = saturate(dot(normal, view_dir));
-  const float3 specular_single = sky * env_brdf_approx(f0, roughness, ndotv);
-  const float e_ss = env_brdf_approx(float3(1.0, 1.0, 1.0), roughness, ndotv).x;
-  const float e_ms = saturate(1.0 - e_ss);
-  const float3 f_avg = f0 + (1.0 - f0) / 21.0;
-  const float3 specular_multi =
-    specular_single * f_avg / max(1.0 - e_ms * f_avg, 1e-4);
-  const float3 specular = specular_single + specular_multi;
-  const float3 specular_energy = saturate(env_brdf_approx(f0, roughness, ndotv));
-  const float3 diffuse_energy = saturate(1.0 - specular_energy);
-  const float3 irradiance = environment_irradiance(normal, sky_zenith, sky_horizon, ground_color);
-  const float3 diffuse = irradiance * albedo * (1.0 - metallic) * diffuse_energy
-    * diffuse_ibl_factor(roughness, ndotv, diffuse_model);
-  return (diffuse + specular) * ibl_intensity;
+  return albedo * (1.0 - metallic) * ambient_color * ambient_intensity;
 }

@@ -25,16 +25,14 @@ namespace {
     glm::vec4 camera_params { 0.1f, 100.f, 1.f, 1.f };
     glm::vec4 sun_direction { 0.f, 1.f, 0.f, 0.02f };
     glm::vec4 sun_color { 0.f };
-    glm::vec4 sky_zenith { 0.f };
-    glm::vec4 sky_horizon { 0.f };
-    glm::vec4 ground_color { 0.f };
+    glm::vec4 background_color { 0.08f, 0.10f, 0.14f, 1.f };
     glm::vec4 params { 2.f, 1.f, 1.f, 0.f };
     glm::vec4 params1 { 0.f, 800.f, 600.f, 0.f };
     std::array<LocalLightData, FrameLights::kMaxLocalLights> local_lights {};
   };
 
-  static_assert(sizeof(RayTraceUbo) == 16656);
-  static_assert(offsetof(RayTraceUbo, local_lights) == 272);
+  static_assert(sizeof(RayTraceUbo) == 16624);
+  static_assert(offsetof(RayTraceUbo, local_lights) == 240);
 
   struct RayTracePush {
     GpuAddress instances = 0;
@@ -79,9 +77,9 @@ namespace {
     hash = hash_value(hash, lights.directional_dir);
     hash = hash_value(hash, lights.directional_color);
     hash = hash_value(hash, lights.directional_intensity);
-    hash = hash_value(hash, environment.sky_zenith);
-    hash = hash_value(hash, environment.sky_horizon);
-    hash = hash_value(hash, environment.ground_color);
+    hash = hash_value(hash, environment.ambient_color);
+    hash = hash_value(hash, environment.ambient_intensity);
+    hash = hash_value(hash, environment.background_color);
     return hash;
   }
 
@@ -263,9 +261,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
         );
         ubo.sun_direction = glm::vec4(sun_dir, settings.sun_angular_radius);
         ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
-        ubo.sky_zenith = glm::vec4(environment.sky_zenith, 0.f);
-        ubo.sky_horizon = glm::vec4(environment.sky_horizon, 0.f);
-        ubo.ground_color = glm::vec4(environment.ground_color, 0.f);
+        ubo.background_color = glm::vec4(environment.background_color, 1.f);
         ubo.params = glm::vec4(
           float(std::clamp(settings.max_bounces, 1u, 4u)),
           float(std::clamp(settings.samples_per_pixel, 1u, 4u)),

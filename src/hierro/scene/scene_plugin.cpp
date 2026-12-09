@@ -436,7 +436,7 @@ hierro::Status ScenePlugin::build(App& app) {
           ui.text("FOV: " + std::to_string(camera->fov_y_deg));
         }
         if (auto* environment = w.try_resource<Environment>(); environment) {
-          ui.slider_float("IBL intensity", environment->ibl_intensity, 0.f, 2.f);
+          ui.slider_float("Ambient intensity", environment->ambient_intensity, 0.f, 2.f);
           const std::array<std::string_view, 3> diffuse_models { "Eon", "Burley", "Lambert" };
           int diffuse_model = static_cast<int>(environment->diffuse_model);
           if (ui.combo("Diffuse model", diffuse_model, diffuse_models)) {

@@ -20,7 +20,7 @@ hierro_compile_slang(hierro_scene_mesh
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_mesh.slang
   ENTRIES vertMain fragMain fragMaskMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_pbr.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_skinning.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_pbr.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_skinning.slang)
 hierro_compile_slang(hierro_scene_unlit
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_unlit.slang
   ENTRIES vertMain fragMain
@@ -34,7 +34,7 @@ hierro_compile_slang(hierro_scene_skybox
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_skybox.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 hierro_compile_slang(hierro_scene_shadow
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_shadow.slang
   ENTRIES vertMain fragMaskMain
@@ -95,7 +95,7 @@ hierro_compile_slang(hierro_scene_tonemap
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_tonemap.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 hierro_compile_slang(hierro_scene_hiz
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_hiz.slang
   ENTRIES vertMain fragMain
@@ -134,7 +134,7 @@ hierro_compile_slang(hierro_scene_raytrace_sw
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_sw.slang
   ENTRIES compMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_types.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_sw_trace.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_types.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_sw_trace.slang)
 hierro_compile_slang(hierro_scene_raytrace_copy
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_copy.slang
   ENTRIES compMain
@@ -148,7 +148,7 @@ if(HIERRO_ENABLE_HW_RAYTRACE_SHADERS)
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_hw.slang
     ENTRIES compMain
     TARGET hierro_scene
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sky.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_types.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_hw_trace.slang ${HIERRO_ROOT_DIR}/src/hierro/render/shaders/bindless_rt.slang
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_raytrace_common.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_lights.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_types.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_rt_hw_trace.slang ${HIERRO_ROOT_DIR}/src/hierro/render/shaders/bindless_rt.slang
     EXTRA_FLAGS -capability SPV_KHR_ray_query)
   foreach(ss_fallback ssr ssgi)
     hierro_compile_slang(hierro_scene_${ss_fallback}_rt_fallback_hw

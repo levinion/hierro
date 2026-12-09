@@ -745,7 +745,7 @@ hierro::Status run_gltf_import() {
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color);
   RETURN_IF_ERROR(app.finish());
-  app.world().resource<hierro::Environment>().ibl_intensity = 0.f;
+  app.world().resource<hierro::Environment>().ambient_intensity = 0.f;
 
   ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), gltf_path));
   const auto second_gltf_path = directory / "triangle_two.gltf";

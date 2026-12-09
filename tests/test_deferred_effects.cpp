@@ -152,8 +152,7 @@ hierro::Status setup_external_scene(hierro::World& world) {
   light.cast_shadows = false;
   world.spawn(light);
   auto& environment = world.resource<hierro::Environment>();
-  environment.ibl_intensity = 0.8f;
-  environment.draw_skybox = false;
+  environment.ambient_intensity = 0.8f;
   environment.diffuse_model = hierro::DiffuseModel::Eon;
   return hierro::Ok();
 }

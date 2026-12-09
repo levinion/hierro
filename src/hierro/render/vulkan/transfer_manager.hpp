@@ -45,6 +45,15 @@ public:
     uint32_t mip_levels,
     vk::Format format
   );
+  // Uploads optional [mip * 6 + face] cube subresources. Missing texels are
+  // zero-filled and missing mips are generated from the previous level.
+  hierro::Status upload_cubemap_image(
+    vk::Image image,
+    uint32_t face_size,
+    uint32_t mip_levels,
+    vk::Format format,
+    std::span<const std::span<const uint8_t>> mip_face_data
+  );
   // Replaces mip 0 of an already sampled image without recreating it.
   hierro::Status update_texture(Texture& texture, vk::Buffer staging_buffer);
 

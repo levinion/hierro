@@ -37,11 +37,25 @@ struct TextureDesc {
   TextureFilter filter = TextureFilter::eLinear;
 };
 
+struct CubemapDesc {
+  uint32_t face_size = 0; // width == height for mip 0
+  uint32_t mip_levels = 1;
+  hierro::Format format = hierro::Format::eR16G16B16A16Sfloat;
+  TextureFilter filter = TextureFilter::eLinear;
+  // Optional initial face/mip uploads: layout [mip * 6 + face] (+X,-X,+Y,-Y,+Z,-Z),
+  // each span covering tightly packed texels for that mip level. Missing faces
+  // or mip levels are zero-filled; missing mips are generated from the previous
+  // level when mip 0 data is present.
+  std::span<const std::span<const uint8_t>> mip_face_data {};
+};
+
 struct TextureInfo {
   uint32_t width = 0;
   uint32_t height = 0;
   hierro::Format format = hierro::Format::eUndefined;
   uint32_t texel_bytes = 0;
+  uint32_t mip_levels = 1;
+  bool is_cubemap = false;
 };
 
 class Texture {
@@ -60,6 +74,9 @@ public:
   // Single-mip, clamp-to-edge, linear-filtered texture from raw pixels.
   static hierro::StatusOr<std::unique_ptr<Texture>>
   create(Renderer& renderer, const TextureDesc& desc, bool mipmapped = false);
+  // Cube-compatible image with six layers and optional mip/face uploads.
+  static hierro::StatusOr<std::unique_ptr<Texture>>
+  create_cubemap(Renderer& renderer, const CubemapDesc& desc);
 
   const TextureInfo& info() const;
   hierro::StatusOr<TextureHandles> handles();
