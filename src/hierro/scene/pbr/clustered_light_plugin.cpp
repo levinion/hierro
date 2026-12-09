@@ -155,6 +155,7 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
     world.insert_resource<FrameClusteredLights>(FrameClusteredLights {});
 
     auto& pass = graph.add_pass("clustered_light_cull");
+    pass.set_phase(render_phases::kPrepare);
     for (const auto id : this->state_->light_ids) {
       pass.read_buffer(id);
     }

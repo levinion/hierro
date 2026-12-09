@@ -115,6 +115,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       }
 
       auto& pass = graph.add_pass("secondary_cam_" + spec.image_name);
+      pass.set_phase(render_phases::kMainOpaque);
       for (uint32_t i = 0; i < shadow_count; ++i) {
         pass.read(shadow_maps[i]);
       }
@@ -297,6 +298,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
         continue;
       }
       auto& skybox = graph.add_pass("secondary_sky_" + spec.image_name);
+      skybox.set_phase(render_phases::kSkybox);
       skybox.write_color(ColorAttachment { color, LoadOp::eLoad, {} });
       skybox.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
       RETURN_IF_ERROR(skybox.attach_pipeline(

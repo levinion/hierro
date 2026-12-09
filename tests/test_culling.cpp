@@ -23,10 +23,7 @@ hierro::Status setup_frustum_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("frustum test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(
-    auto mesh,
-    render->resources().add_mesh("frustum_cube", hierro::MeshData::cube())
-  );
+  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "frustum_cube"));
   auto& state = world.insert_resource<FrustumSceneState>();
   state.front = world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, -2.f } },
@@ -52,14 +49,13 @@ hierro::Status setup_occlusion_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("occlusion test requires RenderPlugin");
   }
-  auto& resources = render->resources();
   ASSIGN_OR_RETURN(
     auto plate_mesh,
-    resources.add_mesh("occlusion_plate", hierro::MeshData::quad())
+    hierro::add_mesh(world, hierro::MeshData::quad(), "occlusion_plate")
   );
   ASSIGN_OR_RETURN(
     auto hidden_mesh,
-    resources.add_mesh("occlusion_hidden", hierro::MeshData::cube())
+    hierro::add_mesh(world, hierro::MeshData::cube(), "occlusion_hidden")
   );
   auto& state = world.insert_resource<OcclusionSceneState>();
   state.plate = world.spawn(
@@ -82,10 +78,7 @@ hierro::Status setup_wall_self_occlusion_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("wall occlusion test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(
-    auto wall_mesh,
-    render->resources().add_mesh("wall_self", hierro::MeshData::cube())
-  );
+  ASSIGN_OR_RETURN(auto wall_mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "wall_self"));
   auto& state = world.insert_resource<WallSelfOcclusionState>();
   state.wall = world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, 0.f }, .scale = { 6.f, 6.f, 0.4f } },
@@ -268,9 +261,11 @@ hierro::Status setup_hiz_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("Hi-Z test requires RenderPlugin");
   }
-  auto& resources = render->resources();
-  ASSIGN_OR_RETURN(auto wall_mesh, resources.add_mesh("hiz_wall", hierro::MeshData::quad()));
-  ASSIGN_OR_RETURN(auto hidden_mesh, resources.add_mesh("hiz_hidden", hierro::MeshData::cube()));
+  ASSIGN_OR_RETURN(auto wall_mesh, hierro::add_mesh(world, hierro::MeshData::quad(), "hiz_wall"));
+  ASSIGN_OR_RETURN(
+    auto hidden_mesh,
+    hierro::add_mesh(world, hierro::MeshData::cube(), "hiz_hidden")
+  );
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial wall_material;
   wall_material.base_color = { 0.2f, 0.2f, 0.2f, 1.f };
@@ -365,11 +360,13 @@ hierro::Status setup_hiz_large_projection_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("large Hi-Z projection test requires RenderPlugin");
   }
-  auto& resources = render->resources();
-  ASSIGN_OR_RETURN(auto wall_mesh, resources.add_mesh("hiz_large_wall", hierro::MeshData::quad()));
+  ASSIGN_OR_RETURN(
+    auto wall_mesh,
+    hierro::add_mesh(world, hierro::MeshData::quad(), "hiz_large_wall")
+  );
   ASSIGN_OR_RETURN(
     auto hidden_mesh,
-    resources.add_mesh("hiz_large_hidden", hierro::MeshData::cube())
+    hierro::add_mesh(world, hierro::MeshData::cube(), "hiz_large_hidden")
   );
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial wall_material;

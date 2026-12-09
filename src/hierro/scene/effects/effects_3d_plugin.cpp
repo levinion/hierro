@@ -526,6 +526,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
     const SampleCount samples = msaa_target ? graph.image_samples(*msaa_target) : SampleCount::e1;
 
     auto& pass = graph.add_pass("effects_3d");
+    pass.set_phase(render_phases::kTransparent);
     pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
     if (depth_target) {
       pass.write_depth(DepthAttachment { *depth_target, LoadOp::eLoad, 1.f, 0 });

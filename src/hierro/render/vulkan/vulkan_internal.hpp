@@ -146,6 +146,7 @@ struct Pass::Impl {
   ImageId copy_dst = INVALID_IMAGE_ID;
   bool preserve = false;
   bool enabled = true;
+  std::optional<int32_t> phase;
   std::vector<ImageId> image_reads;
   ImageId dynamic_read = INVALID_IMAGE_ID;
   std::vector<ImageId> image_writes;

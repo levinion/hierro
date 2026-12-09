@@ -212,6 +212,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
                                     bool scene_input = false
                                   ) {
         auto& pass = graph.add_pass(name);
+        pass.set_phase(render_phases::kPostProcess);
         if (scene_input) {
           pass.set_dynamic_read(src);
         } else {
@@ -294,6 +295,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
     }
 
     auto& tonemap = graph.add_pass("post_tonemap");
+    tonemap.set_phase(render_phases::kPostProcess);
     tonemap.set_dynamic_read(*input_color);
     if (has_bloom) {
       tonemap.read(up[0]);

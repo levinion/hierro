@@ -14,7 +14,7 @@ hierro::Status run_material_tint_extract() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
   hierro::World world;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("tint_triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(world, resources, "tint_triangle", make_triangle()));
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial base;
   base.base_color = { 0.2f, 0.4f, 0.6f, 1.f };

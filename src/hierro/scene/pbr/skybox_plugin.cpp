@@ -91,9 +91,8 @@ hierro::Status SkyboxPlugin::build(App& app) {
           return hierro::Ok();
         }
         const auto camera = scene_internal::find_primary_camera_entity(world);
-        const auto* skybox = camera != entt::null
-          ? world.registry().try_get<Skybox>(camera)
-          : nullptr;
+        const auto* skybox =
+          camera != entt::null ? world.registry().try_get<Skybox>(camera) : nullptr;
         if (auto* pass = render->graph().find_pass("mesh_skybox"); pass) {
           pass->set_enabled(skybox && skybox->enabled);
         }
@@ -117,6 +116,7 @@ hierro::Status SkyboxPlugin::build(App& app) {
 
     const auto msaa_color = graph.find_image(std::string(graph_slots::kMsaaColor));
     auto& skybox = graph.add_pass("mesh_skybox");
+    skybox.set_phase(render_phases::kSkybox);
     if (msaa_color) {
       skybox.write_color(ColorAttachment { *msaa_color, LoadOp::eLoad, {}, *color_target });
     } else {

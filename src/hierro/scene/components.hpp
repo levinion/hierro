@@ -4,6 +4,7 @@
 #include "hierro/core/hierarchy.hpp"
 #include "hierro/core/types.hpp"
 #include "hierro/render/texture_asset.hpp"
+#include "hierro/render/mesh_asset.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -126,7 +127,7 @@ struct StandardMaterial {
 using MaterialHandle = Handle<StandardMaterial>;
 
 struct MeshRenderer {
-  MeshHandle mesh;
+  Handle<MeshAsset> mesh {};
   MaterialHandle material {};
   bool visible = true;
 };

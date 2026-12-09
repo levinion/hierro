@@ -655,6 +655,7 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
     RenderDevice * render,
     world.require_resource<RenderDevice>("build_gltf_asset requires RenderPlugin")
   );
+  (void)retain_resources;
   auto& renderer = render->get_renderer();
   auto& resources = render->resources();
   auto& material_assets = world.ensure_resource<Assets<StandardMaterial>>();
@@ -682,52 +683,52 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
   std::unordered_map<uint64_t, Handle<TextureAsset>> texture_cache;
   const auto upload_texture =
     [&](const ParsedTextureRef& ref) -> hierro::StatusOr<Handle<TextureAsset>> {
-      if (ref.image_index == UINT32_MAX) {
-        return Handle<TextureAsset> {};
+    if (ref.image_index == UINT32_MAX) {
+      return Handle<TextureAsset> {};
+    }
+    if (ref.image_index >= parsed.images.size()) {
+      return hierro::Internal("glTF texture references an invalid image");
+    }
+    const auto& image = parsed.images[ref.image_index];
+    if (!image.valid()) {
+      return hierro::IoError("glTF texture image was not decoded");
+    }
+    const uint64_t key = (uint64_t(ref.image_index) << 1u) | (ref.srgb ? 1u : 0u);
+    if (const auto found = texture_cache.find(key); found != texture_cache.end()) {
+      return found->second;
+    }
+    const auto format = ref.srgb ? Format::eR8G8B8A8Srgb : Format::eR8G8B8A8Unorm;
+    const auto name =
+      scoped_name("image_" + std::to_string(ref.image_index) + (ref.srgb ? "_srgb" : "_linear"));
+    if (const auto existing = resources.find_texture(name); existing.valid()) {
+      const auto texture =
+        register_texture_asset(world, existing, image.width, image.height, format);
+      if (!texture.valid()) {
+        return hierro::Internal("glTF could not register an existing texture asset");
       }
-      if (ref.image_index >= parsed.images.size()) {
-        return hierro::Internal("glTF texture references an invalid image");
-      }
-      const auto& image = parsed.images[ref.image_index];
-      if (!image.valid()) {
-        return hierro::IoError("glTF texture image was not decoded");
-      }
-      const uint64_t key = (uint64_t(ref.image_index) << 1u) | (ref.srgb ? 1u : 0u);
-      if (const auto found = texture_cache.find(key); found != texture_cache.end()) {
-        return found->second;
-      }
-      const auto format = ref.srgb ? Format::eR8G8B8A8Srgb : Format::eR8G8B8A8Unorm;
-      const auto name =
-        scoped_name("image_" + std::to_string(ref.image_index) + (ref.srgb ? "_srgb" : "_linear"));
-      if (const auto existing = resources.find_texture(name); existing.valid()) {
-        const auto texture =
-          register_texture_asset(world, existing, image.width, image.height, format);
-        if (!texture.valid()) {
-          return hierro::Internal("glTF could not register an existing texture asset");
-        }
-        texture_cache.emplace(key, texture);
-        asset.textures.push_back(texture);
-        return texture;
-      }
-      ASSIGN_OR_RETURN(
-        auto texture,
-        Texture::create(
-          renderer,
-          TextureDesc { image.width, image.height, format, image.rgba.data() },
-          true
-        )
-      );
-      ASSIGN_OR_RETURN(auto handle, resources.add_texture(name, std::move(texture)));
-      const auto texture_asset =
-        register_texture_asset(world, handle, image.width, image.height, format);
-      if (!texture_asset.valid()) {
-        (void)resources.destroy(handle);
-        return hierro::Internal("glTF could not register the uploaded texture asset");
-      }
-      texture_cache.emplace(key, texture_asset);
-      asset.textures.push_back(texture_asset);
-      return texture_asset;
-    };
+      texture_cache.emplace(key, texture);
+      asset.textures.push_back(texture);
+      return texture;
+    }
+    ASSIGN_OR_RETURN(
+      auto texture,
+      Texture::create(
+        renderer,
+        TextureDesc { image.width, image.height, format, image.rgba.data() },
+        true
+      )
+    );
+    ASSIGN_OR_RETURN(auto handle, resources.add_texture(name, std::move(texture)));
+    const auto texture_asset =
+      register_texture_asset(world, handle, image.width, image.height, format);
+    if (!texture_asset.valid()) {
+      (void)resources.destroy(handle);
+      return hierro::Internal("glTF could not register the uploaded texture asset");
+    }
+    texture_cache.emplace(key, texture_asset);
+    asset.textures.push_back(texture_asset);
+    return texture_asset;
+  };
 
   asset.materials.reserve(parsed.materials.size());
   for (const auto& source : parsed.materials) {
@@ -748,14 +749,11 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
     asset.materials.push_back(material_assets.add(std::move(material)));
   }
 
-  std::vector<MeshHandle> mesh_handles(parsed.meshes.size());
+  std::vector<Handle<MeshAsset>> mesh_handles(parsed.meshes.size());
   asset.meshes.reserve(parsed.meshes.size());
   for (size_t i = 0; i < parsed.meshes.size(); ++i) {
     auto& source = parsed.meshes[i];
-    ASSIGN_OR_RETURN(
-      mesh_handles[i],
-      resources.add_mesh(scoped_name(source.name), std::move(source.data))
-    );
+    ASSIGN_OR_RETURN(mesh_handles[i], add_mesh(world, source.data, scoped_name(source.name)));
     asset.meshes.push_back(mesh_handles[i]);
   }
 
@@ -828,13 +826,6 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
     }
   }
 
-  if (retain_resources) {
-    for (const auto mesh : asset.meshes) {
-      resources.retain(mesh);
-    }
-    // Textures are owned by their TextureAsset entries, which retain the GPU
-    // handle once and survive independent of any single GltfAsset instance.
-  }
   return asset;
 }
 

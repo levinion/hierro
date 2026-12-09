@@ -228,6 +228,19 @@ bool Pass::enabled() const {
   return this->impl_->enabled;
 }
 
+Pass& Pass::set_phase(int32_t phase) {
+  if (this->impl_->phase == phase) {
+    return *this;
+  }
+  this->impl_->phase = phase;
+  this->invalidate_graph();
+  return *this;
+}
+
+std::optional<int32_t> Pass::phase() const {
+  return this->impl_->phase;
+}
+
 hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
   RenderContext& ctx,
   hierro::Extent2D pass_extent,

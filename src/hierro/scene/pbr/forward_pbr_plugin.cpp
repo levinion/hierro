@@ -85,6 +85,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     }
 
     auto& pass = graph.add_pass("mesh_render");
+    pass.set_phase(render_phases::kMainOpaque);
     const std::array<std::string_view, 5> cluster_buffer_names { "scene.cluster_grid",
                                                                  "scene.cluster_indices",
                                                                  "scene.cluster_lights.0",
@@ -138,6 +139,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     );
 
     auto& phase2 = graph.add_pass("mesh_render_phase2");
+    phase2.set_phase(render_phases::kMainOpaque);
     phase2.write_color(
       ColorAttachment {
         pass_color,

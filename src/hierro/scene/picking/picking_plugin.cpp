@@ -139,7 +139,8 @@ std::optional<PickingHit> raycast_scene(World& world, const Ray& ray, RenderLaye
     if (!entity_layers.intersects(layers)) {
       continue;
     }
-    const auto bounds = resources.mesh_bounds(renderer.mesh);
+    const auto mesh = resolve_mesh_handle(world, renderer.mesh);
+    const auto bounds = resources.mesh_bounds(mesh);
     if (!bounds) {
       continue;
     }
@@ -152,7 +153,7 @@ std::optional<PickingHit> raycast_scene(World& world, const Ray& ray, RenderLaye
       continue;
     }
 
-    const auto* cpu = resources.cpu_geometry(renderer.mesh);
+    const auto* cpu = resources.cpu_geometry(mesh);
     if (!cpu || cpu->positions.empty() || cpu->indices.size() < 3) {
       if (aabb_enter < closest_distance) {
         closest_distance = aabb_enter;
@@ -350,7 +351,8 @@ hierro::Status PickingPlugin::build(App& app) {
         && registry.all_of<WorldTransform, MeshRenderer>(entity)
       ) {
         const auto& renderer = registry.get<MeshRenderer>(entity);
-        if (const auto bounds = render->resources().mesh_bounds(renderer.mesh); bounds) {
+        const auto mesh = resolve_mesh_handle(world, renderer.mesh);
+        if (const auto bounds = render->resources().mesh_bounds(mesh); bounds) {
           glm::vec3 world_min {};
           glm::vec3 world_max {};
           world_bounds(*bounds, registry.get<WorldTransform>(entity).matrix, world_min, world_max);

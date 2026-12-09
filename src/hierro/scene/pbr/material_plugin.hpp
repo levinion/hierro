@@ -32,7 +32,7 @@ namespace hierro {
 
 template<typename M>
 struct MaterialMesh {
-  MeshHandle mesh;
+  Handle<MeshAsset> mesh {};
   Handle<M> material;
   bool visible = true;
 };
@@ -204,7 +204,8 @@ public:
             if (!material) {
               continue;
             }
-            auto address = resources.mesh_address(mesh.mesh);
+            const auto mesh_handle = resolve_mesh_handle(world, mesh.mesh);
+            auto address = resources.mesh_address(mesh_handle);
             if (!address) {
               continue;
             }
@@ -255,6 +256,7 @@ public:
       const SampleCount samples = use_msaa ? graph.image_samples(*msaa) : SampleCount::e1;
 
       auto& pass = graph.add_pass("custom_material_" + std::to_string(entt::type_hash<M>::value()));
+      pass.set_phase(render_phases::kTransparent);
       if (use_msaa) {
         pass.write_color(ColorAttachment { *msaa, LoadOp::eLoad, {}, *hdr });
       } else {

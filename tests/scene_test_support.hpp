@@ -37,6 +37,16 @@ struct ScenePush {
   alignas(16) glm::vec4 base_color { 1.f };
 };
 
+[[maybe_unused]] hierro::StatusOr<hierro::Handle<hierro::MeshAsset>> make_mesh_asset(
+  hierro::World& world,
+  hierro::ResourceManager& resources,
+  std::string_view name,
+  hierro::MeshData data
+) {
+  ASSIGN_OR_RETURN(auto handle, resources.add_mesh(name, std::move(data)));
+  return hierro::register_mesh_asset(world, handle);
+}
+
 [[maybe_unused]] hierro::MeshData make_triangle() {
   hierro::MeshData mesh;
   mesh.vertices = {
@@ -109,7 +119,7 @@ struct IntegrationState {
   if (!render) {
     return hierro::FailedPrecondition("plugin integration requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, make_triangle(), "triangle"));
 
   auto& registry = world.registry();
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
@@ -165,7 +175,7 @@ struct MeshPluginState {
   if (!render) {
     return hierro::FailedPrecondition("mesh plugin test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, make_triangle(), "triangle"));
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial red;
   red.base_color = { 1.f, 0.f, 0.f, 1.f };

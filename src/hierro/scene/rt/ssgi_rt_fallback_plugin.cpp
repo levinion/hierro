@@ -100,6 +100,7 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
         graph.bind_image(std::string(graph_slots::kSsgiRaw), merged);
 
         auto& pass = graph.add_pass("ssgi_rt_fallback");
+        pass.set_phase(render_phases::kPostLighting);
         pass.read(*raw, hiz_input);
         if (normal) {
           pass.read(*normal);

@@ -175,6 +175,7 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
 
     auto* world_ptr = &world;
     auto& pass = graph.add_pass("occlusion_query");
+    pass.set_phase(render_phases::kMainOpaque);
     pass.write_depth(DepthAttachment { *depth, LoadOp::eLoad, 1.f, 0 });
     RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,

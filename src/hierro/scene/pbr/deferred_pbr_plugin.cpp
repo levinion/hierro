@@ -176,6 +176,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
 
     if (!external_gbuffer) {
       auto& gbuffer = graph.add_pass("deferred_gbuffer");
+      gbuffer.set_phase(render_phases::kGBuffer);
       gbuffer.write_color(ColorAttachment { g_albedo, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_normal, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_emissive, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
@@ -199,6 +200,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         )
       );
       auto& gbuffer_phase2 = graph.add_pass("deferred_gbuffer_phase2");
+      gbuffer_phase2.set_phase(render_phases::kGBuffer);
       gbuffer_phase2
         .write_color(ColorAttachment { g_albedo, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_normal, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
@@ -325,6 +327,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     }
 
     auto& lighting = graph.add_pass("deferred_lighting");
+    lighting.set_phase(render_phases::kMainOpaque);
     const std::array<std::string_view, 5> cluster_buffer_names {
       "scene.cluster_grid",     "scene.cluster_indices",  "scene.cluster_lights.0",
       "scene.cluster_lights.1", "scene.cluster_lights.2",
@@ -415,11 +418,9 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           this->config_.clear_color[2],
           this->config_.clear_color[3]
         );
-        ubo.ambient_color =
-          glm::vec4(environment.ambient_color, environment.ambient_intensity);
+        ubo.ambient_color = glm::vec4(environment.ambient_color, environment.ambient_intensity);
         ubo.sh_irradiance = environment_map.sh_irradiance;
-        ubo.env_cubemap_tex =
-          environment_map.valid ? environment_map.cubemap.texture : UINT32_MAX;
+        ubo.env_cubemap_tex = environment_map.valid ? environment_map.cubemap.texture : UINT32_MAX;
         ubo.env_cubemap_sampler =
           environment_map.valid ? environment_map.cubemap.sampler : UINT32_MAX;
         ubo.env_max_mip = environment_map.valid ? environment_map.max_mip : 0.f;

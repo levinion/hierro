@@ -7,6 +7,7 @@
 #include "hierro/scene/environment_map.hpp"
 #include "hierro/scene/gltf_loader.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/render/mesh_asset.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include <algorithm>
@@ -25,16 +26,8 @@ MaterialHandle add_material(World& world, StandardMaterial material) {
   return world.ensure_resource<Assets<StandardMaterial>>().add(std::move(material));
 }
 
-hierro::StatusOr<MeshHandle> add_mesh(World& world, const MeshData& data) {
-  auto* render = world.try_resource<RenderDevice>();
-  if (!render) {
-    return hierro::FailedPrecondition("add_mesh requires RenderDevice");
-  }
-  return render->resources().upload_mesh(data);
-}
-
 entt::entity
-spawn_mesh(World& world, Transform transform, MeshHandle mesh, MaterialHandle material) {
+spawn_mesh(World& world, Transform transform, Handle<MeshAsset> mesh, MaterialHandle material) {
   return world.spawn(std::move(transform), MeshRenderer { mesh, material, true });
 }
 
@@ -60,7 +53,6 @@ namespace {
 
 struct ScenePlugin::State {
   struct Binding {
-    MeshHandle mesh {};
     MaterialHandle material {};
   };
 
@@ -94,11 +86,6 @@ struct ScenePlugin::State {
     this->on_update_.release();
     this->on_destroy_.release();
     this->connected_ = false;
-  }
-
-  ResourceManager* resources(entt::registry& registry) {
-    auto* render = registry.ctx().find<RenderDevice>();
-    return render ? &render->resources() : nullptr;
   }
 
   Assets<StandardMaterial>* materials(entt::registry& registry) {
@@ -153,16 +140,12 @@ struct ScenePlugin::State {
 
   void bind(entt::registry& registry, entt::entity entity, const MeshRenderer& renderer) {
     auto& binding = this->bindings[entity];
-    if (binding.mesh == renderer.mesh && binding.material == renderer.material) {
+    if (binding.material == renderer.material) {
       return;
     }
-    if (auto* resources = this->resources(registry); resources) {
-      resources->retain(renderer.mesh);
-      this->retain_material(renderer.material);
-      resources->release(binding.mesh);
-      this->release_material(registry, binding.material);
-    }
-    binding = Binding { renderer.mesh, renderer.material };
+    this->retain_material(renderer.material);
+    this->release_material(registry, binding.material);
+    binding = Binding { renderer.material };
   }
 
   void on_construct(entt::registry& registry, entt::entity entity) {
@@ -182,10 +165,7 @@ struct ScenePlugin::State {
     if (found == this->bindings.end()) {
       return;
     }
-    if (auto* resources = this->resources(registry); resources) {
-      resources->release(found->second.mesh);
-      this->release_material(registry, found->second.material);
-    }
+    this->release_material(registry, found->second.material);
     this->bindings.erase(found);
   }
 
@@ -214,6 +194,7 @@ hierro::Status ScenePlugin::build(App& app) {
   world.register_required<SceneRoot, Transform>();
 
   app.world().ensure_resource<Assets<StandardMaterial>>();
+  app.world().ensure_resource<Assets<MeshAsset>>();
   app.world().ensure_resource<Assets<GltfAsset>>();
   app.world().ensure_resource<Assets<EnvironmentMapAsset>>();
   app.add_event<AssetEvent<GltfAsset>>();

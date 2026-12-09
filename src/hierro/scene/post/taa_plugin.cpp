@@ -107,63 +107,68 @@ hierro::Status TaaPlugin::build(App& app) {
     );
   });
   app.world().ensure_resource<FrameTemporalCamera>();
-  app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
-    auto* camera = world.try_resource<FrameCamera>();
-    if (!camera) {
-      return hierro::Ok();
-    }
-    const auto& state = world.resource<TaaState>();
-    auto* render = world.try_resource<RenderDevice>();
-    if (!state.active || !render) {
-      return hierro::Ok();
-    }
-    const auto camera_entity = scene_internal::find_primary_camera_entity(world);
-    const auto* settings = camera_entity != entt::null
-      ? world.registry().try_get<TemporalAntiAliasing>(camera_entity)
-      : nullptr;
-    auto& temporal = world.resource<FrameTemporalCamera>();
-    auto& graph = render->graph();
-    if (!settings || !settings->enabled) {
-      temporal.history_valid = false;
-      if (this->registered_) {
-        graph.bind_image(this->config_.output_color_name, this->input_color_);
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [this](World& world) -> hierro::Status {
+        auto* camera = world.try_resource<FrameCamera>();
+        if (!camera) {
+          return hierro::Ok();
+        }
+        const auto& state = world.resource<TaaState>();
+        auto* render = world.try_resource<RenderDevice>();
+        if (!state.active || !render) {
+          return hierro::Ok();
+        }
+        const auto camera_entity = scene_internal::find_primary_camera_entity(world);
+        const auto* settings = camera_entity != entt::null
+          ? world.registry().try_get<TemporalAntiAliasing>(camera_entity)
+          : nullptr;
+        auto& temporal = world.resource<FrameTemporalCamera>();
+        auto& graph = render->graph();
+        if (!settings || !settings->enabled) {
+          temporal.history_valid = false;
+          if (this->registered_) {
+            graph.bind_image(this->config_.output_color_name, this->input_color_);
+          }
+          if (auto* resolve = graph.find_pass("taa_resolve"); resolve) {
+            resolve->set_enabled(false);
+          }
+          if (auto* history = graph.find_pass("taa_copy_history"); history) {
+            history->set_enabled(false);
+          }
+          return hierro::Ok();
+        }
+        if (this->registered_) {
+          graph.bind_image(this->config_.output_color_name, this->output_color_);
+        }
+        if (auto* resolve = graph.find_pass("taa_resolve"); resolve) {
+          resolve->set_enabled(true);
+        }
+        if (auto* history = graph.find_pass("taa_copy_history"); history) {
+          history->set_enabled(true);
+        }
+        if (temporal.frame_index == 0) {
+          temporal.prev_view_proj_unjittered = camera->view_proj_unjittered;
+        }
+        const uint32_t sample_index = static_cast<uint32_t>(temporal.frame_index % 16) + 1;
+        const float jitter_x = halton(sample_index, 2) - 0.5f;
+        const float jitter_y = halton(sample_index, 3) - 0.5f;
+        glm::vec2 viewport(800.f, 600.f);
+        if (auto* render = world.try_resource<RenderDevice>(); render) {
+          const auto extent = render->get_renderer().get_extent();
+          if (extent.width > 0 && extent.height > 0) {
+            viewport = glm::vec2(float(extent.width), float(extent.height));
+          }
+        }
+        temporal.jitter_ndc = glm::vec2(jitter_x * 2.f / viewport.x, jitter_y * 2.f / viewport.y);
+        camera->proj[2][0] += temporal.jitter_ndc.x;
+        camera->proj[2][1] += temporal.jitter_ndc.y;
+        ++temporal.frame_index;
+        return hierro::Ok();
       }
-      if (auto* resolve = graph.find_pass("taa_resolve"); resolve) {
-        resolve->set_enabled(false);
-      }
-      if (auto* history = graph.find_pass("taa_copy_history"); history) {
-        history->set_enabled(false);
-      }
-      return hierro::Ok();
-    }
-    if (this->registered_) {
-      graph.bind_image(this->config_.output_color_name, this->output_color_);
-    }
-    if (auto* resolve = graph.find_pass("taa_resolve"); resolve) {
-      resolve->set_enabled(true);
-    }
-    if (auto* history = graph.find_pass("taa_copy_history"); history) {
-      history->set_enabled(true);
-    }
-    if (temporal.frame_index == 0) {
-      temporal.prev_view_proj_unjittered = camera->view_proj_unjittered;
-    }
-    const uint32_t sample_index = static_cast<uint32_t>(temporal.frame_index % 16) + 1;
-    const float jitter_x = halton(sample_index, 2) - 0.5f;
-    const float jitter_y = halton(sample_index, 3) - 0.5f;
-    glm::vec2 viewport(800.f, 600.f);
-    if (auto* render = world.try_resource<RenderDevice>(); render) {
-      const auto extent = render->get_renderer().get_extent();
-      if (extent.width > 0 && extent.height > 0) {
-        viewport = glm::vec2(float(extent.width), float(extent.height));
-      }
-    }
-    temporal.jitter_ndc = glm::vec2(jitter_x * 2.f / viewport.x, jitter_y * 2.f / viewport.y);
-    camera->proj[2][0] += temporal.jitter_ndc.x;
-    camera->proj[2][1] += temporal.jitter_ndc.y;
-    ++temporal.frame_index;
-    return hierro::Ok();
-  }).after<ExtractCoreSet>();
+    )
+    .after<ExtractCoreSet>();
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
@@ -200,6 +205,7 @@ hierro::Status TaaPlugin::build(App& app) {
     graph.bind_image(this->config_.output_color_name, taa_output);
 
     auto& resolve = graph.add_pass("taa_resolve");
+    resolve.set_phase(render_phases::kPostLighting);
     resolve.read(*input_color, *depth, taa_history);
     resolve.write_color(ColorAttachment { taa_output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
     RETURN_IF_ERROR(resolve.attach_pipeline(
@@ -261,10 +267,9 @@ hierro::Status TaaPlugin::build(App& app) {
       }
     );
 
-    graph.add_copy_pass("taa_copy_history", taa_output, taa_history);
-    if (auto* history = graph.find_pass("taa_copy_history"); history) {
-      history->set_enabled(false);
-    }
+    auto& history = graph.add_copy_pass("taa_copy_history", taa_output, taa_history);
+    history.set_phase(render_phases::kPostLighting);
+    history.set_enabled(false);
 
     this->input_color_ = *input_color;
     this->output_color_ = taa_output;

@@ -55,6 +55,20 @@ struct FrameEnvironmentMap {
   bool valid = false;
 };
 
+namespace render_phases {
+  inline constexpr int32_t kPrepare = 100; // Cluster cull, HiZ cull reset/phase1
+  inline constexpr int32_t kShadow = 200; // Cascaded shadow maps
+  inline constexpr int32_t kGBuffer = 300; // Deferred G-Buffer / HiZ build / phase2
+  inline constexpr int32_t kPreLighting = 400; // GTAO, ContactShadows
+  inline constexpr int32_t kMainOpaque = 500; // Forward PBR / Deferred Lighting / RayTrace
+  inline constexpr int32_t kSkybox = 600; // Skybox
+  // Transparent PBR, Effects3d, Gizmos3d, and custom materials.
+  inline constexpr int32_t kTransparent = 700;
+  inline constexpr int32_t kPostLighting = 800; // SSR, SSGI, TAA
+  inline constexpr int32_t kPostProcess = 900; // Bloom, Tonemap
+  inline constexpr int32_t kUiOverlay = 1000; // UI & Debug Overlay
+} // namespace render_phases
+
 namespace graph_slots {
   inline constexpr std::string_view kHdrColor = "scene.main_color";
   inline constexpr std::string_view kMainDepth = "scene.main_depth";

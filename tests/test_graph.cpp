@@ -584,6 +584,60 @@ hierro::Status run_resource_cycle_diagnostics() {
   return hierro::Ok();
 }
 
+hierro::Status run_phase_ordering() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  const auto target = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  graph.export_image(target);
+  std::vector<std::string> order;
+  auto record = [&](std::string name) {
+    return [&, name](hierro::RenderContext&) -> hierro::Status {
+      order.push_back(name);
+      return hierro::Ok();
+    };
+  };
+
+  auto& high = graph.add_pass("phase_900").write(target).on_execute(record("900"));
+  high.set_phase(900);
+  test::check(high.phase() == 900, "Pass reports its declarative phase");
+  auto& low = graph.add_pass("phase_400").write(target).on_execute(record("400"));
+  low.set_phase(400);
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "400", "900" }),
+    "phase ordering schedules ascending phases despite reverse registration order"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_phase_explicit_ordering() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  const auto target = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  graph.export_image(target);
+  std::vector<std::string> order;
+  auto record = [&](std::string name) {
+    return [&, name](hierro::RenderContext&) -> hierro::Status {
+      order.push_back(name);
+      return hierro::Ok();
+    };
+  };
+
+  auto& high = graph.add_pass("explicit_900").write(target).on_execute(record("900"));
+  high.set_phase(900);
+  auto& low = graph.add_pass("explicit_400").write(target).on_execute(record("400"));
+  low.set_phase(400);
+  low.after(high);
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    order == std::vector<std::string>({ "900", "400" }),
+    "explicit .after ordering wins over ascending phases"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -604,5 +658,7 @@ int main() {
   EXIT_IF_ERROR(run_dead_pass_culling());
   EXIT_IF_ERROR(run_dynamic_read());
   EXIT_IF_ERROR(run_resource_cycle_diagnostics());
+  EXIT_IF_ERROR(run_phase_ordering());
+  EXIT_IF_ERROR(run_phase_explicit_ordering());
   return test::report();
 }

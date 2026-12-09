@@ -7,6 +7,7 @@
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
 #include "hierro/ui/ui_components.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_hit_test.hpp"
@@ -289,6 +290,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
                                     uint32_t mode
                                   ) -> hierro::Status {
         auto& blur = graph.add_pass(std::move(name));
+        blur.set_phase(render_phases::kUiOverlay);
         blur.read(source);
         blur.write_color(ColorAttachment { destination, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
         RETURN_IF_ERROR(blur.attach_pipeline(
@@ -328,6 +330,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
       this->state_->blur_up = graph.find_pass("ui_blur_up");
     }
     auto& pass = graph.add_pass("ui_overlay");
+    pass.set_phase(render_phases::kUiOverlay);
     pass.write_color(ColorAttachment { this->config_.target, LoadOp::eLoad, {} });
     for (const std::string_view dependency_name : {
            "sprite_2d",

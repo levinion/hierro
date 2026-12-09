@@ -13,9 +13,8 @@ namespace hierro {
 class World;
 
 MaterialHandle add_material(World& world, StandardMaterial material);
-hierro::StatusOr<MeshHandle> add_mesh(World& world, const MeshData& data);
 entt::entity
-spawn_mesh(World& world, Transform transform, MeshHandle mesh, MaterialHandle material);
+spawn_mesh(World& world, Transform transform, Handle<MeshAsset> mesh, MaterialHandle material);
 
 class ScenePlugin final: public Plugin {
 public:

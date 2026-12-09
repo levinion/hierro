@@ -204,6 +204,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
 
     auto* world_ptr = &world;
     auto& pass = graph.add_pass("raytrace_pbr");
+    pass.set_phase(render_phases::kMainOpaque);
     pass.read(accum);
     pass.write(output);
     RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.sw_shader_path, "compMain"));
@@ -227,8 +228,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
         const uint32_t width = std::max(extent.width, 1u);
         const uint32_t height = std::max(extent.height, 1u);
         const uint64_t next_camera = camera_signature(camera, width, height);
-        const uint64_t next_lighting =
-          lighting_signature(lights, environment, environment_map);
+        const uint64_t next_lighting = lighting_signature(lights, environment, environment_map);
         uint64_t next_scene = hash_value(
           hash_value(1469598103934665603ull, data.instances_buffer),
           data.instance_count
@@ -325,7 +325,8 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
       }
     );
 
-    graph.add_copy_pass("raytrace_accum_copy", output, accum);
+    auto& accum_copy = graph.add_copy_pass("raytrace_accum_copy", output, accum);
+    accum_copy.set_phase(render_phases::kMainOpaque);
     return hierro::Ok();
   });
   return hierro::Ok();

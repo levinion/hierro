@@ -154,9 +154,8 @@ hierro::Status GtaoPlugin::build(App& app) {
           return hierro::Ok();
         }
         const auto camera = scene_internal::find_primary_camera_entity(world);
-        const auto* component = camera != entt::null
-          ? world.registry().try_get<AmbientOcclusion>(camera)
-          : nullptr;
+        const auto* component =
+          camera != entt::null ? world.registry().try_get<AmbientOcclusion>(camera) : nullptr;
         const bool enabled = component && component->enabled;
         auto& graph = render->graph();
         if (auto* pass = graph.find_pass("gtao")) {
@@ -189,6 +188,7 @@ hierro::Status GtaoPlugin::build(App& app) {
     graph.bind_image(this->config_.filtered_output_name, filtered);
 
     auto& ao = graph.add_pass("gtao");
+    ao.set_phase(render_phases::kPreLighting);
     ao.read(*depth, *normal);
     ao.write_color(ColorAttachment { raw, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     RETURN_IF_ERROR(ao.attach_pipeline(
@@ -224,6 +224,8 @@ hierro::Status GtaoPlugin::build(App& app) {
     );
 
     auto& blur = graph.add_pass("gtao_blur");
+    blur.set_phase(render_phases::kPreLighting);
+    blur.after(ao);
     blur.read(raw, *depth, *normal);
     blur.write_color(ColorAttachment { filtered, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     RETURN_IF_ERROR(blur.attach_pipeline(
@@ -268,16 +270,8 @@ hierro::Status GtaoPlugin::build(App& app) {
 
     if (auto* lighting = graph.find_pass("deferred_lighting"); lighting) {
       lighting->read(filtered);
-      lighting->after(blur);
     } else {
       graph.add_diagnostic("gtao skipped: deferred_lighting pass not found");
-    }
-    // The sky pass loads the geometry depth and color targets. Keep it after AO
-    // so its eLoad attachments do not create a depth hazard back into GTAO,
-    // which would close a deferred_lighting -> skybox -> gtao -> blur cycle.
-    if (auto* skybox = graph.find_pass("mesh_skybox"); skybox) {
-      skybox->after(ao);
-      skybox->after(blur);
     }
     return hierro::Ok();
   });

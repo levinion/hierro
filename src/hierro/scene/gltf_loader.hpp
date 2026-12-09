@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/status.hpp"
+#include "hierro/render/mesh_asset.hpp"
 #include "hierro/render/vertex.hpp"
 #include "hierro/scene/animation/animation_plugin.hpp"
 #include "hierro/scene/components.hpp"
@@ -18,7 +19,7 @@ class World;
 
 // One GPU-resident primitive binding shared by every instance of a blueprint.
 struct GltfPrimitive {
-  MeshHandle mesh {};
+  Handle<MeshAsset> mesh {};
   MaterialHandle material {};
 };
 
@@ -77,7 +78,7 @@ struct GltfAsset {
   std::vector<GltfAnimation> animations;
   std::vector<GltfLight> lights;
   std::vector<GltfCamera> cameras;
-  std::vector<MeshHandle> meshes;
+  std::vector<Handle<MeshAsset>> meshes;
   std::vector<Handle<TextureAsset>> textures;
   std::vector<MaterialHandle> materials;
   float elapsed_ms = 0.f;
@@ -89,7 +90,7 @@ struct SceneInstance {
   entt::entity root = entt::null;
   std::vector<entt::entity> entities;
   std::vector<entt::entity> nodes;
-  std::vector<MeshHandle> meshes;
+  std::vector<Handle<MeshAsset>> meshes;
   std::vector<Handle<TextureAsset>> textures;
   std::vector<MaterialHandle> materials;
 };
@@ -217,9 +218,8 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path);
 // Uploads parsed meshes/textures/materials/clips into a shared blueprint on
 // the calling (main) thread. Does not create World entities.
 ///
-/// When `retain_resources` is true the blueprint pins its meshes in
-/// ResourceManager. Texture handles live in Assets<TextureAsset>, which keeps
-/// their GPU resources alive independently of any single instance.
+/// Meshes live in Assets<MeshAsset> and textures live in Assets<TextureAsset>,
+/// so both GPU resources survive independently of any single instance.
 hierro::StatusOr<GltfAsset> build_gltf_asset(
   World& world,
   ParsedGltf parsed,

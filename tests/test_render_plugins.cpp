@@ -16,7 +16,7 @@ hierro::Status setup_pbr_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("PBR test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("cube", hierro::MeshData::cube()));
+  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "cube"));
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
 
   hierro::StandardMaterial rough_red;
@@ -56,8 +56,8 @@ hierro::Status setup_shadow_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("shadow test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto plane, render->resources().add_mesh("plane", hierro::MeshData::quad()));
-  ASSIGN_OR_RETURN(auto cube, render->resources().add_mesh("cube", hierro::MeshData::cube()));
+  ASSIGN_OR_RETURN(auto plane, hierro::add_mesh(world, hierro::MeshData::quad(), "plane"));
+  ASSIGN_OR_RETURN(auto cube, hierro::add_mesh(world, hierro::MeshData::cube(), "cube"));
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial gray;
   gray.base_color = { 0.65f, 0.65f, 0.65f, 1.f };
@@ -90,16 +90,16 @@ hierro::Status setup_flat_ambient(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("IBL test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(
-    auto sphere,
-    render->resources().add_mesh("ibl_sphere", hierro::MeshData::sphere())
-  );
+  ASSIGN_OR_RETURN(auto sphere, hierro::add_mesh(world, hierro::MeshData::sphere(), "ibl_sphere"));
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial dielectric;
   dielectric.base_color = { 1.f, 1.f, 1.f, 1.f };
   dielectric.metallic = 0.f;
   dielectric.roughness = 0.5f;
-  world.spawn(hierro::Transform {}, hierro::MeshRenderer { sphere, materials.add(dielectric), true });
+  world.spawn(
+    hierro::Transform {},
+    hierro::MeshRenderer { sphere, materials.add(dielectric), true }
+  );
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera {}
@@ -121,7 +121,7 @@ hierro::Status setup_point_light_scene(hierro::World& world) {
   }
   ASSIGN_OR_RETURN(
     auto sphere,
-    render->resources().add_mesh("point_sphere", hierro::MeshData::sphere())
+    hierro::add_mesh(world, hierro::MeshData::sphere(), "point_sphere")
   );
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial material;
@@ -147,13 +147,13 @@ hierro::Status setup_point_light_scene(hierro::World& world) {
 
 hierro::Status setup_transparent_scene(hierro::World& world) {
   world.resource<hierro::Environment>().ambient_intensity = 0.f;
-    auto* render = world.try_resource<hierro::RenderDevice>();
+  auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("transparent test requires RenderPlugin");
   }
   ASSIGN_OR_RETURN(
     auto cube,
-    render->resources().add_mesh("transparent_cube", hierro::MeshData::cube())
+    hierro::add_mesh(world, hierro::MeshData::cube(), "transparent_cube")
   );
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
 
@@ -257,10 +257,7 @@ hierro::Status setup_custom_material_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("custom material test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(
-    auto mesh,
-    render->resources().add_mesh("custom_cube", hierro::MeshData::cube())
-  );
+  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "custom_cube"));
   auto& materials = world.resource<hierro::Assets<hierro::UnlitMaterial>>();
   hierro::UnlitMaterial red;
   red.color = { 0.9f, 0.02f, 0.02f, 1.f };
@@ -414,10 +411,7 @@ hierro::Status run_debug_registration_and_presets() {
     test::check(has_panel("SSR"), "SsrPlugin registers its debug panel");
     test::check(has_panel("SSGI"), "SsgiPlugin registers its debug panel");
     test::check(has_panel("Ambient Occlusion"), "GtaoPlugin registers its debug panel");
-    test::check(
-      has_panel("Contact Shadows"),
-      "ContactShadowsPlugin registers its debug panel"
-    );
+    test::check(has_panel("Contact Shadows"), "ContactShadowsPlugin registers its debug panel");
     test::check(has_panel("Animation"), "AnimationPlugin registers its debug panel");
     test::check(has_panel("Picking & Entity"), "PickingPlugin registers its debug panel");
   }
@@ -816,10 +810,9 @@ hierro::Status run_secondary_camera_and_graph_ui() {
     if (!render) {
       return hierro::FailedPrecondition("secondary camera test requires RenderPlugin");
     }
-    auto& resources = render->resources();
     ASSIGN_OR_RETURN(
       auto mesh,
-      resources.add_mesh("secondary_camera_cube", hierro::MeshData::cube())
+      hierro::add_mesh(world, hierro::MeshData::cube(), "secondary_camera_cube")
     );
     auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
     hierro::StandardMaterial material;
@@ -1883,6 +1876,44 @@ hierro::Status run_resource_ref_counts() {
   return hierro::Ok();
 }
 
+hierro::Status run_mesh_asset_lifecycle() {
+  hierro::App app;
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 16, 16 });
+  RETURN_IF_ERROR(app.finish());
+  auto& world = app.world();
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("mesh asset test requires RenderDevice");
+  }
+  const auto data = hierro::MeshData::cube();
+  ASSIGN_OR_RETURN(auto asset, hierro::add_mesh(world, data, "asset_mesh"));
+  test::check(asset.valid(), "add_mesh creates a Handle<MeshAsset>");
+  auto* assets = world.try_resource<hierro::Assets<hierro::MeshAsset>>();
+  const auto* mesh_asset = assets ? assets->get(asset) : nullptr;
+  test::check(
+    mesh_asset != nullptr && mesh_asset->vertex_count == data.vertices.size()
+      && mesh_asset->index_count == data.indices.size(),
+    "MeshAsset records mesh counts"
+  );
+  const auto mesh = hierro::resolve_mesh_handle(world, asset);
+  test::check(
+    mesh.valid() && render->resources().get(mesh) != nullptr
+      && render->resources().ref_count(mesh) == 1,
+    "MeshAsset retains its GPU mesh exactly once"
+  );
+  test::check(
+    hierro::register_mesh_asset(world, mesh) == asset && render->resources().ref_count(mesh) == 1,
+    "register_mesh_asset deduplicates an existing MeshHandle"
+  );
+  RETURN_IF_ERROR(hierro::remove_mesh_asset(world, asset));
+  test::check(
+    hierro::resolve_mesh_handle(world, asset).valid() == false
+      && render->resources().get(mesh) == nullptr,
+    "removing a MeshAsset releases its retained mesh"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_scene_resource_gc() {
   hierro::App app;
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
@@ -1905,7 +1936,8 @@ hierro::Status run_scene_resource_gc() {
     )
   );
   const auto texture_handle = hierro::resolve_texture_handle(world, texture_asset);
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("gc_mesh", hierro::MeshData::cube()));
+  ASSIGN_OR_RETURN(auto mesh_asset, hierro::add_mesh(world, hierro::MeshData::cube(), "gc_mesh"));
+  const auto mesh = hierro::resolve_mesh_handle(world, mesh_asset);
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial material;
   material.albedo_texture = texture_asset;
@@ -1913,13 +1945,13 @@ hierro::Status run_scene_resource_gc() {
   const auto setup_stats = resources.stats();
 
   const auto parent =
-    world.spawn(hierro::Transform {}, hierro::MeshRenderer { mesh, material_handle, true });
+    world.spawn(hierro::Transform {}, hierro::MeshRenderer { mesh_asset, material_handle, true });
   const auto child =
-    world.spawn(hierro::Transform {}, hierro::MeshRenderer { mesh, material_handle, true });
+    world.spawn(hierro::Transform {}, hierro::MeshRenderer { mesh_asset, material_handle, true });
   world.set_parent(child, parent);
   test::check(
-    resources.ref_count(mesh) == 2 && resources.ref_count(texture_handle) == 1,
-    "ScenePlugin retains shared meshes while TextureAsset owns the GPU texture"
+    resources.ref_count(mesh) == 1 && resources.ref_count(texture_handle) == 1,
+    "MeshAsset owns the shared mesh while TextureAsset owns its texture"
   );
   test::check(
     resources.stats().meshes == setup_stats.meshes
@@ -1931,24 +1963,24 @@ hierro::Status run_scene_resource_gc() {
   test::check(
     resources.ref_count(mesh) == 1 && resources.get(mesh) != nullptr
       && resources.ref_count(texture_handle) == 1,
-    "destroying one shared mesh renderer keeps the shared resources alive"
-  );
-  test::check(
-    resources.stats().meshes == setup_stats.meshes
-      && resources.stats().textures == setup_stats.textures,
-    "shared meshes remain in stats while one user survives"
+    "destroying one shared mesh renderer keeps the MeshAsset alive"
   );
 
-  ASSIGN_OR_RETURN(auto mesh_b, resources.add_mesh("gc_mesh_b", hierro::MeshData::sphere()));
+  ASSIGN_OR_RETURN(
+    auto mesh_b_asset,
+    hierro::add_mesh(world, hierro::MeshData::sphere(), "gc_mesh_b")
+  );
+  const auto mesh_b = hierro::resolve_mesh_handle(world, mesh_b_asset);
   const auto material_b = materials.add(material);
   world.registry().patch<hierro::MeshRenderer>(parent, [&](hierro::MeshRenderer& renderer) {
-    renderer.mesh = mesh_b;
+    renderer.mesh = mesh_b_asset;
     renderer.material = material_b;
   });
+  RETURN_IF_ERROR(hierro::remove_mesh_asset(world, mesh_asset));
   test::check(
     resources.get(mesh) == nullptr && resources.ref_count(mesh_b) == 1
       && resources.ref_count(texture_handle) == 1,
-    "MeshRenderer updates release old bindings after retaining their replacements"
+    "removing the old MeshAsset releases its retained mesh"
   );
   test::check(
     !materials.contains(material_handle) && materials.contains(material_b),
@@ -1957,23 +1989,26 @@ hierro::Status run_scene_resource_gc() {
 
   world.despawn_recursive(parent);
   test::check(
+    resources.get(mesh_b) != nullptr && resources.ref_count(mesh_b) == 1,
+    "recursive scene despawn does not release the MeshAsset-owned mesh"
+  );
+  RETURN_IF_ERROR(hierro::remove_mesh_asset(world, mesh_b_asset));
+  test::check(
     resources.get(mesh_b) == nullptr && resources.ref_count(mesh_b) == 0
       && resources.get(texture_handle) != nullptr && resources.ref_count(texture_handle) == 1,
-    "recursive scene despawn releases meshes while the TextureAsset stays alive"
+    "removing the final MeshAsset releases the mesh while the TextureAsset stays alive"
   );
   test::check(
     resources.stats().meshes == initial.meshes
       && resources.stats().textures == setup_stats.textures,
-    "scene GC returns mesh resources and keeps the registered texture asset"
+    "asset removal returns mesh resources and keeps the registered texture asset"
   );
   test::check(
     !materials.contains(material_handle) && !materials.contains(material_b),
     "the last material reference removes the material asset"
   );
   auto& texture_assets = world.resource<hierro::Assets<hierro::TextureAsset>>();
-  test::check(
-    texture_assets.remove(texture_asset), "TextureAsset removal unregisters the asset"
-  );
+  test::check(texture_assets.remove(texture_asset), "TextureAsset removal unregisters the asset");
   resources.release(texture_handle);
   test::check(
     resources.get(texture_handle) == nullptr && resources.ref_count(texture_handle) == 0,
@@ -2008,7 +2043,7 @@ hierro::Status setup_environment_scene(hierro::World& world, bool metal) {
   }
   ASSIGN_OR_RETURN(
     auto sphere,
-    render->resources().add_mesh("environment_sphere", hierro::MeshData::sphere())
+    hierro::add_mesh(world, hierro::MeshData::sphere(), "environment_sphere")
   );
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial material;
@@ -2036,13 +2071,7 @@ hierro::Status setup_environment_scene(hierro::World& world, bool metal) {
   const auto pixels = make_split_hdr(HDRI_W, HDRI_H);
   ASSIGN_OR_RETURN(
     auto environment_asset,
-    hierro::add_environment_map_from_equirectangular(
-      world,
-      HDRI_W,
-      HDRI_H,
-      pixels,
-      16
-    )
+    hierro::add_environment_map_from_equirectangular(world, HDRI_W, HDRI_H, pixels, 16)
   );
   world.registry().emplace<hierro::EnvironmentMap>(
     camera,
@@ -2077,8 +2106,7 @@ hierro::Status run_environment_sh9() {
     );
     bool higher_bands_zero = true;
     for (size_t band = 1; band < asset->sh_irradiance.size(); ++band) {
-      higher_bands_zero = higher_bands_zero
-        && std::abs(asset->sh_irradiance[band].x) < 0.02f
+      higher_bands_zero = higher_bands_zero && std::abs(asset->sh_irradiance[band].x) < 0.02f
         && std::abs(asset->sh_irradiance[band].y) < 0.02f
         && std::abs(asset->sh_irradiance[band].z) < 0.02f;
     }
@@ -2239,11 +2267,7 @@ std::vector<float> make_smooth_hdr(uint32_t width, uint32_t height) {
     const float cos_theta = std::cos(theta);
     for (uint32_t x = 0; x < width; ++x) {
       const float phi = (float(x) + 0.5f) / float(width) * glm::two_pi<float>();
-      const glm::vec3 direction(
-        sin_theta * std::cos(phi),
-        cos_theta,
-        sin_theta * std::sin(phi)
-      );
+      const glm::vec3 direction(sin_theta * std::cos(phi), cos_theta, sin_theta * std::sin(phi));
       const size_t index = (size_t(y) * width + x) * 4u;
       pixels[index + 0] = 0.5f + 0.25f * direction.x;
       pixels[index + 1] = 0.5f + 0.25f * direction.y;
@@ -2286,8 +2310,7 @@ hierro::Status run_environment_cubemap_seams() {
   }
   ASSIGN_OR_RETURN(auto handles, texture->handles());
 
-  const auto output =
-    render->graph().add_storage_target(hierro::Format::eR32G32B32A32F, { 2, 4 });
+  const auto output = render->graph().add_storage_target(hierro::Format::eR32G32B32A32F, { 2, 4 });
   auto& pass = render->graph().add_pass("cubemap_seam_test");
   pass.write(output);
   RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/cubemap_seam_test.spv"));
@@ -2305,13 +2328,14 @@ hierro::Status run_environment_cubemap_seams() {
   for (uint32_t row = 0; row < 4; ++row) {
     const size_t a = (size_t(row) * 2u) * 4u;
     const size_t b = (size_t(row) * 2u + 1u) * 4u;
-    const float difference = std::max({
-      std::abs(pixels[a + 0] - pixels[b + 0]),
-      std::abs(pixels[a + 1] - pixels[b + 1]),
-      std::abs(pixels[a + 2] - pixels[b + 2]),
-    });
-    const std::string label =
-      "cubemap seam pair " + std::to_string(row) + " is continuous";
+    const float difference = std::max(
+      {
+        std::abs(pixels[a + 0] - pixels[b + 0]),
+        std::abs(pixels[a + 1] - pixels[b + 1]),
+        std::abs(pixels[a + 2] - pixels[b + 2]),
+      }
+    );
+    const std::string label = "cubemap seam pair " + std::to_string(row) + " is continuous";
     test::check(difference < 0.03f, label.c_str());
   }
   return hierro::Ok();
@@ -2360,6 +2384,7 @@ int main() {
   EXIT_IF_ERROR(run_shadow_resolution_split());
   EXIT_IF_ERROR(run_plugin_integration());
   EXIT_IF_ERROR(run_resource_ref_counts());
+  EXIT_IF_ERROR(run_mesh_asset_lifecycle());
   EXIT_IF_ERROR(run_scene_resource_gc());
   return test::report();
 }

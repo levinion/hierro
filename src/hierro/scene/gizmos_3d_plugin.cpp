@@ -129,17 +129,7 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
     }
     const auto msaa_color = graph.find_image(std::string(graph_slots::kMsaaColor));
     auto& pass = graph.add_pass("gizmos_3d");
-    for (const std::string_view predecessor_name : {
-           "mesh_render",
-           "mesh_render_phase2",
-           "deferred_lighting",
-           "transparent_pbr",
-           "mesh_skybox",
-         }) {
-      if (auto* predecessor = graph.find_pass(std::string(predecessor_name)); predecessor) {
-        pass.after(*predecessor);
-      }
-    }
+    pass.set_phase(render_phases::kTransparent);
     if (msaa_color) {
       pass.write_color(ColorAttachment { *msaa_color, LoadOp::eLoad, {}, *color_target });
     } else if (*color_target == SWAPCHAIN_ID) {

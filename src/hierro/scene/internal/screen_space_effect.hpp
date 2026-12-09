@@ -264,6 +264,7 @@ inline SystemBuilder build_screen_space_trace(
       const auto raw = graph.add_color_target_scaled(config.color_format, config.raw_divisor);
       graph.bind_image(config.raw_image_name, raw);
       auto& trace = graph.add_pass(config.pass_prefix + "_trace");
+      trace.set_phase(render_phases::kPostLighting);
       trace.read(*input, *depth, *hiz);
       if (normal) {
         trace.read(*normal);
@@ -371,6 +372,7 @@ inline SystemBuilder build_screen_space_resolve(
       state_ptr->registered = true;
 
       auto& denoise = graph.add_pass(config.pass_prefix + "_denoise");
+      denoise.set_phase(render_phases::kPostLighting);
       denoise.read(raw, hiz_input, history);
       if (normal) {
         denoise.read(*normal);
@@ -426,9 +428,12 @@ inline SystemBuilder build_screen_space_resolve(
         }
       );
 
-      graph.add_copy_pass(config.pass_prefix + "_copy_history", denoised, history);
+      auto& copy_history =
+        graph.add_copy_pass(config.pass_prefix + "_copy_history", denoised, history);
+      copy_history.set_phase(render_phases::kPostLighting);
 
       auto& composite = graph.add_pass(config.pass_prefix + "_composite");
+      composite.set_phase(render_phases::kPostLighting);
       composite.read(*input, denoised, *depth);
       if (normal) {
         composite.read(*normal);

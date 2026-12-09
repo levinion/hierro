@@ -257,6 +257,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
 
     auto* world_ptr = &world;
     auto& reset = graph.add_pass("hiz_cull_reset");
+    reset.set_phase(render_phases::kPrepare);
     reset.write_buffer(this->state_->stats_id);
     RETURN_IF_ERROR(reset.attach_compute_pipeline(this->config_.shader_path, "resetMain"));
     reset.on_execute([this](RenderContext& ctx) -> hierro::Status {
@@ -271,6 +272,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     });
 
     auto& phase1 = graph.add_pass("hiz_cull_phase1");
+    phase1.set_phase(render_phases::kPrepare);
     phase1.read_buffer(this->state_->objects_id, this->state_->stats_id);
     phase1.write_buffer(this->state_->phase1_id, this->state_->visible_id, this->state_->stats_id);
     for (const auto image : this->state_->hiz_prev) {
@@ -282,6 +284,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     });
 
     auto& phase2 = graph.add_pass("hiz_cull_phase2");
+    phase2.set_phase(render_phases::kGBuffer);
     phase2.read_buffer(this->state_->objects_id, this->state_->visible_id);
     for (const auto image : this->state_->hiz) {
       phase2.read(image);
@@ -293,11 +296,12 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     });
 
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
-      graph.add_copy_pass(
+      auto& copy = graph.add_copy_pass(
         "hiz_copy_prev_" + std::to_string(i),
         this->state_->hiz[i],
         this->state_->hiz_prev[i]
       );
+      copy.set_phase(render_phases::kGBuffer);
     }
 
     this->wire_main_renderer(graph);

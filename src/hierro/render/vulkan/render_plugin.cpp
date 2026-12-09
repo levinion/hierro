@@ -3,6 +3,7 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/asset_server.hpp"
 #include "hierro/render/texture_asset.hpp"
+#include "hierro/render/mesh_asset.hpp"
 #include "hierro/core/surface_provider.hpp"
 #include <utility>
 
@@ -39,6 +40,7 @@ hierro::Status RenderPlugin::build(App& app) {
 
   app.insert_resource<RenderDevice>(RenderDevice { std::move(renderer) });
   app.world().ensure_resource<Assets<TextureAsset>>();
+  app.world().ensure_resource<Assets<MeshAsset>>();
   if (auto* server = app.world().try_resource<AssetServer>(); server) {
     register_texture_asset_loader(*server);
   }

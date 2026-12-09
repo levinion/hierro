@@ -96,6 +96,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
         graph.bind_image(std::string(graph_slots::kSsrRaw), merged);
 
         auto& pass = graph.add_pass("ssr_rt_fallback");
+        pass.set_phase(render_phases::kPostLighting);
         pass.read(*raw, *hiz);
         if (normal) {
           pass.read(*normal);

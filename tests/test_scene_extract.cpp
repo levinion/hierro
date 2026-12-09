@@ -243,10 +243,7 @@ hierro::Status run_orbit_camera() {
     hierro::MouseScrollEvent { 0.f, 1.f }
   );
   RETURN_IF_ERROR(app.update());
-  test::check(
-    orbit.distance < distance_before_zoom,
-    "OrbitCamera scroll zooms in exponentially"
-  );
+  test::check(orbit.distance < distance_before_zoom, "OrbitCamera scroll zooms in exponentially");
   app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
     hierro::MouseScrollEvent { 0.f, 100.f }
   );
@@ -375,7 +372,10 @@ hierro::Status run_visibility() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("visibility_triangle", make_triangle()));
+  ASSIGN_OR_RETURN(
+    auto mesh,
+    make_mesh_asset(scene, resources, "visibility_triangle", make_triangle())
+  );
 
   const auto camera = create_entity(scene, "camera");
   scene.registry().emplace<hierro::Camera>(camera);
@@ -440,7 +440,7 @@ hierro::Status run_render_layers() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("layer_triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(scene, resources, "layer_triangle", make_triangle()));
 
   const auto primary = create_entity(scene, "primary");
   scene.registry().emplace<hierro::Camera>(primary);
@@ -491,9 +491,10 @@ hierro::Status run_extract_filtering() {
   hierro::World scene;
   auto& resources = renderer->resources();
 
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("triangle", make_triangle()));
-  ASSIGN_OR_RETURN(auto stale_mesh, resources.add_mesh("stale", make_triangle()));
-  RETURN_IF_ERROR(resources.destroy(stale_mesh));
+  ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(scene, resources, "triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto stale_handle, resources.add_mesh("stale", make_triangle()));
+  const auto stale_mesh = hierro::register_mesh_asset(scene, stale_handle);
+  RETURN_IF_ERROR(resources.destroy(stale_handle));
 
   const auto camera_entity = create_entity(scene, "camera");
   scene.registry().emplace<hierro::Camera>(camera_entity);
@@ -526,7 +527,7 @@ hierro::Status run_end_to_end() {
   hierro::World scene;
   auto& resources = renderer->resources();
 
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("triangle", make_triangle()));
+  ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(scene, resources, "triangle", make_triangle()));
   auto& materials = scene.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial red;
   red.base_color = { 1.f, 0.f, 0.f, 1.f };
@@ -1071,16 +1072,16 @@ hierro::Status run_glb_embedded_textures() {
     loaded.materials.empty() ? nullptr : materials.get(loaded.materials.front());
   test::check(material != nullptr, "GLB material is registered");
   if (material && render) {
-    const auto albedo_handle = hierro::resolve_texture_handle(app.world(), material->albedo_texture);
+    const auto albedo_handle =
+      hierro::resolve_texture_handle(app.world(), material->albedo_texture);
     const auto metallic_roughness_handle =
       hierro::resolve_texture_handle(app.world(), material->metallic_roughness_texture);
-    const auto normal_handle = hierro::resolve_texture_handle(app.world(), material->normal_texture);
+    const auto normal_handle =
+      hierro::resolve_texture_handle(app.world(), material->normal_texture);
     auto* albedo = render->resources().get(albedo_handle);
     auto* metallic_roughness = render->resources().get(metallic_roughness_handle);
     test::check(albedo != nullptr, "GLB base color texture asset resolves to a GPU texture");
-    test::check(
-      metallic_roughness != nullptr, "GLB metallic-roughness texture asset resolves"
-    );
+    test::check(metallic_roughness != nullptr, "GLB metallic-roughness texture asset resolves");
     test::check(
       albedo != nullptr && albedo->info().format == hierro::Format::eR8G8B8A8Srgb,
       "GLB base color texture uses sRGB"
@@ -1251,12 +1252,15 @@ hierro::Status run_async_gltf_loading() {
     );
 
     auto* render = app.world().try_resource<hierro::RenderDevice>();
-    const uint32_t mesh_refs = render ? render->resources().ref_count(shared_mesh) : 0u;
+    const auto shared_mesh_handle = hierro::resolve_mesh_handle(app.world(), shared_mesh);
+    const uint32_t mesh_refs = render ? render->resources().ref_count(shared_mesh_handle) : 0u;
     app.world().despawn_recursive(first.root);
-    const uint32_t mesh_refs_after_one = render ? render->resources().ref_count(shared_mesh) : 0u;
+    const uint32_t mesh_refs_after_one =
+      render ? render->resources().ref_count(shared_mesh_handle) : 0u;
     test::check(
-      render && render->resources().get(shared_mesh) != nullptr && mesh_refs_after_one < mesh_refs,
-      "destroying one instance only decrements shared mesh references"
+      render && render->resources().get(shared_mesh_handle) != nullptr && mesh_refs == 1
+        && mesh_refs_after_one == 1,
+      "MeshAsset keeps the shared GPU mesh alive across instance destruction"
     );
     test::check(
       app.world().registry().valid(second.root) && app.world().registry().valid(second.nodes[0]),
@@ -1264,18 +1268,14 @@ hierro::Status run_async_gltf_loading() {
     );
     app.world().despawn_recursive(second.root);
     test::check(
-      render && render->resources().get(shared_mesh) != nullptr,
+      render && render->resources().get(shared_mesh_handle) != nullptr,
       "the cached blueprint keeps shared GPU resources alive"
     );
 
-    const auto handle_root_a = app.world().spawn(
-      hierro::Transform::from_xyz(2.f, 0.f, 0.f),
-      hierro::SceneRoot { handle }
-    );
-    const auto handle_root_b = app.world().spawn(
-      hierro::Transform::from_xyz(-2.f, 0.f, 0.f),
-      hierro::SceneRoot { handle }
-    );
+    const auto handle_root_a =
+      app.world().spawn(hierro::Transform::from_xyz(2.f, 0.f, 0.f), hierro::SceneRoot { handle });
+    const auto handle_root_b =
+      app.world().spawn(hierro::Transform::from_xyz(-2.f, 0.f, 0.f), hierro::SceneRoot { handle });
     RETURN_IF_ERROR(app.update());
     auto& registry = app.world().registry();
     const auto& root_a = registry.get<hierro::SceneRoot>(handle_root_a);
@@ -1283,7 +1283,8 @@ hierro::Status run_async_gltf_loading() {
     const auto tree_a = root_a.instance_root;
     const auto tree_b = root_b.instance_root;
     test::check(
-      root_a.state == hierro::SceneRootState::Ready && root_b.state == hierro::SceneRootState::Ready,
+      root_a.state == hierro::SceneRootState::Ready
+        && root_b.state == hierro::SceneRootState::Ready,
       "two SceneRoot(handle) instances sharing one GltfAsset become Ready"
     );
     test::check(
@@ -1462,7 +1463,10 @@ hierro::Status run_gltf_lights_and_cameras() {
     return hierro::Ok();
   }
 
-  std::array<uint32_t, 5> node_indices { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
+  std::array<uint32_t, 5> node_indices { UINT32_MAX,
+                                         UINT32_MAX,
+                                         UINT32_MAX,
+                                         UINT32_MAX,
                                          UINT32_MAX };
   for (size_t i = 0; i < asset->nodes.size(); ++i) {
     const auto& name = asset->nodes[i].name;
@@ -1479,9 +1483,11 @@ hierro::Status run_gltf_lights_and_cameras() {
     }
   }
   test::check(
-    std::all_of(node_indices.begin(), node_indices.end(), [](uint32_t index) {
-      return index != UINT32_MAX;
-    }),
+    std::all_of(
+      node_indices.begin(),
+      node_indices.end(),
+      [](uint32_t index) { return index != UINT32_MAX; }
+    ),
     "glTF light/camera nodes keep their source topology"
   );
 
@@ -1491,9 +1497,8 @@ hierro::Status run_gltf_lights_and_cameras() {
   );
   auto& registry = scene.registry();
   test::check(
-    registry.view<hierro::DirectionalLight>().empty()
-      && registry.view<hierro::PointLight>().empty() && registry.view<hierro::SpotLight>().empty()
-      && registry.view<hierro::Camera>().empty(),
+    registry.view<hierro::DirectionalLight>().empty() && registry.view<hierro::PointLight>().empty()
+      && registry.view<hierro::SpotLight>().empty() && registry.view<hierro::Camera>().empty(),
     "SceneRoot-style spawn flags suppress imported lights and cameras"
   );
   scene.despawn_recursive(disabled.root);
@@ -1508,7 +1513,8 @@ hierro::Status run_gltf_lights_and_cameras() {
   test::check(
     first.nodes[sun] != entt::null && second.nodes[sun] != entt::null
       && first.nodes[sun] != second.nodes[sun] && first.nodes[lamp] != second.nodes[lamp]
-      && first.nodes[spot] != second.nodes[spot] && first.nodes[perspective] != second.nodes[perspective]
+      && first.nodes[spot] != second.nodes[spot]
+      && first.nodes[perspective] != second.nodes[perspective]
       && first.nodes[orthographic] != second.nodes[orthographic],
     "shared glTF blueprints instantiate independent light and camera entities"
   );
@@ -1547,16 +1553,14 @@ hierro::Status run_gltf_lights_and_cameras() {
     perspective_camera.projection == hierro::CameraProjection::Perspective
       && std::abs(perspective_camera.fov_y_deg - glm::degrees(1.f)) < 0.01f
       && std::abs(perspective_camera.near_plane - 0.1f) < 0.001f
-      && std::abs(perspective_camera.far_plane - 30.f) < 0.001f
-      && !perspective_camera.active,
+      && std::abs(perspective_camera.far_plane - 30.f) < 0.001f && !perspective_camera.active,
     "perspective glTF camera imports projection and stays inactive by default"
   );
   test::check(
     orthographic_camera.projection == hierro::CameraProjection::Orthographic
       && std::abs(orthographic_camera.ortho_height - 6.f) < 0.001f
       && std::abs(orthographic_camera.near_plane - 0.2f) < 0.001f
-      && std::abs(orthographic_camera.far_plane - 100.f) < 0.001f
-      && !orthographic_camera.active,
+      && std::abs(orthographic_camera.far_plane - 100.f) < 0.001f && !orthographic_camera.active,
     "orthographic glTF camera imports projection and stays inactive by default"
   );
 
@@ -1602,7 +1606,10 @@ hierro::Status run_handle_first_materials() {
     return hierro::FailedPrecondition("handle-first material test requires RenderDevice");
   }
   auto& resources = render->resources();
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("handle_material_triangle", make_triangle()));
+  ASSIGN_OR_RETURN(
+    auto mesh,
+    make_mesh_asset(scene, resources, "handle_material_triangle", make_triangle())
+  );
 
   const auto camera = create_entity(scene, "camera");
   scene.registry().emplace<hierro::Camera>(camera);
@@ -1652,9 +1659,10 @@ hierro::Status run_handle_first_materials() {
   );
 
   RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
-  const auto check_sampled = [&](const hierro::SampledImage& sampled, const hierro::TextureHandles& expected) {
-    return sampled.image == expected.texture && sampled.sampler == expected.sampler;
-  };
+  const auto check_sampled =
+    [&](const hierro::SampledImage& sampled, const hierro::TextureHandles& expected) {
+      return sampled.image == expected.texture && sampled.sampler == expected.sampler;
+    };
   const auto empty = hierro::SampledImage {};
   {
     const auto& draw = scene.registry().ctx().get<hierro::FrameDraws>().items.front();
@@ -1676,8 +1684,7 @@ hierro::Status run_handle_first_materials() {
   {
     const auto& draw = scene.registry().ctx().get<hierro::FrameDraws>().items.front();
     test::check(
-      check_sampled(draw.albedo, red_sampled)
-        && check_sampled(draw.metallic_roughness, red_sampled)
+      check_sampled(draw.albedo, red_sampled) && check_sampled(draw.metallic_roughness, red_sampled)
         && check_sampled(draw.normal_map, red_sampled),
       "StandardMaterial extraction resolves every loaded TextureAsset"
     );
@@ -1742,7 +1749,10 @@ hierro::Status run_local_lights_and_alpha_modes() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
   hierro::World scene;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("local_light_mesh", make_triangle()));
+  ASSIGN_OR_RETURN(
+    auto mesh,
+    make_mesh_asset(scene, resources, "local_light_mesh", make_triangle())
+  );
   const auto camera = create_entity(scene, "camera");
   scene.registry().emplace<hierro::Camera>(camera);
   scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
@@ -1819,7 +1829,10 @@ hierro::Status run_alpha_cutoff_extract() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
   hierro::World scene;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("alpha_cutoff_mesh", make_triangle()));
+  ASSIGN_OR_RETURN(
+    auto mesh,
+    make_mesh_asset(scene, resources, "alpha_cutoff_mesh", make_triangle())
+  );
   auto& materials = scene.registry().ctx().emplace<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial material;
   material.alpha_cutoff = 0.35f;

@@ -255,7 +255,10 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     if (!renderer.visible || !entity_visible(entity)) {
       continue;
     }
-    auto* mesh = resources.get(renderer.mesh);
+    const auto* mesh_assets = registry.ctx().find<Assets<MeshAsset>>();
+    const auto* mesh_asset = mesh_assets ? mesh_assets->get(renderer.mesh) : nullptr;
+    const auto mesh_handle = mesh_asset ? mesh_asset->handle : MeshHandle {};
+    auto* mesh = resources.get(mesh_handle);
     if (!mesh) {
       continue;
     }
@@ -264,12 +267,12 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     item.model = world.matrix;
     item.normal_matrix = glm::transpose(glm::inverse(item.model));
     item.mesh = mesh->address();
-    item.mesh_handle = renderer.mesh;
+    item.mesh_handle = mesh_handle;
     if (const auto* skinned = registry.try_get<SkinnedMesh>(entity); skinned) {
       item.joint_matrices = skinned->joint_matrices;
     }
     item.entity_id = static_cast<uint32_t>(entt::to_integral(entity));
-    ASSIGN_OR_RETURN(item.local_bounds, resources.mesh_bounds(renderer.mesh));
+    ASSIGN_OR_RETURN(item.local_bounds, resources.mesh_bounds(mesh_handle));
     item.world_sphere_center =
       glm::vec3(item.model * glm::vec4(item.local_bounds.sphere_center, 1.f));
     const float max_scale = std::max(

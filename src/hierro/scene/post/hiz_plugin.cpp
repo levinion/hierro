@@ -75,6 +75,7 @@ hierro::Status HiZPlugin::build(App& app) {
                                 bool base
                               ) {
       auto& pass = graph.add_pass(std::move(name));
+      pass.set_phase(render_phases::kGBuffer);
       pass.read(source);
       pass.write_color(ColorAttachment { destination, LoadOp::eClear, { 1.f, 1.f, 0.f, 1.f } });
       auto status = pass.attach_pipeline(
@@ -124,8 +125,8 @@ hierro::Status HiZPlugin::build(App& app) {
         }
         const auto* culling = world.try_resource<OcclusionCullingInfo>();
         const auto* culling_settings = world.try_resource<HiZCullingSettings>();
-        bool needed = culling && culling->two_phase_hiz
-          && (!culling_settings || culling_settings->enabled);
+        bool needed =
+          culling && culling->two_phase_hiz && (!culling_settings || culling_settings->enabled);
         const auto camera = scene_internal::find_primary_camera_entity(world);
         if (!needed && camera != entt::null) {
           const auto* ssr = world.registry().try_get<ScreenSpaceReflections>(camera);

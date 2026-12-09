@@ -226,12 +226,16 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
   };
   const auto format_cycle = [&](std::string_view kind, const std::vector<size_t>& cycle) {
     const size_t cycle_size = cycle.empty() ? active_count : cycle.size();
-    std::string message =
-      std::format("render graph contains a {} cycle ({} passes):\n  --> cycle:\n", kind, cycle_size);
+    std::string message = std::format(
+      "render graph contains a {} cycle ({} passes):\n  --> cycle:\n",
+      kind,
+      cycle_size
+    );
     if (cycle.empty()) {
       return message
         + "      <unable to extract an elementary cycle>\n"
-          "  help: inspect pass registration order and .after(...) constraints to break the cycle.\n";
+          "  help: inspect pass phases, registration order, and .after(...) constraints to break the "
+          "cycle.\n";
     }
     for (size_t i = 0; i < cycle.size(); ++i) {
       const size_t from = cycle[i];
@@ -241,23 +245,21 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
       if (found != edge_reasons.end() && !found->second.empty()) {
         for (size_t reason_index = 0; reason_index < found->second.size(); ++reason_index) {
           const bool last = reason_index + 1 == found->second.size();
-          message += std::format("        -- {}{}\n", found->second[reason_index], last ? " -->" : "");
+          message +=
+            std::format("        -- {}{}\n", found->second[reason_index], last ? " -->" : "");
         }
       } else {
         message += "        -- dependency -->\n";
       }
     }
     const size_t closing = cycle.front();
-    message += std::format(
-      "      [#{}] pass '{}' (closes cycle)\n",
-      closing,
-      this->passes_[closing]->name
-    );
     message +=
-      "  note: implicit resource edges follow pass declaration order unless reversed by an explicit "
-      "pass.after(...) path.\n"
-      "  help: inspect the reversed/explicit edge(s) or adjust pass registration order / "
-      ".after(...) constraints to break the cycle.\n";
+      std::format("      [#{}] pass '{}' (closes cycle)\n", closing, this->passes_[closing]->name);
+    message +=
+      "  note: implicit resource edges follow ascending pass phases when both passes declare one, "
+      "otherwise declaration order; explicit .after(...) paths win.\n"
+      "  help: inspect the reversed/explicit edge(s) or adjust pass phases, registration order, "
+      "or .after(...) constraints to break the cycle.\n";
     return message;
   };
 
@@ -286,7 +288,7 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     return hierro::InvalidArgument(format_cycle("pass dependency", find_cycle()));
   }
 
-  // Only explicit paths may reverse resource hazards' declaration order.
+  // Explicit paths and ascending phases may reverse resource hazards' declaration order.
   std::vector<std::unordered_set<size_t>> explicit_successors(count);
   for (size_t i = 0; i < count; ++i) {
     if (!active[i]) {
@@ -301,6 +303,27 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
       }
     }
   }
+
+  const auto implicit_hazard_order = [&](size_t earlier, size_t later, std::string& ordering) {
+    if (explicit_successors[later].contains(earlier)) {
+      ordering = ", reversed by explicit path";
+      return true;
+    }
+    if (explicit_successors[earlier].contains(later)) {
+      return false;
+    }
+    const auto earlier_phase = PassInternal::get(*this->passes_[earlier]).phase;
+    const auto later_phase = PassInternal::get(*this->passes_[later]).phase;
+    if (earlier_phase && later_phase && *earlier_phase != *later_phase) {
+      if (*earlier_phase < *later_phase) {
+        ordering = std::format(", phase {} -> {}", *earlier_phase, *later_phase);
+        return false;
+      }
+      ordering = std::format(", phase {} -> {}", *earlier_phase, *later_phase);
+      return true;
+    }
+    return false;
+  };
 
   using Access = std::pair<size_t, bool>; // pass index, writes?
   std::unordered_map<ImageId, std::vector<Access>> accesses;
@@ -387,11 +410,12 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
           earlier,
           later
         );
-        if (explicit_successors[later].contains(earlier)) {
-          reason += ", reversed by explicit path)";
+        std::string ordering;
+        const bool reversed = implicit_hazard_order(earlier, later, ordering);
+        reason += ordering + ")";
+        if (reversed) {
           add_edge(later, earlier, std::move(reason));
         } else {
-          reason += ")";
           add_edge(earlier, later, std::move(reason));
         }
       }
@@ -419,11 +443,12 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
           earlier,
           later
         );
-        if (explicit_successors[later].contains(earlier)) {
-          reason += ", reversed by explicit path)";
+        std::string ordering;
+        const bool reversed = implicit_hazard_order(earlier, later, ordering);
+        reason += ordering + ")";
+        if (reversed) {
           add_edge(later, earlier, std::move(reason));
         } else {
-          reason += ")";
           add_edge(earlier, later, std::move(reason));
         }
       }

@@ -12,6 +12,7 @@
 #include "hierro/core/handle.hpp"
 #include "hierro/render/vertex.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/render/mesh_asset.hpp"
 #include "hierro/render/texture_asset.hpp"
 #include "hierro/render/render_graph.hpp"
 #include "hierro/render/pass.hpp"

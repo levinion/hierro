@@ -5,7 +5,7 @@ namespace {
 
 entt::entity spawn_cube(
   hierro::World& world,
-  hierro::MeshHandle mesh,
+  hierro::Handle<hierro::MeshAsset> mesh,
   glm::vec3 position,
   hierro::RenderLayers layers = hierro::RenderLayers::layer(0)
 ) {
@@ -21,10 +21,7 @@ hierro::Status materialize_cube(hierro::World& world, entt::entity& entity) {
   if (!render) {
     return hierro::FailedPrecondition("materialize_cube requires RenderDevice");
   }
-  ASSIGN_OR_RETURN(
-    auto mesh,
-    render->resources().add_mesh("highlight_cube", hierro::MeshData::cube())
-  );
+  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "highlight_cube"));
   entity = spawn_cube(world, mesh, { 0.f, 0.f, 0.f });
   return hierro::Ok();
 }
@@ -152,8 +149,7 @@ hierro::Status run_raycast_scene() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
   hierro::World world;
   world.insert_resource<hierro::RenderDevice>(hierro::RenderDevice { std::move(renderer) });
-  auto* render = world.try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto mesh, render->resources().add_mesh("pick_cube", hierro::MeshData::cube()));
+  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "pick_cube"));
   auto& registry = world.registry();
   const auto front = spawn_cube(world, mesh, { 0.f, 0.f, 0.f });
   const auto back = spawn_cube(world, mesh, { 0.f, 0.f, -2.f });

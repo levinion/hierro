@@ -146,9 +146,8 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
           return hierro::Ok();
         }
         const auto camera = scene_internal::find_primary_camera_entity(world);
-        const auto* component = camera != entt::null
-          ? world.registry().try_get<ContactShadows>(camera)
-          : nullptr;
+        const auto* component =
+          camera != entt::null ? world.registry().try_get<ContactShadows>(camera) : nullptr;
         if (auto* pass = render->graph().find_pass("contact_shadows")) {
           pass->set_enabled(component && component->enabled);
         }
@@ -174,6 +173,7 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
     graph.bind_image(this->config_.output_name, output);
 
     auto& pass = graph.add_pass("contact_shadows");
+    pass.set_phase(render_phases::kPreLighting);
     pass.read(*depth, *normal);
     pass.write_color(ColorAttachment { output, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     RETURN_IF_ERROR(pass.attach_pipeline(
@@ -211,14 +211,8 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
 
     if (auto* lighting = graph.find_pass("deferred_lighting"); lighting) {
       lighting->read(output);
-      lighting->after(pass);
     } else {
       graph.add_diagnostic("contact shadows skipped: deferred_lighting pass not found");
-    }
-    // The sky pass eLoads depth; keep it after the depth-based shadow pass so
-    // that attachment write/read hazards cannot close back into lighting.
-    if (auto* skybox = graph.find_pass("mesh_skybox"); skybox) {
-      skybox->after(pass);
     }
     return hierro::Ok();
   });

@@ -238,6 +238,7 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       auto shadow_map = graph.add_depth_target(Format::eD32Sfloat, { resolution, resolution });
       graph.bind_image(this->config_.output_prefix + "." + std::to_string(i), shadow_map);
       auto& shadow_pass = graph.add_pass("mesh_shadow_" + std::to_string(i));
+      shadow_pass.set_phase(render_phases::kShadow);
       shadow_pass.write_depth(DepthAttachment { shadow_map, LoadOp::eClear, 1.f, 0 });
       RETURN_IF_ERROR(shadow_pass.attach_pipeline(
         this->config_.shader_path,

@@ -219,7 +219,8 @@ hierro::Status run_skin_lifecycle_and_crossfade() {
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "skinned scene has a render device");
 
-  ASSIGN_OR_RETURN(auto mesh_address, render->resources().mesh_address(loaded.meshes.front()));
+  const auto loaded_mesh = hierro::resolve_mesh_handle(app.world(), loaded.meshes.front());
+  ASSIGN_OR_RETURN(auto mesh_address, render->resources().mesh_address(loaded_mesh));
   test::check(mesh_address.skin_weights != 0, "skinned mesh uploads a skin-weight buffer");
   test::check(
     mesh_address.verts != 0 && mesh_address.indices != 0,
@@ -312,12 +313,19 @@ hierro::Status run_skin_lifecycle_and_crossfade() {
     "cubic spline sampling returns the final value rather than its out-tangent"
   );
 
+  const auto skinned_mesh = hierro::resolve_mesh_handle(app.world(), loaded.meshes.front());
   const auto meshes_before = render->resources().stats();
   app.world().despawn_recursive(loaded.root);
   RETURN_IF_ERROR(app.update());
   test::check(
-    render->resources().stats().meshes < meshes_before.meshes,
-    "despawn_recursive releases skinned mesh GPU resources"
+    render->resources().stats().meshes == meshes_before.meshes
+      && render->resources().get(skinned_mesh) != nullptr,
+    "MeshAsset keeps the skinned mesh alive after despawn_recursive"
+  );
+  RETURN_IF_ERROR(hierro::remove_mesh_asset(app.world(), loaded.meshes.front()));
+  test::check(
+    render->resources().get(skinned_mesh) == nullptr,
+    "removing a MeshAsset releases skinned mesh GPU resources"
   );
   test::check(registry.valid(player_entity) == false, "despawn_recursive releases the animator");
   return hierro::Ok();
@@ -366,7 +374,7 @@ hierro::Status run_headless_skinning(bool deferred) {
     }
     ASSIGN_OR_RETURN(
       auto static_mesh,
-      render->resources().add_mesh("static_quad", hierro::MeshData::quad())
+      hierro::add_mesh(world, hierro::MeshData::quad(), "static_quad")
     );
     auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
     hierro::StandardMaterial material;

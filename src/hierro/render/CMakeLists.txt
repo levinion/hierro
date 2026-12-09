@@ -1,7 +1,8 @@
 file(GLOB_RECURSE RENDER_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/vulkan/*.cpp)
 list(APPEND RENDER_SRC
   ${CMAKE_CURRENT_SOURCE_DIR}/shader_hot_reload_plugin.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/texture_asset.cpp)
+  ${CMAKE_CURRENT_SOURCE_DIR}/texture_asset.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/mesh_asset.cpp)
 add_library(hierro STATIC ${RENDER_SRC})
 add_library(hierro::render ALIAS hierro)
 target_include_directories(hierro PUBLIC ${HIERRO_ROOT_DIR}/src)

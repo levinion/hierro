@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -94,6 +95,12 @@ public:
 
   Pass& set_enabled(bool enabled);
   bool enabled() const;
+
+  // Optional declarative ordering phase. Resource hazards between two passes
+  // with different phases are scheduled by ascending phase unless an explicit
+  // .after(...) path already fixes their order.
+  Pass& set_phase(int32_t phase);
+  std::optional<int32_t> phase() const;
 
   // Replaces a transient external read used by runtime inspectors. The id is
   // merged into read() dependencies and invalidates the graph on change.

@@ -39,7 +39,7 @@ hierro::Status run_raytrace_software() {
     }
     ASSIGN_OR_RETURN(
       auto mesh,
-      render->resources().add_mesh("raytrace_test_cube", hierro::MeshData::cube())
+      hierro::add_mesh(world, hierro::MeshData::cube(), "raytrace_test_cube")
     );
     auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
     hierro::StandardMaterial material;
