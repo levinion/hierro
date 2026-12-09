@@ -103,7 +103,7 @@ uint32_t Physics2dWorld::body_count() const {
 
 void Physics2dWorld::create_body(
   entt::entity entity,
-  const Transform2d& transform,
+  const Transform& transform,
   const RigidBody2d& rigid_body,
   const Collider2d& collider
 ) {
@@ -116,8 +116,8 @@ void Physics2dWorld::create_body(
   const float ppm = this->impl_->pixels_per_meter;
   b2BodyDef body_definition = b2DefaultBodyDef();
   body_definition.type = to_b2_body_type(rigid_body.type);
-  body_definition.position = to_b2(transform.position, ppm);
-  body_definition.rotation = b2MakeRot(transform.rotation);
+  body_definition.position = to_b2(transform.xy(), ppm);
+  body_definition.rotation = b2MakeRot(transform.rotation_z());
   body_definition.fixedRotation = rigid_body.fixed_rotation;
   body_definition.linearDamping = std::max(rigid_body.linear_damping, 0.f);
   body_definition.angularDamping = std::max(rigid_body.angular_damping, 0.f);
@@ -139,7 +139,7 @@ void Physics2dWorld::create_body(
   shape_definition.filter.maskBits = collider.mask_bits;
   shape_definition.userData = entity_user_data(entity);
 
-  const glm::vec2 scale = glm::abs(transform.scale);
+  const glm::vec2 scale = glm::abs(glm::vec2(transform.scale));
   const glm::vec2 offset = collider.offset * scale;
   const auto& shape = collider.shape;
   switch (shape.kind) {
@@ -192,15 +192,17 @@ void Physics2dWorld::sync_bodies(World& world) {
   auto& registry = world.registry();
   const float ppm = this->impl_->pixels_per_meter;
   for (auto& [entity, body] : this->impl_->bodies) {
-    if (!registry.valid(entity) || !registry.all_of<Transform2d>(entity)) {
+    if (!registry.valid(entity) || !registry.all_of<Transform>(entity)) {
       continue;
     }
     const b2Vec2 position = b2Body_GetPosition(body);
     const b2Rot rotation = b2Body_GetRotation(body);
-    auto& transform = registry.get<Transform2d>(entity);
-    transform.position = from_b2(position, ppm);
-    transform.rotation = b2Rot_GetAngle(rotation);
-    world.mark_changed<Transform2d>(entity);
+    auto& transform = registry.get<Transform>(entity);
+    const glm::vec2 xy = from_b2(position, ppm);
+    transform.position.x = xy.x;
+    transform.position.y = xy.y;
+    transform.rotation = glm::angleAxis(b2Rot_GetAngle(rotation), glm::vec3(0.f, 0.f, 1.f));
+    world.mark_changed<Transform>(entity);
 
     if (auto* velocity = registry.try_get<Velocity2d>(entity); velocity) {
       velocity->linear = from_b2(b2Body_GetLinearVelocity(body), ppm);
@@ -264,7 +266,7 @@ void Physics2dWorld::step(World& world, float delta_seconds, int substep_count) 
 
   for (auto it = this->impl_->bodies.begin(); it != this->impl_->bodies.end();) {
     const auto entity = it->first;
-    if (!registry.valid(entity) || !registry.all_of<Transform2d, RigidBody2d, Collider2d>(entity)) {
+    if (!registry.valid(entity) || !registry.all_of<Transform, RigidBody2d, Collider2d>(entity)) {
       if (b2Body_IsValid(it->second)) {
         b2DestroyBody(it->second);
       }
@@ -275,7 +277,7 @@ void Physics2dWorld::step(World& world, float delta_seconds, int substep_count) 
   }
 
   for (auto [entity, transform, rigid_body, collider] :
-       registry.view<Transform2d, RigidBody2d, Collider2d>().each()) {
+       registry.view<Transform, RigidBody2d, Collider2d>().each()) {
     if (this->impl_->bodies.contains(entity)) {
       continue;
     }
@@ -291,13 +293,13 @@ void Physics2dWorld::step(World& world, float delta_seconds, int substep_count) 
 
   const float ppm = this->impl_->pixels_per_meter;
   for (auto& [entity, body] : this->impl_->bodies) {
-    if (!registry.valid(entity) || !registry.all_of<Transform2d, RigidBody2d>(entity)) {
+    if (!registry.valid(entity) || !registry.all_of<Transform, RigidBody2d>(entity)) {
       continue;
     }
     const auto& rigid_body = registry.get<RigidBody2d>(entity);
     if (rigid_body.type != BodyType2d::Dynamic) {
-      const auto& transform = registry.get<Transform2d>(entity);
-      b2Body_SetTransform(body, to_b2(transform.position, ppm), b2MakeRot(transform.rotation));
+      const auto& transform = registry.get<Transform>(entity);
+      b2Body_SetTransform(body, to_b2(transform.xy(), ppm), b2MakeRot(transform.rotation_z()));
       if (const auto* velocity = registry.try_get<Velocity2d>(entity); velocity) {
         b2Body_SetLinearVelocity(body, to_b2(velocity->linear, ppm));
         b2Body_SetAngularVelocity(body, velocity->angular);
@@ -384,6 +386,7 @@ std::vector<PluginId> Physics2dPlugin::requires_plugins() const {
 
 hierro::Status Physics2dPlugin::build(App& app) {
   auto& world = app.world();
+  world.register_required<RigidBody2d, Transform>();
   auto& config = world.ensure_resource<Physics2dConfig>(this->config_);
   world.ensure_resource<Physics2dWorld>(config);
   world.ensure_resource<Events<CollisionEvent2d>>();

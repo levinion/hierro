@@ -1,8 +1,6 @@
-#include "hierro/scene/transform_plugin.hpp"
+#include "hierro/core/transform_plugin.hpp"
 #include "hierro/core/app.hpp"
-#include "hierro/scene/components.hpp"
-#include <algorithm>
-#include <cmath>
+#include "hierro/core/transform.hpp"
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
@@ -25,89 +23,11 @@ namespace {
     return parent && parent->entity != entt::null && registry.valid(parent->entity);
   }
 
-  entt::entity primary_camera(const entt::registry& registry) {
-    entt::entity result = entt::null;
-    int32_t order = 0;
-    for (auto entity : registry.view<const Camera>()) {
-      const auto& camera = registry.get<Camera>(entity);
-      if (!camera.active || camera.target.kind != CameraTargetKind::PrimaryWindow) {
-        continue;
-      }
-      if (result == entt::null || camera.order < order) {
-        result = entity;
-        order = camera.order;
-      }
-    }
-    return result;
-  }
-
-  void update_billboards(entt::registry& registry) {
-    const auto camera_entity = primary_camera(registry);
-    if (
-      camera_entity == entt::null || !registry.valid(camera_entity)
-      || !registry.all_of<WorldTransform>(camera_entity)
-    ) {
-      return;
-    }
-    const glm::vec3 camera_position =
-      glm::vec3(registry.get<WorldTransform>(camera_entity).matrix[3]);
-    constexpr float kEpsilon = 1e-5f;
-    for (auto [entity, billboard] : registry.view<Billboard>().each()) {
-      if (entity == camera_entity || !registry.all_of<Transform, WorldTransform>(entity)) {
-        continue;
-      }
-      auto& world = registry.get<WorldTransform>(entity).matrix;
-      const glm::vec3 position = glm::vec3(world[3]);
-      const glm::vec3 scale(
-        glm::length(glm::vec3(world[0])),
-        glm::length(glm::vec3(world[1])),
-        glm::length(glm::vec3(world[2]))
-      );
-      glm::vec3 forward = camera_position - position;
-      if (billboard.mode == BillboardMode::CylindricalY) {
-        forward.y = 0.f;
-      }
-      if (glm::length(forward) < kEpsilon) {
-        forward = glm::vec3(world[2]);
-        if (billboard.mode == BillboardMode::CylindricalY) {
-          forward.y = 0.f;
-        }
-      }
-      if (glm::length(forward) < kEpsilon) {
-        forward = glm::vec3(0.f, 0.f, 1.f);
-      }
-      forward = glm::normalize(forward);
-      glm::vec3 right {};
-      glm::vec3 up {};
-      if (billboard.mode == BillboardMode::CylindricalY) {
-        up = glm::vec3(0.f, 1.f, 0.f);
-        right = glm::cross(up, forward);
-      } else {
-        const glm::vec3 reference = std::abs(glm::dot(forward, glm::vec3(0.f, 1.f, 0.f))) > 0.999f
-          ? glm::vec3(0.f, 0.f, 1.f)
-          : glm::vec3(0.f, 1.f, 0.f);
-        right = glm::cross(reference, forward);
-        up = glm::cross(forward, right);
-      }
-      if (glm::length(right) < kEpsilon || glm::length(up) < kEpsilon) {
-        continue;
-      }
-      right = glm::normalize(right);
-      up = glm::normalize(up);
-      glm::mat4 result(1.f);
-      result[0] = glm::vec4(right * scale.x, 0.f);
-      result[1] = glm::vec4(up * scale.y, 0.f);
-      result[2] = glm::vec4(forward * scale.z, 0.f);
-      result[3] = glm::vec4(position, 1.f);
-      world = result;
-    }
-  }
-
 } // namespace
 
 void update_world_transforms(entt::registry& registry) {
-  for (auto entity : registry.view<Transform>(entt::exclude<WorldTransform>)) {
-    registry.emplace<WorldTransform>(entity);
+  for (auto entity : registry.view<Transform>(entt::exclude<GlobalTransform>)) {
+    registry.emplace<GlobalTransform>(entity);
   }
 
   std::unordered_set<entt::entity> visiting;
@@ -118,9 +38,9 @@ void update_world_transforms(entt::registry& registry) {
       return glm::mat4(1.f);
     }
     if (visited.contains(entity)) {
-      return registry.get<WorldTransform>(entity).matrix;
+      return registry.get<GlobalTransform>(entity).matrix;
     }
-    if (!registry.all_of<Transform, WorldTransform>(entity)) {
+    if (!registry.all_of<Transform, GlobalTransform>(entity)) {
       return glm::mat4(1.f);
     }
     if (visiting.contains(entity)) {
@@ -134,7 +54,7 @@ void update_world_transforms(entt::registry& registry) {
       const auto parent_entity = parent->entity;
       if (
         parent_entity != entt::null && registry.valid(parent_entity)
-        && registry.all_of<Transform, WorldTransform>(parent_entity)
+        && registry.all_of<Transform, GlobalTransform>(parent_entity)
         && !visiting.contains(parent_entity)
       ) {
         world = update(parent_entity) * local;
@@ -142,11 +62,11 @@ void update_world_transforms(entt::registry& registry) {
     }
     visiting.erase(entity);
     visited.insert(entity);
-    registry.get<WorldTransform>(entity).matrix = world;
+    registry.get<GlobalTransform>(entity).matrix = world;
     return world;
   };
 
-  for (auto entity : registry.view<Transform, WorldTransform>()) {
+  for (auto entity : registry.view<Transform, GlobalTransform>()) {
     update(entity);
   }
 }
@@ -164,8 +84,8 @@ void update_world_transforms_incremental(World& world) {
 
   std::unordered_set<entt::entity> dirty;
   for (auto entity : registry.view<Transform>()) {
-    if (!registry.all_of<WorldTransform>(entity)) {
-      registry.emplace<WorldTransform>(entity);
+    if (!registry.all_of<GlobalTransform>(entity)) {
+      registry.emplace<GlobalTransform>(entity);
       dirty.insert(entity);
     }
     const auto& local = registry.get<Transform>(entity);
@@ -249,7 +169,7 @@ void update_world_transforms_incremental(World& world) {
       // recomputes every entity. The local lambda only walks ancestors.
       std::unordered_set<entt::entity> visiting;
       std::function<glm::mat4(entt::entity)> update = [&](entt::entity current) -> glm::mat4 {
-        if (!registry.valid(current) || !registry.all_of<Transform, WorldTransform>(current)) {
+        if (!registry.valid(current) || !registry.all_of<Transform, GlobalTransform>(current)) {
           return glm::mat4(1.f);
         }
         if (visiting.contains(current)) {
@@ -261,12 +181,12 @@ void update_world_transforms_incremental(World& world) {
         if (
           const auto* parent = registry.try_get<Parent>(current); parent
           && parent->entity != entt::null && registry.valid(parent->entity)
-          && registry.all_of<Transform, WorldTransform>(parent->entity)
+          && registry.all_of<Transform, GlobalTransform>(parent->entity)
         ) {
           result = update(parent->entity) * local;
         }
         visiting.erase(current);
-        registry.get<WorldTransform>(current).matrix = result;
+        registry.get<GlobalTransform>(current).matrix = result;
         return result;
       };
       update(entity);
@@ -294,19 +214,12 @@ void update_visibility(entt::registry& registry) {
     }
   };
 
-  const auto visit_roots = [&](auto&& view) {
-    for (auto entity : view) {
-      if (!has_valid_parent(registry, entity)) {
-        visit(entity, true);
-      }
+  const auto& entities = registry.storage<entt::entity>();
+  for (const auto entity : entities) {
+    if (registry.valid(entity) && !has_valid_parent(registry, entity)) {
+      visit(entity, true);
     }
-  };
-  visit_roots(registry.view<const Visibility>());
-  visit_roots(registry.view<const MeshRenderer>());
-  visit_roots(registry.view<const PointLight>());
-  visit_roots(registry.view<const SpotLight>());
-  visit_roots(registry.view<const DirectionalLight>());
-  visit_roots(registry.view<const Children>());
+  }
 
   // Cycles and orphaned subtrees do not have a root reachable from the views
   // above. Compute the parent chain directly so legacy Parent links without a
@@ -338,25 +251,18 @@ void update_visibility(entt::registry& registry) {
     inherited_cache.emplace(entity, visible);
     return visible;
   };
-  const auto visit_fallback = [&](auto&& view) {
-    for (auto entity : view) {
-      if (!visited.contains(entity)) {
-        bool parent_visible = true;
-        if (
-          const auto* parent = registry.try_get<Parent>(entity);
-          parent && parent->entity != entt::null
-        ) {
-          parent_visible = inherited_for(parent->entity);
-        }
-        visit(entity, parent_visible);
-      }
+  for (const auto entity : entities) {
+    if (!registry.valid(entity) || visited.contains(entity)) {
+      continue;
     }
-  };
-  visit_fallback(registry.view<const Visibility>());
-  visit_fallback(registry.view<const MeshRenderer>());
-  visit_fallback(registry.view<const PointLight>());
-  visit_fallback(registry.view<const SpotLight>());
-  visit_fallback(registry.view<const DirectionalLight>());
+    bool parent_visible = true;
+    if (
+      const auto* parent = registry.try_get<Parent>(entity); parent && parent->entity != entt::null
+    ) {
+      parent_visible = inherited_for(parent->entity);
+    }
+    visit(entity, parent_visible);
+  }
 }
 
 } // namespace hierro
@@ -381,7 +287,6 @@ hierro::Status TransformPlugin::build(App& app) {
       [](World& world) -> hierro::Status {
         update_world_transforms_incremental(world);
         update_visibility(world.registry());
-        update_billboards(world.registry());
         return hierro::Ok();
       }
     )

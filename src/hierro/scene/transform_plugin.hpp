@@ -1,21 +1,5 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include <entt/entity/fwd.hpp>
-#include <string_view>
-
-namespace hierro {
-
-class World;
-
-void update_world_transforms(entt::registry& registry);
-void update_world_transforms_incremental(World& world);
-void update_visibility(entt::registry& registry);
-
-class TransformPlugin final: public Plugin {
-public:
-  std::string_view name() const override;
-  hierro::Status build(App& app) override;
-};
-
-} // namespace hierro
+// Backwards-compatible include location. Transform propagation now lives in
+// the core module so 2D, 3D, and physics share one primitive hierarchy.
+#include "hierro/core/transform_plugin.hpp"

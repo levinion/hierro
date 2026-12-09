@@ -190,7 +190,7 @@ public:
           output->items.clear();
           auto& registry = world.registry();
           auto& resources = render->resources();
-          for (auto entity : registry.view<const WorldTransform, const MaterialMesh<M>>()) {
+          for (auto entity : registry.view<const GlobalTransform, const MaterialMesh<M>>()) {
             const auto& mesh = registry.get<MaterialMesh<M>>(entity);
             if (!mesh.visible || !material_detail::entity_visible(registry, entity)) {
               continue;
@@ -209,7 +209,7 @@ public:
             if (!address) {
               continue;
             }
-            const auto& world_transform = registry.get<WorldTransform>(entity);
+            const auto& world_transform = registry.get<GlobalTransform>(entity);
             MaterialDraw<M> draw;
             draw.model = world_transform.matrix;
             draw.mesh = *address;

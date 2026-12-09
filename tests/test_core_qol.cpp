@@ -37,6 +37,7 @@ bool approx(float a, float b) {
 
 hierro::Status run_required_components() {
   hierro::World world;
+  const auto existing_entity = world.spawn(RequiredA { 4 });
   world.register_required<RequiredA, RequiredB>();
   world.register_required<RequiredA, RequiredB>();
 
@@ -48,6 +49,10 @@ hierro::Status run_required_components() {
   test::check(
     world.registry().get<RequiredB>(auto_entity).value == 0,
     "register_required inserts a value-initialized required component"
+  );
+  test::check(
+    world.registry().all_of<RequiredB>(existing_entity),
+    "register_required backfills required components on existing entities"
   );
 
   const auto b_first = world.spawn(RequiredB { 42 }, RequiredA { 2 });
@@ -197,12 +202,11 @@ hierro::Status run_entity_mut_and_children() {
   std::vector<entt::entity> children;
   std::vector<entt::entity> grandchildren;
 
-  auto root = world.spawn_empty()
-                .insert(EntityTag { 1 })
-                .with_children([&](hierro::ChildBuilder& parent) {
-                  children.push_back(parent.spawn(EntityTag { 2 }).id());
-                  children.push_back(parent.spawn().insert(EntityTag { 3 }).id());
-                });
+  auto root =
+    world.spawn_empty().insert(EntityTag { 1 }).with_children([&](hierro::ChildBuilder& parent) {
+      children.push_back(parent.spawn(EntityTag { 2 }).id());
+      children.push_back(parent.spawn().insert(EntityTag { 3 }).id());
+    });
 
   test::check(
     world.registry().valid(root.id()) && world.registry().all_of<EntityTag>(root.id()),
@@ -213,8 +217,7 @@ hierro::Status run_entity_mut_and_children() {
     "EntityMut::insert writes component values"
   );
   test::check(
-    children.size() == 2
-      && world.registry().get<hierro::Children>(root.id()).entities.size() == 2,
+    children.size() == 2 && world.registry().get<hierro::Children>(root.id()).entities.size() == 2,
     "ChildBuilder::with_children attaches spawned children"
   );
 
@@ -259,12 +262,10 @@ hierro::Status run_observers() {
   world.observe<ValueEvent>([&](hierro::World&, const ValueEvent& event) {
     ordered.push_back(event.value);
   });
-  world.observe<ValueEvent>(
-    [&](hierro::World&, entt::entity target, const ValueEvent& event) {
-      ordered.push_back(event.value + 10);
-      targets.push_back(target);
-    }
-  );
+  world.observe<ValueEvent>([&](hierro::World&, entt::entity target, const ValueEvent& event) {
+    ordered.push_back(event.value + 10);
+    targets.push_back(target);
+  });
 
   const auto target = world.spawn();
   world.trigger(ValueEvent { 1 });
@@ -297,9 +298,7 @@ hierro::Status run_observers() {
 
   int dynamic_hits = 0;
   world.observe<RegistrationEvent>([&](hierro::World& w, const RegistrationEvent&) {
-    w.observe<RegistrationEvent>([&](hierro::World&, const RegistrationEvent&) {
-      ++dynamic_hits;
-    });
+    w.observe<RegistrationEvent>([&](hierro::World&, const RegistrationEvent&) { ++dynamic_hits; });
   });
   world.trigger(RegistrationEvent {});
   test::check(

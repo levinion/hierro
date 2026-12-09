@@ -5,8 +5,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/internal/math_utils.hpp"
-#include "hierro/scene/internal/pbr_ubo.hpp"
+#include "hierro/scene/internal/pbr_draw_helpers.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
 #include <algorithm>
@@ -178,15 +177,15 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
        shadow_cascade_count,
        shadow_resolutions,
        apply_tonemap,
+       pass_pipeline = pass.pipeline,
        mask_pipeline,
+       phase2_pipeline = phase2.pipeline,
        phase2_mask_pipeline](RenderContext& ctx, bool phase2) -> hierro::Status {
-      const auto& camera = world_ptr->resource<FrameCamera>();
-      const auto& lights = world_ptr->resource<FrameLights>();
-      const auto& draws = world_ptr->resource<FrameDraws>();
       const auto& visible_draws = world_ptr->resource<VisibleDraws>();
-      const auto& environment = world_ptr->resource<Environment>();
-      const auto& environment_map = world_ptr->resource<FrameEnvironmentMap>();
-      const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
+      const auto* draws = world_ptr->try_resource<FrameDraws>();
+      if (!draws) {
+        return hierro::Ok();
+      }
       const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
       const bool use_indirect = indirect && indirect->active && indirect->max_draws > 0;
       const Buffer* commands = nullptr;
@@ -196,80 +195,31 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       if (phase2 && !commands) {
         return hierro::Ok();
       }
-      std::array<SampledImage, 4> shadows {};
-      for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
-        ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
-      }
-      const uint32_t active_cascades =
-        cascades && lights.cast_shadows ? std::min(shadow_cascade_count, cascades->count) : 0u;
-
-      const auto* clustered = world_ptr->try_resource<FrameClusteredLights>();
-      const auto cluster = scene_internal::make_cluster_push(clustered);
-      scene_internal::SceneFrameUbo frame;
-      scene_internal::fill_scene_frame_ubo(
-        frame,
-        camera,
-        lights,
-        environment,
-        environment_map,
-        cascades,
-        active_cascades,
-        shadow_resolutions,
-        shadows,
-        apply_tonemap
+      const auto shadows = std::span<const ImageId>(shadow_maps.data(), shadow_cascade_count);
+      const auto resolutions =
+        std::span<const uint32_t>(shadow_resolutions.data(), shadow_cascade_count);
+      return scene_internal::draw_forward_pbr(
+        ctx,
+        *world_ptr,
+        world_ptr->resource<FrameCamera>(),
+        phase2 ? phase2_pipeline : pass_pipeline,
+        phase2 ? phase2_mask_pipeline : mask_pipeline,
+        nullptr,
+        scene_internal::ForwardPbrDrawOptions {
+          .draws = draws->items,
+          .indices = &visible_draws.visible,
+          .cull_frustum = false,
+          .filter_layers = false,
+          .draw_transparent = false,
+          .apply_tonemap = apply_tonemap,
+          .use_clustered_lights = true,
+          .indirect_commands = commands,
+          .indirect_max_draws = use_indirect ? indirect->max_draws : 0u,
+          .indirect_phase2 = phase2,
+          .shadow_maps = shadows,
+          .shadow_resolutions = resolutions,
+        }
       );
-      ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
-
-      const auto draw_batch = [&](bool masked) -> hierro::Status {
-        for (const uint32_t draw_index : visible_draws.visible) {
-          if (draw_index >= draws.items.size()) {
-            continue;
-          }
-          const auto& draw = draws.items[draw_index];
-          if (
-            draw.alpha_mode == AlphaMode::Blend || (draw.alpha_mode == AlphaMode::Mask) != masked
-          ) {
-            continue;
-          }
-          ASSIGN_OR_RETURN(
-            auto joint_matrices_address,
-            scene_internal::upload_joint_matrices(ctx, draw)
-          );
-          const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw, joint_matrices_address);
-          ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
-          ctx.push_data(
-            scene_internal::SceneMeshPush {
-              draw.mesh.verts,
-              draw.mesh.indices,
-              frame_address,
-              draw_address,
-              cluster,
-            }
-          );
-          if (commands && draw_index < indirect->max_draws) {
-            ctx.draw_indirect(*commands, uint64_t(draw_index) * sizeof(DrawIndirectCommand), 1);
-          } else if (!phase2) {
-            ctx.draw(draw.mesh.index_count);
-          }
-        }
-        return hierro::Ok();
-      };
-
-      RETURN_IF_ERROR(draw_batch(false));
-      bool has_masked = false;
-      for (const uint32_t draw_index : visible_draws.visible) {
-        if (
-          draw_index < draws.items.size() && draws.items[draw_index].alpha_mode == AlphaMode::Mask
-        ) {
-          has_masked = true;
-          break;
-        }
-      }
-      if (has_masked) {
-        RETURN_IF_ERROR(ctx.bind_pipeline(phase2 ? phase2_mask_pipeline : mask_pipeline));
-        RETURN_IF_ERROR(draw_batch(true));
-      }
-      return hierro::Ok();
     };
 
     pass.on_execute([draw_mesh](RenderContext& ctx) -> hierro::Status {

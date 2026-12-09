@@ -131,14 +131,14 @@ struct IntegrationState {
   const auto green_material = materials.add(green);
   const auto camera = world.spawn();
   registry.emplace<hierro::Transform>(camera);
-  registry.emplace<hierro::WorldTransform>(camera);
+  registry.emplace<hierro::GlobalTransform>(camera);
   registry.get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
   registry.emplace<hierro::Camera>(camera);
 
   for (float x : { -0.35f, 0.35f }) {
     const auto entity = world.spawn();
     registry.emplace<hierro::Transform>(entity);
-    registry.emplace<hierro::WorldTransform>(entity);
+    registry.emplace<hierro::GlobalTransform>(entity);
     registry.get<hierro::Transform>(entity).position = { x, 0.f, 0.f };
     registry.emplace<hierro::MeshRenderer>(
       entity,
@@ -210,7 +210,7 @@ struct MeshPluginState {
   const auto entity = world.spawn();
   auto& registry = world.registry();
   registry.emplace<hierro::Transform>(entity);
-  registry.emplace<hierro::WorldTransform>(entity);
+  registry.emplace<hierro::GlobalTransform>(entity);
   if (!name.empty()) {
     registry.emplace<hierro::Name>(entity, std::string(name));
   }

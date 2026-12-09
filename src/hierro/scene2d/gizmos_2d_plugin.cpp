@@ -111,12 +111,14 @@ hierro::Status Gizmos2dPlugin::build(App& app) {
         return hierro::Ok();
       }
       Camera2d camera;
+      GlobalTransform camera_transform;
       bool found = false;
-      auto view = world_ptr->registry().view<const Camera2d>();
+      auto view = world_ptr->registry().view<const Camera2d, const GlobalTransform>();
       for (const auto entity : view) {
         const auto& candidate = view.get<Camera2d>(entity);
         if (candidate.active) {
           camera = candidate;
+          camera_transform = view.get<GlobalTransform>(entity);
           found = true;
           break;
         }
@@ -126,7 +128,7 @@ hierro::Status Gizmos2dPlugin::build(App& app) {
       }
       const auto extent = ctx.extent();
       Gizmo2dFrameUbo frame;
-      frame.view_proj = view_proj_2d(camera, extent);
+      frame.view_proj = view_proj_2d(camera, camera_transform, extent);
       ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
       ASSIGN_OR_RETURN(
         auto vertices_address,

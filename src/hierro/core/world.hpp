@@ -74,10 +74,7 @@ public:
   entt::entity spawn(Components&&... components) {
     const entt::entity entity = this->registry_.create();
     (this->registry_
-       .emplace_or_replace<std::decay_t<Components>>(
-         entity,
-         std::forward<Components>(components)
-       ),
+       .emplace_or_replace<std::decay_t<Components>>(entity, std::forward<Components>(components)),
      ...);
     return entity;
   }
@@ -96,8 +93,9 @@ public:
     hierro::despawn_recursive(this->registry_, entity);
   }
 
-  // Ensures Required is present whenever Component is constructed. Registering
-  // the same pair more than once is a no-op.
+  // Ensures Required is present whenever Component is constructed, including
+  // entities created before registration. Registering the same pair twice is a
+  // no-op.
   template<typename Component, typename Required>
   void register_required() {
     if (this->registry_.ctx().contains<RequiredComponentRegistration<Component, Required>>()) {
@@ -106,6 +104,11 @@ public:
     this->registry_.on_construct<Component>()
       .template connect<&register_required_on_construct<Component, Required>>();
     this->registry_.ctx().emplace<RequiredComponentRegistration<Component, Required>>();
+    for (auto entity : this->registry_.view<Component>()) {
+      if (!this->registry_.all_of<Required>(entity)) {
+        this->registry_.emplace<Required>(entity);
+      }
+    }
   }
 
   template<typename E, typename Fn>
@@ -279,8 +282,7 @@ public:
   }
 
   template<typename T>
-  const T&
-  resource(std::source_location loc = std::source_location::current()) const {
+  const T& resource(std::source_location loc = std::source_location::current()) const {
     if (const auto* value = this->registry_.ctx().find<T>()) {
       return *value;
     }
@@ -339,11 +341,10 @@ public:
     if (!this->world_ || !this->world_->registry().valid(this->entity_)) {
       return *this;
     }
-    (this->world_->registry()
-       .emplace_or_replace<std::decay_t<Components>>(
-         this->entity_,
-         std::forward<Components>(components)
-       ),
+    (this->world_->registry().emplace_or_replace<std::decay_t<Components>>(
+       this->entity_,
+       std::forward<Components>(components)
+     ),
      ...);
     (this->world_->mark_changed<std::decay_t<Components>>(this->entity_), ...);
     return *this;
@@ -409,8 +410,7 @@ public:
     if (!this->world_) {
       return {};
     }
-    const entt::entity child =
-      this->world_->spawn(std::forward<Components>(components)...);
+    const entt::entity child = this->world_->spawn(std::forward<Components>(components)...);
     this->world_->set_parent(child, this->parent_);
     return EntityMut(this->world_, child);
   }

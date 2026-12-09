@@ -22,7 +22,7 @@ namespace {
   }
 
   void spawn_particles(
-    const Transform2d& transform,
+    const Transform& transform,
     const ParticleEmitter2d& emitter,
     Particle2dRuntime& runtime,
     uint32_t count
@@ -37,11 +37,20 @@ namespace {
       const float lifetime =
         glm::mix(emitter.lifetime_min, emitter.lifetime_max, random_unit(runtime.random_state));
       Particle2d particle;
-      particle.position = transform.position;
+      particle.position = transform.xy();
       particle.velocity = random_direction(runtime.random_state, emitter) * speed;
       particle.lifetime = std::max(lifetime, 0.001f);
       runtime.particles.push_back(particle);
     }
+  }
+
+  bool entity_visible(const entt::registry& registry, entt::entity entity) {
+    const auto* inherited = registry.try_get<InheritedVisibility>(entity);
+    if (inherited) {
+      return inherited->visible;
+    }
+    const auto* visibility = registry.try_get<Visibility>(entity);
+    return !visibility || *visibility != Visibility::Hidden;
   }
 
   SampledImage resolve_texture(ResourceManager& resources, TextureHandle handle) {
@@ -70,12 +79,12 @@ std::vector<PluginId> Particle2dPlugin::requires_plugins() const {
 }
 
 hierro::Status Particle2dPlugin::build(App& app) {
+  app.world().register_required<ParticleEmitter2d, Transform>();
   app.add_system(Stage::Update, [](World& world) {
     const auto* time = world.try_resource<Time>();
     const float delta = time ? std::max(time->delta_seconds, 0.f) : 0.f;
     auto& registry = world.registry();
-    for (auto [entity, transform, emitter] :
-         registry.view<Transform2d, ParticleEmitter2d>().each()) {
+    for (auto [entity, transform, emitter] : registry.view<Transform, ParticleEmitter2d>().each()) {
       auto* runtime = registry.try_get<Particle2dRuntime>(entity);
       if (!runtime) {
         runtime = &registry.emplace<Particle2dRuntime>(entity);
@@ -115,16 +124,14 @@ hierro::Status Particle2dPlugin::build(App& app) {
         auto& queue = world.ensure_resource<Sprite2dParticleQueue>();
         auto& registry = world.registry();
         for (auto [entity, transform, emitter] :
-             registry.view<Transform2d, ParticleEmitter2d>().each()) {
+             registry.view<Transform, ParticleEmitter2d>().each()) {
           (void)entity;
           const auto* runtime = registry.try_get<Particle2dRuntime>(entity);
-          if (!runtime) {
+          if (!runtime || !entity_visible(registry, entity)) {
             continue;
           }
-          const auto texture = resolve_texture(
-            render->resources(),
-            resolve_texture_handle(world, emitter.texture)
-          );
+          const auto texture =
+            resolve_texture(render->resources(), resolve_texture_handle(world, emitter.texture));
           for (const auto& particle : runtime->particles) {
             const float t = std::clamp(
               particle.lifetime > 0.f ? particle.age / particle.lifetime : 1.f,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hierro/scene/billboard_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/environment_map.hpp"
 #include "hierro/scene/transform_plugin.hpp"
@@ -31,11 +32,3 @@
 #include "hierro/scene/rt/ssgi_rt_fallback_plugin.hpp"
 #include "hierro/scene/post/post_process_plugin.hpp"
 #include "hierro/scene/post/taa_plugin.hpp"
-#include <entt/entity/fwd.hpp>
-#include <string_view>
-
-namespace hierro {
-
-void update_world_transforms(entt::registry& registry);
-
-} // namespace hierro

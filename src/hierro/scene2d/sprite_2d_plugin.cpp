@@ -2,6 +2,7 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/core/time.hpp"
+#include "hierro/core/transform_plugin.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
@@ -51,18 +52,34 @@ namespace {
     return handles ? SampledImage { handles->texture, handles->sampler } : SampledImage {};
   }
 
+  void decompose_2d(
+    const GlobalTransform& transform,
+    glm::vec2& position,
+    float& rotation,
+    glm::vec2& scale
+  ) {
+    const glm::mat4& world = transform.matrix;
+    position = glm::vec2(world[3]);
+    rotation = glm::atan(world[0][1], world[0][0]);
+    scale = glm::vec2(glm::length(glm::vec2(world[0])), glm::length(glm::vec2(world[1])));
+  }
+
   Sprite2dSubmission make_submission(
     World& world,
     ResourceManager& resources,
-    const Transform2d& transform,
+    const GlobalTransform& transform,
     const Sprite& sprite
   ) {
     Sprite2dSubmission submission;
     auto& instance = submission.instance;
-    const glm::vec2 scale = glm::abs(transform.scale);
+    glm::vec2 position;
+    glm::vec2 scale;
+    float rotation = 0.f;
+    decompose_2d(transform, position, rotation, scale);
+    scale = glm::abs(scale);
     instance.pos_size = glm::vec4(
-      transform.position.x,
-      transform.position.y,
+      position.x,
+      position.y,
       std::max(0.f, sprite.size.x * scale.x),
       std::max(0.f, sprite.size.y * scale.y)
     );
@@ -74,14 +91,9 @@ namespace {
       std::swap(instance.uv_rect.y, instance.uv_rect.w);
     }
     instance.color = sprite.color;
-    instance.params = glm::vec4(
-      transform.rotation,
-      sprite.anchor.x,
-      sprite.anchor.y,
-      sprite.soft_circle ? 1.f : 0.f
-    );
-    const auto texture =
-      resolve_texture(resources, resolve_texture_handle(world, sprite.texture));
+    instance.params =
+      glm::vec4(rotation, sprite.anchor.x, sprite.anchor.y, sprite.soft_circle ? 1.f : 0.f);
+    const auto texture = resolve_texture(resources, resolve_texture_handle(world, sprite.texture));
     instance.tex_index = texture.image;
     instance.samp_index = texture.sampler;
     submission.blend = sprite.blend;
@@ -90,19 +102,23 @@ namespace {
     return submission;
   }
 
-  Sprite2dSubmission make_shape_submission(const Transform2d& transform, const Shape2d& shape) {
+  Sprite2dSubmission make_shape_submission(const GlobalTransform& transform, const Shape2d& shape) {
     Sprite2dSubmission submission;
     auto& instance = submission.instance;
-    const glm::vec2 scale = glm::abs(transform.scale);
+    glm::vec2 position;
+    glm::vec2 scale;
+    float rotation = 0.f;
+    decompose_2d(transform, position, rotation, scale);
+    scale = glm::abs(scale);
     instance.pos_size = glm::vec4(
-      transform.position.x,
-      transform.position.y,
+      position.x,
+      position.y,
       std::max(0.f, shape.size.x * scale.x),
       std::max(0.f, shape.size.y * scale.y)
     );
     instance.uv_rect = glm::vec4(0.f, 0.f, 1.f, 1.f);
     instance.color = shape.fill_color;
-    instance.params = glm::vec4(transform.rotation, 0.5f, 0.5f, 0.f);
+    instance.params = glm::vec4(rotation, 0.5f, 0.5f, 0.f);
     instance.stroke_color = shape.stroke_color;
     instance.shape_params =
       glm::vec4(shape.corner_radius, shape.stroke_width, shape.param0, shape.param1);
@@ -119,16 +135,57 @@ namespace {
     return submission;
   }
 
-  bool active_camera(World& world, Camera2d& camera) {
-    auto view = world.registry().view<const Camera2d>();
+  Sprite2dSubmission make_shape_submission(const Transform& transform, const Shape2d& shape) {
+    Sprite2dSubmission submission;
+    auto& instance = submission.instance;
+    const glm::vec2 scale = glm::abs(glm::vec2(transform.scale));
+    const glm::vec2 position = transform.xy();
+    const float rotation = transform.rotation_z();
+    instance.pos_size = glm::vec4(
+      position.x,
+      position.y,
+      std::max(0.f, shape.size.x * scale.x),
+      std::max(0.f, shape.size.y * scale.y)
+    );
+    instance.uv_rect = glm::vec4(0.f, 0.f, 1.f, 1.f);
+    instance.color = shape.fill_color;
+    instance.params = glm::vec4(rotation, 0.5f, 0.5f, 0.f);
+    instance.stroke_color = shape.stroke_color;
+    instance.shape_params =
+      glm::vec4(shape.corner_radius, shape.stroke_width, shape.param0, shape.param1);
+    float inner_ratio = shape.param1;
+    if (shape.kind == Shape2dKind::Arc) {
+      const float radius = std::max(shape.size.x * 0.5f, 0.0001f);
+      inner_ratio = std::clamp(1.f - shape.stroke_width / radius, 0.f, 0.999f);
+    }
+    instance.shape_params2 = glm::vec4(shape.feather, inner_ratio, 0.f, 0.f);
+    instance.shape_kind = static_cast<uint32_t>(shape.kind) + 1u;
+    submission.blend = shape.blend;
+    submission.z_order = shape.z_order;
+    submission.particle = false;
+    return submission;
+  }
+
+  bool active_camera(World& world, Camera2d& camera, GlobalTransform& transform) {
+    auto view = world.registry().view<const Camera2d, const GlobalTransform>();
     for (const auto entity : view) {
       const auto& candidate = view.get<Camera2d>(entity);
       if (candidate.active) {
         camera = candidate;
+        transform = view.get<GlobalTransform>(entity);
         return true;
       }
     }
     return false;
+  }
+
+  bool entity_visible(const entt::registry& registry, entt::entity entity) {
+    const auto* inherited = registry.try_get<InheritedVisibility>(entity);
+    if (inherited) {
+      return inherited->visible;
+    }
+    const auto* visibility = registry.try_get<Visibility>(entity);
+    return !visibility || *visibility != Visibility::Hidden;
   }
 } // namespace
 
@@ -154,12 +211,13 @@ std::string_view Sprite2dPlugin::name() const {
 }
 
 std::vector<PluginId> Sprite2dPlugin::requires_plugins() const {
-  return { plugin_id<RenderPlugin>() };
+  return { plugin_id<RenderPlugin>(), plugin_id<TransformPlugin>() };
 }
 
 hierro::Status Sprite2dPlugin::build(App& app) {
-  app.world().register_required<Sprite2d, Transform2d>();
-  app.world().register_required<Camera2d, Transform2d>();
+  app.world().register_required<Sprite2d, Transform>();
+  app.world().register_required<Shape2d, Transform>();
+  app.world().register_required<Camera2d, Transform>();
 
   app.world().ensure_resource<SpriteBatchStats>();
   app.world().ensure_resource<Sprite2dParticleQueue>();
@@ -192,7 +250,8 @@ hierro::Status Sprite2dPlugin::build(App& app) {
         state.sprites.clear();
         state.has_camera = false;
         Camera2d camera;
-        if (!active_camera(world, camera)) {
+        GlobalTransform camera_transform;
+        if (!active_camera(world, camera, camera_transform)) {
           state.sprites.clear();
           return hierro::Ok();
         }
@@ -203,7 +262,7 @@ hierro::Status Sprite2dPlugin::build(App& app) {
         const auto extent = render->get_renderer().get_extent();
         state.viewport =
           glm::vec2(float(std::max(extent.width, 1u)), float(std::max(extent.height, 1u)));
-        state.view_proj = view_proj_2d(camera, extent);
+        state.view_proj = view_proj_2d(camera, camera_transform, extent);
         state.has_camera = true;
         if (auto* pass = render->graph().find_pass("sprite_2d"); pass) {
           pass->clear_color(
@@ -216,16 +275,14 @@ hierro::Status Sprite2dPlugin::build(App& app) {
             && world.resource<Scene2dBackgroundLayer>().present;
           pass->set_preserve(background || !camera.clear);
         }
-        for (auto [entity, transform, sprite] : registry.view<Transform2d, Sprite>().each()) {
-          (void)entity;
-          if (!sprite.visible) {
+        for (auto [entity, transform, sprite] : registry.view<GlobalTransform, Sprite>().each()) {
+          if (!sprite.visible || !entity_visible(registry, entity)) {
             continue;
           }
           state.sprites.push_back(make_submission(world, render->resources(), transform, sprite));
         }
-        for (auto [entity, transform, shape] : registry.view<Transform2d, Shape2d>().each()) {
-          (void)entity;
-          if (shape.visible) {
+        for (auto [entity, transform, shape] : registry.view<GlobalTransform, Shape2d>().each()) {
+          if (shape.visible && entity_visible(registry, entity)) {
             state.sprites.push_back(make_shape_submission(transform, shape));
           }
         }

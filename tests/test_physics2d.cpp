@@ -19,18 +19,18 @@ hierro::Status run_physics2d() {
   });
 
   const auto floor = app.world().spawn(
-    hierro::Transform2d { .position = { 0.f, -50.f } },
+    hierro::Transform::from_xy(0.f, -50.f),
     hierro::RigidBody2d { .type = hierro::BodyType2d::Static },
     hierro::Collider2d::box(400.f, 20.f)
   );
   const auto falling = app.world().spawn(
-    hierro::Transform2d { .position = { 0.f, 100.f } },
+    hierro::Transform::from_xy(0.f, 100.f),
     hierro::RigidBody2d { .type = hierro::BodyType2d::Dynamic },
     hierro::Collider2d::circle(10.f),
     hierro::Velocity2d {}
   );
   const auto wall = app.world().spawn(
-    hierro::Transform2d { .position = { 100.f, 0.f } },
+    hierro::Transform::from_xy(100.f, 0.f),
     hierro::RigidBody2d { .type = hierro::BodyType2d::Static },
     hierro::Collider2d::box(20.f, 200.f)
   );
@@ -52,7 +52,7 @@ hierro::Status run_physics2d() {
   auto& world = app.world();
   auto& physics = world.resource<hierro::Physics2dWorld>();
   auto& registry = world.registry();
-  const auto& falling_transform = registry.get<hierro::Transform2d>(falling);
+  const auto& falling_transform = registry.get<hierro::Transform>(falling);
   test::check(
     physics.body_count() == 3 && falling_transform.position.y < 100.f
       && falling_transform.position.y > -80.f,
@@ -67,11 +67,11 @@ hierro::Status run_physics2d() {
     "physics raycast hits the static wall with the expected entity and normal"
   );
 
-  const float before_impulse = registry.get<hierro::Transform2d>(falling).position.x;
+  const float before_impulse = registry.get<hierro::Transform>(falling).position.x;
   physics.apply_impulse(falling, { 2000.f, 0.f });
   RETURN_IF_ERROR(app.update());
   test::check(
-    registry.get<hierro::Transform2d>(falling).position.x > before_impulse + 0.01f,
+    registry.get<hierro::Transform>(falling).position.x > before_impulse + 0.01f,
     "apply_impulse moves a dynamic body"
   );
 

@@ -1,6 +1,7 @@
 #include "hierro/scene/pbr_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/scene/animation/animation_plugin.hpp"
+#include "hierro/scene/billboard_plugin.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
@@ -32,7 +33,11 @@ namespace hierro {
 
 PluginGroupBuilder PbrPlugin::build_group(const PbrConfig& config) {
   PluginGroupBuilder builder;
-  builder.add<ScenePlugin>().add<TransformPlugin>().add<AnimationPlugin>().add<PickingPlugin>();
+  builder.add<ScenePlugin>()
+    .add<TransformPlugin>()
+    .add<BillboardPlugin>()
+    .add<AnimationPlugin>()
+    .add<PickingPlugin>();
 
   const bool ray_trace = config.renderer == MainRendererMode::RayTrace;
   const bool deferred =

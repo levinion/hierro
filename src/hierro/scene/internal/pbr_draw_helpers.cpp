@@ -1,0 +1,236 @@
+#include "hierro/scene/internal/pbr_draw_helpers.hpp"
+#include "hierro/core/world.hpp"
+#include "hierro/render/buffer.hpp"
+#include "hierro/render/context.hpp"
+#include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/components.hpp"
+#include "hierro/scene/environment_map.hpp"
+#include "hierro/scene/internal/math_utils.hpp"
+#include "hierro/scene/internal/pbr_ubo.hpp"
+#include "hierro/scene/pbr/skybox_plugin.hpp"
+#include "hierro/scene/render_data.hpp"
+#include <algorithm>
+#include <array>
+#include <glm/glm.hpp>
+
+namespace hierro::scene_internal {
+namespace {
+  struct SceneSkyUbo {
+    glm::mat4 inv_view_proj { 1.f };
+    glm::vec4 camera_pos { 0.f };
+    glm::vec4 background_color { 0.08f, 0.10f, 0.14f, 1.f };
+    uint32_t env_cubemap_tex = UINT32_MAX;
+    uint32_t env_cubemap_sampler = UINT32_MAX;
+    float env_intensity = 1.f;
+    float pad0 = 0.f;
+    glm::vec4 env_rotation { 1.f, 0.f, 0.f, 0.f };
+  };
+
+  static_assert(sizeof(SceneSkyUbo) == 128);
+
+  struct SceneSkyPush {
+    GpuAddress ubo = 0;
+  };
+
+  static_assert(sizeof(SceneSkyPush) == 8);
+
+  bool visible_draw(
+    const FrameCamera& camera,
+    const DrawItem& draw,
+    bool filter_layers,
+    bool cull_frustum,
+    const std::array<glm::vec4, 6>& planes
+  ) {
+    if (filter_layers && !draw.layers.intersects(camera.layers)) {
+      return false;
+    }
+    if (!cull_frustum || !draw.local_bounds.valid) {
+      return true;
+    }
+    return sphere_in_frustum(planes, draw.world_sphere_center, draw.world_sphere_radius);
+  }
+} // namespace
+
+hierro::Status draw_forward_pbr(
+  RenderContext& ctx,
+  World& world,
+  const FrameCamera& camera,
+  Pipeline* opaque_pipeline,
+  Pipeline* mask_pipeline,
+  Pipeline* blend_pipeline,
+  const ForwardPbrDrawOptions& options
+) {
+  const auto* lights = world.try_resource<FrameLights>();
+  const auto* environment = world.try_resource<Environment>();
+  auto* render = world.try_resource<RenderDevice>();
+  if (!lights || !environment || !render) {
+    return hierro::Ok();
+  }
+
+  const auto* cascades = world.try_resource<FrameShadowCascades>();
+  const auto* clustered =
+    options.use_clustered_lights ? world.try_resource<FrameClusteredLights>() : nullptr;
+  const auto environment_map =
+    resolve_environment_map(world.registry(), render->resources(), camera.entity);
+
+  const auto planes = extract_frustum_planes(camera.proj * camera.view);
+  std::vector<uint32_t> selected;
+  const size_t source_count = options.indices ? options.indices->size() : options.draws.size();
+  selected.reserve(source_count);
+  for (size_t i = 0; i < source_count; ++i) {
+    const uint32_t index = options.indices ? (*options.indices)[i] : static_cast<uint32_t>(i);
+    if (index >= options.draws.size()) {
+      continue;
+    }
+    if (
+      visible_draw(
+        camera,
+        options.draws[index],
+        options.filter_layers,
+        options.cull_frustum,
+        planes
+      )
+    ) {
+      selected.push_back(index);
+    }
+  }
+
+  std::array<SampledImage, FrameShadowCascades::kMaxCascades> shadows {};
+  for (size_t i = 0; i < options.shadow_maps.size(); ++i) {
+    ASSIGN_OR_RETURN(shadows[i], ctx.sampled(options.shadow_maps[i]));
+  }
+  const uint32_t active_cascades = cascades && lights->cast_shadows && !options.shadow_maps.empty()
+    ? static_cast<uint32_t>(std::min<size_t>(
+        std::min<size_t>(options.shadow_maps.size(), cascades->count),
+        FrameShadowCascades::kMaxCascades
+      ))
+    : 0u;
+
+  std::array<uint32_t, FrameShadowCascades::kMaxCascades> resolutions {};
+  const size_t resolution_count =
+    std::min<size_t>(options.shadow_resolutions.size(), resolutions.size());
+  std::copy_n(options.shadow_resolutions.begin(), resolution_count, resolutions.begin());
+
+  SceneFrameUbo frame;
+  fill_scene_frame_ubo(
+    frame,
+    camera,
+    *lights,
+    *environment,
+    environment_map,
+    cascades,
+    active_cascades,
+    resolutions,
+    shadows,
+    options.apply_tonemap
+  );
+  ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+  const ClusterPush cluster = make_cluster_push(clustered);
+
+  const auto draw_mesh = [&](uint32_t draw_index) -> hierro::Status {
+    const auto& draw = options.draws[draw_index];
+    ASSIGN_OR_RETURN(auto joint_matrices_address, upload_joint_matrices(ctx, draw));
+    const auto draw_ubo = make_scene_draw_ubo(draw, joint_matrices_address);
+    ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
+    ctx.push_data(
+      SceneMeshPush {
+        draw.mesh.verts,
+        draw.mesh.indices,
+        frame_address,
+        draw_address,
+        cluster,
+      }
+    );
+    if (options.indirect_commands && draw_index < options.indirect_max_draws) {
+      ctx.draw_indirect(
+        *options.indirect_commands,
+        uint64_t(draw_index) * sizeof(DrawIndirectCommand),
+        1
+      );
+    } else if (!options.indirect_phase2) {
+      ctx.draw(draw.mesh.index_count);
+    }
+    return hierro::Ok();
+  };
+
+  if (opaque_pipeline) {
+    RETURN_IF_ERROR(ctx.bind_pipeline(opaque_pipeline));
+  }
+  for (const uint32_t index : selected) {
+    const auto& draw = options.draws[index];
+    if (draw.alpha_mode != AlphaMode::Opaque) {
+      continue;
+    }
+    RETURN_IF_ERROR(draw_mesh(index));
+  }
+
+  bool has_masked = false;
+  for (const uint32_t index : selected) {
+    if (options.draws[index].alpha_mode == AlphaMode::Mask) {
+      has_masked = true;
+      break;
+    }
+  }
+  if (has_masked && mask_pipeline) {
+    RETURN_IF_ERROR(ctx.bind_pipeline(mask_pipeline));
+    for (const uint32_t index : selected) {
+      if (options.draws[index].alpha_mode == AlphaMode::Mask) {
+        RETURN_IF_ERROR(draw_mesh(index));
+      }
+    }
+  }
+
+  if (options.draw_transparent) {
+    std::vector<uint32_t> transparent;
+    for (const uint32_t index : selected) {
+      if (options.draws[index].alpha_mode == AlphaMode::Blend) {
+        transparent.push_back(index);
+      }
+    }
+    if (!transparent.empty() && blend_pipeline) {
+      std::sort(transparent.begin(), transparent.end(), [&](uint32_t a, uint32_t b) {
+        const glm::vec3 pa = glm::vec3(options.draws[a].model[3]) - camera.camera_pos;
+        const glm::vec3 pb = glm::vec3(options.draws[b].model[3]) - camera.camera_pos;
+        return glm::dot(pa, pa) > glm::dot(pb, pb);
+      });
+      RETURN_IF_ERROR(ctx.bind_pipeline(blend_pipeline));
+      for (const uint32_t index : transparent) {
+        RETURN_IF_ERROR(draw_mesh(index));
+      }
+    }
+  }
+  return hierro::Ok();
+}
+
+hierro::Status
+draw_skybox(RenderContext& ctx, World& world, const FrameCamera& camera, bool apply_tonemap) {
+  const auto* settings = world.registry().try_get<Skybox>(camera.entity);
+  if (settings && !settings->enabled) {
+    return hierro::Ok();
+  }
+  const auto* environment = world.try_resource<Environment>();
+  auto* render = world.try_resource<RenderDevice>();
+  if (!environment || !render) {
+    return hierro::Ok();
+  }
+  const auto environment_map =
+    resolve_environment_map(world.registry(), render->resources(), camera.entity);
+
+  SceneSkyUbo ubo;
+  ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
+  ubo.camera_pos = glm::vec4(camera.camera_pos, apply_tonemap ? 1.f : 0.f);
+  const float intensity = std::max(settings ? settings->intensity : 1.f, 0.f);
+  ubo.background_color = glm::vec4(environment->background_color * intensity, 1.f);
+  if (environment_map.valid) {
+    ubo.env_cubemap_tex = environment_map.cubemap.texture;
+    ubo.env_cubemap_sampler = environment_map.cubemap.sampler;
+    ubo.env_intensity = environment_map.intensity * intensity;
+    ubo.env_rotation = environment_map.rotation;
+  }
+  ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+  ctx.push_data(SceneSkyPush { ubo_address });
+  ctx.draw(3);
+  return hierro::Ok();
+}
+
+} // namespace hierro::scene_internal

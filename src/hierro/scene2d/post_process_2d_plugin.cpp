@@ -30,6 +30,21 @@ namespace {
   };
 
   static_assert(sizeof(Post2dPush) == 56);
+
+  entt::entity active_camera_2d(World& world) {
+    auto view = world.registry().view<const Camera2d>();
+    for (const auto entity : view) {
+      if (view.get<Camera2d>(entity).active) {
+        return entity;
+      }
+    }
+    return entt::null;
+  }
+
+  PostProcess2d* active_post_process(World& world) {
+    const auto entity = active_camera_2d(world);
+    return entity != entt::null ? world.registry().try_get<PostProcess2d>(entity) : nullptr;
+  }
 } // namespace
 
 PostProcess2dPlugin::PostProcess2dPlugin(PostProcess2dConfig config) : config_(std::move(config)) {}
@@ -47,8 +62,6 @@ std::vector<PluginId> PostProcess2dPlugin::after_plugins() const {
 }
 
 hierro::Status PostProcess2dPlugin::build(App& app) {
-  auto& world = app.world();
-  world.ensure_resource<PostProcess2dSettings>();
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(
       world,
@@ -56,8 +69,9 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
       216,
       false,
       [](World& world, DebugUi& ui) {
-        auto* settings = world.try_resource<PostProcess2dSettings>();
+        auto* settings = active_post_process(world);
         if (!settings) {
+          ui.text_muted("Attach PostProcess2d to the active Camera2d.");
           return;
         }
         ui.checkbox("Enabled", settings->enabled);
@@ -73,11 +87,9 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
     if (!render) {
       return;
     }
-    const auto* settings = world.try_resource<PostProcess2dSettings>();
-    if (!settings) {
-      return;
-    }
-    const bool bloom = settings->enabled && settings->enable_bloom;
+    const auto* settings = active_post_process(world);
+    const bool enabled = settings && settings->enabled;
+    const bool bloom = enabled && settings->enable_bloom;
     for (const std::string_view name : {
            "post2d_bloom_prefilter",
            "post2d_bloom_x",
@@ -86,6 +98,9 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
       if (auto* pass = render->graph().find_pass(name); pass) {
         pass->set_enabled(bloom);
       }
+    }
+    if (auto* composite = render->graph().find_pass("post2d_composite"); composite) {
+      composite->set_enabled(enabled);
     }
   });
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
@@ -124,7 +139,7 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
         GraphicsPipelineState { .cull_mode = CullMode::eNone }
       ));
       pass.on_execute([world_ptr, source, mode, divisor](RenderContext& ctx) -> hierro::Status {
-        const auto* settings = world_ptr->try_resource<PostProcess2dSettings>();
+        const auto* settings = active_post_process(*world_ptr);
         auto* render = world_ptr->try_resource<RenderDevice>();
         if (!settings || !render) {
           return hierro::Ok();
@@ -142,7 +157,7 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
         ctx.draw(3);
         return hierro::Ok();
       });
-      pass.set_enabled(true);
+      pass.set_enabled(false);
       return hierro::Ok();
     };
 
@@ -183,9 +198,10 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
     }
     wire_hdr_writers(composite);
 
+    composite.set_enabled(false);
     composite.on_execute(
       [world_ptr, hdr = *hdr, bloom = bloom_c](RenderContext& ctx) -> hierro::Status {
-        const auto* settings = world_ptr->try_resource<PostProcess2dSettings>();
+        const auto* settings = active_post_process(*world_ptr);
         if (!settings) {
           return hierro::Ok();
         }

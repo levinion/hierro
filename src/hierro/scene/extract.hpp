@@ -66,31 +66,17 @@ struct FrameCamera {
   float near_plane = 0.1f;
   float far_plane = 100.f;
   float aspect_ratio = 1.f;
+  int32_t order = 0;
+  CameraTarget target {};
   bool valid = false;
   RenderLayers layers = RenderLayers::layer(0);
   entt::entity entity = entt::null;
 };
 
-struct SecondaryCameraFrame {
-  uint32_t entity_id = 0;
-  int32_t order = 0;
-  std::string image_name;
-  Extent2D extent {};
-  Format format = Format::eR8G8B8A8Srgb;
-  std::array<float, 4> clear_color { 0.04f, 0.05f, 0.08f, 1.f };
-  glm::mat4 view { 1.f };
-  glm::mat4 proj { 1.f };
-  glm::vec3 camera_pos { 0.f };
-  float fov_y_deg = 45.f;
-  float near_plane = 0.1f;
-  float far_plane = 100.f;
-  float aspect_ratio = 1.f;
-  RenderLayers layers = RenderLayers::layer(0);
-  FrameEnvironmentMap environment;
-};
-
-struct FrameSecondaryCameras {
-  std::vector<SecondaryCameraFrame> cameras;
+// Every active camera for the frame, including the primary swapchain camera
+// and offscreen CameraTarget::Image cameras, sorted by Camera::order.
+struct FrameViews {
+  std::vector<FrameCamera> views;
 };
 
 struct FrameLights {
@@ -114,11 +100,14 @@ struct FrameDraws {
 };
 
 struct VisibleDraws {
-  // Indices into FrameDraws::items. Camera renderers consume visible; the
-  // shadow pass always consumes the full FrameDraws::items list.
+  // Indices into FrameDraws::items. The primary camera consumes visible;
+  // offscreen views filter FrameDraws::all_items by their own layers.
   std::vector<uint32_t> visible;
   std::vector<uint32_t> occlusion_candidates;
 };
+
+FrameEnvironmentMap
+resolve_environment_map(entt::registry& registry, ResourceManager& resources, entt::entity entity);
 
 hierro::Status
 extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio);

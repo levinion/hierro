@@ -8,6 +8,7 @@
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
+#include "hierro/scene/internal/pbr_draw_helpers.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
@@ -15,27 +16,6 @@
 #include <utility>
 
 namespace hierro {
-namespace {
-  struct alignas(16) SceneSkyUbo {
-    glm::mat4 inv_view_proj { 1.f };
-    glm::vec4 camera_pos { 0.f };
-    glm::vec4 background_color { 0.08f, 0.10f, 0.14f, 1.f };
-    uint32_t env_cubemap_tex = UINT32_MAX;
-    uint32_t env_cubemap_sampler = UINT32_MAX;
-    float env_intensity = 1.f;
-    float pad0 = 0.f;
-    glm::vec4 env_rotation { 1.f, 0.f, 0.f, 0.f };
-  };
-
-  static_assert(sizeof(SceneSkyUbo) == 128);
-
-  struct SceneSkyPush {
-    GpuAddress ubo = 0;
-  };
-
-  static_assert(sizeof(SceneSkyPush) == 8);
-
-} // namespace
 
 SkyboxPlugin::SkyboxPlugin(SkyboxConfig config) : config_(std::move(config)) {}
 
@@ -134,31 +114,12 @@ hierro::Status SkyboxPlugin::build(App& app) {
     };
     RETURN_IF_ERROR(skybox.attach_pipeline(this->config_.shader_path, state));
     skybox.on_execute([world_ptr, apply_tonemap](RenderContext& ctx) -> hierro::Status {
-      const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
-      const auto* settings = camera_entity != entt::null
-        ? world_ptr->registry().try_get<Skybox>(camera_entity)
-        : nullptr;
-      if (!settings || !settings->enabled) {
-        return hierro::Ok();
-      }
-      const auto& camera = world_ptr->resource<FrameCamera>();
-      const auto& environment = world_ptr->resource<Environment>();
-      const auto& environment_map = world_ptr->resource<FrameEnvironmentMap>();
-      SceneSkyUbo ubo;
-      ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
-      ubo.camera_pos = glm::vec4(camera.camera_pos, apply_tonemap ? 1.f : 0.f);
-      const float intensity = std::max(settings->intensity, 0.f);
-      ubo.background_color = glm::vec4(environment.background_color * intensity, 1.f);
-      if (environment_map.valid) {
-        ubo.env_cubemap_tex = environment_map.cubemap.texture;
-        ubo.env_cubemap_sampler = environment_map.cubemap.sampler;
-        ubo.env_intensity = environment_map.intensity * intensity;
-        ubo.env_rotation = environment_map.rotation;
-      }
-      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-      ctx.push_data(SceneSkyPush { ubo_address });
-      ctx.draw(3);
-      return hierro::Ok();
+      return scene_internal::draw_skybox(
+        ctx,
+        *world_ptr,
+        world_ptr->resource<FrameCamera>(),
+        apply_tonemap
+      );
     });
     skybox.set_enabled(false);
     return hierro::Ok();

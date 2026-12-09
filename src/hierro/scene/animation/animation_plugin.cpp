@@ -239,9 +239,9 @@ namespace {
 
   void update_joint_matrices(World& world, TaskPool* pool) {
     auto& registry = world.registry();
-    auto view = registry.view<WorldTransform, SkinnedMesh>();
+    auto view = registry.view<GlobalTransform, SkinnedMesh>();
     for (const auto entity : view) {
-      const auto& mesh_world = view.get<WorldTransform>(entity).matrix;
+      const auto& mesh_world = view.get<GlobalTransform>(entity).matrix;
       auto& mesh = view.get<SkinnedMesh>(entity);
       if (mesh.joints.empty()) {
         mesh.joint_matrices.clear();
@@ -254,7 +254,7 @@ namespace {
       const auto update_joint = [&](size_t index) {
         const auto joint = mesh.joints[index];
         const auto* joint_world = joint != entt::null && registry.valid(joint)
-          ? registry.try_get<WorldTransform>(joint)
+          ? registry.try_get<GlobalTransform>(joint)
           : nullptr;
         const glm::mat4 bind = index < mesh.inverse_bind_matrices.size()
           ? mesh.inverse_bind_matrices[index]

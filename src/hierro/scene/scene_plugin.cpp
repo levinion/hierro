@@ -413,7 +413,7 @@ hierro::Status ScenePlugin::build(App& app) {
   app.world().ensure_resource<FrameLights>();
   app.world().ensure_resource<FrameDraws>();
   app.world().ensure_resource<VisibleDraws>();
-  app.world().ensure_resource<FrameSecondaryCameras>();
+  app.world().ensure_resource<FrameViews>();
 
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(

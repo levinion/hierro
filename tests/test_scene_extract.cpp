@@ -39,8 +39,8 @@ hierro::Status run_hierarchy_and_cycle() {
 
   hierro::update_world_transforms(scene.registry());
   const auto expected = parent_transform.matrix() * child_transform.matrix();
-  const auto actual = scene.registry().get<hierro::WorldTransform>(child).matrix;
-  test::check(matrix_near(expected, actual), "parent-child WorldTransform composition");
+  const auto actual = scene.registry().get<hierro::GlobalTransform>(child).matrix;
+  test::check(matrix_near(expected, actual), "parent-child GlobalTransform composition");
 
   const auto look =
     hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f });
@@ -55,7 +55,7 @@ hierro::Status run_hierarchy_and_cycle() {
   scene.registry().emplace<hierro::Parent>(a, hierro::Parent { b });
   scene.registry().emplace<hierro::Parent>(b, hierro::Parent { a });
   hierro::update_world_transforms(scene.registry());
-  const auto cycle_matrix = scene.registry().get<hierro::WorldTransform>(a).matrix;
+  const auto cycle_matrix = scene.registry().get<hierro::GlobalTransform>(a).matrix;
   bool finite = true;
   for (int column = 0; column < 4 && finite; ++column) {
     for (int row = 0; row < 4; ++row) {
@@ -264,22 +264,22 @@ hierro::Status run_transform_plugin() {
   auto& registry = app.world().registry();
   const auto parent = app.world().spawn();
   registry.emplace<hierro::Transform>(parent);
-  registry.emplace<hierro::WorldTransform>(parent);
+  registry.emplace<hierro::GlobalTransform>(parent);
   registry.get<hierro::Transform>(parent).position = { 1.f, 0.f, 0.f };
 
   const auto child = app.world().spawn();
   registry.emplace<hierro::Transform>(child);
-  registry.emplace<hierro::WorldTransform>(child);
+  registry.emplace<hierro::GlobalTransform>(child);
   registry.get<hierro::Transform>(child).position = { 0.f, 2.f, 0.f };
   registry.emplace<hierro::Parent>(child, hierro::Parent { parent });
 
   RETURN_IF_ERROR(app.update());
   const auto expected = registry.get<hierro::Transform>(parent).matrix()
     * registry.get<hierro::Transform>(child).matrix();
-  const auto actual = registry.get<hierro::WorldTransform>(child).matrix;
+  const auto actual = registry.get<hierro::GlobalTransform>(child).matrix;
   test::check(
     matrix_near(expected, actual),
-    "TransformPlugin updates WorldTransform during TransformPropagate"
+    "TransformPlugin updates GlobalTransform during TransformPropagate"
   );
   return hierro::Ok();
 }
@@ -300,7 +300,7 @@ hierro::Status run_incremental_transform() {
   });
 
   RETURN_IF_ERROR(app.update());
-  const auto first = world.registry().get<hierro::WorldTransform>(child).matrix;
+  const auto first = world.registry().get<hierro::GlobalTransform>(child).matrix;
   const auto expected_first = world.registry().get<hierro::Transform>(parent).matrix()
     * world.registry().get<hierro::Transform>(child).matrix();
   test::check(matrix_near(expected_first, first), "incremental transforms initialize children");
@@ -313,7 +313,7 @@ hierro::Status run_incremental_transform() {
   auto child_follows = [&](float expected_x) -> bool {
     const auto expected = world.registry().get<hierro::Transform>(parent).matrix()
       * world.registry().get<hierro::Transform>(child).matrix();
-    return matrix_near(expected, world.registry().get<hierro::WorldTransform>(child).matrix)
+    return matrix_near(expected, world.registry().get<hierro::GlobalTransform>(child).matrix)
       && std::abs(expected[3].x - expected_x) < 0.0001f;
   };
 
@@ -359,11 +359,11 @@ hierro::Status run_incremental_transform() {
 
   // A clean frame must not overwrite derived data: this proves the O(1) early
   // out without adding instrumentation to production code.
-  world.registry().get<hierro::WorldTransform>(child).matrix = glm::mat4(1.f);
+  world.registry().get<hierro::GlobalTransform>(child).matrix = glm::mat4(1.f);
   RETURN_IF_ERROR(app.update());
   test::check(
-    world.registry().get<hierro::WorldTransform>(child).matrix == glm::mat4(1.f),
-    "a clean frame skips WorldTransform recomputation"
+    world.registry().get<hierro::GlobalTransform>(child).matrix == glm::mat4(1.f),
+    "a clean frame skips GlobalTransform recomputation"
   );
   return hierro::Ok();
 }
@@ -469,7 +469,7 @@ hierro::Status run_render_layers() {
 
   RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
-  const auto& cameras = scene.registry().ctx().get<hierro::FrameSecondaryCameras>();
+  const auto& views = scene.registry().ctx().get<hierro::FrameViews>();
   test::check(
     draws.items.size() == 1 && draws.all_items.size() == 2,
     "the primary FrameDraws list is filtered while all_items keeps every layer"
@@ -479,9 +479,10 @@ hierro::Status run_render_layers() {
     "the primary camera sees only its RenderLayers mask"
   );
   test::check(
-    cameras.cameras.size() == 1
-      && cameras.cameras.front().layers.intersects(hierro::RenderLayers::layer(1)),
-    "secondary camera frames carry their own RenderLayers"
+    views.views.size() == 2 && views.views[0].target.kind == hierro::CameraTargetKind::PrimaryWindow
+      && views.views[1].target.kind == hierro::CameraTargetKind::Image
+      && views.views[1].layers.intersects(hierro::RenderLayers::layer(1)),
+    "FrameViews carries the primary and offscreen camera layers"
   );
   return hierro::Ok();
 }
@@ -619,6 +620,7 @@ hierro::Status run_orthographic_camera() {
 hierro::Status run_billboards() {
   hierro::App app;
   app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::BillboardPlugin>();
   const auto camera =
     app.world().spawn(hierro::Transform::from_xyz(0.f, 6.f, 5.f), hierro::Camera {});
   const auto cylindrical = app.world().spawn(
@@ -631,8 +633,8 @@ hierro::Status run_billboards() {
   );
   RETURN_IF_ERROR(app.update());
   auto& registry = app.world().registry();
-  const auto camera_position = glm::vec3(registry.get<hierro::WorldTransform>(camera).matrix[3]);
-  const auto cylindrical_world = registry.get<hierro::WorldTransform>(cylindrical).matrix;
+  const auto camera_position = glm::vec3(registry.get<hierro::GlobalTransform>(camera).matrix[3]);
+  const auto cylindrical_world = registry.get<hierro::GlobalTransform>(cylindrical).matrix;
   const glm::vec3 cylindrical_forward = glm::normalize(glm::vec3(cylindrical_world[2]));
   glm::vec3 cylindrical_expected = camera_position - glm::vec3(cylindrical_world[3]);
   cylindrical_expected.y = 0.f;
@@ -648,7 +650,7 @@ hierro::Status run_billboards() {
       && std::abs(glm::length(glm::vec3(cylindrical_world[2])) - 4.f) < 0.001f,
     "Billboard preserves world translation and scale"
   );
-  const auto spherical_world = registry.get<hierro::WorldTransform>(spherical).matrix;
+  const auto spherical_world = registry.get<hierro::GlobalTransform>(spherical).matrix;
   const glm::vec3 spherical_forward = glm::normalize(glm::vec3(spherical_world[2]));
   const glm::vec3 spherical_expected =
     glm::normalize(camera_position - glm::vec3(spherical_world[3]));
@@ -769,17 +771,39 @@ hierro::Status run_secondary_cameras() {
     "FrameCamera keeps the primary window aspect ratio"
   );
 
-  const auto& secondary = scene.registry().ctx().get<hierro::FrameSecondaryCameras>();
-  test::check(secondary.cameras.size() == 2, "extract collects active image cameras");
+  const auto& views = scene.registry().ctx().get<hierro::FrameViews>();
   test::check(
-    secondary.cameras[0].image_name == "camera.secondary_a" && secondary.cameras[0].order == 1
-      && secondary.cameras[1].image_name == "camera.secondary_b" && secondary.cameras[1].order == 2,
-    "secondary cameras are sorted by order"
+    views.views.size() == 4,
+    "FrameViews includes every active primary-window and offscreen camera"
+  );
+  const auto find_view = [&views](std::string_view image_name) -> const hierro::FrameCamera* {
+    for (const auto& view : views.views) {
+      if (view.target.image_name == image_name) {
+        return &view;
+      }
+    }
+    return nullptr;
+  };
+  const auto* secondary_a_view = find_view("camera.secondary_a");
+  const auto* secondary_b_view = find_view("camera.secondary_b");
+  test::check(
+    views.views[0].entity == primary
+      && std::is_sorted(
+        views.views.begin(),
+        views.views.end(),
+        [](const auto& a, const auto& b) { return a.order < b.order; }
+      ),
+    "FrameViews sorts cameras by order across target kinds"
   );
   test::check(
-    std::abs(secondary.cameras[0].aspect_ratio - 2.f) < 1.e-6f
-      && std::abs(secondary.cameras[1].aspect_ratio - 4.f / 3.f) < 1.e-6f,
-    "secondary camera projections use their own target extents"
+    secondary_a_view && secondary_a_view->order == 1 && secondary_b_view
+      && secondary_b_view->order == 2,
+    "offscreen cameras keep their target descriptors and order"
+  );
+  test::check(
+    secondary_a_view && std::abs(secondary_a_view->aspect_ratio - 2.f) < 1.e-6f && secondary_b_view
+      && std::abs(secondary_b_view->aspect_ratio - 4.f / 3.f) < 1.e-6f,
+    "offscreen camera projections use their own target extents"
   );
   return hierro::Ok();
 }
@@ -918,11 +942,11 @@ hierro::Status run_gltf_import() {
     );
   }
   test::check(
-    child_entity != entt::null && registry.all_of<hierro::WorldTransform>(child_entity),
-    "glTF nodes receive WorldTransform"
+    child_entity != entt::null && registry.all_of<hierro::GlobalTransform>(child_entity),
+    "glTF nodes receive GlobalTransform"
   );
   if (child_entity != entt::null) {
-    const auto& world_transform = registry.get<hierro::WorldTransform>(child_entity);
+    const auto& world_transform = registry.get<hierro::GlobalTransform>(child_entity);
     const glm::vec3 position = world_transform.matrix[3];
     test::check(
       std::abs(position.x - 1.f) < 0.001f && std::abs(position.y - 2.f) < 0.001f

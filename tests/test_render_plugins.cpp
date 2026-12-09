@@ -503,7 +503,7 @@ hierro::Status run_configured_plugins() {
   );
   const auto camera = app.world().spawn(
     hierro::Transform::from_xyz(0.f, 0.f, 3.f),
-    hierro::WorldTransform {},
+    hierro::GlobalTransform {},
     hierro::Camera::perspective(),
     hierro::Bloom { .enabled = true, .intensity = 0.2f, .threshold = 2.f },
     hierro::PostProcess { .exposure = 1.3f, .vignette_strength = 0.4f },
@@ -643,8 +643,8 @@ hierro::Status run_forward_pbr_plugin() {
 
   auto& state = app.world().resource<MeshPluginState>();
   test::check(
-    app.world().registry().all_of<hierro::WorldTransform>(state.entity),
-    "world.spawn(Transform, MeshRenderer) auto-completes WorldTransform"
+    app.world().registry().all_of<hierro::GlobalTransform>(state.entity),
+    "world.spawn(Transform, MeshRenderer) auto-completes GlobalTransform"
   );
   ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
   const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
@@ -798,7 +798,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
       .image_name = "camera.pip",
       .extent = { 32, 32 },
       .format = hierro::Format::eR8G8B8A8Srgb,
-      .draw_skybox = false,
+      .draw_skybox = true,
     }
   );
   app.add_plugin<hierro::SecondaryCameraPlugin>(secondary);
@@ -845,7 +845,8 @@ hierro::Status run_secondary_camera_and_graph_ui() {
           },
         .clear_color = { 0.f, 0.f, 0.f, 1.f },
         .layers = hierro::RenderLayers::layer(1),
-      }
+      },
+      hierro::Skybox {}
     );
     hierro::DirectionalLight light;
     light.intensity = 0.f;

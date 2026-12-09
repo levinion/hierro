@@ -24,18 +24,18 @@ hierro::Status run_material_tint_extract() {
   const auto camera_transform = hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f });
   world.spawn(
     camera_transform,
-    hierro::WorldTransform { camera_transform.matrix() },
+    hierro::GlobalTransform { camera_transform.matrix() },
     hierro::Camera {}
   );
 
   const auto plain = world.spawn(
     hierro::Transform {},
-    hierro::WorldTransform {},
+    hierro::GlobalTransform {},
     hierro::MeshRenderer { mesh, material, true }
   );
   const auto tinted = world.spawn(
     hierro::Transform {},
-    hierro::WorldTransform {},
+    hierro::GlobalTransform {},
     hierro::MeshRenderer { mesh, material, true },
     hierro::MaterialTint {
       .color_tint = { 0.5f, 0.25f, 2.f, 0.75f },

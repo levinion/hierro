@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/handle.hpp"
+#include "hierro/core/transform.hpp"
 #include "hierro/core/types.hpp"
 #include "hierro/render/pipeline.hpp"
 #include "hierro/render/texture.hpp"
@@ -15,30 +16,30 @@
 
 namespace hierro {
 
-struct Transform2d {
-  glm::vec2 position { 0.f };
-  float rotation = 0.f;
-  glm::vec2 scale { 1.f };
-};
-
 struct Camera2d;
 
-inline glm::mat4 view_proj_2d(const Camera2d& camera, Extent2D viewport);
+inline glm::mat4
+view_proj_2d(const Camera2d& camera, const Transform& transform, Extent2D viewport);
+inline glm::mat4
+view_proj_2d(const Camera2d& camera, const GlobalTransform& transform, Extent2D viewport);
 
 struct Camera2d {
-  glm::vec2 position { 0.f };
   float zoom = 1.f;
-  float rotation = 0.f;
   bool active = true;
   glm::vec4 clear_color { 0.05f, 0.06f, 0.09f, 1.f };
   bool clear = true;
 
-  glm::mat4 view_projection(Extent2D viewport) const {
-    return view_proj_2d(*this, viewport);
+  glm::mat4 view_projection(const Transform& transform, Extent2D viewport) const {
+    return view_proj_2d(*this, transform, viewport);
+  }
+
+  glm::mat4 view_projection(const GlobalTransform& transform, Extent2D viewport) const {
+    return view_proj_2d(*this, transform, viewport);
   }
 };
 
-inline glm::mat4 view_proj_2d(const Camera2d& camera, Extent2D viewport) {
+inline glm::mat4
+view_proj_2d(const Camera2d& camera, const Transform& transform, Extent2D viewport) {
   const float width = viewport.width > 0 ? float(viewport.width) : 1.f;
   const float height = viewport.height > 0 ? float(viewport.height) : 1.f;
   const float zoom = camera.zoom > 0.0001f ? camera.zoom : 0.0001f;
@@ -46,23 +47,52 @@ inline glm::mat4 view_proj_2d(const Camera2d& camera, Extent2D viewport) {
   const float half_height = height / (2.f * zoom);
   const glm::mat4 projection =
     glm::ortho(-half_width, half_width, -half_height, half_height, -1000.f, 1000.f);
-  const glm::mat4 view = glm::rotate(glm::mat4(1.f), -camera.rotation, glm::vec3(0.f, 0.f, 1.f))
-    * glm::translate(glm::mat4(1.f), glm::vec3(-camera.position, 0.f));
+  const glm::mat4 view =
+    glm::rotate(glm::mat4(1.f), -transform.rotation_z(), glm::vec3(0.f, 0.f, 1.f))
+    * glm::translate(glm::mat4(1.f), glm::vec3(-transform.xy(), 0.f));
   return projection * view;
 }
 
-inline glm::vec2
-screen_to_world_2d(const Camera2d& camera, glm::vec2 screen_pos, Extent2D viewport) {
+inline glm::mat4
+view_proj_2d(const Camera2d& camera, const GlobalTransform& transform, Extent2D viewport) {
+  const glm::vec2 position(transform.matrix[3]);
+  const float rotation = glm::atan(transform.matrix[0][1], transform.matrix[0][0]);
+  Transform local;
+  local.position = glm::vec3(position, 0.f);
+  local.rotation = glm::angleAxis(rotation, glm::vec3(0.f, 0.f, 1.f));
+  return view_proj_2d(camera, local, viewport);
+}
+
+inline glm::vec2 screen_to_world_2d(
+  const Camera2d& camera,
+  const Transform& transform,
+  glm::vec2 screen_pos,
+  Extent2D viewport
+) {
   if (viewport.width == 0 || viewport.height == 0) {
-    return camera.position;
+    return transform.xy();
   }
   const glm::vec2 ndc(
     screen_pos.x / float(viewport.width) * 2.f - 1.f,
     screen_pos.y / float(viewport.height) * 2.f - 1.f
   );
-  const auto inverse = glm::inverse(view_proj_2d(camera, viewport));
+  const auto inverse = glm::inverse(view_proj_2d(camera, transform, viewport));
   const glm::vec4 world = inverse * glm::vec4(ndc, 0.f, 1.f);
-  return world.w != 0.f ? glm::vec2(world) / world.w : camera.position;
+  return world.w != 0.f ? glm::vec2(world) / world.w : transform.xy();
+}
+
+inline glm::vec2 screen_to_world_2d(
+  const Camera2d& camera,
+  const GlobalTransform& transform,
+  glm::vec2 screen_pos,
+  Extent2D viewport
+) {
+  const glm::vec2 position(transform.matrix[3]);
+  const float rotation = glm::atan(transform.matrix[0][1], transform.matrix[0][0]);
+  Transform local;
+  local.position = glm::vec3(position, 0.f);
+  local.rotation = glm::angleAxis(rotation, glm::vec3(0.f, 0.f, 1.f));
+  return screen_to_world_2d(camera, local, screen_pos, viewport);
 }
 
 struct Sprite {
@@ -211,7 +241,7 @@ struct Shape2d {
 
 struct Shape2dItem {
   Shape2d shape;
-  Transform2d transform;
+  Transform transform;
 };
 
 struct Shape2dQueue {
@@ -225,10 +255,13 @@ struct Shape2dQueue {
     const glm::vec2 delta = b - a;
     Shape2d shape = Shape2d::capsule(a, b, thickness, color);
     shape.z_order = z_order;
-    Transform2d transform;
-    transform.position = (a + b) * 0.5f;
-    transform.rotation = std::atan2(delta.y, delta.x);
-    this->items.push_back(Shape2dItem { shape, transform });
+    const glm::vec2 center = (a + b) * 0.5f;
+    this->items.push_back(
+      Shape2dItem {
+        shape,
+        Transform::from_xy(center.x, center.y).with_rotation_z(std::atan2(delta.y, delta.x)),
+      }
+    );
   }
 
   void circle(
@@ -241,13 +274,13 @@ struct Shape2dQueue {
   ) {
     Shape2d shape = Shape2d::circle(radius, color, stroke, stroke_width);
     shape.z_order = z_order;
-    this->items.push_back(Shape2dItem { shape, Transform2d { .position = center } });
+    this->items.push_back(Shape2dItem { shape, Transform::from_xy(center.x, center.y) });
   }
 
   void ring(glm::vec2 center, float radius, float thickness, glm::vec4 color, float z_order = 0.f) {
     Shape2d shape = Shape2d::ring(radius, thickness, color);
     shape.z_order = z_order;
-    this->items.push_back(Shape2dItem { shape, Transform2d { .position = center } });
+    this->items.push_back(Shape2dItem { shape, Transform::from_xy(center.x, center.y) });
   }
 
   void glow(
@@ -260,7 +293,7 @@ struct Shape2dQueue {
   ) {
     Shape2d shape = Shape2d::glow(radius, color, falloff, blend);
     shape.z_order = z_order;
-    this->items.push_back(Shape2dItem { shape, Transform2d { .position = center } });
+    this->items.push_back(Shape2dItem { shape, Transform::from_xy(center.x, center.y) });
   }
 
   void arc(
@@ -274,7 +307,7 @@ struct Shape2dQueue {
   ) {
     Shape2d shape = Shape2d::arc(radius, thickness, start_rad, sweep_rad, color);
     shape.z_order = z_order;
-    this->items.push_back(Shape2dItem { shape, Transform2d { .position = center } });
+    this->items.push_back(Shape2dItem { shape, Transform::from_xy(center.x, center.y) });
   }
 };
 

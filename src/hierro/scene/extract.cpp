@@ -17,13 +17,47 @@
 
 namespace hierro {
 
+FrameEnvironmentMap
+resolve_environment_map(entt::registry& registry, ResourceManager& resources, entt::entity entity) {
+  FrameEnvironmentMap result;
+  const auto* component = registry.try_get<EnvironmentMap>(entity);
+  if (!component || !component->asset.valid()) {
+    return result;
+  }
+  const auto* assets = registry.ctx().find<Assets<EnvironmentMapAsset>>();
+  const auto* asset = assets ? assets->get(component->asset) : nullptr;
+  if (!asset || !asset->cubemap.valid()) {
+    return result;
+  }
+  auto* texture = resources.get(asset->cubemap);
+  if (!texture) {
+    return result;
+  }
+  auto handles = texture->handles();
+  if (!handles) {
+    return result;
+  }
+  result.cubemap = *handles;
+  result.sh_irradiance = asset->sh_irradiance;
+  result.max_mip = float(asset->mip_levels > 0 ? asset->mip_levels - 1u : 0u);
+  result.intensity = component->intensity;
+  result.rotation = glm::vec4(
+    std::cos(component->rotation_radians),
+    std::sin(component->rotation_radians),
+    0.f,
+    0.f
+  );
+  result.valid = true;
+  return result;
+}
+
 hierro::Status
 extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio) {
   const bool has_transform_tracker =
     registry.ctx().contains<std::unique_ptr<ChangeTracker<Transform>>>();
-  const auto missing_world_transforms = registry.view<Transform>(entt::exclude<WorldTransform>);
+  const auto missing_global_transforms = registry.view<Transform>(entt::exclude<GlobalTransform>);
   if (
-    !has_transform_tracker || missing_world_transforms.begin() != missing_world_transforms.end()
+    !has_transform_tracker || missing_global_transforms.begin() != missing_global_transforms.end()
   ) {
     update_world_transforms(registry);
   }
@@ -44,105 +78,64 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     return hierro::FailedPrecondition("extract_scene: no active primary Camera");
   }
   const entt::entity camera_entity = *primary_camera;
-  if (!registry.all_of<WorldTransform>(camera_entity)) {
-    return hierro::FailedPrecondition("extract_scene: active Camera has no WorldTransform");
+  if (!registry.all_of<GlobalTransform>(camera_entity)) {
+    return hierro::FailedPrecondition("extract_scene: active Camera has no GlobalTransform");
   }
 
-  const auto& camera = registry.get<Camera>(camera_entity);
-  const auto camera_world = registry.get<WorldTransform>(camera_entity).matrix;
   const float safe_aspect = aspect_ratio > 0.f ? aspect_ratio : 1.f;
-  FrameCamera frame_camera;
-  frame_camera.view = glm::inverse(camera_world);
-  frame_camera.camera_world = camera_world;
-  frame_camera.camera_pos = glm::vec3(camera_world[3]);
-  frame_camera.fov_y_deg = camera.fov_y_deg;
-  frame_camera.near_plane = camera.near_plane;
-  frame_camera.far_plane = camera.far_plane;
-  frame_camera.aspect_ratio = safe_aspect;
-  frame_camera.proj_unjittered = camera.projection_matrix(safe_aspect);
-  frame_camera.proj = frame_camera.proj_unjittered;
-  frame_camera.view_proj_unjittered = frame_camera.proj_unjittered * frame_camera.view;
-  frame_camera.valid = true;
-  frame_camera.entity = camera_entity;
-  frame_camera.layers = camera.layers;
-  registry.ctx().insert_or_assign<FrameCamera>(std::move(frame_camera));
-
-  const auto resolve_environment_map = [&](entt::entity entity) -> FrameEnvironmentMap {
-    FrameEnvironmentMap result;
-    const auto* component = registry.try_get<EnvironmentMap>(entity);
-    if (!component || !component->asset.valid()) {
-      return result;
-    }
-    const auto* assets = registry.ctx().find<Assets<EnvironmentMapAsset>>();
-    const auto* asset = assets ? assets->get(component->asset) : nullptr;
-    if (!asset || !asset->cubemap.valid()) {
-      return result;
-    }
-    auto* texture = resources.get(asset->cubemap);
-    if (!texture) {
-      return result;
-    }
-    auto handles = texture->handles();
-    if (!handles) {
-      return result;
-    }
-    result.cubemap = *handles;
-    result.sh_irradiance = asset->sh_irradiance;
-    result.max_mip = float(asset->mip_levels > 0 ? asset->mip_levels - 1u : 0u);
-    result.intensity = component->intensity;
-    result.rotation = glm::vec4(
-      std::cos(component->rotation_radians),
-      std::sin(component->rotation_radians),
-      0.f,
-      0.f
-    );
-    result.valid = true;
-    return result;
-  };
-
-  auto primary_environment_map = resolve_environment_map(camera_entity);
-  registry.ctx().insert_or_assign<FrameEnvironmentMap>(std::move(primary_environment_map));
-
-  FrameSecondaryCameras secondary_cameras;
+  FrameViews frame_views;
   for (auto entity : registry.view<const Camera>()) {
-    const auto& secondary_camera = registry.get<Camera>(entity);
-    if (
-      !secondary_camera.active || secondary_camera.target.kind != CameraTargetKind::Image
-      || secondary_camera.target.image_name.empty()
-    ) {
+    const auto& camera = registry.get<Camera>(entity);
+    if (!camera.active || !registry.all_of<GlobalTransform>(entity)) {
       continue;
     }
-    if (!registry.all_of<WorldTransform>(entity)) {
+    if (camera.target.kind == CameraTargetKind::Image && camera.target.image_name.empty()) {
       continue;
     }
-    const auto& world = registry.get<WorldTransform>(entity).matrix;
-    const float width = float(std::max(secondary_camera.target.extent.width, 1u));
-    const float height = float(std::max(secondary_camera.target.extent.height, 1u));
-    const float secondary_aspect = width / height;
-    SecondaryCameraFrame frame;
-    frame.entity_id = static_cast<uint32_t>(entt::to_integral(entity));
-    frame.order = secondary_camera.order;
-    frame.image_name = secondary_camera.target.image_name;
-    frame.extent = secondary_camera.target.extent;
-    frame.format = secondary_camera.target.format;
-    frame.clear_color = secondary_camera.clear_color;
-    frame.view = glm::inverse(world);
-    frame.proj = secondary_camera.projection_matrix(secondary_aspect);
-    frame.camera_pos = glm::vec3(world[3]);
-    frame.fov_y_deg = secondary_camera.fov_y_deg;
-    frame.near_plane = secondary_camera.near_plane;
-    frame.far_plane = secondary_camera.far_plane;
-    frame.aspect_ratio = secondary_aspect;
-    frame.layers = secondary_camera.layers;
-    frame.environment = resolve_environment_map(entity);
-    secondary_cameras.cameras.push_back(std::move(frame));
+    const auto& camera_world = registry.get<GlobalTransform>(entity).matrix;
+    const float view_aspect = camera.target.kind == CameraTargetKind::PrimaryWindow
+      ? safe_aspect
+      : float(std::max(camera.target.extent.width, 1u))
+        / float(std::max(camera.target.extent.height, 1u));
+    FrameCamera frame_camera;
+    frame_camera.view = glm::inverse(camera_world);
+    frame_camera.camera_world = camera_world;
+    frame_camera.camera_pos = glm::vec3(camera_world[3]);
+    frame_camera.fov_y_deg = camera.fov_y_deg;
+    frame_camera.near_plane = camera.near_plane;
+    frame_camera.far_plane = camera.far_plane;
+    frame_camera.aspect_ratio = view_aspect;
+    frame_camera.proj_unjittered = camera.projection_matrix(view_aspect);
+    frame_camera.proj = frame_camera.proj_unjittered;
+    frame_camera.view_proj_unjittered = frame_camera.proj_unjittered * frame_camera.view;
+    frame_camera.order = camera.order;
+    frame_camera.target = camera.target;
+    frame_camera.valid = true;
+    frame_camera.entity = entity;
+    frame_camera.layers = camera.layers;
+    frame_views.views.push_back(std::move(frame_camera));
   }
   std::stable_sort(
-    secondary_cameras.cameras.begin(),
-    secondary_cameras.cameras.end(),
-    [](const SecondaryCameraFrame& a, const SecondaryCameraFrame& b) { return a.order < b.order; }
+    frame_views.views.begin(),
+    frame_views.views.end(),
+    [](const FrameCamera& a, const FrameCamera& b) { return a.order < b.order; }
   );
-  registry.ctx().insert_or_assign<FrameSecondaryCameras>(std::move(secondary_cameras));
+  const auto primary_frame = std::find_if(
+    frame_views.views.begin(),
+    frame_views.views.end(),
+    [camera_entity](const FrameCamera& view) { return view.entity == camera_entity; }
+  );
+  if (primary_frame == frame_views.views.end()) {
+    return hierro::Internal("extract_scene: primary camera was not extracted");
+  }
+  const auto primary_layers = primary_frame->layers;
+  auto primary_camera_frame = *primary_frame;
+  registry.ctx().insert_or_assign<FrameCamera>(std::move(primary_camera_frame));
+  registry.ctx().insert_or_assign<FrameViews>(std::move(frame_views));
+
+  registry.ctx().insert_or_assign<FrameEnvironmentMap>(
+    resolve_environment_map(registry, resources, camera_entity)
+  );
 
   const auto entity_visible = [&](entt::entity entity) {
     if (const auto* inherited = registry.try_get<InheritedVisibility>(entity); inherited) {
@@ -161,7 +154,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     }
     const auto& light = registry.get<DirectionalLight>(entity);
     glm::vec3 direction = light.direction;
-    if (const auto* world = registry.try_get<WorldTransform>(entity); world) {
+    if (const auto* world = registry.try_get<GlobalTransform>(entity); world) {
       const glm::vec3 forward = glm::mat3(world->matrix) * glm::vec3(0.f, 0.f, -1.f);
       const float length = glm::length(forward);
       if (length > 1e-6f) {
@@ -177,7 +170,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     break;
   }
   frame_lights.local_lights.reserve(FrameLights::kMaxLocalLights);
-  for (auto entity : registry.view<const WorldTransform, const PointLight>()) {
+  for (auto entity : registry.view<const GlobalTransform, const PointLight>()) {
     if (!entity_visible(entity)) {
       continue;
     }
@@ -185,7 +178,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       break;
     }
     const auto& light = registry.get<PointLight>(entity);
-    const auto& world = registry.get<WorldTransform>(entity);
+    const auto& world = registry.get<GlobalTransform>(entity);
     const auto& position = world.matrix[3];
     frame_lights.local_lights.push_back(
       LocalLightData {
@@ -196,7 +189,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       }
     );
   }
-  for (auto entity : registry.view<const WorldTransform, const SpotLight>()) {
+  for (auto entity : registry.view<const GlobalTransform, const SpotLight>()) {
     if (!entity_visible(entity)) {
       continue;
     }
@@ -204,7 +197,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       break;
     }
     const auto& light = registry.get<SpotLight>(entity);
-    const auto& world = registry.get<WorldTransform>(entity);
+    const auto& world = registry.get<GlobalTransform>(entity);
     const auto& position = world.matrix[3];
     const glm::vec3 forward_unscaled = glm::mat3(world.matrix) * glm::vec3(0.f, 0.f, -1.f);
     const glm::vec3 forward = glm::length(forward_unscaled) > 1e-6f
@@ -248,9 +241,9 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   };
 
   FrameDraws frame_draws;
-  auto view = registry.view<const WorldTransform, const MeshRenderer>();
+  auto view = registry.view<const GlobalTransform, const MeshRenderer>();
   for (auto entity : view) {
-    const auto& world = registry.get<WorldTransform>(entity);
+    const auto& world = registry.get<GlobalTransform>(entity);
     const auto& renderer = registry.get<MeshRenderer>(entity);
     if (!renderer.visible || !entity_visible(entity)) {
       continue;
@@ -309,7 +302,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       item.layers = *layers;
     }
     frame_draws.all_items.push_back(item);
-    if (item.layers.intersects(frame_camera.layers)) {
+    if (item.layers.intersects(primary_layers)) {
       frame_draws.items.push_back(std::move(item));
     }
   }

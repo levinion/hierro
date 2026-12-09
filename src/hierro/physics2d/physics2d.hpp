@@ -152,7 +152,7 @@ public:
 private:
   void create_body(
     entt::entity entity,
-    const Transform2d& transform,
+    const Transform& transform,
     const RigidBody2d& rigid_body,
     const Collider2d& collider
   );

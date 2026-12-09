@@ -5,6 +5,7 @@
 #include "hierro/core/handle.hpp"
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/time.hpp"
+#include "hierro/core/transform_plugin.hpp"
 #include "hierro/core/types.hpp"
 #include "hierro/core/world.hpp"
 #include "hierro/render/context.hpp"
@@ -56,6 +57,15 @@ concept CustomMaterial2d = requires(const M& material, ResourceManager& resource
   { material.uniform_data(resources) } -> std::same_as<typename M::UniformData>;
 };
 
+inline bool entity_visible_2d(const entt::registry& registry, entt::entity entity) {
+  const auto* inherited = registry.try_get<InheritedVisibility>(entity);
+  if (inherited) {
+    return inherited->visible;
+  }
+  const auto* visibility = registry.try_get<Visibility>(entity);
+  return !visibility || *visibility != Visibility::Hidden;
+}
+
 template<typename M>
 struct Quad2d {
   Handle<M> material {};
@@ -82,7 +92,7 @@ public:
   }
 
   std::vector<PluginId> requires_plugins() const override {
-    return { plugin_id<RenderPlugin>() };
+    return { plugin_id<RenderPlugin>(), plugin_id<TransformPlugin>() };
   }
 
   std::vector<PluginId> after_plugins() const override {
@@ -90,6 +100,7 @@ public:
   }
 
   hierro::Status build(App& app) override {
+    app.world().register_required<Quad2d<M>, Transform>();
     app.world().ensure_resource<Assets<M>>();
     app.world().ensure_resource<Events<AssetEvent<M>>>();
     app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
@@ -156,12 +167,14 @@ public:
       pass.on_execute([world_ptr](RenderContext& ctx) -> hierro::Status {
         auto& registry = world_ptr->registry();
         Camera2d camera;
+        GlobalTransform camera_transform;
         bool camera_found = false;
-        auto camera_view = registry.view<const Camera2d>();
+        auto camera_view = registry.view<const Camera2d, const GlobalTransform>();
         for (const auto entity : camera_view) {
           const auto& candidate = camera_view.get<Camera2d>(entity);
           if (candidate.active) {
             camera = candidate;
+            camera_transform = camera_view.get<GlobalTransform>(entity);
             camera_found = true;
             break;
           }
@@ -176,7 +189,7 @@ public:
         }
         const auto extent = ctx.extent();
         Material2dFrameUbo frame;
-        frame.view_proj = view_proj_2d(camera, extent);
+        frame.view_proj = view_proj_2d(camera, camera_transform, extent);
         frame.viewport_time = glm::vec4(
           float(std::max(extent.width, 1u)),
           float(std::max(extent.height, 1u)),
@@ -186,9 +199,9 @@ public:
         ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
 
         std::vector<entt::entity> entities;
-        for (const auto entity : registry.view<const Transform2d, const Quad2d<M>>()) {
+        for (const auto entity : registry.view<const GlobalTransform, const Quad2d<M>>()) {
           const auto& quad = registry.get<Quad2d<M>>(entity);
-          if (quad.visible) {
+          if (quad.visible && entity_visible_2d(registry, entity)) {
             entities.push_back(entity);
           }
         }
@@ -197,7 +210,7 @@ public:
         });
         for (const auto entity : entities) {
           const auto& quad = registry.get<Quad2d<M>>(entity);
-          const auto& transform = registry.get<Transform2d>(entity);
+          const auto& transform = registry.get<GlobalTransform>(entity);
           const auto* material = material_assets->get(quad.material);
           if (!material) {
             continue;
@@ -209,9 +222,9 @@ public:
               frame_address,
               material_address,
               glm::vec4(
-                transform.position.x,
-                transform.position.y,
-                transform.rotation,
+                transform.matrix[3][0],
+                transform.matrix[3][1],
+                glm::atan(transform.matrix[0][1], transform.matrix[0][0]),
                 quad.fullscreen ? 1.f : 0.f
               ),
               quad.size,

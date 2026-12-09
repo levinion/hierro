@@ -8,6 +8,8 @@
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/plugin_group.hpp"
 #include "hierro/core/hierarchy.hpp"
+#include "hierro/core/transform.hpp"
+#include "hierro/core/transform_plugin.hpp"
 #include "hierro/core/change_tracking.hpp"
 #include "hierro/core/config.hpp"
 #include "hierro/core/procedural.hpp"

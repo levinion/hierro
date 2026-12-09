@@ -408,7 +408,9 @@ hierro::Status Effects3dPlugin::build(App& app) {
         continue;
       }
       glm::vec3 position { 0.f };
-      if (const auto* world_transform = registry.try_get<WorldTransform>(entity); world_transform) {
+      if (
+        const auto* world_transform = registry.try_get<GlobalTransform>(entity); world_transform
+      ) {
         position = glm::vec3(world_transform->matrix[3]);
       } else if (const auto* transform = registry.try_get<Transform>(entity); transform) {
         position = transform->position;

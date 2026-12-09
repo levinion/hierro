@@ -59,6 +59,7 @@ hierro::Status run_embedded_shaders() {
 
   hierro::App registration_app;
   registration_app.add_plugin<hierro::TimePlugin>(0.016f);
+  registration_app.add_plugin<hierro::TransformPlugin>();
   registration_app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
   hierro::ImageId registration_target;
   RETURN_IF_ERROR(add_target(registration_app, registration_target));
@@ -80,14 +81,15 @@ hierro::Status run_embedded_shaders() {
     CurrentPathGuard guard(directory);
     hierro::App app;
     app.add_plugin<hierro::TimePlugin>(0.016f);
+    app.add_plugin<hierro::TransformPlugin>();
     app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
     hierro::ImageId target;
     RETURN_IF_ERROR(add_target(app, target));
     app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig { .target = target });
     app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
-      world.spawn(hierro::Camera2d {});
+      world.spawn(hierro::Transform {}, hierro::Camera2d {});
       world.spawn(
-        hierro::Transform2d {},
+        hierro::Transform {},
         hierro::Sprite { .size = { 20.f, 20.f }, .color = { 1.f, 0.2f, 0.1f, 1.f } }
       );
     });
@@ -115,6 +117,7 @@ hierro::Status run_hdr_post_process() {
   constexpr uint32_t H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   hierro::ImageId target;
   RETURN_IF_ERROR(add_target(app, target));
@@ -122,9 +125,9 @@ hierro::Status run_hdr_post_process() {
                                                                   .hdr_target = true });
   app.add_plugin<hierro::PostProcess2dPlugin>(hierro::PostProcess2dConfig { .target = target });
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
-    world.spawn(hierro::Camera2d {});
+    world.spawn(hierro::Transform {}, hierro::Camera2d {}, hierro::PostProcess2d {});
     world.spawn(
-      hierro::Transform2d {},
+      hierro::Transform {},
       hierro::Sprite {
         .size = { 24.f, 24.f },
         .color = { 4.f, 0.5f, 0.2f, 1.f },
@@ -146,6 +149,40 @@ hierro::Status run_hdr_post_process() {
     }
     test::check(non_black, "PostProcess2d completes an HDR bloom frame headlessly");
   }
+  return hierro::Ok();
+}
+
+hierro::Status run_post_process2d_camera_first() {
+  constexpr uint32_t W = 32;
+  constexpr uint32_t H = 32;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  hierro::ImageId target;
+  RETURN_IF_ERROR(add_target(app, target));
+  app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig { .target = target,
+                                                                  .hdr_target = true });
+  app.add_plugin<hierro::PostProcess2dPlugin>(hierro::PostProcess2dConfig { .target = target });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+    world.spawn(hierro::Camera2d {}, hierro::PostProcess2d { .enabled = false });
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  auto* composite = render ? render->graph().find_pass("post2d_composite") : nullptr;
+  auto* bloom = render ? render->graph().find_pass("post2d_bloom_prefilter") : nullptr;
+  test::check(
+    composite && bloom && !composite->enabled() && !bloom->enabled(),
+    "PostProcess2d component disabled keeps every 2D post pass disabled"
+  );
+
+  auto view = app.world().registry().view<hierro::PostProcess2d>();
+  view.get<hierro::PostProcess2d>(*view.begin()).enabled = true;
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    composite->enabled() && bloom->enabled(),
+    "enabling PostProcess2d on the active Camera2d enables the 2D post passes"
+  );
   return hierro::Ok();
 }
 
@@ -182,20 +219,26 @@ hierro::Status run_nearest_and_update() {
 }
 
 hierro::Status run_camera2d() {
-  hierro::Camera2d camera;
-  camera.position = { 12.f, -7.f };
-  camera.zoom = 1.75f;
-  camera.rotation = 0.37f;
-  const hierro::Extent2D viewport { 800, 600 };
-  const auto proj = hierro::view_proj_2d(camera, viewport);
-  const auto center = hierro::screen_to_world_2d(camera, { 400.f, 300.f }, viewport);
+  const auto helpers =
+    hierro::Transform::from_xy(3.f, 4.f, 5.f).with_rotation_z(0.5f).with_scale_xy(2.f, 3.f);
   test::check(
-    glm::length(center - camera.position) < 0.001f,
+    std::abs(helpers.xy().x - 3.f) < 0.001f && std::abs(helpers.position.z - 5.f) < 0.001f
+      && std::abs(helpers.rotation_z() - 0.5f) < 0.001f && std::abs(helpers.scale.x - 2.f) < 0.001f
+      && std::abs(helpers.scale.y - 3.f) < 0.001f,
+    "Transform 2D helpers compose xy, z rotation, and xy scale"
+  );
+  const hierro::Camera2d camera { .zoom = 1.75f };
+  const auto transform = hierro::Transform::from_xy(12.f, -7.f).with_rotation_z(0.37f);
+  const hierro::Extent2D viewport { 800, 600 };
+  const auto proj = hierro::view_proj_2d(camera, transform, viewport);
+  const auto center = hierro::screen_to_world_2d(camera, transform, { 400.f, 300.f }, viewport);
+  test::check(
+    glm::length(center - transform.xy()) < 0.001f,
     "screen_to_world_2d maps the viewport center to the camera position"
   );
   for (const glm::vec2 screen :
        { glm::vec2(0.f, 0.f), glm::vec2(800.f, 600.f), glm::vec2(137.f, 421.f) }) {
-    const auto world = hierro::screen_to_world_2d(camera, screen, viewport);
+    const auto world = hierro::screen_to_world_2d(camera, transform, screen, viewport);
     const auto clip = proj * glm::vec4(world, 0.f, 1.f);
     const glm::vec2 round_trip(
       (clip.x * 0.5f + 0.5f) * float(viewport.width),
@@ -209,24 +252,52 @@ hierro::Status run_camera2d() {
   return hierro::Ok();
 }
 
+hierro::Status run_transform_hierarchy_2d() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
+  const auto parent =
+    app.world().spawn(hierro::Transform::from_xy(10.f, 20.f), hierro::Visibility::Hidden);
+  const auto child = app.world().spawn(hierro::Transform::from_xy(3.f, 4.f));
+  app.world().set_parent(child, parent);
+  RETURN_IF_ERROR(app.update());
+  auto& registry = app.world().registry();
+  const auto& world = registry.get<hierro::GlobalTransform>(child).matrix;
+  test::check(
+    std::abs(world[3][0] - 13.f) < 0.001f && std::abs(world[3][1] - 24.f) < 0.001f,
+    "2D parent-child Transform propagates through GlobalTransform"
+  );
+  test::check(
+    registry.get<hierro::InheritedVisibility>(child).visible == false,
+    "2D children inherit Visibility::Hidden from their parent"
+  );
+  registry.get<hierro::Visibility>(parent) = hierro::Visibility::Visible;
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    registry.get<hierro::InheritedVisibility>(child).visible,
+    "2D visibility inheritance updates when the parent becomes visible"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_pan_camera() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::InputPlugin>();
   app.add_plugin<hierro::PanCameraPlugin>();
-  const auto camera = app.world().spawn(
-    hierro::Camera2d { .zoom = 2.f },
-    hierro::PanCamera {}
-  );
+  const auto camera =
+    app.world().spawn(hierro::Transform {}, hierro::Camera2d { .zoom = 2.f }, hierro::PanCamera {});
   RETURN_IF_ERROR(app.update());
 
   auto& camera2d = app.world().registry().get<hierro::Camera2d>(camera);
+  auto& camera_transform = app.world().registry().get<hierro::Transform>(camera);
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, false }
   );
   RETURN_IF_ERROR(app.update());
   test::check(
-    std::abs(camera2d.position.y - 100.f) < 0.0001f,
+    std::abs(camera_transform.position.y - 100.f) < 0.0001f,
     "PanCamera WASD movement is scaled by pan speed, unscaled delta, and zoom"
   );
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
@@ -255,7 +326,7 @@ hierro::Status run_pan_camera() {
   test::check(camera2d.zoom >= 0.1f, "PanCamera clamps minimum zoom");
 
   camera2d.zoom = 1.f;
-  camera2d.position = { 0.f, 0.f };
+  camera_transform.position = { 0.f, 0.f, 0.f };
   app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
     hierro::MouseButtonEvent { hierro::MouseButton::Middle, hierro::ButtonState::Pressed }
   );
@@ -264,8 +335,8 @@ hierro::Status run_pan_camera() {
   );
   RETURN_IF_ERROR(app.update());
   test::check(
-    std::abs(camera2d.position.x + 10.f) < 0.0001f
-      && std::abs(camera2d.position.y - 5.f) < 0.0001f,
+    std::abs(camera_transform.position.x + 10.f) < 0.0001f
+      && std::abs(camera_transform.position.y - 5.f) < 0.0001f,
     "PanCamera middle-drag pans in world units"
   );
   return hierro::Ok();
@@ -276,6 +347,7 @@ hierro::Status run_sprite_batching() {
   constexpr uint32_t H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.1f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   hierro::ImageId target;
   RETURN_IF_ERROR(add_target(app, target));
@@ -304,25 +376,26 @@ hierro::Status run_sprite_batching() {
         hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, white.data() }
       )
     );
-    const auto sprite_a = hierro::register_texture_asset(world, texture_a, 1, 1,
-                                                         hierro::Format::eR8G8B8A8Unorm);
-    const auto sprite_b = hierro::register_texture_asset(world, texture_b, 1, 1,
-                                                         hierro::Format::eR8G8B8A8Unorm);
-    world.spawn(hierro::Camera2d {});
+    const auto sprite_a =
+      hierro::register_texture_asset(world, texture_a, 1, 1, hierro::Format::eR8G8B8A8Unorm);
+    const auto sprite_b =
+      hierro::register_texture_asset(world, texture_b, 1, 1, hierro::Format::eR8G8B8A8Unorm);
+    world.spawn(hierro::Transform {}, hierro::Camera2d {});
     for (uint32_t i = 0; i < 500; ++i) {
       hierro::Sprite2d sprite;
       sprite.texture = (i & 1u) != 0u ? sprite_a : sprite_b;
       sprite.size = { 2.f, 2.f };
       sprite.z_order = 0.f;
       world.spawn(
-        hierro::Transform2d {
-          .position = { float(i % 25u) * 2.f - 25.f, float((i / 25u) % 20u) * 2.f - 20.f },
-        },
+        hierro::Transform::from_xy(
+          float(i % 25u) * 2.f - 25.f,
+          float((i / 25u) % 20u) * 2.f - 20.f
+        ),
         sprite
       );
     }
     const auto emitter = world.spawn(
-      hierro::Transform2d { .position = { 0.f, 0.f } },
+      hierro::Transform::from_xy(0.f, 0.f),
       hierro::ParticleEmitter2d {
         .active = true,
         .emit_rate = 0.f,
@@ -365,6 +438,7 @@ hierro::Status run_handle_first_sprite_asset() {
   constexpr uint32_t H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   hierro::ImageId target;
   RETURN_IF_ERROR(add_target(app, target));
@@ -391,9 +465,9 @@ hierro::Status run_handle_first_sprite_asset() {
 
   auto& texture_assets = world.resource<hierro::Assets<hierro::TextureAsset>>();
   const auto loading_texture = texture_assets.reserve();
-  world.spawn(hierro::Camera2d {});
+  world.spawn(hierro::Transform {}, hierro::Camera2d {});
   world.spawn(
-    hierro::Transform2d {},
+    hierro::Transform {},
     hierro::Sprite2d {
       .texture = loading_texture,
       .size = { 24.f, 24.f },
@@ -429,19 +503,26 @@ hierro::Status run_handle_first_sprite_asset() {
 
   texture_assets.set(
     loading_texture,
-    hierro::TextureAsset { hierro::resolve_texture_handle(world, red_asset), 1, 1,
-                           hierro::Format::eR8G8B8A8Unorm, {} }
+    hierro::TextureAsset { hierro::resolve_texture_handle(world, red_asset),
+                           1,
+                           1,
+                           hierro::Format::eR8G8B8A8Unorm,
+                           {} }
   );
   RETURN_IF_ERROR(app.update());
   RETURN_IF_ERROR(read_center(r, g, b));
   test::check(
-    r > 200 && g < 50 && b < 50, "Sprite2d resolves a loaded TextureAsset on the next frame"
+    r > 200 && g < 50 && b < 50,
+    "Sprite2d resolves a loaded TextureAsset on the next frame"
   );
 
   texture_assets.set(
     loading_texture,
-    hierro::TextureAsset { hierro::resolve_texture_handle(world, green_asset), 1, 1,
-                           hierro::Format::eR8G8B8A8Unorm, {} }
+    hierro::TextureAsset { hierro::resolve_texture_handle(world, green_asset),
+                           1,
+                           1,
+                           hierro::Format::eR8G8B8A8Unorm,
+                           {} }
   );
   RETURN_IF_ERROR(app.update());
   RETURN_IF_ERROR(read_center(r, g, b));
@@ -457,6 +538,7 @@ hierro::Status run_gizmos2d() {
   constexpr uint32_t H = 32;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   hierro::ImageId target;
   RETURN_IF_ERROR(add_target(app, target));
@@ -465,7 +547,7 @@ hierro::Status run_gizmos2d() {
   app.add_plugin<hierro::Sprite2dPlugin>(sprite_config);
   app.add_plugin<hierro::Gizmos2dPlugin>(hierro::Gizmos2dConfig { .target = target });
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
-    world.spawn(hierro::Camera2d {});
+    world.spawn(hierro::Transform {}, hierro::Camera2d {});
   });
   app.add_system(hierro::Stage::Update, [](hierro::World& world) {
     auto* gizmos = world.try_resource<hierro::Gizmos2d>();
@@ -496,6 +578,7 @@ hierro::Status run_particles() {
   constexpr uint32_t H = 32;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.1f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   hierro::ImageId target;
   RETURN_IF_ERROR(add_target(app, target));
@@ -504,7 +587,7 @@ hierro::Status run_particles() {
   app.add_plugin<hierro::Sprite2dPlugin>(config);
   app.add_plugin<hierro::Particle2dPlugin>();
   const auto emitter = app.world().spawn(
-    hierro::Transform2d { .position = { 3.f, 4.f } },
+    hierro::Transform::from_xy(3.f, 4.f),
     hierro::ParticleEmitter2d {
       .active = true,
       .emit_rate = 0.f,
@@ -535,7 +618,7 @@ hierro::Status run_particles() {
   );
 
   const auto short_lived = app.world().spawn(
-    hierro::Transform2d {},
+    hierro::Transform {},
     hierro::ParticleEmitter2d {
       .active = true,
       .emit_rate = 0.f,
@@ -600,6 +683,7 @@ hierro::Status run_material2d() {
   constexpr uint32_t H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   hierro::ImageId target;
   RETURN_IF_ERROR(add_target(app, target));
@@ -607,9 +691,9 @@ hierro::Status run_material2d() {
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
     auto& materials = world.ensure_resource<hierro::Assets<TestMaterial2d>>();
     const auto material = materials.add(TestMaterial2d {});
-    world.spawn(hierro::Camera2d {});
+    world.spawn(hierro::Transform {}, hierro::Camera2d {});
     world.spawn(
-      hierro::Transform2d {},
+      hierro::Transform {},
       hierro::Quad2d<TestMaterial2d> {
         .material = material,
         .size = { 32.f, 32.f },
@@ -637,6 +721,7 @@ hierro::Status run_material2d_hdr() {
   constexpr uint32_t H = 64;
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   hierro::ImageId target;
   RETURN_IF_ERROR(add_target(app, target));
@@ -647,9 +732,9 @@ hierro::Status run_material2d_hdr() {
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
     auto& materials = world.ensure_resource<hierro::Assets<TestMaterial2d>>();
     const auto material = materials.add(TestMaterial2d {});
-    world.spawn(hierro::Camera2d {});
+    world.spawn(hierro::Transform {}, hierro::Camera2d {}, hierro::PostProcess2d {});
     world.spawn(
-      hierro::Transform2d {},
+      hierro::Transform {},
       hierro::Quad2d<TestMaterial2d> {
         .material = material,
         .size = { 32.f, 32.f },
@@ -678,39 +763,40 @@ hierro::Status run_material2d_hdr() {
 hierro::Status run_shape2d_batching() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
   hierro::ImageId target;
   RETURN_IF_ERROR(add_target(app, target));
   app.add_plugin<hierro::Sprite2dPlugin>(hierro::Sprite2dConfig { .target = target });
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
-    world.spawn(hierro::Camera2d {});
+    world.spawn(hierro::Transform {}, hierro::Camera2d {});
     world.spawn(
-      hierro::Transform2d { .position = { -24.f, 0.f } },
+      hierro::Transform::from_xy(-24.f, 0.f),
       hierro::Sprite { .size = { 8.f, 8.f }, .color = { 1.f, 1.f, 1.f, 1.f } }
     );
     world.spawn(
-      hierro::Transform2d { .position = { -16.f, 16.f } },
+      hierro::Transform::from_xy(-16.f, 16.f),
       hierro::Shape2d::circle(5.f, { 1.f, 0.f, 0.f, 1.f })
     );
     world.spawn(
-      hierro::Transform2d { .position = { 0.f, 16.f } },
+      hierro::Transform::from_xy(0.f, 16.f),
       hierro::Shape2d::rounded_rect({ 12.f, 8.f }, 3.f, { 0.f, 1.f, 0.f, 1.f })
     );
     world.spawn(
-      hierro::Transform2d { .position = { 16.f, 16.f } },
+      hierro::Transform::from_xy(16.f, 16.f),
       hierro::Shape2d::capsule({ 0.f, 0.f }, { 10.f, 0.f }, 3.f, { 0.f, 0.f, 1.f, 1.f })
     );
     world.spawn(
-      hierro::Transform2d { .position = { -16.f, -16.f } },
+      hierro::Transform::from_xy(-16.f, -16.f),
       hierro::Shape2d::diamond({ 12.f, 12.f }, { 1.f, 1.f, 0.f, 1.f })
     );
     world.spawn(
-      hierro::Transform2d { .position = { 0.f, -16.f } },
+      hierro::Transform::from_xy(0.f, -16.f),
       hierro::Shape2d::arc(8.f, 3.f, 0.f, 2.5f, { 1.f, 0.f, 1.f, 1.f })
     );
     auto glow = hierro::Shape2d::glow(10.f, { 0.2f, 0.8f, 1.f, 1.f });
     glow.blend = hierro::BlendMode::eAlpha;
-    world.spawn(hierro::Transform2d { .position = { 16.f, -16.f } }, glow);
+    world.spawn(hierro::Transform::from_xy(16.f, -16.f), glow);
   });
   app.add_system(hierro::Stage::Update, [](hierro::World& world) {
     auto* queue = world.try_resource<hierro::Shape2dQueue>();
@@ -742,6 +828,7 @@ hierro::Status run_shape2d_batching() {
 hierro::Status run_hdr_ordering_with_ui() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
   hierro::ImageId target;
   RETURN_IF_ERROR(add_target(app, target));
@@ -763,25 +850,25 @@ hierro::Status run_hdr_ordering_with_ui() {
   ui_config.target = target;
   app.add_plugin<hierro::UiRenderPlugin>(ui_config);
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
-    world.spawn(hierro::Camera2d {});
+    world.spawn(hierro::Transform {}, hierro::Camera2d {}, hierro::PostProcess2d {});
     auto& backgrounds = world.ensure_resource<hierro::Assets<TestBackground2d>>();
     auto& foregrounds = world.ensure_resource<hierro::Assets<TestForeground2d>>();
     world.spawn(
-      hierro::Transform2d {},
+      hierro::Transform {},
       hierro::Quad2d<TestBackground2d> {
         .material = backgrounds.add(TestBackground2d {}),
         .size = { 64.f, 64.f },
       }
     );
     world.spawn(
-      hierro::Transform2d {},
+      hierro::Transform {},
       hierro::Quad2d<TestForeground2d> {
         .material = foregrounds.add(TestForeground2d {}),
         .size = { 32.f, 32.f },
       }
     );
     world.spawn(
-      hierro::Transform2d {},
+      hierro::Transform {},
       hierro::Sprite { .size = { 16.f, 16.f }, .color = { 1.f, 1.f, 1.f, 1.f } }
     );
   });
@@ -800,6 +887,7 @@ hierro::Status run_hdr_ordering_with_ui() {
 hierro::Status run_compute_canvas2d() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
   app.add_plugin<hierro::ComputeCanvas2dPlugin>(hierro::ComputeCanvas2dConfig {
     .image_name = "test.compute",
@@ -830,8 +918,10 @@ hierro::Status run_compute_canvas2d() {
 int main() {
   EXIT_IF_ERROR(run_embedded_shaders());
   EXIT_IF_ERROR(run_hdr_post_process());
+  EXIT_IF_ERROR(run_post_process2d_camera_first());
   EXIT_IF_ERROR(run_nearest_and_update());
   EXIT_IF_ERROR(run_camera2d());
+  EXIT_IF_ERROR(run_transform_hierarchy_2d());
   EXIT_IF_ERROR(run_pan_camera());
   EXIT_IF_ERROR(run_sprite_batching());
   EXIT_IF_ERROR(run_handle_first_sprite_asset());

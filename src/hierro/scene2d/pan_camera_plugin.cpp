@@ -17,6 +17,7 @@ std::vector<PluginId> PanCameraPlugin::requires_plugins() const {
 }
 
 hierro::Status PanCameraPlugin::build(App& app) {
+  app.world().register_required<Camera2d, Transform>();
   app
     .add_system(
       Stage::Update,
@@ -32,11 +33,10 @@ hierro::Status PanCameraPlugin::build(App& app) {
         const float delta_seconds = std::max(time->unscaled_delta_seconds, 0.f);
         const glm::vec2 mouse_delta = input->mouse_delta();
         const glm::vec2 scroll = input->scroll_delta();
-        const bool drag =
-          input->pressed(MouseButton::Middle) || input->pressed(MouseButton::Right);
+        const bool drag = input->pressed(MouseButton::Middle) || input->pressed(MouseButton::Right);
 
-        auto view = world.registry().view<Camera2d, PanCamera>();
-        view.each([&](entt::entity entity, Camera2d& camera, PanCamera& pan) {
+        auto view = world.registry().view<Camera2d, Transform, PanCamera>();
+        view.each([&](entt::entity entity, Camera2d& camera, Transform& transform, PanCamera& pan) {
           if (!pan.enabled) {
             return;
           }
@@ -47,21 +47,20 @@ hierro::Status PanCameraPlugin::build(App& app) {
           const float safe_zoom = std::max(camera.zoom, 0.0001f);
 
           if (!want_keyboard) {
-            const float x =
-              (input->pressed(Key::D) || input->pressed(Key::Right) ? 1.f : 0.f)
+            const float x = (input->pressed(Key::D) || input->pressed(Key::Right) ? 1.f : 0.f)
               - (input->pressed(Key::A) || input->pressed(Key::Left) ? 1.f : 0.f);
-            const float y =
-              (input->pressed(Key::W) || input->pressed(Key::Up) ? 1.f : 0.f)
+            const float y = (input->pressed(Key::W) || input->pressed(Key::Up) ? 1.f : 0.f)
               - (input->pressed(Key::S) || input->pressed(Key::Down) ? 1.f : 0.f);
             if (std::abs(x) > 0.f || std::abs(y) > 0.f) {
-              camera.position += glm::vec2(x, y) * (pan.pan_speed * delta_seconds / safe_zoom);
+              transform.position.x += x * (pan.pan_speed * delta_seconds / safe_zoom);
+              transform.position.y += y * (pan.pan_speed * delta_seconds / safe_zoom);
               changed = true;
             }
           }
 
           if (pan.drag_pan && !want_mouse && drag) {
-            camera.position.x -= mouse_delta.x / safe_zoom;
-            camera.position.y += mouse_delta.y / safe_zoom;
+            transform.position.x -= mouse_delta.x / safe_zoom;
+            transform.position.y += mouse_delta.y / safe_zoom;
             changed = true;
           }
 
@@ -71,6 +70,7 @@ hierro::Status PanCameraPlugin::build(App& app) {
           }
           camera.zoom = std::clamp(camera.zoom, min_zoom, max_zoom);
           if (changed) {
+            world.mark_changed<Transform>(entity);
             world.mark_changed<Camera2d>(entity);
           }
         });

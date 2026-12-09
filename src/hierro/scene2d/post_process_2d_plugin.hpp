@@ -8,7 +8,7 @@
 
 namespace hierro {
 
-struct PostProcess2dSettings {
+struct PostProcess2d {
   bool enabled = true;
   bool enable_bloom = true;
   float exposure = 1.f;

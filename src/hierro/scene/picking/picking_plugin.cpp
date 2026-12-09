@@ -126,7 +126,7 @@ std::optional<PickingHit> raycast_scene(World& world, const Ray& ray, RenderLaye
   auto& resources = render->resources();
   std::optional<PickingHit> closest;
   float closest_distance = std::numeric_limits<float>::max();
-  for (const auto entity : registry.view<const WorldTransform, const MeshRenderer>()) {
+  for (const auto entity : registry.view<const GlobalTransform, const MeshRenderer>()) {
     const auto& renderer = registry.get<MeshRenderer>(entity);
     if (!entity_visible(registry, entity, renderer)) {
       continue;
@@ -144,7 +144,7 @@ std::optional<PickingHit> raycast_scene(World& world, const Ray& ray, RenderLaye
     if (!bounds) {
       continue;
     }
-    const auto& world_transform = registry.get<WorldTransform>(entity);
+    const auto& world_transform = registry.get<GlobalTransform>(entity);
     glm::vec3 world_min {};
     glm::vec3 world_max {};
     world_bounds(*bounds, world_transform.matrix, world_min, world_max);
@@ -348,14 +348,14 @@ hierro::Status PickingPlugin::build(App& app) {
       const auto entity = state->selected->entity;
       if (
         gizmos && render && registry.valid(entity)
-        && registry.all_of<WorldTransform, MeshRenderer>(entity)
+        && registry.all_of<GlobalTransform, MeshRenderer>(entity)
       ) {
         const auto& renderer = registry.get<MeshRenderer>(entity);
         const auto mesh = resolve_mesh_handle(world, renderer.mesh);
         if (const auto bounds = render->resources().mesh_bounds(mesh); bounds) {
           glm::vec3 world_min {};
           glm::vec3 world_max {};
-          world_bounds(*bounds, registry.get<WorldTransform>(entity).matrix, world_min, world_max);
+          world_bounds(*bounds, registry.get<GlobalTransform>(entity).matrix, world_min, world_max);
           gizmos->aabb(world_min, world_max, { 1.f, 0.82f, 0.12f, 1.f });
         }
       }
