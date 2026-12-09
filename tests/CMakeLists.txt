@@ -46,6 +46,10 @@ hierro_compile_slang(cubemap_test
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/cubemap_test.slang
   ENTRIES compMain
   NO_EMBED)
+hierro_compile_slang(cubemap_seam_test
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/cubemap_seam_test.slang
+  ENTRIES compMain
+  NO_EMBED)
 
 add_executable(hierro_test_scene2d test_scene2d.cpp)
 target_link_libraries(hierro_test_scene2d PRIVATE hierro::scene2d hierro::ui)
@@ -264,6 +268,13 @@ if(HIERRO_BUILD_SCENE)
   hierro_add_scene_test(animation test_animation.cpp)
   hierro_add_scene_test(culling test_culling.cpp)
   hierro_add_scene_test(render_plugins test_render_plugins.cpp)
+  add_dependencies(hierro_test_render_plugins hierro_shader_cubemap_seam_test)
+  add_custom_command(TARGET hierro_test_render_plugins POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_BINARY_DIR}/shaders/cubemap_seam_test.spv
+      ${CMAKE_BINARY_DIR}/shaders/cubemap_seam_test.bindless.spv
+      ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
   hierro_add_scene_test(picking test_picking.cpp)
     hierro_add_scene_test(raytrace test_raytrace.cpp)
   hierro_add_scene_test(effects3d test_effects3d.cpp)

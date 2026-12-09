@@ -2222,6 +2222,101 @@ hierro::Status run_environment_skybox() {
   return hierro::Ok();
 }
 
+struct CubemapSeamPush {
+  uint32_t cube_tex = UINT32_MAX;
+  uint32_t cube_samp = UINT32_MAX;
+  uint32_t output_image = UINT32_MAX;
+  uint32_t pad0 = 0;
+};
+
+static_assert(sizeof(CubemapSeamPush) == 16);
+
+std::vector<float> make_smooth_hdr(uint32_t width, uint32_t height) {
+  std::vector<float> pixels(size_t(width) * height * 4u);
+  for (uint32_t y = 0; y < height; ++y) {
+    const float theta = (float(y) + 0.5f) / float(height) * glm::pi<float>();
+    const float sin_theta = std::sin(theta);
+    const float cos_theta = std::cos(theta);
+    for (uint32_t x = 0; x < width; ++x) {
+      const float phi = (float(x) + 0.5f) / float(width) * glm::two_pi<float>();
+      const glm::vec3 direction(
+        sin_theta * std::cos(phi),
+        cos_theta,
+        sin_theta * std::sin(phi)
+      );
+      const size_t index = (size_t(y) * width + x) * 4u;
+      pixels[index + 0] = 0.5f + 0.25f * direction.x;
+      pixels[index + 1] = 0.5f + 0.25f * direction.y;
+      pixels[index + 2] = 0.5f + 0.25f * direction.z;
+      pixels[index + 3] = 1.f;
+    }
+  }
+  return pixels;
+}
+
+hierro::Status run_environment_cubemap_seams() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 16, 16 });
+  hierro::Handle<hierro::EnvironmentMapAsset> environment;
+  app.add_system(hierro::Stage::Startup, [&environment](hierro::World& world) -> hierro::Status {
+    constexpr uint32_t W = 64;
+    constexpr uint32_t H = 32;
+    const auto pixels = make_smooth_hdr(W, H);
+    ASSIGN_OR_RETURN(
+      environment,
+      hierro::add_environment_map_from_equirectangular(world, W, H, pixels, 64)
+    );
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.update());
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("cubemap seam test requires RenderDevice");
+  }
+  auto* assets = app.world().try_resource<hierro::Assets<hierro::EnvironmentMapAsset>>();
+  const auto* asset = assets ? assets->get(environment) : nullptr;
+  if (!asset) {
+    return hierro::Internal("cubemap seam test environment asset is missing");
+  }
+  auto* texture = render->resources().get(asset->cubemap);
+  if (!texture) {
+    return hierro::Internal("cubemap seam test environment texture is missing");
+  }
+  ASSIGN_OR_RETURN(auto handles, texture->handles());
+
+  const auto output =
+    render->graph().add_storage_target(hierro::Format::eR32G32B32A32F, { 2, 4 });
+  auto& pass = render->graph().add_pass("cubemap_seam_test");
+  pass.write(output);
+  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/cubemap_seam_test.spv"));
+  pass.on_execute([handles, output](hierro::RenderContext& ctx) -> hierro::Status {
+    ASSIGN_OR_RETURN(auto output_image, ctx.storage(output));
+    ctx.push_data(CubemapSeamPush { handles.texture, handles.sampler, output_image, 0 });
+    return ctx.dispatch_2d(2, 4, 1, 1);
+  });
+  RETURN_IF_ERROR(render->get_renderer().render_frame());
+  ASSIGN_OR_RETURN(auto pixels, render->get_renderer().readback<float>(output));
+  if (pixels.size() != 2 * 4 * 4) {
+    return hierro::Internal("cubemap seam test readback size mismatch");
+  }
+
+  for (uint32_t row = 0; row < 4; ++row) {
+    const size_t a = (size_t(row) * 2u) * 4u;
+    const size_t b = (size_t(row) * 2u + 1u) * 4u;
+    const float difference = std::max({
+      std::abs(pixels[a + 0] - pixels[b + 0]),
+      std::abs(pixels[a + 1] - pixels[b + 1]),
+      std::abs(pixels[a + 2] - pixels[b + 2]),
+    });
+    const std::string label =
+      "cubemap seam pair " + std::to_string(row) + " is continuous";
+    test::check(difference < 0.03f, label.c_str());
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -2239,6 +2334,7 @@ int main() {
   EXIT_IF_ERROR(run_environment_diffuse(false));
   EXIT_IF_ERROR(run_environment_diffuse(true));
   EXIT_IF_ERROR(run_environment_skybox());
+  EXIT_IF_ERROR(run_environment_cubemap_seams());
   EXIT_IF_ERROR(run_point_light());
   EXIT_IF_ERROR(run_skybox());
   EXIT_IF_ERROR(run_default_plugins_headless());

@@ -19,7 +19,7 @@ namespace {
   constexpr float kPi = 3.14159265358979323846f;
   constexpr float kTwoPi = 6.28318530717958647692f;
   constexpr uint32_t kSpecularSamples = 64;
-  constexpr uint32_t kDefaultFaceSize = 128;
+  constexpr uint32_t kDefaultFaceSize = 256;
 
   float sanitize(float value) {
     return std::isfinite(value) ? std::max(value, 0.f) : 0.f;
@@ -284,9 +284,9 @@ namespace {
         auto& bytes = data.mip_faces[size_t(mip) * 6u + face];
         bytes.resize(texel_count * 4u * sizeof(uint16_t));
         for (uint32_t y = 0; y < size; ++y) {
-          const float v = (float(y) + 0.5f) / float(size) * 2.f - 1.f;
+          const float v = (float(y) + 0.5f) / float(size);
           for (uint32_t x = 0; x < size; ++x) {
-            const float u = (float(x) + 0.5f) / float(size) * 2.f - 1.f;
+            const float u = (float(x) + 0.5f) / float(size);
             const glm::vec3 direction = cube_face_direction(face, u, v);
             glm::vec3 radiance = mip == 0
               ? sample_equirectangular(pixels, width, height, direction)
