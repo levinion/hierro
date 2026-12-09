@@ -204,6 +204,14 @@ ScenePlugin::ScenePlugin() {
 ScenePlugin::~ScenePlugin() = default;
 
 hierro::Status ScenePlugin::build(App& app) {
+  auto& world = app.world();
+  world.register_required<MeshRenderer, Transform>();
+  world.register_required<MeshRenderer, Visibility>();
+  world.register_required<Camera, Transform>();
+  world.register_required<PointLight, Transform>();
+  world.register_required<SpotLight, Transform>();
+  world.register_required<SceneRoot, Transform>();
+
   app.world().ensure_resource<Assets<StandardMaterial>>();
   app.world().ensure_resource<Assets<GltfAsset>>();
   app.add_event<AssetEvent<GltfAsset>>();

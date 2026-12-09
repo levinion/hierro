@@ -97,7 +97,7 @@ public:
   }
 
   template<typename S>
-  App& init_state(S initial = S {}) {
+  App& add_state(S initial = S {}) {
     if (!this->world_.has_resource<State<S>>()) {
       this->world_.insert_resource<State<S>>(initial);
     }
@@ -107,6 +107,11 @@ public:
       return run_state_transition<S>(world);
     });
     return *this;
+  }
+
+  template<typename S>
+  App& init_state(S initial = S {}) {
+    return this->add_state<S>(std::move(initial));
   }
 
   template<typename S, typename Fn>

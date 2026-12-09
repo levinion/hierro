@@ -58,6 +58,13 @@ struct StateHooks {
   std::vector<std::pair<S, std::function<hierro::Status(World&)>>> on_exit;
 };
 
+// Marks an entity as belonging to a state. All entities carrying the outgoing
+// state are despawned recursively when the state machine leaves it.
+template<typename S>
+struct StateScoped {
+  S state;
+};
+
 template<typename Fn>
 std::function<hierro::Status(World&)> make_state_callback(Fn&& fn) {
   return [fn = std::forward<Fn>(fn)](World& world) mutable -> hierro::Status {
@@ -90,6 +97,20 @@ std::function<hierro::Status(World&)> make_state_callback(Fn&& fn) {
 }
 
 template<typename S>
+void despawn_state_scoped(World& world, const S& state) {
+  auto view = world.registry().view<StateScoped<S>>();
+  std::vector<entt::entity> entities;
+  for (const auto entity : view) {
+    if (view.template get<StateScoped<S>>(entity).state == state) {
+      entities.push_back(entity);
+    }
+  }
+  for (const auto entity : entities) {
+    world.despawn_recursive(entity);
+  }
+}
+
+template<typename S>
 hierro::Status run_state_transition(World& world) {
   auto* next = world.try_resource<NextState<S>>();
   if (!next || !next->has_pending()) {
@@ -108,6 +129,7 @@ hierro::Status run_state_transition(World& world) {
       }
     }
   }
+  despawn_state_scoped(world, old_state);
   state->set_internal(new_state);
   if (auto* hooks = world.try_resource<StateHooks<S>>()) {
     for (const auto& [value, callback] : hooks->on_enter) {

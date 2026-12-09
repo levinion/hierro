@@ -158,6 +158,9 @@ std::vector<PluginId> Sprite2dPlugin::requires_plugins() const {
 }
 
 hierro::Status Sprite2dPlugin::build(App& app) {
+  app.world().register_required<Sprite2d, Transform2d>();
+  app.world().register_required<Camera2d, Transform2d>();
+
   app.world().ensure_resource<SpriteBatchStats>();
   app.world().ensure_resource<Sprite2dParticleQueue>();
   app.world().ensure_resource<Shape2dQueue>();

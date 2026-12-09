@@ -18,6 +18,26 @@
 
 namespace hierro {
 
+class World;
+class EntityMut;
+class ChildBuilder;
+
+template<typename Component, typename Required>
+struct RequiredComponentRegistration {};
+
+template<typename Component, typename Required>
+void register_required_on_construct(entt::registry& registry, entt::entity entity) {
+  if (!registry.all_of<Required>(entity)) {
+    registry.emplace<Required>(entity);
+  }
+}
+
+template<typename E>
+struct ObserverList {
+  using Callback = std::function<void(World&, entt::entity, const E&)>;
+  std::vector<Callback> callbacks;
+};
+
 // Thin ECS facade plus type-erased global resources in registry ctx().
 class World {
 public:
@@ -40,6 +60,9 @@ public:
   const entt::registry& registry() const {
     return this->registry_;
   }
+
+  EntityMut entity(entt::entity entity);
+  EntityMut spawn_empty();
 
   entt::entity spawn() {
     return this->registry_.create();
@@ -66,6 +89,57 @@ public:
 
   void despawn_recursive(entt::entity entity) {
     hierro::despawn_recursive(this->registry_, entity);
+  }
+
+  // Ensures Required is present whenever Component is constructed. Registering
+  // the same pair more than once is a no-op.
+  template<typename Component, typename Required>
+  void register_required() {
+    if (this->registry_.ctx().contains<RequiredComponentRegistration<Component, Required>>()) {
+      return;
+    }
+    this->registry_.on_construct<Component>()
+      .template connect<&register_required_on_construct<Component, Required>>();
+    this->registry_.ctx().emplace<RequiredComponentRegistration<Component, Required>>();
+  }
+
+  template<typename E, typename Fn>
+  void observe(Fn&& fn) {
+    using FnType = std::decay_t<Fn>;
+    static_assert(
+      std::is_invocable_v<FnType&, World&, const E&>
+        || std::is_invocable_v<FnType&, World&, entt::entity, const E&>,
+      "observer must be callable as (World&, const E&) or (World&, entt::entity, const E&)"
+    );
+    auto& observers = this->ensure_resource<ObserverList<E>>();
+    observers.callbacks.emplace_back(
+      [fn = std::forward<Fn>(fn)](World& world, entt::entity target, const E& event) mutable {
+        if constexpr (std::is_invocable_v<FnType&, World&, entt::entity, const E&>) {
+          std::invoke(fn, world, target, event);
+        } else {
+          std::invoke(fn, world, event);
+        }
+      }
+    );
+  }
+
+  template<typename E>
+  void trigger(const E& event) {
+    this->trigger(entt::null, event);
+  }
+
+  template<typename E>
+  void trigger(entt::entity target, const E& event) {
+    auto* observers = this->try_resource<ObserverList<E>>();
+    if (!observers) {
+      return;
+    }
+    // Snapshot so callbacks may register observers, remove resources, or
+    // trigger nested events without invalidating this dispatch.
+    const auto callbacks = observers->callbacks;
+    for (const auto& callback : callbacks) {
+      callback(*this, target, event);
+    }
   }
 
   template<typename T>
@@ -218,5 +292,120 @@ private:
   std::vector<ChangeTrackerBase*> change_trackers_;
   entt::registry registry_;
 };
+
+// Lightweight, non-owning entity view. It only stores a World pointer and an
+// entity id, so chaining never allocates.
+class EntityMut {
+public:
+  EntityMut() = default;
+
+  EntityMut(World* world, entt::entity entity) : world_(world), entity_(entity) {}
+
+  entt::entity id() const {
+    return this->entity_;
+  }
+
+  template<typename... Components>
+  EntityMut& insert(Components&&... components) {
+    if (!this->world_ || !this->world_->registry().valid(this->entity_)) {
+      return *this;
+    }
+    (this->world_->registry()
+       .emplace_or_replace<std::decay_t<Components>>(
+         this->entity_,
+         std::forward<Components>(components)
+       ),
+     ...);
+    (this->world_->mark_changed<std::decay_t<Components>>(this->entity_), ...);
+    return *this;
+  }
+
+  template<typename... Components>
+  EntityMut& remove() {
+    if (!this->world_ || !this->world_->registry().valid(this->entity_)) {
+      return *this;
+    }
+    (this->world_->registry().remove<std::decay_t<Components>>(this->entity_), ...);
+    return *this;
+  }
+
+  EntityMut& add_child(entt::entity child) {
+    if (this->world_) {
+      this->world_->set_parent(child, this->entity_);
+    }
+    return *this;
+  }
+
+  template<typename Fn>
+  EntityMut& with_children(Fn&& fn);
+
+  void despawn_recursive() {
+    if (this->world_) {
+      this->world_->despawn_recursive(this->entity_);
+    }
+  }
+
+private:
+  World* world_ = nullptr;
+  entt::entity entity_ = entt::null;
+};
+
+// Parent handle passed to EntityMut::with_children. Spawned children are
+// attached to the parent hierarchy immediately.
+class ChildBuilder {
+public:
+  ChildBuilder() = default;
+
+  ChildBuilder(World* world, entt::entity parent) : world_(world), parent_(parent) {}
+
+  entt::entity id() const {
+    return this->parent_;
+  }
+
+  EntityMut spawn_empty() {
+    if (!this->world_) {
+      return {};
+    }
+    const entt::entity child = this->world_->spawn();
+    this->world_->set_parent(child, this->parent_);
+    return EntityMut(this->world_, child);
+  }
+
+  EntityMut spawn() {
+    return this->spawn_empty();
+  }
+
+  template<typename... Components>
+  EntityMut spawn(Components&&... components) {
+    if (!this->world_) {
+      return {};
+    }
+    const entt::entity child =
+      this->world_->spawn(std::forward<Components>(components)...);
+    this->world_->set_parent(child, this->parent_);
+    return EntityMut(this->world_, child);
+  }
+
+private:
+  World* world_ = nullptr;
+  entt::entity parent_ = entt::null;
+};
+
+inline EntityMut World::entity(entt::entity entity) {
+  return EntityMut(this, entity);
+}
+
+inline EntityMut World::spawn_empty() {
+  return EntityMut(this, this->spawn());
+}
+
+template<typename Fn>
+EntityMut& EntityMut::with_children(Fn&& fn) {
+  if (this->world_) {
+    ChildBuilder parent(this->world_, this->entity_);
+    std::invoke(std::forward<Fn>(fn), parent);
+  }
+  return *this;
+}
 
 } // namespace hierro

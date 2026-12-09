@@ -6,7 +6,9 @@
 #include <hierro/ui/ui_components.hpp>
 
 namespace {
-struct Hud { entt::entity fps = entt::null; };
+struct Hud {
+  entt::entity fps = entt::null;
+};
 
 void setup_scene(hierro::World& world) {
   auto& assets = world.resource<hierro::AssetServer>();
@@ -44,10 +46,12 @@ void setup_scene(hierro::World& world) {
     hierro::UiInteraction {}
   );
 }
+
 void update_hud(hierro::World& world) {
   auto* hud = world.try_resource<Hud>();
   auto* time = world.try_resource<hierro::Time>();
-  if (!hud || !time) return;
+  if (!hud || !time)
+    return;
   if (auto* text = world.registry().try_get<hierro::UiText>(hud->fps); text) {
     const float fps = time->delta_seconds > 0.00001f ? 1.f / time->delta_seconds : 0.f;
     char label[32];
@@ -61,19 +65,15 @@ int main() {
   hierro::PbrConfig pbr;
   pbr.renderer = hierro::MainRendererMode::Deferred;
   pbr.occlusion = hierro::OcclusionCullingMode::HiZ;
-  auto plugins = hierro::DefaultPlugins {}
-                   .set<hierro::AssetPlugin>(
-                     hierro::AssetConfig { .roots = { HIERRO_EXAMPLE_ASSETS_DIR } }
-                   )
-                   .set<hierro::PbrPlugin>(pbr);
+  auto plugins =
+    hierro::DefaultPlugins {}
+      .set<hierro::AssetPlugin>(hierro::AssetConfig { .roots = { HIERRO_EXAMPLE_ASSETS_DIR } })
+      .set<hierro::PbrPlugin>(pbr);
 
   hierro::App app;
   app.add_plugins(std::move(plugins))
     .add_plugin<hierro::FlyCameraPlugin>()
-    .add_system(
-      hierro::Stage::Startup,
-      [](hierro::World& world) { setup_scene(world); }
-    )
-    .add_system(hierro::Stage::Update, [](hierro::World& world) { update_hud(world); });
+    .add_system(hierro::Stage::Startup, setup_scene)
+    .add_system(hierro::Stage::Update, update_hud);
   EXIT_IF_ERROR(app.run());
 }

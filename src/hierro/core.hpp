@@ -15,6 +15,7 @@
 #include "hierro/core/log.hpp"
 #include "hierro/core/parallel.hpp"
 #include "hierro/core/schedule.hpp"
+#include "hierro/core/state.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/core/world.hpp"
 #include "hierro/core/fs.hpp"

@@ -1,5 +1,6 @@
 #include "hierro/core/time.hpp"
 #include "hierro/core/app.hpp"
+#include <algorithm>
 
 namespace hierro {
 
@@ -18,14 +19,17 @@ hierro::Status TimePlugin::build(App& app) {
   app.add_system(Stage::First, [this](World& world) -> hierro::Status {
     auto& clock = world.resource<Time>();
     const auto now = std::chrono::steady_clock::now();
-    const float delta = this->fixed_delta_.has_value()
+    const float unscaled_delta = this->fixed_delta_.has_value()
       ? *this->fixed_delta_
       : std::chrono::duration<float>(now - this->last_).count();
     if (!this->fixed_delta_) {
       this->last_ = now;
     }
-    clock.delta_seconds = delta;
-    clock.elapsed_seconds += double(delta);
+    const float scale = std::max(clock.time_scale, 0.f);
+    clock.unscaled_delta_seconds = unscaled_delta;
+    clock.unscaled_elapsed_seconds += double(unscaled_delta);
+    clock.delta_seconds = clock.paused ? 0.f : unscaled_delta * scale;
+    clock.elapsed_seconds += double(clock.delta_seconds);
     ++clock.frame_count;
     return hierro::Ok();
   });
