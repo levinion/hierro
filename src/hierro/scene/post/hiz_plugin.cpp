@@ -1,5 +1,11 @@
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
+#include "hierro/scene/culling/culling_stats.hpp"
+#include "hierro/scene/culling/hiz_culling_plugin.hpp"
+#include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/screen_space_effect.hpp"
+#include "hierro/scene/post/ssgi_plugin.hpp"
+#include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
@@ -108,6 +114,34 @@ hierro::Status HiZPlugin::build(App& app) {
     }
     return hierro::Ok();
   });
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [](World& world) -> hierro::Status {
+        auto* render = world.try_resource<RenderDevice>();
+        if (!render) {
+          return hierro::Ok();
+        }
+        const auto* culling = world.try_resource<OcclusionCullingInfo>();
+        const auto* culling_settings = world.try_resource<HiZCullingSettings>();
+        bool needed = culling && culling->two_phase_hiz
+          && (!culling_settings || culling_settings->enabled);
+        const auto camera = scene_internal::find_primary_camera_entity(world);
+        if (!needed && camera != entt::null) {
+          const auto* ssr = world.registry().try_get<ScreenSpaceReflections>(camera);
+          const auto* ssgi = world.registry().try_get<ScreenSpaceGi>(camera);
+          needed = (ssr && ssr->enabled) || (ssgi && ssgi->enabled);
+        }
+        auto& graph = render->graph();
+        for (uint32_t i = 0; i < 6; ++i) {
+          if (auto* pass = graph.find_pass("hiz_" + std::to_string(i)); pass) {
+            pass->set_enabled(needed);
+          }
+        }
+        return hierro::Ok();
+      }
+    )
+    .after<ExtractCoreSet>();
   return hierro::Ok();
 }
 

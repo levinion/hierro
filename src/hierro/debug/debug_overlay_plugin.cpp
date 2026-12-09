@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace hierro {
@@ -221,6 +222,13 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         return;
       }
       auto& graph = render->graph();
+      const auto passes = graph.pass_infos();
+      std::unordered_set<ImageId> active_writes;
+      for (const auto& pass : passes) {
+        if (pass.enabled && !pass.culled) {
+          active_writes.insert(pass.writes.begin(), pass.writes.end());
+        }
+      }
       const auto images = graph.named_images();
       std::vector<RenderGraph::NamedImageEntry> usable;
       std::vector<std::string_view> items;
@@ -230,12 +238,14 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         if (
           image.id == SWAPCHAIN_ID || graph.image_samples(image.id) != SampleCount::e1
           || !graph.image_extent(image.id).has_value()
+          || (!this->show_inactive_passes_ && !active_writes.contains(image.id))
         ) {
           continue;
         }
         usable.push_back(image);
         items.push_back(usable.back().name);
       }
+      ui.checkbox("Show inactive", this->show_inactive_passes_);
       int selected = -1;
       for (size_t i = 0; i < usable.size(); ++i) {
         if (usable[i].name == this->selected_image_) {
@@ -284,7 +294,10 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
 
       ui.push_id("passes");
       if (ui.collapsing_header("Passes")) {
-        for (const auto& pass : graph.pass_infos()) {
+        for (const auto& pass : passes) {
+          if (!this->show_inactive_passes_ && (!pass.enabled || pass.culled)) {
+            continue;
+          }
           const char* state = pass.culled ? " [culled]" : (!pass.enabled ? " [disabled]" : "");
           ui.text(pass.name + std::string(state));
         }

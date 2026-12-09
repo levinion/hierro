@@ -310,7 +310,8 @@ hierro::Status run_dead_pass_culling() {
   );
   bool dead_culled = false;
   bool used_culled = true;
-  for (const auto& info : graph.pass_infos()) {
+  const auto pass_infos = graph.pass_infos();
+  for (const auto& info : pass_infos) {
     if (info.name == "dead") {
       dead_culled = info.culled;
     }
@@ -319,6 +320,14 @@ hierro::Status run_dead_pass_culling() {
     }
   }
   test::check(dead_culled && !used_culled, "pass_infos reports dead-pass culling");
+  test::check(
+    !pass_infos.empty() && pass_infos.front().name == "used",
+    "pass_infos lists scheduled passes before inactive passes"
+  );
+  test::check(
+    !pass_infos.empty() && !pass_infos.front().writes.empty(),
+    "pass_infos exposes images written by scheduled passes"
+  );
   graph.add_diagnostic("test diagnostic");
   test::check(
     graph.diagnostics().size() == 1 && graph.diagnostics().front() == "test diagnostic",

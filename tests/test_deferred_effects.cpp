@@ -315,12 +315,36 @@ hierro::Status run_camera_effect_opt_in() {
                                        "ssgi_trace",
                                        "gtao",
                                        "contact_shadows",
+                                       "hiz_0",
+                                       "hiz_1",
+                                       "hiz_2",
+                                       "hiz_3",
+                                       "hiz_4",
+                                       "hiz_5",
                                        "taa_resolve",
                                        "taa_copy_history",
                                        "bloom_prefilter" }) {
     auto* pass = graph.find_pass(name);
     const auto message = std::string(name) + " is disabled without a camera component";
     test::check(pass != nullptr && !pass->enabled(), message.c_str());
+  }
+
+  auto camera_view = app.world().registry().view<hierro::Camera>();
+  if (!camera_view.empty()) {
+    const auto camera_entity = *camera_view.begin();
+    app.world().registry().emplace<hierro::ScreenSpaceReflections>(camera_entity);
+    RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+    auto* hiz = graph.find_pass("hiz_0");
+    test::check(
+      hiz != nullptr && hiz->enabled(),
+      "HiZ stays active when the camera enables screen-space reflections"
+    );
+    app.world().registry().remove<hierro::ScreenSpaceReflections>(camera_entity);
+    RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+    test::check(
+      hiz != nullptr && !hiz->enabled(),
+      "HiZ idles again when screen-space reflections are removed"
+    );
   }
   return hierro::Ok();
 }
@@ -349,12 +373,12 @@ hierro::Status run_full_deferred_hiz_effects() {
   post.output_target = output_color;
   builder.set<hierro::PostProcessPlugin>(post);
   app.add_plugins(std::move(builder));
-  app.add_plugin<hierro::FlyCameraPlugin>();
+  app.add_plugin<hierro::FreeCameraPlugin>();
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
     world.spawn(
       hierro::Transform::looking_at({ 0.f, 1.f, 5.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
       hierro::Camera::perspective(60.f, 0.1f, 100.f),
-      hierro::FlyCamera {},
+      hierro::FreeCamera {},
       hierro::Bloom {},
       hierro::AmbientOcclusion {},
       hierro::ContactShadows {},

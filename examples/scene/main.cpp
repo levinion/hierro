@@ -17,7 +17,7 @@ void setup_scene(hierro::World& world) {
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 2.f, 0.f }, { -8.f, 2.f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera::perspective(65.f, 0.1f, 120.f),
-    hierro::FlyCamera {},
+    hierro::FreeCamera {},
     hierro::Bloom {},
     hierro::AmbientOcclusion {},
     hierro::ContactShadows {},
@@ -50,6 +50,17 @@ void setup_scene(hierro::World& world) {
   );
 }
 
+void quit_on_escape(hierro::World& world) {
+  auto* input = world.try_resource<hierro::Input>();
+  auto* capture = world.try_resource<hierro::UiInputCapture>();
+  if (!input || (capture && capture->want_keyboard)) {
+    return;
+  }
+  if (input->just_pressed(hierro::Key::Escape)) {
+    world.send_event(hierro::AppExit { 0 });
+  }
+}
+
 void update_hud(hierro::World& world) {
   auto* hud = world.try_resource<Hud>();
   auto* time = world.try_resource<hierro::Time>();
@@ -75,8 +86,9 @@ int main() {
 
   hierro::App app;
   app.add_plugins(std::move(plugins))
-    .add_plugin<hierro::FlyCameraPlugin>()
+    .add_plugin<hierro::FreeCameraPlugin>()
     .add_system(hierro::Stage::Startup, setup_scene)
-    .add_system(hierro::Stage::Update, update_hud);
+    .add_system(hierro::Stage::Update, update_hud)
+    .add_system(hierro::Stage::Update, quit_on_escape);
   EXIT_IF_ERROR(app.run());
 }

@@ -5,8 +5,10 @@
 #include "hierro/core/change_tracking.hpp"
 #include "hierro/core/events.hpp"
 #include "hierro/core/hierarchy.hpp"
+#include "hierro/core/log.hpp"
 #include <algorithm>
 #include <functional>
+#include <source_location>
 #include <vector>
 #include <cstdio>
 #include <cstdlib>
@@ -269,21 +271,20 @@ public:
   }
 
   template<typename T>
-  T& resource() {
+  T& resource(std::source_location loc = std::source_location::current()) {
     if (auto* value = this->registry_.ctx().find<T>()) {
       return *value;
     }
-    std::fprintf(stderr, "error: requested resource is not registered\n");
-    std::abort();
+    this->missing_resource<T>(loc);
   }
 
   template<typename T>
-  const T& resource() const {
+  const T&
+  resource(std::source_location loc = std::source_location::current()) const {
     if (const auto* value = this->registry_.ctx().find<T>()) {
       return *value;
     }
-    std::fprintf(stderr, "error: requested resource is not registered\n");
-    std::abort();
+    this->missing_resource<T>(loc);
   }
 
   template<typename T>
@@ -292,6 +293,31 @@ public:
   }
 
 private:
+  template<typename T>
+  [[noreturn]] void missing_resource(const std::source_location& loc) const {
+    const auto type_name = entt::type_name<T>::value();
+    if (log::should_log(LogLevel::Error, "ecs")) {
+      log::error(
+        "ecs",
+        "missing resource '{}' at {}:{} in {}",
+        type_name,
+        loc.file_name(),
+        loc.line(),
+        loc.function_name()
+      );
+    } else {
+      std::fprintf(
+        stderr,
+        "error: missing resource '%s' at %s:%u in %s\n",
+        std::string(type_name).c_str(),
+        loc.file_name(),
+        loc.line(),
+        loc.function_name()
+      );
+    }
+    std::abort();
+  }
+
   std::vector<ChangeTrackerBase*> change_trackers_;
   entt::registry registry_;
 };

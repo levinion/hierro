@@ -1,4 +1,5 @@
 #include "hierro/core/app.hpp"
+#include "hierro/core/input.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/render/embedded_shaders.hpp"
@@ -205,6 +206,68 @@ hierro::Status run_camera2d() {
       "screen_to_world_2d round-trips camera position, zoom and rotation"
     );
   }
+  return hierro::Ok();
+}
+
+hierro::Status run_pan_camera() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::PanCameraPlugin>();
+  const auto camera = app.world().spawn(
+    hierro::Camera2d { .zoom = 2.f },
+    hierro::PanCamera {}
+  );
+  RETURN_IF_ERROR(app.update());
+
+  auto& camera2d = app.world().registry().get<hierro::Camera2d>(camera);
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, false }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    std::abs(camera2d.position.y - 100.f) < 0.0001f,
+    "PanCamera WASD movement is scaled by pan speed, unscaled delta, and zoom"
+  );
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Released, false }
+  );
+
+  app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
+    hierro::MouseScrollEvent { 0.f, 1.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  const float expected_zoom = 2.f * std::exp(0.12f);
+  test::check(
+    std::abs(camera2d.zoom - expected_zoom) < 0.0001f,
+    "PanCamera scroll zoom is exponential"
+  );
+
+  app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
+    hierro::MouseScrollEvent { 0.f, 100.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(camera2d.zoom <= 10.f, "PanCamera clamps maximum zoom");
+  app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
+    hierro::MouseScrollEvent { 0.f, -100.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(camera2d.zoom >= 0.1f, "PanCamera clamps minimum zoom");
+
+  camera2d.zoom = 1.f;
+  camera2d.position = { 0.f, 0.f };
+  app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
+    hierro::MouseButtonEvent { hierro::MouseButton::Middle, hierro::ButtonState::Pressed }
+  );
+  app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
+    hierro::MouseMotionEvent { 10.f, 5.f, 10.f, 5.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    std::abs(camera2d.position.x + 10.f) < 0.0001f
+      && std::abs(camera2d.position.y - 5.f) < 0.0001f,
+    "PanCamera middle-drag pans in world units"
+  );
   return hierro::Ok();
 }
 
@@ -769,6 +832,7 @@ int main() {
   EXIT_IF_ERROR(run_hdr_post_process());
   EXIT_IF_ERROR(run_nearest_and_update());
   EXIT_IF_ERROR(run_camera2d());
+  EXIT_IF_ERROR(run_pan_camera());
   EXIT_IF_ERROR(run_sprite_batching());
   EXIT_IF_ERROR(run_handle_first_sprite_asset());
   EXIT_IF_ERROR(run_gizmos2d());

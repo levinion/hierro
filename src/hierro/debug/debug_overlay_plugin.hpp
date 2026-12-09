@@ -16,6 +16,7 @@ public:
 
 private:
   bool preview_enabled_ = false;
+  bool show_inactive_passes_ = false;
   std::string selected_image_;
   std::unordered_map<std::string, float> timing_ema_;
   UiWidgetState ui_state_;

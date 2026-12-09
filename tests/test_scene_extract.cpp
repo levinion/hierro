@@ -69,33 +69,61 @@ hierro::Status run_hierarchy_and_cycle() {
   return hierro::Ok();
 }
 
-hierro::Status run_fly_camera() {
+hierro::Status run_free_camera() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::InputPlugin>();
-  app.add_plugin<hierro::FlyCameraPlugin>();
+  app.add_plugin<hierro::FreeCameraPlugin>();
   const auto camera = app.world().spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera {},
-    hierro::FlyCamera {}
+    hierro::FreeCamera {}
   );
 
   RETURN_IF_ERROR(app.update());
   auto& transform = app.world().registry().get<hierro::Transform>(camera);
+  auto& free = app.world().registry().get<hierro::FreeCamera>(camera);
+  free.damping = 0.f;
   const auto initial_forward = glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
   test::check(
     glm::length(initial_forward - glm::vec3(0.f, 0.f, -1.f)) < 0.0001f,
-    "FlyCamera preserves the looking_at initial direction"
+    "FreeCamera preserves the looking_at initial direction"
   );
-  const auto start = transform.position;
 
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, false }
   );
+  const auto start = transform.position;
   RETURN_IF_ERROR(app.update());
   test::check(
     std::abs(transform.position.z - (start.z - 2.f)) < 0.0001f,
-    "FlyCamera moves forward by move_speed * delta_seconds"
+    "FreeCamera moves forward by move_speed * delta_seconds"
+  );
+
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Released, false }
+  );
+  app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
+    hierro::MouseScrollEvent { 0.f, 1.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    std::abs(free.move_speed - 4.6f) < 0.0001f,
+    "FreeCamera scroll adjusts movement speed exponentially"
+  );
+
+  app.world().resource<hierro::Time>().paused = true;
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, false }
+  );
+  const auto paused_start = transform.position;
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    std::abs(transform.position.z - (paused_start.z - free.move_speed * 0.5f)) < 0.0001f,
+    "FreeCamera uses unscaled delta while Time is paused"
+  );
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Released, false }
   );
 
   app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
@@ -107,10 +135,10 @@ hierro::Status run_fly_camera() {
   RETURN_IF_ERROR(app.update());
   test::check(
     app.world().resource<hierro::CursorOptions>().locked,
-    "FlyCamera requests cursor lock through CursorOptions"
+    "FreeCamera requests cursor lock through CursorOptions"
   );
   const auto turned_forward = glm::normalize(transform.rotation * glm::vec3(0.f, 0.f, -1.f));
-  test::check(turned_forward.x > 0.f, "FlyCamera turns right for positive mouse dx");
+  test::check(turned_forward.x > 0.f, "FreeCamera turns right for positive mouse dx");
 
   const auto continuous_rotation = transform.rotation;
   app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
@@ -119,28 +147,116 @@ hierro::Status run_fly_camera() {
   RETURN_IF_ERROR(app.update());
   test::check(
     glm::dot(continuous_rotation, transform.rotation) < 0.99999f,
-    "FlyCamera keeps consuming mouse deltas while right button remains locked"
+    "FreeCamera keeps consuming mouse deltas while right button remains locked"
   );
   test::check(
     app.world().resource<hierro::CursorOptions>().locked,
-    "FlyCamera keeps cursor lock across consecutive mouse-delta frames"
+    "FreeCamera keeps cursor lock across consecutive mouse-delta frames"
   );
 
-  app.world().ensure_resource<hierro::UiInputCapture>().want_keyboard = true;
-  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
-    hierro::KeyEvent { hierro::Key::Escape, hierro::ButtonState::Pressed, false }
+  app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
+    hierro::MouseButtonEvent { hierro::MouseButton::Right, hierro::ButtonState::Released }
   );
   RETURN_IF_ERROR(app.update());
   test::check(
-    !app.should_exit(),
-    "FlyCamera does not exit on Escape while a UI text field owns the keyboard"
+    !app.world().resource<hierro::CursorOptions>().locked,
+    "FreeCamera releases cursor lock when right-drag ends"
   );
-  app.world().resource<hierro::UiInputCapture>().want_keyboard = false;
+
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::M, hierro::ButtonState::Pressed, false }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    free.cursor_locked && app.world().resource<hierro::CursorOptions>().locked,
+    "FreeCamera M toggles a persistent cursor lock"
+  );
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::M, hierro::ButtonState::Released, false }
+  );
+  RETURN_IF_ERROR(app.update());
+  app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
+    hierro::KeyEvent { hierro::Key::M, hierro::ButtonState::Pressed, false }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    !free.cursor_locked && !app.world().resource<hierro::CursorOptions>().locked,
+    "FreeCamera M releases the persistent cursor lock"
+  );
+
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::Escape, hierro::ButtonState::Pressed, false }
   );
   RETURN_IF_ERROR(app.update());
-  test::check(app.should_exit(), "FlyCamera Escape sends AppExit when keyboard is free");
+  test::check(!app.should_exit(), "FreeCamera does not send AppExit on Escape");
+  return hierro::Ok();
+}
+
+hierro::Status run_orbit_camera() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::OrbitCameraPlugin>();
+  const auto camera = app.world().spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 6.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {},
+    hierro::OrbitCamera {}
+  );
+  RETURN_IF_ERROR(app.update());
+  auto& transform = app.world().registry().get<hierro::Transform>(camera);
+  auto& orbit = app.world().registry().get<hierro::OrbitCamera>(camera);
+  orbit.damping = 0.f;
+
+  app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
+    hierro::MouseButtonEvent { hierro::MouseButton::Right, hierro::ButtonState::Pressed }
+  );
+  app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
+    hierro::MouseMotionEvent { 100.f, 0.f, 100.f, 0.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    std::abs(orbit.yaw + 0.5f) < 0.0001f && transform.position.x < -1.f,
+    "OrbitCamera right-drag orbits around focus"
+  );
+  app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
+    hierro::MouseButtonEvent { hierro::MouseButton::Right, hierro::ButtonState::Released }
+  );
+
+  const auto focus_before_pan = orbit.focus;
+  app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
+    hierro::MouseButtonEvent { hierro::MouseButton::Middle, hierro::ButtonState::Pressed }
+  );
+  app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
+    hierro::MouseMotionEvent { 10.f, 5.f, 10.f, 5.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    glm::length(orbit.focus - focus_before_pan) > 0.01f,
+    "OrbitCamera middle-drag pans focus"
+  );
+  app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
+    hierro::MouseButtonEvent { hierro::MouseButton::Middle, hierro::ButtonState::Released }
+  );
+
+  const float distance_before_zoom = orbit.distance;
+  app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
+    hierro::MouseScrollEvent { 0.f, 1.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    orbit.distance < distance_before_zoom,
+    "OrbitCamera scroll zooms in exponentially"
+  );
+  app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
+    hierro::MouseScrollEvent { 0.f, 100.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(orbit.distance >= orbit.min_distance, "OrbitCamera clamps minimum distance");
+  app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
+    hierro::MouseScrollEvent { 0.f, -100.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(orbit.distance <= orbit.max_distance, "OrbitCamera clamps maximum distance");
   return hierro::Ok();
 }
 
@@ -1731,7 +1847,8 @@ hierro::Status run_alpha_cutoff_extract() {
 int main() {
   EXIT_IF_ERROR(run_assets());
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
-  EXIT_IF_ERROR(run_fly_camera());
+  EXIT_IF_ERROR(run_free_camera());
+  EXIT_IF_ERROR(run_orbit_camera());
   EXIT_IF_ERROR(run_transform_plugin());
   EXIT_IF_ERROR(run_orthographic_camera());
   EXIT_IF_ERROR(run_billboards());

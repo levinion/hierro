@@ -553,15 +553,29 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
   this->scheduled_passes_ = std::move(ordered);
   this->pass_infos_.clear();
   this->pass_infos_.reserve(count);
-  for (size_t i = 0; i < count; ++i) {
-    const auto& impl = PassInternal::get(*this->passes_[i]);
+  std::vector<bool> emitted(count, false);
+  const auto emit_pass = [&](size_t index) {
+    const auto& impl = PassInternal::get(*this->passes_[index]);
+    emitted[index] = true;
     this->pass_infos_.push_back(
       RenderGraph::PassInfo {
-        this->passes_[i]->name,
+        this->passes_[index]->name,
         impl.enabled,
-        impl.enabled && !keep[i],
+        impl.enabled && !keep[index],
+        impl.image_writes,
       }
     );
+  };
+  for (auto* pass : this->scheduled_passes_) {
+    const auto found = indices.find(pass);
+    if (found != indices.end()) {
+      emit_pass(found->second);
+    }
+  }
+  for (size_t i = 0; i < count; ++i) {
+    if (!emitted[i]) {
+      emit_pass(i);
+    }
   }
   this->schedule_dirty_ = false;
   return hierro::Ok();

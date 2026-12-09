@@ -93,6 +93,7 @@ public:
     std::string name;
     bool enabled = true;
     bool culled = false;
+    std::vector<ImageId> writes;
   };
 
   void add_diagnostic(std::string message);
