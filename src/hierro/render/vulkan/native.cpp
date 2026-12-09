@@ -81,16 +81,36 @@ hierro::Status render_frame_to_external(
     target.initial_layout,
     target.final_layout,
     target.foreign_queue_family,
+    target.pre_render,
   };
   const ExternalRenderSync scheduler_sync {
     sync.wait_semaphores,
     sync.signal_semaphores,
     sync.wait_idle,
+    sync.pre_render,
   };
   return RendererInternal::scheduler(renderer).render_frame_to_external(
     renderer.graph(),
     scheduler_target,
     scheduler_sync
+  );
+}
+
+hierro::Status immediate_submit(
+  Renderer& renderer,
+  const std::function<hierro::Status(vk::CommandBuffer)>& record
+) {
+  if (!record) {
+    return hierro::InvalidArgument("immediate_submit: record callback is required");
+  }
+  auto& impl = RendererInternal::get(renderer);
+  if (!impl.gpu || !impl.gpu->device || !*impl.gpu->device->device) {
+    return hierro::NotInitialized("immediate_submit: renderer device is not initialized");
+  }
+  return impl.gpu->submit_immediate(
+    [&record](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      return record(*command_buffer);
+    }
   );
 }
 

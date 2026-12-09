@@ -3,6 +3,7 @@
 #include "hierro/render/vulkan/image.hpp"
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/render_graph.hpp"
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -122,7 +123,8 @@ struct RenderGraph::Impl {
   hierro::Status execute(
     vk::raii::CommandBuffer& command_buffer,
     Image* swapchain_image,
-    const RenderGraphExternalTarget* external = nullptr
+    const RenderGraphExternalTarget* external = nullptr,
+    const std::function<hierro::Status(vk::CommandBuffer)>& pre_record = {}
   );
   hierro::StatusOr<FramePlan>
   build_frame_plan(Image* swapchain_image, const RenderGraphExternalTarget* external = nullptr);

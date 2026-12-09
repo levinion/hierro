@@ -41,12 +41,18 @@ namespace native::vulkan {
     vk::ImageLayout initial_layout = vk::ImageLayout::eUndefined;
     vk::ImageLayout final_layout = vk::ImageLayout::eGeneral;
     uint32_t foreign_queue_family = VK_QUEUE_FAMILY_IGNORED;
+    // Optional target-local hook; ExternalSyncDesc::pre_render takes
+    // precedence when both are set.
+    std::function<hierro::Status(vk::CommandBuffer)> pre_render {};
   };
 
   struct ExternalSyncDesc {
     std::span<const vk::SemaphoreSubmitInfo> wait_semaphores {};
     std::span<const vk::SemaphoreSubmitInfo> signal_semaphores {};
     bool wait_idle = false;
+    // Records into the frame's command buffer after it begins and before the
+    // render graph executes. Returning an error aborts the frame cleanly.
+    std::function<hierro::Status(vk::CommandBuffer)> pre_render {};
   };
 
   hierro::StatusOr<std::unique_ptr<Renderer>> init_headless(const NativeHeadlessDesc& desc);
@@ -54,6 +60,14 @@ namespace native::vulkan {
     Renderer& renderer,
     const ExternalRenderTargetDesc& target,
     const ExternalSyncDesc& sync = {}
+  );
+
+  // Records and synchronously submits a one-shot command buffer. The callback
+  // runs while the command buffer is recording; returning an error aborts the
+  // submission without poisoning the renderer.
+  hierro::Status immediate_submit(
+    Renderer& renderer,
+    const std::function<hierro::Status(vk::CommandBuffer)>& record
   );
 
   vk::Instance instance(Renderer& renderer);

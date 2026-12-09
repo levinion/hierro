@@ -19,7 +19,8 @@ namespace hierro {
 hierro::Status RenderGraph::Impl::execute(
   vk::raii::CommandBuffer& cb,
   Image* swapchain_image,
-  const RenderGraphExternalTarget* external
+  const RenderGraphExternalTarget* external,
+  const std::function<hierro::Status(vk::CommandBuffer)>& pre_record
 ) {
   hierro::Extent2D ext = external ? external->extent : this->renderer_->get_extent();
   for (auto& [id, entry] : this->registered_) {
@@ -94,6 +95,14 @@ hierro::Status RenderGraph::Impl::execute(
 
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
+  if (pre_record) {
+    const auto status = pre_record(*cb);
+    if (!status) {
+      // Abort this recording cleanly; no frame state has been committed yet.
+      (void)cb.end();
+      return status;
+    }
+  }
   if (plan.swapchain_acquire_barrier) {
     cb.pipelineBarrier2(
       vk::DependencyInfo {}.setImageMemoryBarriers(*plan.swapchain_acquire_barrier)

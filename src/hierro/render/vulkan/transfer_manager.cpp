@@ -27,11 +27,13 @@ namespace {
         case vk::Format::eR8G8B8A8Srgb:
         case vk::Format::eB8G8R8A8Unorm:
         case vk::Format::eB8G8R8A8Srgb:
+        case vk::Format::eA2B10G10R10UnormPack32:
+        case vk::Format::eA2R10G10B10UnormPack32:
           return 4;
         default:
           return hierro::Unsupported(
             "readback<uint8_t>: unsupported image format " + std::to_string((int)format)
-            + " (need 8-bit RGBA/BGRA)"
+            + " (need 8-bit RGBA/BGRA or 10-bit packed)"
           );
       }
     }

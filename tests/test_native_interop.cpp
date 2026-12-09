@@ -1,6 +1,8 @@
 #include "check.hpp"
 #include "hierro/hierro.hpp"
 #include "hierro/native/vulkan.hpp"
+#include "hierro/render/vulkan/format.hpp"
+#include "hierro/render/vulkan/texture_data.hpp"
 #include <array>
 #include <cstdint>
 #include <span>
@@ -10,6 +12,10 @@
 
 namespace {
 
+constexpr uint32_t kPreRenderPattern = 0xDEADBEEFu;
+constexpr uint32_t kImmediatePattern = 0xA1B2C3D4u;
+constexpr uint32_t kTargetPattern = 0x5A5A5A5Au;
+
 struct TemporaryResources {
   vk::Device device {};
   vk::Image image {};
@@ -18,15 +24,10 @@ struct TemporaryResources {
   vk::Semaphore semaphore {};
   vk::Buffer buffer {};
   vk::DeviceMemory buffer_memory {};
-  vk::CommandPool command_pool {};
-  vk::CommandBuffer command_buffer {};
 
   ~TemporaryResources() {
     if (!this->device) {
       return;
-    }
-    if (this->command_pool) {
-      this->device.destroyCommandPool(this->command_pool);
     }
     if (this->buffer) {
       this->device.destroyBuffer(this->buffer);
@@ -89,6 +90,25 @@ hierro::Status run_native_interop() {
     hierro::native::vulkan::has_device_extension(*renderer, "VK_HIERRO_missing_extension") == false,
     "native device extension query reports missing extensions"
   );
+  test::check(
+    hierro::to_vk(hierro::Format::eA2B10G10R10UnormPack32)
+        == vk::Format::eA2B10G10R10UnormPack32
+      && hierro::from_vk(vk::Format::eA2B10G10R10UnormPack32)
+        == hierro::Format::eA2B10G10R10UnormPack32,
+    "A2B10G10R10 format round-trips through Vulkan"
+  );
+  test::check(
+    hierro::to_vk(hierro::Format::eA2R10G10B10UnormPack32)
+        == vk::Format::eA2R10G10B10UnormPack32
+      && hierro::from_vk(vk::Format::eA2R10G10B10UnormPack32)
+        == hierro::Format::eA2R10G10B10UnormPack32,
+    "A2R10G10B10 format round-trips through Vulkan"
+  );
+  test::check(
+    hierro::texture_data::texel_size(vk::Format::eA2B10G10R10UnormPack32) == 4u
+      && hierro::texture_data::texel_size(vk::Format::eA2R10G10B10UnormPack32) == 4u,
+    "10-bit packed formats use 4-byte texels"
+  );
 
   TemporaryResources resources;
   resources.device = device;
@@ -104,7 +124,10 @@ hierro::Status run_native_interop() {
           .setArrayLayers(1)
           .setSamples(vk::SampleCountFlagBits::e1)
           .setTiling(vk::ImageTiling::eOptimal)
-          .setUsage(vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc)
+          .setUsage(
+            vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc
+            | vk::ImageUsageFlagBits::eTransferDst
+          )
           .setSharingMode(vk::SharingMode::eExclusive)
           .setInitialLayout(vk::ImageLayout::eUndefined)
       )
@@ -174,23 +197,6 @@ hierro::Status run_native_interop() {
     return hierro::DeviceError("failed to bind external buffer memory");
   }
 
-  resources.command_pool =
-    device
-      .createCommandPool(
-        vk::CommandPoolCreateInfo()
-          .setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
-          .setQueueFamilyIndex(hierro::native::vulkan::queue_family_index(*renderer))
-      )
-      .value;
-  resources.command_buffer = device
-                               .allocateCommandBuffers(
-                                 vk::CommandBufferAllocateInfo()
-                                   .setCommandPool(resources.command_pool)
-                                   .setLevel(vk::CommandBufferLevel::ePrimary)
-                                   .setCommandBufferCount(1)
-                               )
-                               .value.front();
-
   auto& graph = renderer->graph();
   graph.add_pass("native_external_clear")
     .write_color(
@@ -210,11 +216,43 @@ hierro::Status run_native_interop() {
   target.image_view = resources.image_view;
   target.format = vk::Format::eB8G8R8A8Unorm;
   target.extent = { 4, 4 };
-  target.initial_layout = vk::ImageLayout::eUndefined;
+  // pre_render transitions the image Undefined -> General before the graph runs.
+  target.initial_layout = vk::ImageLayout::eGeneral;
   target.final_layout = vk::ImageLayout::eGeneral;
+
+  bool pre_render_called = false;
   hierro::native::vulkan::ExternalSyncDesc sync;
   sync.signal_semaphores = std::span<const vk::SemaphoreSubmitInfo>(&signal_info, 1);
   sync.wait_idle = true;
+  sync.pre_render = [&](vk::CommandBuffer command_buffer) -> hierro::Status {
+    pre_render_called = true;
+    const std::array<vk::ImageMemoryBarrier2, 1> barriers {
+      vk::ImageMemoryBarrier2()
+        .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
+        .setSrcAccessMask(vk::AccessFlagBits2::eNone)
+        .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+        .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+        .setOldLayout(vk::ImageLayout::eUndefined)
+        .setNewLayout(vk::ImageLayout::eGeneral)
+        .setImage(resources.image)
+        .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }),
+    };
+    command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barriers));
+    const vk::ClearColorValue green(std::array<float, 4> { 0.f, 1.f, 0.f, 1.f });
+    const std::array<vk::ImageSubresourceRange, 1> ranges {
+      vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1),
+    };
+    command_buffer.clearColorImage(
+      resources.image,
+      vk::ImageLayout::eGeneral,
+      green,
+      ranges
+    );
+    // The graph clears red afterwards; this write proves the callback was
+    // submitted with the external frame's command buffer.
+    command_buffer.fillBuffer(resources.buffer, 0, buffer_size, kPreRenderPattern);
+    return hierro::Ok();
+  };
   RETURN_IF_ERROR(hierro::native::vulkan::render_frame_to_external(*renderer, target, sync));
 
   const std::array<vk::Semaphore, 1> wait_semaphores { resources.semaphore };
@@ -223,63 +261,101 @@ hierro::Status run_native_interop() {
     vk::SemaphoreWaitInfo().setSemaphores(wait_semaphores).setValues(wait_values);
   const auto wait_result = device.waitSemaphores(wait_info, UINT64_MAX);
   test::check(wait_result == vk::Result::eSuccess, "external timeline semaphore signals");
+  test::check(pre_render_called, "pre_render callback runs for external frames");
 
-  if (
-    resources.command_buffer.begin(
-      vk::CommandBufferBeginInfo().setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit)
-    )
-    != vk::Result::eSuccess
-  ) {
-    return hierro::DeviceError("failed to begin external readback command buffer");
-  }
-  const std::array<vk::ImageMemoryBarrier2, 1> image_barriers {
-    vk::ImageMemoryBarrier2()
-      .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-      .setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
-      .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-      .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
-      .setOldLayout(vk::ImageLayout::eGeneral)
-      .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
-      .setImage(resources.image)
-      .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }),
+  auto* pre_render_words = static_cast<const uint32_t*>(
+    device.mapMemory(resources.buffer_memory, 0, sizeof(uint32_t)).value
+  );
+  test::check(
+    pre_render_words != nullptr && pre_render_words[0] == kPreRenderPattern,
+    "pre_render commands are submitted with the external frame"
+  );
+  device.unmapMemory(resources.buffer_memory);
+
+  hierro::native::vulkan::ExternalSyncDesc failing_sync;
+  failing_sync.wait_idle = true;
+  failing_sync.pre_render = [](vk::CommandBuffer) -> hierro::Status {
+    return hierro::Internal("intentional pre_render failure");
   };
-  resources.command_buffer.pipelineBarrier2(
-    vk::DependencyInfo().setImageMemoryBarriers(image_barriers)
+  const auto failure =
+    hierro::native::vulkan::render_frame_to_external(*renderer, target, failing_sync);
+  test::check(
+    !failure && failure.error().code == hierro::Code::Internal,
+    "pre_render errors propagate"
   );
-  resources.command_buffer.copyImageToBuffer(
-    resources.image,
-    vk::ImageLayout::eTransferSrcOptimal,
-    resources.buffer,
-    vk::BufferImageCopy()
-      .setBufferOffset(0)
-      .setBufferRowLength(0)
-      .setBufferImageHeight(0)
-      .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
-      .setImageOffset({ 0, 0, 0 })
-      .setImageExtent(extent)
-  );
-  const std::array<vk::MemoryBarrier2, 1> memory_barriers {
-    vk::MemoryBarrier2()
-      .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-      .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-      .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
-      .setDstAccessMask(vk::AccessFlagBits2::eHostRead),
+
+  hierro::native::vulkan::ExternalSyncDesc recovery_sync;
+  recovery_sync.wait_idle = true;
+  target.pre_render = [&](vk::CommandBuffer command_buffer) -> hierro::Status {
+    command_buffer.fillBuffer(resources.buffer, 0, buffer_size, kTargetPattern);
+    return hierro::Ok();
   };
-  resources.command_buffer.pipelineBarrier2(
-    vk::DependencyInfo().setMemoryBarriers(memory_barriers)
+  RETURN_IF_ERROR(
+    hierro::native::vulkan::render_frame_to_external(*renderer, target, recovery_sync)
   );
-  if (resources.command_buffer.end() != vk::Result::eSuccess) {
-    return hierro::DeviceError("failed to end external readback command buffer");
-  }
-  if (
-    queue.submit(vk::SubmitInfo().setCommandBuffers(resources.command_buffer))
-    != vk::Result::eSuccess
-  ) {
-    return hierro::DeviceError("failed to submit external readback");
-  }
-  if (queue.waitIdle() != vk::Result::eSuccess) {
-    return hierro::DeviceError("failed to wait for external readback");
-  }
+  auto* target_words = static_cast<const uint32_t*>(
+    device.mapMemory(resources.buffer_memory, 0, sizeof(uint32_t)).value
+  );
+  test::check(
+    target_words != nullptr && target_words[0] == kTargetPattern,
+    "ExternalRenderTargetDesc::pre_render also records into the frame"
+  );
+  device.unmapMemory(resources.buffer_memory);
+
+  RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
+    *renderer,
+    [&](vk::CommandBuffer command_buffer) -> hierro::Status {
+      const std::array<vk::ImageMemoryBarrier2, 1> to_transfer {
+        vk::ImageMemoryBarrier2()
+          .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+          .setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+          .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+          .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
+          .setOldLayout(vk::ImageLayout::eGeneral)
+          .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
+          .setImage(resources.image)
+          .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }),
+      };
+      command_buffer.pipelineBarrier2(
+        vk::DependencyInfo().setImageMemoryBarriers(to_transfer)
+      );
+      command_buffer.copyImageToBuffer(
+        resources.image,
+        vk::ImageLayout::eTransferSrcOptimal,
+        resources.buffer,
+        vk::BufferImageCopy()
+          .setBufferOffset(0)
+          .setBufferRowLength(0)
+          .setBufferImageHeight(0)
+          .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
+          .setImageOffset({ 0, 0, 0 })
+          .setImageExtent(extent)
+      );
+      const std::array<vk::MemoryBarrier2, 1> to_host {
+        vk::MemoryBarrier2()
+          .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+          .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+          .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+          .setDstAccessMask(vk::AccessFlagBits2::eHostRead),
+      };
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setMemoryBarriers(to_host));
+      const std::array<vk::ImageMemoryBarrier2, 1> to_general {
+        vk::ImageMemoryBarrier2()
+          .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+          .setSrcAccessMask(vk::AccessFlagBits2::eTransferRead)
+          .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+          .setDstAccessMask(vk::AccessFlagBits2::eMemoryRead)
+          .setOldLayout(vk::ImageLayout::eTransferSrcOptimal)
+          .setNewLayout(vk::ImageLayout::eGeneral)
+          .setImage(resources.image)
+          .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }),
+      };
+      command_buffer.pipelineBarrier2(
+        vk::DependencyInfo().setImageMemoryBarriers(to_general)
+      );
+      return hierro::Ok();
+    }
+  ));
 
   auto* pixels =
     static_cast<const uint8_t*>(device.mapMemory(resources.buffer_memory, 0, buffer_size).value);
@@ -291,7 +367,44 @@ hierro::Status run_native_interop() {
     }
   }
   device.unmapMemory(resources.buffer_memory);
-  test::check(matches, "external render target contains the cleared color");
+  test::check(matches, "pre_render runs before the graph clears the external target");
+
+  const auto null_record = hierro::native::vulkan::immediate_submit(*renderer, {});
+  test::check(
+    !null_record && null_record.error().code == hierro::Code::InvalidArgument,
+    "immediate_submit rejects a null callback"
+  );
+
+  bool failing_record_called = false;
+  const auto failing_record = hierro::native::vulkan::immediate_submit(
+    *renderer,
+    [&failing_record_called](vk::CommandBuffer) -> hierro::Status {
+      failing_record_called = true;
+      return hierro::Internal("intentional record failure");
+    }
+  );
+  test::check(
+    !failing_record && failing_record_called
+      && failing_record.error().code == hierro::Code::Internal,
+    "immediate_submit propagates record errors"
+  );
+
+  RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
+    *renderer,
+    [&](vk::CommandBuffer command_buffer) -> hierro::Status {
+      command_buffer.fillBuffer(resources.buffer, 0, buffer_size, kImmediatePattern);
+      return hierro::Ok();
+    }
+  ));
+  auto* immediate_words = static_cast<const uint32_t*>(
+    device.mapMemory(resources.buffer_memory, 0, sizeof(uint32_t)).value
+  );
+  test::check(
+    immediate_words != nullptr && immediate_words[0] == kImmediatePattern,
+    "immediate_submit executes a command buffer cleanly"
+  );
+  device.unmapMemory(resources.buffer_memory);
+
   return hierro::Ok();
 }
 

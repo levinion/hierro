@@ -20,6 +20,10 @@ namespace texture_data {
         return 8;
       case vk::Format::eR8G8B8A8Unorm:
       case vk::Format::eR8G8B8A8Srgb:
+      case vk::Format::eB8G8R8A8Unorm:
+      case vk::Format::eB8G8R8A8Srgb:
+      case vk::Format::eA2B10G10R10UnormPack32:
+      case vk::Format::eA2R10G10B10UnormPack32:
         return 4;
       case vk::Format::eR8Unorm:
         return 1;

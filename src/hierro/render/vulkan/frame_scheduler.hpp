@@ -8,6 +8,7 @@
 #include "hierro/core/types.hpp"
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -28,12 +29,14 @@ struct ExternalRenderTarget {
   vk::ImageLayout initial_layout = vk::ImageLayout::eUndefined;
   vk::ImageLayout final_layout = vk::ImageLayout::eGeneral;
   uint32_t foreign_queue_family = VK_QUEUE_FAMILY_IGNORED;
+  std::function<hierro::Status(vk::CommandBuffer)> pre_render {};
 };
 
 struct ExternalRenderSync {
   std::span<const vk::SemaphoreSubmitInfo> wait_semaphores {};
   std::span<const vk::SemaphoreSubmitInfo> signal_semaphores {};
   bool wait_idle = false;
+  std::function<hierro::Status(vk::CommandBuffer)> pre_render {};
 };
 
 // Owns frame pacing, swapchain presentation and per-frame transient uploads.

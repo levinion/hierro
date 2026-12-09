@@ -673,9 +673,16 @@ hierro::Status FrameScheduler::render_frame_to_external(
     target.foreign_queue_family,
   };
   auto& command_buffer = this->command_buffers_[this->frame_index_];
-  auto execute_status =
-    RenderGraphInternal::get(graph).execute(command_buffer, external_image.get(), &graph_target);
+  const auto& pre_render = sync.pre_render ? sync.pre_render : target.pre_render;
+  auto execute_status = RenderGraphInternal::get(graph).execute(
+    command_buffer,
+    external_image.get(),
+    &graph_target,
+    pre_render
+  );
   if (!execute_status) {
+    // A pre-render error aborts before submission; keep the slot reusable.
+    this->recording_ = false;
     return std::unexpected(execute_status.error());
   }
 

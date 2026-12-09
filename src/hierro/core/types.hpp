@@ -31,6 +31,10 @@ enum class Format : uint32_t {
   eD32Sfloat,
   eD16Unorm,
   eD32SfloatS8Uint,
+  // 10-bit packed DRM/Wayland output formats (4 bytes per texel). Appended
+  // after the existing values to keep their numeric identities stable.
+  eA2B10G10R10UnormPack32, // DRM_FORMAT_ABGR2101010 / XBGR2101010
+  eA2R10G10B10UnormPack32, // DRM_FORMAT_ARGB2101010 / XRGB2101010
 };
 
 struct MeshAddress {
