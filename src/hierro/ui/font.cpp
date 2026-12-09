@@ -820,8 +820,8 @@ FontAtlas::create_builtin_bitmap(ResourceManager& resources, uint32_t scale) {
   constexpr uint32_t padding = 2;
   const uint32_t glyph_width = 5 * scale;
   const uint32_t glyph_height = 7 * scale;
-  const uint32_t cell_width = glyph_width + padding * 2;
-  const uint32_t cell_height = glyph_height + padding * 2;
+  const uint32_t cell_width = glyph_width + padding * 2 * scale;
+  const uint32_t cell_height = glyph_height + padding * 2 * scale;
   constexpr uint32_t columns = 16;
   constexpr uint32_t rows = 6;
   const uint32_t atlas_width = columns * cell_width;

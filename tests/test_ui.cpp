@@ -225,8 +225,8 @@ hierro::Status run_utf8_and_font() {
     }
     const float left = glyph->uv_min.x * float(builtin_extent.width);
     const float top = glyph->uv_min.y * float(builtin_extent.height);
-    const uint32_t cell_width = 14;
-    const uint32_t cell_height = 18;
+    const uint32_t cell_width = 18;
+    const uint32_t cell_height = 22;
     builtin_padding_ok = builtin_padding_ok
       && std::abs(left - (float((codepoint - 0x20u) % 16u) * float(cell_width) + 4.f)) < 0.01f
       && std::abs(top - (float((codepoint - 0x20u) / 16u) * float(cell_height) + 4.f)) < 0.01f;
