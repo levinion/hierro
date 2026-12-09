@@ -69,6 +69,15 @@ std::string RenderGraph::Impl::describe(ImageId id) const {
   if (id == SWAPCHAIN_ID) {
     return "swapchain";
   }
+  std::string bound_name;
+  for (const auto& [name, value] : this->named_images_) {
+    if (value == id && (bound_name.empty() || name < bound_name)) {
+      bound_name = name;
+    }
+  }
+  if (!bound_name.empty()) {
+    return bound_name;
+  }
   auto* entry = this->find(id);
   if (!entry) {
     return "image" + std::to_string(id.id);
@@ -77,6 +86,15 @@ std::string RenderGraph::Impl::describe(ImageId id) const {
 }
 
 std::string RenderGraph::Impl::describe(BufferId id) const {
+  std::string bound_name;
+  for (const auto& [name, value] : this->named_buffers_) {
+    if (value == id && (bound_name.empty() || name < bound_name)) {
+      bound_name = name;
+    }
+  }
+  if (!bound_name.empty()) {
+    return bound_name;
+  }
   auto* entry = this->find_buffer(id);
   if (!entry) {
     return "buffer" + std::to_string(id.id);

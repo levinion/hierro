@@ -12,6 +12,8 @@
 #include "hierro/core/types.hpp"
 #include <algorithm>
 #include <format>
+#include <functional>
+#include <map>
 #include <set>
 
 namespace hierro {
@@ -127,7 +129,16 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
 
   std::vector<std::unordered_set<size_t>> outgoing(count);
   std::vector<size_t> indegree(count, 0);
-  auto add_edge = [&](size_t from, size_t to) {
+  using Edge = std::pair<size_t, size_t>;
+  std::map<Edge, std::vector<std::string>> edge_reasons;
+  const auto add_reason = [&](const Edge& edge, std::string reason) {
+    auto& reasons = edge_reasons[edge];
+    if (std::find(reasons.begin(), reasons.end(), reason) == reasons.end()) {
+      reasons.push_back(std::move(reason));
+    }
+  };
+  const auto add_edge = [&](size_t from, size_t to, std::string reason) {
+    add_reason(Edge { from, to }, std::move(reason));
     if (outgoing[from].insert(to).second) {
       ++indegree[to];
     }
@@ -154,6 +165,101 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     }
     return order;
   };
+  const auto find_cycle = [&]() -> std::vector<size_t> {
+    auto remaining = indegree;
+    std::set<size_t> ready;
+    for (size_t i = 0; i < count; ++i) {
+      if (active[i] && remaining[i] == 0) {
+        ready.insert(i);
+      }
+    }
+    while (!ready.empty()) {
+      const size_t i = *ready.begin();
+      ready.erase(ready.begin());
+      for (const auto next : outgoing[i]) {
+        if (--remaining[next] == 0) {
+          ready.insert(next);
+        }
+      }
+    }
+
+    std::vector<std::vector<size_t>> neighbors(count);
+    for (size_t i = 0; i < count; ++i) {
+      if (!active[i] || remaining[i] == 0) {
+        continue;
+      }
+      for (const auto next : outgoing[i]) {
+        if (active[next] && remaining[next] > 0) {
+          neighbors[i].push_back(next);
+        }
+      }
+      std::ranges::sort(neighbors[i]);
+    }
+
+    std::vector<uint8_t> state(count, 0); // 0 unvisited, 1 on stack, 2 complete.
+    std::vector<size_t> stack;
+    std::vector<size_t> cycle;
+    std::function<bool(size_t)> visit = [&](size_t node) -> bool {
+      state[node] = 1;
+      stack.push_back(node);
+      for (const auto next : neighbors[node]) {
+        if (state[next] == 0) {
+          if (visit(next)) {
+            return true;
+          }
+        } else if (state[next] == 1) {
+          const auto start = std::find(stack.begin(), stack.end(), next);
+          cycle.assign(start, stack.end());
+          return true;
+        }
+      }
+      stack.pop_back();
+      state[node] = 2;
+      return false;
+    };
+    for (size_t i = 0; i < count; ++i) {
+      if (active[i] && remaining[i] > 0 && state[i] == 0 && visit(i)) {
+        break;
+      }
+    }
+    return cycle;
+  };
+  const auto format_cycle = [&](std::string_view kind, const std::vector<size_t>& cycle) {
+    const size_t cycle_size = cycle.empty() ? active_count : cycle.size();
+    std::string message =
+      std::format("render graph contains a {} cycle ({} passes):\n  --> cycle:\n", kind, cycle_size);
+    if (cycle.empty()) {
+      return message
+        + "      <unable to extract an elementary cycle>\n"
+          "  help: inspect pass registration order and .after(...) constraints to break the cycle.\n";
+    }
+    for (size_t i = 0; i < cycle.size(); ++i) {
+      const size_t from = cycle[i];
+      const size_t to = cycle[(i + 1) % cycle.size()];
+      message += std::format("      [#{}] pass '{}'\n", from, this->passes_[from]->name);
+      const auto found = edge_reasons.find(Edge { from, to });
+      if (found != edge_reasons.end() && !found->second.empty()) {
+        for (size_t reason_index = 0; reason_index < found->second.size(); ++reason_index) {
+          const bool last = reason_index + 1 == found->second.size();
+          message += std::format("        -- {}{}\n", found->second[reason_index], last ? " -->" : "");
+        }
+      } else {
+        message += "        -- dependency -->\n";
+      }
+    }
+    const size_t closing = cycle.front();
+    message += std::format(
+      "      [#{}] pass '{}' (closes cycle)\n",
+      closing,
+      this->passes_[closing]->name
+    );
+    message +=
+      "  note: implicit resource edges follow pass declaration order unless reversed by an explicit "
+      "pass.after(...) path.\n"
+      "  help: inspect the reversed/explicit edge(s) or adjust pass registration order / "
+      ".after(...) constraints to break the cycle.\n";
+    return message;
+  };
 
   for (size_t i = 0; i < count; ++i) {
     if (!active[i]) {
@@ -169,11 +275,15 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
       if (!active[it->second]) {
         continue; // Disabling an optional pass also disables edges pointing at it.
       }
-      add_edge(it->second, i);
+      add_edge(
+        it->second,
+        i,
+        std::format("explicit: '{}'.after('{}')", this->passes_[i]->name, dependency->name)
+      );
     }
   }
   if (topological_order().size() != active_count) {
-    return hierro::InvalidArgument("render graph contains a pass dependency cycle");
+    return hierro::InvalidArgument(format_cycle("pass dependency", find_cycle()));
   }
 
   // Only explicit paths may reverse resource hazards' declaration order.
@@ -260,34 +370,61 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     }
   }
 
+  const auto access_name = [](bool write) { return write ? "write" : "read"; };
   for (const auto& [id, uses] : accesses) {
     for (size_t a = 0; a < uses.size(); ++a) {
       for (size_t b = a + 1; b < uses.size(); ++b) {
         if (!uses[a].second && !uses[b].second) {
           continue;
         }
-        auto earlier = uses[a].first;
-        auto later = uses[b].first;
+        const auto earlier = uses[a].first;
+        const auto later = uses[b].first;
+        std::string reason = std::format(
+          "image '{}' ({} -> {}, declaration order #{} -> #{}",
+          this->describe(id),
+          access_name(uses[a].second),
+          access_name(uses[b].second),
+          earlier,
+          later
+        );
         if (explicit_successors[later].contains(earlier)) {
-          add_edge(later, earlier);
+          reason += ", reversed by explicit path)";
+          add_edge(later, earlier, std::move(reason));
         } else {
-          add_edge(earlier, later);
+          reason += ")";
+          add_edge(earlier, later, std::move(reason));
         }
       }
     }
   }
+  const auto buffer_access_name = [](const BufferUse& use) {
+    if (use.read && use.write) {
+      return "read+write";
+    }
+    return use.write ? "write" : "read";
+  };
   for (const auto& [id, uses] : buffer_uses) {
     for (size_t a = 0; a < uses.size(); ++a) {
       for (size_t b = a + 1; b < uses.size(); ++b) {
         if (!uses[a].write && !uses[b].write) {
           continue;
         }
-        auto earlier = uses[a].pass;
-        auto later = uses[b].pass;
+        const auto earlier = uses[a].pass;
+        const auto later = uses[b].pass;
+        std::string reason = std::format(
+          "buffer '{}' ({} -> {}, declaration order #{} -> #{}",
+          this->describe(id),
+          buffer_access_name(uses[a]),
+          buffer_access_name(uses[b]),
+          earlier,
+          later
+        );
         if (explicit_successors[later].contains(earlier)) {
-          add_edge(later, earlier);
+          reason += ", reversed by explicit path)";
+          add_edge(later, earlier, std::move(reason));
         } else {
-          add_edge(earlier, later);
+          reason += ")";
+          add_edge(earlier, later, std::move(reason));
         }
       }
     }
@@ -295,7 +432,7 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
 
   auto order = topological_order();
   if (order.size() != active_count) {
-    return hierro::InvalidArgument("render graph contains a resource dependency cycle");
+    return hierro::InvalidArgument(format_cycle("resource dependency", find_cycle()));
   }
 
   std::vector<size_t> topo_position(count, 0);

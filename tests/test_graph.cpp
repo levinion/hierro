@@ -67,6 +67,17 @@ hierro::Status run() {
     "dependency cycle rejected"
   );
   test::check(order.empty(), "cycle rejected before callbacks");
+  if (!cycle) {
+    const auto& message = cycle.error().message;
+    test::check(
+      message.contains("pass 'first'") && message.contains("pass 'independent'"),
+      "pass cycle diagnostic names every pass in the cycle"
+    );
+    test::check(
+      message.contains("explicit:") && message.contains(".after("),
+      "pass cycle diagnostic includes the explicit edge reason"
+    );
+  }
 
   ASSIGN_OR_RETURN(auto second, hierro::Renderer::init_headless({ 8, 8 }));
   auto& reordered = second->graph();
@@ -525,6 +536,45 @@ hierro::Status run_dynamic_read() {
   return hierro::Ok();
 }
 
+hierro::Status run_resource_cycle_diagnostics() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  const auto ab = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  const auto ac = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  const auto bc = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  graph.bind_image("cycle.image_ab", ab);
+  graph.bind_image("cycle.image_ac", ac);
+  graph.bind_image("cycle.image_bc", bc);
+
+  auto& a = graph.add_pass("cycle_a").write(ab).write(ac);
+  graph.add_pass("cycle_c").read(ac).write(bc);
+  auto& b = graph.add_pass("cycle_b").read(ab).read(bc);
+  a.after(b);
+
+  auto status = renderer->render_frame();
+  test::check(
+    !status && status.error().code == hierro::Code::InvalidArgument,
+    "resource dependency cycle rejected"
+  );
+  if (!status) {
+    const auto& message = status.error().message;
+    test::check(
+      message.contains("pass 'cycle_a'") && message.contains("pass 'cycle_b'")
+        && message.contains("pass 'cycle_c'"),
+      "resource cycle diagnostic names every pass in the cycle"
+    );
+    test::check(
+      message.contains("cycle.image_ab") && message.contains("image '"),
+      "resource cycle diagnostic names the conflicting image"
+    );
+    test::check(
+      message.contains("reversed by explicit path"),
+      "resource cycle diagnostic explains the reversed implicit edge"
+    );
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -544,5 +594,6 @@ int main() {
   EXIT_IF_ERROR(run_culling_keeps_load_producer());
   EXIT_IF_ERROR(run_dead_pass_culling());
   EXIT_IF_ERROR(run_dynamic_read());
+  EXIT_IF_ERROR(run_resource_cycle_diagnostics());
   return test::report();
 }

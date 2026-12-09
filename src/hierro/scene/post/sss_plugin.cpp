@@ -214,6 +214,11 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
     } else {
       graph.add_diagnostic("screen-space shadows skipped: deferred_lighting pass not found");
     }
+    // The sky pass eLoads depth; keep it after the depth-based shadow pass so
+    // that attachment write/read hazards cannot close back into lighting.
+    if (auto* skybox = graph.find_pass("mesh_skybox"); skybox) {
+      skybox->after(pass);
+    }
     return hierro::Ok();
   });
   return hierro::Ok();

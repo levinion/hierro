@@ -272,6 +272,13 @@ hierro::Status GtaoPlugin::build(App& app) {
     } else {
       graph.add_diagnostic("gtao skipped: deferred_lighting pass not found");
     }
+    // The sky pass loads the geometry depth and color targets. Keep it after AO
+    // so its eLoad attachments do not create a depth hazard back into GTAO,
+    // which would close a deferred_lighting -> skybox -> gtao -> blur cycle.
+    if (auto* skybox = graph.find_pass("mesh_skybox"); skybox) {
+      skybox->after(ao);
+      skybox->after(blur);
+    }
     return hierro::Ok();
   });
   return hierro::Ok();

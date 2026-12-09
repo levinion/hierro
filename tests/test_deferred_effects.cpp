@@ -33,6 +33,26 @@ struct TestColorTargetPlugin final: hierro::Plugin {
   }
 };
 
+struct FullGraphTargetsPlugin final: hierro::Plugin {
+  std::string_view name() const override {
+    return "full_graph_targets";
+  }
+
+  std::vector<hierro::PluginId> requires_plugins() const override {
+    return { hierro::plugin_id<hierro::RenderPlugin>() };
+  }
+
+  hierro::Status build(hierro::App& app) override {
+    auto* render = app.world().try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("full graph regression requires RenderPlugin");
+    }
+    (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    return hierro::Ok();
+  }
+};
+
 struct ExternalGBufferUpstream final: hierro::Plugin {
   std::string_view name() const override {
     return "external_gbuffer_upstream";
@@ -305,10 +325,72 @@ hierro::Status run_camera_effect_opt_in() {
   return hierro::Ok();
 }
 
+hierro::Status run_full_deferred_hiz_effects() {
+  constexpr auto scene_color = hierro::ImageId { 1 };
+  constexpr auto output_color = hierro::ImageId { 2 };
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(1.f / 60.f);
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::AssetPlugin>();
+  app.add_plugin<hierro::RenderPlugin>(
+    hierro::RenderConfig { 64, 64, hierro::Format::eR8G8B8A8Unorm }
+  );
+  app.add_plugin<FullGraphTargetsPlugin>();
+
+  hierro::PbrConfig pbr;
+  pbr.renderer = hierro::MainRendererMode::Deferred;
+  pbr.occlusion = hierro::OcclusionCullingMode::HiZ;
+  auto builder = hierro::PbrPlugin::build_group(pbr);
+  hierro::DeferredPbrConfig deferred;
+  deferred.target = scene_color;
+  deferred.hdr_target = false;
+  builder.set<hierro::DeferredPbrPlugin>(deferred);
+  hierro::PostProcessConfig post;
+  post.output_target = output_color;
+  builder.set<hierro::PostProcessPlugin>(post);
+  app.add_plugins(std::move(builder));
+  app.add_plugin<hierro::FlyCameraPlugin>();
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 1.f, 5.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+      hierro::Camera::perspective(60.f, 0.1f, 100.f),
+      hierro::FlyCamera {},
+      hierro::Bloom {},
+      hierro::AmbientOcclusion {},
+      hierro::ScreenSpaceShadows {},
+      hierro::ScreenSpaceReflections {},
+      hierro::ScreenSpaceGi {},
+      hierro::TemporalAntiAliasing {},
+      hierro::Skybox {}
+    );
+    hierro::DirectionalLight light;
+    light.direction = { -0.4f, -1.f, -0.5f };
+    light.intensity = 3.f;
+    world.spawn(light);
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.finish());
+  auto status = app.update();
+  test::check(status.has_value(), "full Deferred + HiZ + effects graph compiles");
+  if (!status) {
+    std::printf("%s\n", status.error().message.c_str());
+    return hierro::Ok();
+  }
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(render != nullptr, "full Deferred + HiZ + effects has RenderDevice");
+  if (render) {
+    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(output_color));
+    test::check(!snapshot.pixels.empty(), "full Deferred + HiZ + effects renders a frame");
+  }
+  RETURN_IF_ERROR(app.update());
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
   EXIT_IF_ERROR(run_external_gbuffer_effects());
+  EXIT_IF_ERROR(run_full_deferred_hiz_effects());
   EXIT_IF_ERROR(run_camera_effect_opt_in());
   return test::report();
 }
