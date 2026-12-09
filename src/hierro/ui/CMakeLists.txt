@@ -3,19 +3,32 @@ option(HIERRO_EMBED_DEFAULT_FONT "Embed the open-source default TTF font" ON)
 set(HIERRO_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
 set(HIERRO_DEFAULT_FONT_HEADER "${HIERRO_GENERATED_DIR}/hierro_default_font.hpp")
 set(HIERRO_DEFAULT_FONT_FILE "${CMAKE_CURRENT_SOURCE_DIR}/fonts/FiraMono-subset.ttf")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${HIERRO_DEFAULT_FONT_FILE}")
 file(MAKE_DIRECTORY "${HIERRO_GENERATED_DIR}")
-execute_process(
-  COMMAND ${CMAKE_COMMAND}
-    -DEMBED=${HIERRO_EMBED_DEFAULT_FONT}
-    -DMODE=header
-    -DINPUT_FILE=${HIERRO_DEFAULT_FONT_FILE}
-    -DOUTPUT_FILE=${HIERRO_DEFAULT_FONT_HEADER}
-    -P ${HIERRO_ROOT_DIR}/cmake/EmbedBinary.cmake
-  RESULT_VARIABLE HIERRO_EMBED_FONT_RESULT
-)
-if(NOT HIERRO_EMBED_FONT_RESULT EQUAL 0)
-  message(FATAL_ERROR "failed to generate embedded default font header")
+
+set(_font_header "#pragma once\n")
+string(APPEND _font_header "#include <cstddef>\n")
+string(APPEND _font_header "#include <cstdint>\n\n")
+string(APPEND _font_header "namespace hierro::ui {\n")
+if(HIERRO_EMBED_DEFAULT_FONT)
+  set(_font_literal "${HIERRO_DEFAULT_FONT_FILE}")
+  string(REPLACE "\\" "\\\\" _font_literal "${_font_literal}")
+  string(REPLACE "\"" "\\\"" _font_literal "${_font_literal}")
+  string(APPEND _font_header "inline constexpr uint8_t kEmbeddedDefaultFont[] = {\n")
+  string(APPEND _font_header "#embed \"${_font_literal}\"\n")
+  string(APPEND _font_header "};\n")
+  string(APPEND _font_header "inline constexpr size_t kEmbeddedDefaultFontSize = sizeof(kEmbeddedDefaultFont);\n")
+else()
+  string(APPEND _font_header "inline constexpr uint8_t kEmbeddedDefaultFont[1] = { 0u };\n")
+  string(APPEND _font_header "inline constexpr size_t kEmbeddedDefaultFontSize = 0u;\n")
+endif()
+string(APPEND _font_header "} // namespace hierro::ui\n")
+
+set(_existing_font_header "")
+if(EXISTS "${HIERRO_DEFAULT_FONT_HEADER}")
+  file(READ "${HIERRO_DEFAULT_FONT_HEADER}" _existing_font_header)
+endif()
+if(NOT "${_existing_font_header}" STREQUAL "${_font_header}")
+  file(WRITE "${HIERRO_DEFAULT_FONT_HEADER}" "${_font_header}")
 endif()
 
 file(GLOB_RECURSE UI_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)

@@ -44,6 +44,41 @@ function(hierro_find_slangc out_var)
   set(${out_var} "${HIERRO_SLANGC_EXECUTABLE}" PARENT_SCOPE)
 endfunction()
 
+# hierro_generate_embedded_shader_source(<output> <function> <logical-path> <spv-file>)
+#
+# Writes a tiny registration TU that uses #embed to include the compiled
+# SPIR-V directly. Rewrites only when content changes.
+function(hierro_generate_embedded_shader_source output_file function_name logical_path spv_file)
+  set(_spv_literal "${spv_file}")
+  string(REPLACE "\\" "\\\\" _spv_literal "${_spv_literal}")
+  string(REPLACE "\"" "\\\"" _spv_literal "${_spv_literal}")
+
+  set(_content "#include \"hierro/render/embedded_shaders.hpp\"\n")
+  string(APPEND _content "#include <cstdint>\n")
+  string(APPEND _content "#include <span>\n\n")
+  string(APPEND _content "namespace hierro::detail {\n")
+  string(APPEND _content "void ${function_name}() {\n")
+  string(APPEND _content "  static constexpr uint8_t kEmbeddedShader[] = {\n")
+  string(APPEND _content "#embed \"${_spv_literal}\"\n")
+  string(APPEND _content "  };\n")
+  string(APPEND _content "  hierro::register_embedded_shader(\n")
+  string(APPEND _content "    \"${logical_path}\",\n")
+  string(APPEND _content "    std::span<const uint8_t>(kEmbeddedShader, sizeof(kEmbeddedShader))\n")
+  string(APPEND _content "  );\n")
+  string(APPEND _content "}\n")
+  string(APPEND _content "} // namespace hierro::detail\n")
+
+  get_filename_component(_dir "${output_file}" DIRECTORY)
+  file(MAKE_DIRECTORY "${_dir}")
+  set(_existing "")
+  if(EXISTS "${output_file}")
+    file(READ "${output_file}" _existing)
+  endif()
+  if(NOT "${_existing}" STREQUAL "${_content}")
+    file(WRITE "${output_file}" "${_content}")
+  endif()
+endfunction()
+
 # hierro_compile_slang(<name>
 #   SOURCE <file>
 #   ENTRIES <entry>...
@@ -139,35 +174,34 @@ function(hierro_compile_slang name)
 
   set(embed_outputs "")
   set(embed_functions "")
-  set(embed_commands "")
   if(ARG_TARGET AND NOT ARG_NO_EMBED)
     set(heap_embed "${output_dir}/${name}.embedded.spv.cpp")
     set(heap_function "hierro_embedded_${name}_heap")
+    hierro_generate_embedded_shader_source(
+      "${heap_embed}"
+      "${heap_function}"
+      "shaders/${name}.spv"
+      "${heap_out}"
+    )
+    set_source_files_properties("${heap_embed}" PROPERTIES OBJECT_DEPENDS "${heap_out}")
     list(APPEND embed_outputs "${heap_embed}")
     list(APPEND embed_functions "${heap_function}")
-    list(APPEND embed_commands
-      COMMAND ${CMAKE_COMMAND}
-        -DMODE=shader
-        -DINPUT_FILE=${heap_out}
-        -DOUTPUT_FILE=${heap_embed}
-        -DFUNCTION=${heap_function}
-        -DLOGICAL_PATH=shaders/${name}.spv
-        -P ${HIERRO_ROOT_DIR}/cmake/EmbedBinary.cmake)
     if(NOT ARG_NO_BINDLESS)
       set(bindless_embed "${output_dir}/${name}.embedded.bindless.spv.cpp")
       set(bindless_function "hierro_embedded_${name}_bindless")
+      hierro_generate_embedded_shader_source(
+        "${bindless_embed}"
+        "${bindless_function}"
+        "shaders/${name}.bindless.spv"
+        "${bindless_out}"
+      )
+      set_source_files_properties(
+        "${bindless_embed}"
+        PROPERTIES OBJECT_DEPENDS "${bindless_out}"
+      )
       list(APPEND embed_outputs "${bindless_embed}")
       list(APPEND embed_functions "${bindless_function}")
-      list(APPEND embed_commands
-        COMMAND ${CMAKE_COMMAND}
-          -DMODE=shader
-          -DINPUT_FILE=${bindless_out}
-          -DOUTPUT_FILE=${bindless_embed}
-          -DFUNCTION=${bindless_function}
-          -DLOGICAL_PATH=shaders/${name}.bindless.spv
-          -P ${HIERRO_ROOT_DIR}/cmake/EmbedBinary.cmake)
     endif()
-    list(APPEND outputs ${embed_outputs})
     foreach(function_name IN LISTS embed_functions)
       set_property(GLOBAL APPEND PROPERTY HIERRO_EMBED_FUNCTIONS_${ARG_TARGET} "${function_name}")
     endforeach()
@@ -180,7 +214,6 @@ function(hierro_compile_slang name)
   if(NOT ARG_NO_BINDLESS)
     list(APPEND commands COMMAND ${SLANGC} "${source}" ${bindless_flags} -o "${bindless_out}")
   endif()
-  list(APPEND commands ${embed_commands})
   foreach(dir IN LISTS mirror_dirs)
     list(APPEND commands COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}")
     if(ARG_NO_BINDLESS)
@@ -197,7 +230,6 @@ function(hierro_compile_slang name)
     DEPENDS
       "${source}"
       "${HIERRO_SHADER_INCLUDE_DIR}/bindless.slang"
-      "${HIERRO_ROOT_DIR}/cmake/EmbedBinary.cmake"
       ${ARG_DEPENDS}
     ${commands}
     COMMENT "Compiling ${name} shader"
@@ -259,7 +291,13 @@ struct HierroEmbeddedShaderRegistrar {
 const HierroEmbeddedShaderRegistrar kHierroEmbeddedShaderRegistrar;
 } // namespace
 ]=])
-  file(WRITE "${anchor}" "${content}")
+  set(_existing "")
+  if(EXISTS "${anchor}")
+    file(READ "${anchor}" _existing)
+  endif()
+  if(NOT "${_existing}" STREQUAL "${content}")
+    file(WRITE "${anchor}" "${content}")
+  endif()
   # Fragment blobs live in the module archive. The tiny interface anchor is
   # compiled into each consumer so its references pull those archive members
   # and its static initializer registers them before main().

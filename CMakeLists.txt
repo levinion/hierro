@@ -26,6 +26,7 @@ endif()
 
 set(HIERRO_WARNINGS
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wno-unused-parameter;-Wno-array-bounds>
+  $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-c23-extensions>
   $<$<CXX_COMPILER_ID:MSVC>:/W4>
 )
 
