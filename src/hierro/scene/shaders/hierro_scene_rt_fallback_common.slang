@@ -13,6 +13,11 @@ struct RtFallbackUbo {
   float4 background_color;
   float4 screen; // inv_half_width, inv_half_height, near_plane, far_plane
   float4 params2; // x=max trace steps
+  uint env_cubemap_tex;
+  uint env_cubemap_sampler;
+  float env_max_mip;
+  float env_intensity;
+  float4 env_rotation; // x = cos(rot), y = sin(rot)
 };
 
 struct RtFallbackPush {
@@ -67,9 +72,21 @@ float3 shade_fallback_hit(RtFallbackUbo ubo, RtHit hit, float3 view_dir, float m
 }
 
 float3 sample_sky_direction(RtFallbackUbo ubo, float3 direction, float roughness) {
-  (void)direction;
   (void)roughness;
-  return ubo.background_color.rgb;
+  if (ubo.env_cubemap_tex == 0xffffffffu) {
+    return ubo.background_color.rgb;
+  }
+  const float c = ubo.env_rotation.x;
+  const float s = ubo.env_rotation.y;
+  const float3 rotated = float3(
+    c * direction.x + s * direction.z,
+    direction.y,
+    -s * direction.x + c * direction.z
+  );
+  return hierro_texture_cube(ubo.env_cubemap_tex)
+           .SampleLevel(hierro_sampler(ubo.env_cubemap_sampler), rotated, 0.0)
+           .rgb
+    * ubo.env_intensity;
 }
 
 float3 ssgi_direction(float2 pixel, float frame, float3 normal) {

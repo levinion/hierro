@@ -4,6 +4,7 @@
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/scene/components.hpp"
+#include "hierro/scene/render_data.hpp"
 #include <entt/entity/entity.hpp>
 #include "hierro/core/status.hpp"
 #include <cstdint>
@@ -85,6 +86,7 @@ struct SecondaryCameraFrame {
   float far_plane = 100.f;
   float aspect_ratio = 1.f;
   RenderLayers layers = RenderLayers::layer(0);
+  FrameEnvironmentMap environment;
 };
 
 struct FrameSecondaryCameras {

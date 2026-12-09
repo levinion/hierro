@@ -2,6 +2,7 @@
 
 #include "hierro/core/types.hpp"
 #include "hierro/render/resource_id.hpp"
+#include "hierro/render/texture.hpp"
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -42,6 +43,15 @@ struct FrameClusteredLights {
   uint32_t light_count = 0;
   float z_scale = 0.f;
   float z_bias = 0.f;
+  bool valid = false;
+};
+
+struct FrameEnvironmentMap {
+  TextureHandles cubemap {};
+  std::array<glm::vec4, 9> sh_irradiance {};
+  float max_mip = 0.f;
+  float intensity = 1.f;
+  glm::vec4 rotation { 1.f, 0.f, 0.f, 0.f };
   bool valid = false;
 };
 

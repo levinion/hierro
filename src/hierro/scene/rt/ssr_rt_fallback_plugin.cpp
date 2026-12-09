@@ -134,6 +134,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
             const auto& camera = world_ptr->resource<FrameCamera>();
             const auto& lights = world_ptr->resource<FrameLights>();
             const auto& environment = world_ptr->resource<Environment>();
+            const auto& environment_map = world_ptr->resource<FrameEnvironmentMap>();
             const auto* ssr_settings = camera.entity != entt::null
               ? world_ptr->registry().try_get<ScreenSpaceReflections>(camera.entity)
               : nullptr;
@@ -143,6 +144,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
               camera,
               lights,
               environment,
+              environment_map,
               time ? time->frame_count : 0u,
               glm::vec4(
                 settings->max_distance,

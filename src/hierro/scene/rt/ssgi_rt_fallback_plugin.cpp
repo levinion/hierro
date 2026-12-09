@@ -138,12 +138,14 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
             const auto& camera = world_ptr->resource<FrameCamera>();
             const auto& lights = world_ptr->resource<FrameLights>();
             const auto& environment = world_ptr->resource<Environment>();
+            const auto& environment_map = world_ptr->resource<FrameEnvironmentMap>();
             const auto* time = world_ptr->try_resource<Time>();
             const auto ubo = scene_internal::make_rt_fallback_ubo(
               ctx,
               camera,
               lights,
               environment,
+              environment_map,
               time ? time->frame_count : 0u,
               glm::vec4(
                 settings->max_distance,

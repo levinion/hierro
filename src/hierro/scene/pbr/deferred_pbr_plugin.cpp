@@ -52,6 +52,12 @@ namespace {
     glm::vec4 light_color { 1.f };
     glm::vec4 clear_color { 0.f, 0.f, 0.f, 1.f };
     glm::vec4 ambient_color { 1.f, 1.f, 1.f, 0.25f };
+    std::array<glm::vec4, 9> sh_irradiance {};
+    uint32_t env_cubemap_tex = UINT32_MAX;
+    uint32_t env_cubemap_sampler = UINT32_MAX;
+    float env_max_mip = 0.f;
+    float env_intensity = 1.f;
+    glm::vec4 env_rotation { 1.f, 0.f, 0.f, 0.f };
     float shadow_bias = 0.0005f;
     float shadow_texel = 1.f / 2048.f;
     uint32_t use_shadow = 0;
@@ -59,11 +65,12 @@ namespace {
     uint32_t apply_tonemap = 0;
     uint32_t diffuse_model = 0;
     uint32_t pad0 = 0;
+    uint32_t pad1 = 0;
     alignas(16) std::array<LocalLightData, scene_internal::kFallbackLocalLights> local_lights {};
     alignas(16) scene_internal::CascadeUboData cascades {};
   };
 
-  static_assert(sizeof(DeferredLightingUbo) == 2640);
+  static_assert(sizeof(DeferredLightingUbo) == 2816);
 
   struct DeferredLightingPush {
     uint32_t albedo_tex = UINT32_MAX;
@@ -352,6 +359,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         const auto& camera = world_ptr->resource<FrameCamera>();
         const auto& lights = world_ptr->resource<FrameLights>();
         const auto& environment = world_ptr->resource<Environment>();
+        const auto& environment_map = world_ptr->resource<FrameEnvironmentMap>();
         const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
         ASSIGN_OR_RETURN(auto albedo, ctx.sampled(g_albedo));
         ASSIGN_OR_RETURN(auto normal, ctx.sampled(g_normal));
@@ -409,6 +417,15 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         );
         ubo.ambient_color =
           glm::vec4(environment.ambient_color, environment.ambient_intensity);
+        ubo.sh_irradiance = environment_map.sh_irradiance;
+        ubo.env_cubemap_tex =
+          environment_map.valid ? environment_map.cubemap.texture : UINT32_MAX;
+        ubo.env_cubemap_sampler =
+          environment_map.valid ? environment_map.cubemap.sampler : UINT32_MAX;
+        ubo.env_max_mip = environment_map.valid ? environment_map.max_mip : 0.f;
+        ubo.env_intensity = environment_map.valid ? environment_map.intensity : 1.f;
+        ubo.env_rotation =
+          environment_map.valid ? environment_map.rotation : glm::vec4(1.f, 0.f, 0.f, 0.f);
         ubo.shadow_bias = lights.shadow_bias;
         ubo.shadow_texel = 1.f / float(std::max(shadow_resolutions[0], 1u));
         ubo.use_shadow = 0;

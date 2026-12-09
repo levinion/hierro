@@ -4,6 +4,7 @@
 #include "hierro/core/time.hpp"
 #include "hierro/core/assets.hpp"
 #include "hierro/core/asset_server.hpp"
+#include "hierro/scene/environment_map.hpp"
 #include "hierro/scene/gltf_loader.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
@@ -214,11 +215,23 @@ hierro::Status ScenePlugin::build(App& app) {
 
   app.world().ensure_resource<Assets<StandardMaterial>>();
   app.world().ensure_resource<Assets<GltfAsset>>();
+  app.world().ensure_resource<Assets<EnvironmentMapAsset>>();
   app.add_event<AssetEvent<GltfAsset>>();
+  app.add_event<AssetEvent<EnvironmentMapAsset>>();
   if (!this->state_) {
     this->state_ = std::make_unique<State>(app.world().registry());
   }
   if (auto* server = app.world().try_resource<AssetServer>(); server) {
+    server->register_loader<EnvironmentMapAsset, EnvironmentMapCpuData>(
+      { ".hdr" },
+      [](const std::filesystem::path& path) -> hierro::StatusOr<EnvironmentMapCpuData> {
+        return load_environment_map_cpu(path);
+      },
+      [](World& world, EnvironmentMapCpuData&& data, Handle<EnvironmentMapAsset> handle)
+        -> hierro::StatusOr<EnvironmentMapAsset> {
+        return commit_environment_map(world, std::move(data), handle);
+      }
+    );
     server->register_loader<GltfAsset, GltfLoadJob>(
       { ".gltf", ".glb" },
       [](const std::filesystem::path& path) -> hierro::StatusOr<GltfLoadJob> {

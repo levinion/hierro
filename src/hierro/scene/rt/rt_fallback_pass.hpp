@@ -23,9 +23,14 @@ struct alignas(16) RtFallbackUbo {
   glm::vec4 background_color { 0.08f, 0.10f, 0.14f, 1.f };
   glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.1f, 100.f };
   glm::vec4 params2 { 32.f, 0.f, 0.f, 0.f }; // max trace steps, reserved
+  uint32_t env_cubemap_tex = UINT32_MAX;
+  uint32_t env_cubemap_sampler = UINT32_MAX;
+  float env_max_mip = 0.f;
+  float env_intensity = 1.f;
+  glm::vec4 env_rotation { 1.f, 0.f, 0.f, 0.f };
 };
 
-static_assert(sizeof(RtFallbackUbo) == 256);
+static_assert(sizeof(RtFallbackUbo) == 288);
 
 struct RtFallbackPush {
   GpuAddress instances = 0;
@@ -51,6 +56,7 @@ inline RtFallbackUbo make_rt_fallback_ubo(
   const FrameCamera& camera,
   const FrameLights& lights,
   const Environment& environment,
+  const FrameEnvironmentMap& environment_map,
   uint32_t frame,
   const glm::vec4& params0,
   const glm::vec4& params1,
@@ -66,6 +72,13 @@ inline RtFallbackUbo make_rt_fallback_ubo(
   ubo.sun_dir = glm::vec4(-normalized.x, -normalized.y, -normalized.z, 0.f);
   ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
   ubo.background_color = glm::vec4(environment.background_color, 1.f);
+  if (environment_map.valid) {
+    ubo.env_cubemap_tex = environment_map.cubemap.texture;
+    ubo.env_cubemap_sampler = environment_map.cubemap.sampler;
+    ubo.env_max_mip = environment_map.max_mip;
+    ubo.env_intensity = environment_map.intensity;
+    ubo.env_rotation = environment_map.rotation;
+  }
   const auto extent = ctx.extent();
   ubo.screen = glm::vec4(
     1.f / float(std::max(extent.width, 1u)),

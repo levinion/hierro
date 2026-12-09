@@ -2,6 +2,7 @@
 #include "hierro/scene/animation/animation_plugin.hpp"
 #include "hierro/core/change_tracking.hpp"
 #include "hierro/scene/components.hpp"
+#include "hierro/scene/environment_map.hpp"
 #include "hierro/scene/scene.hpp"
 #include "hierro/render/geometry.hpp"
 #include "hierro/render/texture.hpp"
@@ -66,6 +67,42 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   frame_camera.layers = camera.layers;
   registry.ctx().insert_or_assign<FrameCamera>(std::move(frame_camera));
 
+  const auto resolve_environment_map = [&](entt::entity entity) -> FrameEnvironmentMap {
+    FrameEnvironmentMap result;
+    const auto* component = registry.try_get<EnvironmentMap>(entity);
+    if (!component || !component->asset.valid()) {
+      return result;
+    }
+    const auto* assets = registry.ctx().find<Assets<EnvironmentMapAsset>>();
+    const auto* asset = assets ? assets->get(component->asset) : nullptr;
+    if (!asset || !asset->cubemap.valid()) {
+      return result;
+    }
+    auto* texture = resources.get(asset->cubemap);
+    if (!texture) {
+      return result;
+    }
+    auto handles = texture->handles();
+    if (!handles) {
+      return result;
+    }
+    result.cubemap = *handles;
+    result.sh_irradiance = asset->sh_irradiance;
+    result.max_mip = float(asset->mip_levels > 0 ? asset->mip_levels - 1u : 0u);
+    result.intensity = component->intensity;
+    result.rotation = glm::vec4(
+      std::cos(component->rotation_radians),
+      std::sin(component->rotation_radians),
+      0.f,
+      0.f
+    );
+    result.valid = true;
+    return result;
+  };
+
+  auto primary_environment_map = resolve_environment_map(camera_entity);
+  registry.ctx().insert_or_assign<FrameEnvironmentMap>(std::move(primary_environment_map));
+
   FrameSecondaryCameras secondary_cameras;
   for (auto entity : registry.view<const Camera>()) {
     const auto& secondary_camera = registry.get<Camera>(entity);
@@ -97,6 +134,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     frame.far_plane = secondary_camera.far_plane;
     frame.aspect_ratio = secondary_aspect;
     frame.layers = secondary_camera.layers;
+    frame.environment = resolve_environment_map(entity);
     secondary_cameras.cameras.push_back(std::move(frame));
   }
   std::stable_sort(

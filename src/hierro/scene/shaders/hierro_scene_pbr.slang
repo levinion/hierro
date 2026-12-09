@@ -355,3 +355,63 @@ float3 ambient_lighting(
 ) {
   return albedo * (1.0 - metallic) * ambient_color * ambient_intensity;
 }
+
+float3 rotate_environment_y(float3 direction, float4 rotation) {
+  const float c = rotation.x;
+  const float s = rotation.y;
+  return float3(c * direction.x + s * direction.z, direction.y, -s * direction.x + c * direction.z);
+}
+
+float3 eval_sh9(float3 normal, float4 sh[9]) {
+  const float3 x = float3(normal.x, normal.y, normal.z);
+  float3 result = sh[0].rgb;
+  result += sh[1].rgb * (0.488603 * x.y);
+  result += sh[2].rgb * (0.488603 * x.z);
+  result += sh[3].rgb * (0.488603 * x.x);
+  result += sh[4].rgb * (1.092548 * x.x * x.y);
+  result += sh[5].rgb * (1.092548 * x.y * x.z);
+  result += sh[6].rgb * (0.315392 * (3.0 * x.z * x.z - 1.0));
+  result += sh[7].rgb * (1.092548 * x.x * x.z);
+  result += sh[8].rgb * (0.546274 * (x.x * x.x - x.y * x.y));
+  return result;
+}
+
+float3 ibl_lighting(
+  float3 albedo,
+  float metallic,
+  float roughness,
+  float3 f0,
+  float3 normal,
+  float3 view_dir,
+  float4 sh_irradiance[9],
+  uint env_cubemap_tex,
+  uint env_cubemap_sampler,
+  float env_max_mip,
+  float env_intensity,
+  float4 env_rotation
+) {
+  const float3 rotated_normal = rotate_environment_y(normal, env_rotation);
+  const float3 reflected = reflect(-view_dir, normal);
+  const float3 rotated_reflected = rotate_environment_y(reflected, env_rotation);
+  const float ndotv = saturate(dot(normal, view_dir));
+  const float3 specular_energy = saturate(env_brdf_approx(f0, roughness, ndotv));
+  const float3 diffuse_energy = saturate(float3(1.0, 1.0, 1.0) - specular_energy);
+  const float3 irradiance = max(eval_sh9(rotated_normal, sh_irradiance), float3(0.0));
+  const float3 diffuse =
+    irradiance * albedo * (1.0 - metallic) * diffuse_energy;
+
+  const float3 sampled = hierro_texture_cube(env_cubemap_tex)
+                           .SampleLevel(
+                             hierro_sampler(env_cubemap_sampler),
+                             rotated_reflected,
+                             roughness * env_max_mip
+                           )
+                           .rgb;
+  const float3 specular_single = sampled * env_brdf_approx(f0, roughness, ndotv);
+  const float e_ss = env_brdf_approx(float3(1.0, 1.0, 1.0), roughness, ndotv).x;
+  const float e_ms = saturate(1.0 - e_ss);
+  const float3 f_avg = f0 + (1.0 - f0) / 21.0;
+  const float3 specular_multi =
+    specular_single * f_avg / max(1.0 - e_ms * f_avg, 1e-4);
+  return (diffuse + specular_single + specular_multi) * env_intensity;
+}

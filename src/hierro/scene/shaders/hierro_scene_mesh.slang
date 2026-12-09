@@ -18,6 +18,12 @@ struct SceneFrameUbo {
   float4 light_dir;
   float4 light_color;
   float4 ambient_color; // rgb = ambient color, a = ambient intensity
+  float4 sh_irradiance[9];
+  uint env_cubemap_tex;
+  uint env_cubemap_sampler;
+  float env_max_mip;
+  float env_intensity;
+  float4 env_rotation; // x = cos(rot), y = sin(rot)
   float shadow_bias;
   uint local_light_count;
   uint apply_tonemap;
@@ -207,13 +213,31 @@ float4 shade_fragment(SceneFrameUbo frame, SceneDrawUbo draw, VSOutput input, fl
     frame.diffuse_model
   );
 
-  const float3 ambient = ambient_lighting(
-    albedo.rgb,
-    metallic,
-    frame.ambient_color.rgb,
-    frame.ambient_color.a
-  );
-  float3 hdr = ambient + direct + draw.emissive.rgb + draw.emissive_add.rgb;
+  float3 indirect;
+  if (frame.env_cubemap_tex != 0xffffffffu) {
+    indirect = ibl_lighting(
+      albedo.rgb,
+      metallic,
+      roughness,
+      f0,
+      normal,
+      view_dir,
+      frame.sh_irradiance,
+      frame.env_cubemap_tex,
+      frame.env_cubemap_sampler,
+      frame.env_max_mip,
+      frame.env_intensity,
+      frame.env_rotation
+    );
+  } else {
+    indirect = ambient_lighting(
+      albedo.rgb,
+      metallic,
+      frame.ambient_color.rgb,
+      frame.ambient_color.a
+    );
+  }
+  float3 hdr = indirect + direct + draw.emissive.rgb + draw.emissive_add.rgb;
   if (frame.cascades.debug != 0u && frame.cascades.count > 0u) {
     hdr = lerp(hdr, cascade_debug_color(frame.cascades, frame.view, input.world_pos) * 0.6, 0.15);
   }

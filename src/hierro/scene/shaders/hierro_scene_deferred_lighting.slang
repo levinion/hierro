@@ -10,6 +10,12 @@ struct DeferredLightingUbo {
   float4 light_color;
   float4 clear_color;
   float4 ambient_color; // rgb = ambient color, a = ambient intensity
+  float4 sh_irradiance[9];
+  uint env_cubemap_tex;
+  uint env_cubemap_sampler;
+  float env_max_mip;
+  float env_intensity;
+  float4 env_rotation; // x = cos(rot), y = sin(rot)
   float shadow_bias;
   float shadow_texel;
   uint use_shadow;
@@ -17,6 +23,7 @@ struct DeferredLightingUbo {
   uint apply_tonemap;
   uint diffuse_model;
   uint pad0;
+  uint pad1;
   LocalLightData local_lights[32];
   CascadeData cascades;
 };
@@ -131,21 +138,39 @@ Push push;
     ubo.diffuse_model
   );
 
-  float3 ambient = ambient_lighting(
-    albedo,
-    metallic,
-    ubo.ambient_color.rgb,
-    ubo.ambient_color.a
-  );
+  float3 indirect;
+  if (ubo.env_cubemap_tex != 0xffffffffu) {
+    indirect = ibl_lighting(
+      albedo,
+      metallic,
+      roughness,
+      f0,
+      normal,
+      view_dir,
+      ubo.sh_irradiance,
+      ubo.env_cubemap_tex,
+      ubo.env_cubemap_sampler,
+      ubo.env_max_mip,
+      ubo.env_intensity,
+      ubo.env_rotation
+    );
+  } else {
+    indirect = ambient_lighting(
+      albedo,
+      metallic,
+      ubo.ambient_color.rgb,
+      ubo.ambient_color.a
+    );
+  }
   float ao = 1.0;
   float3 ao_rgb = float3(1.0, 1.0, 1.0);
   if ((push.ao_flags & 1u) != 0u) {
     ao = hierro_texture(push.ao_tex)
            .SampleLevel(hierro_sampler(push.ao_samp), input.uv, 0.0).r;
     ao_rgb = (push.ao_flags & 2u) != 0u ? gtao_multi_bounce(ao, albedo) : float3(ao, ao, ao);
-    ambient *= ao_rgb;
+    indirect *= ao_rgb;
   }
-  float3 hdr = ambient + direct + emissive_mask.rgb;
+  float3 hdr = indirect + direct + emissive_mask.rgb;
   if ((push.ao_flags & 4u) != 0u) {
     hdr = float3(ao, ao, ao);
   }

@@ -14,6 +14,11 @@ struct RayTraceUbo {
   float4 background_color;
   float4 params; // max_bounces, spp, accum_frames, history_valid
   float4 params1; // frame, width, height, local_light_count
+  uint env_cubemap_tex;
+  uint env_cubemap_sampler;
+  float env_max_mip;
+  float env_intensity;
+  float4 env_rotation; // x = cos(rot), y = sin(rot)
   LocalLightData local_lights[256];
 };
 
@@ -51,6 +56,26 @@ struct Rng {
     return normalize(normal * z + tangent * cos(phi) * radial + bitangent * sin(phi) * radial);
   }
 };
+
+float3 rotate_rt_y(float3 direction, float4 rotation) {
+  const float c = rotation.x;
+  const float s = rotation.y;
+  return float3(c * direction.x + s * direction.z, direction.y, -s * direction.x + c * direction.z);
+}
+
+float3 environment_radiance(RayTraceUbo ubo, float3 direction) {
+  if (ubo.env_cubemap_tex != 0xffffffffu) {
+    return hierro_texture_cube(ubo.env_cubemap_tex)
+             .SampleLevel(
+               hierro_sampler(ubo.env_cubemap_sampler),
+               rotate_rt_y(direction, ubo.env_rotation),
+               0.0
+             )
+             .rgb
+      * ubo.env_intensity;
+  }
+  return ubo.background_color.rgb;
+}
 
 float3 sun_direction_soft(inout Rng rng, float angular_radius) {
   const float3 sun = normalize(push.ubo->sun_direction.xyz);
@@ -185,7 +210,7 @@ float3 trace_path(float3 origin, float3 direction, inout Rng rng) {
       ray_origin = hit.position + ray_direction * 0.0005;
     }
     if (!found) {
-      radiance += throughput * ubo.background_color.rgb;
+      radiance += throughput * environment_radiance(ubo, ray_direction);
       break;
     }
 

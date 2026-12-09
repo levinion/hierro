@@ -26,6 +26,12 @@ struct alignas(16) SceneFrameUbo {
   glm::vec4 light_dir { 0.f, 0.f, 1.f, 0.f };
   glm::vec4 light_color { 1.f };
   glm::vec4 ambient_color { 1.f, 1.f, 1.f, 0.25f };
+  std::array<glm::vec4, 9> sh_irradiance {};
+  uint32_t env_cubemap_tex = UINT32_MAX;
+  uint32_t env_cubemap_sampler = UINT32_MAX;
+  float env_max_mip = 0.f;
+  float env_intensity = 1.f;
+  glm::vec4 env_rotation { 1.f, 0.f, 0.f, 0.f };
   float shadow_bias = 0.0005f;
   uint32_t local_light_count = 0;
   uint32_t apply_tonemap = 0;
@@ -34,7 +40,7 @@ struct alignas(16) SceneFrameUbo {
   alignas(16) CascadeUboData cascades {};
 };
 
-static_assert(sizeof(SceneFrameUbo) == 2608);
+static_assert(sizeof(SceneFrameUbo) == 2784);
 
 struct alignas(16) SceneDrawUbo {
   glm::mat4 model { 1.f };
@@ -140,6 +146,7 @@ inline void fill_scene_frame_ubo(
   const FrameCamera& camera,
   const FrameLights& lights,
   const Environment& environment,
+  const FrameEnvironmentMap& environment_map,
   const FrameShadowCascades* cascades,
   uint32_t active_cascades,
   const std::array<uint32_t, FrameShadowCascades::kMaxCascades>& resolutions,
@@ -153,6 +160,15 @@ inline void fill_scene_frame_ubo(
   frame.light_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
   frame.ambient_color =
     glm::vec4(environment.ambient_color, environment.ambient_intensity);
+  frame.sh_irradiance = environment_map.sh_irradiance;
+  frame.env_cubemap_tex =
+    environment_map.valid ? environment_map.cubemap.texture : UINT32_MAX;
+  frame.env_cubemap_sampler =
+    environment_map.valid ? environment_map.cubemap.sampler : UINT32_MAX;
+  frame.env_max_mip = environment_map.valid ? environment_map.max_mip : 0.f;
+  frame.env_intensity = environment_map.valid ? environment_map.intensity : 1.f;
+  frame.env_rotation =
+    environment_map.valid ? environment_map.rotation : glm::vec4(1.f, 0.f, 0.f, 0.f);
   frame.shadow_bias = lights.shadow_bias;
   frame.local_light_count =
     static_cast<uint32_t>(std::min<size_t>(lights.local_lights.size(), kFallbackLocalLights));

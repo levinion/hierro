@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/scene/components.hpp"
+#include "hierro/scene/environment_map.hpp"
 #include "hierro/scene/transform_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/fly_camera_plugin.hpp"

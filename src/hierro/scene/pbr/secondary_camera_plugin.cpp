@@ -21,9 +21,14 @@ namespace {
     glm::mat4 inv_view_proj { 1.f };
     glm::vec4 camera_pos { 0.f };
     glm::vec4 background_color { 0.08f, 0.10f, 0.14f, 1.f };
+    uint32_t env_cubemap_tex = UINT32_MAX;
+    uint32_t env_cubemap_sampler = UINT32_MAX;
+    float env_intensity = 1.f;
+    float pad0 = 0.f;
+    glm::vec4 env_rotation { 1.f, 0.f, 0.f, 0.f };
   };
 
-  static_assert(sizeof(SecondarySkyUbo) == 96);
+  static_assert(sizeof(SecondarySkyUbo) == 128);
 
   struct SecondarySkyPush {
     GpuAddress ubo = 0;
@@ -182,6 +187,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
             camera,
             *lights,
             *environment,
+            frame->environment,
             cascades,
             active_cascades,
             shadow_resolutions,
@@ -318,6 +324,12 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
           ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
           ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
           ubo.background_color = glm::vec4(environment->background_color, 1.f);
+          if (frame->environment.valid) {
+            ubo.env_cubemap_tex = frame->environment.cubemap.texture;
+            ubo.env_cubemap_sampler = frame->environment.cubemap.sampler;
+            ubo.env_intensity = frame->environment.intensity;
+            ubo.env_rotation = frame->environment.rotation;
+          }
           ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(SecondarySkyPush { ubo_address });
           ctx.draw(3);

@@ -183,6 +183,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       const auto& draws = world_ptr->resource<FrameDraws>();
       const auto& visible_draws = world_ptr->resource<VisibleDraws>();
       const auto& environment = world_ptr->resource<Environment>();
+      const auto& environment_map = world_ptr->resource<FrameEnvironmentMap>();
       const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
       const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
       const bool use_indirect = indirect && indirect->active && indirect->max_draws > 0;
@@ -208,6 +209,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         camera,
         lights,
         environment,
+        environment_map,
         cascades,
         active_cascades,
         shadow_resolutions,

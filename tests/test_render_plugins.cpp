@@ -1985,6 +1985,243 @@ hierro::Status run_scene_resource_gc() {
   return hierro::Ok();
 }
 
+std::vector<float> make_split_hdr(uint32_t width, uint32_t height) {
+  std::vector<float> pixels(size_t(width) * height * 4u);
+  for (uint32_t y = 0; y < height; ++y) {
+    const bool upper = y < height / 2;
+    const glm::vec3 color = upper ? glm::vec3(1.8f, 0.9f, 0.15f) : glm::vec3(0.02f, 0.15f, 0.8f);
+    for (uint32_t x = 0; x < width; ++x) {
+      const size_t index = (size_t(y) * width + x) * 4u;
+      pixels[index + 0] = color.x;
+      pixels[index + 1] = color.y;
+      pixels[index + 2] = color.z;
+      pixels[index + 3] = 1.f;
+    }
+  }
+  return pixels;
+}
+
+hierro::Status setup_environment_scene(hierro::World& world, bool metal) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("environment IBL test requires RenderPlugin");
+  }
+  ASSIGN_OR_RETURN(
+    auto sphere,
+    render->resources().add_mesh("environment_sphere", hierro::MeshData::sphere())
+  );
+  auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial material;
+  material.base_color = { 1.f, 1.f, 1.f, 1.f };
+  material.metallic = metal ? 1.f : 0.f;
+  material.roughness = metal ? 0.05f : 0.5f;
+  world.spawn(
+    hierro::Transform { .scale = { 0.9f, 0.9f, 0.9f } },
+    hierro::MeshRenderer { sphere, materials.add(material), true }
+  );
+  const auto camera = world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  auto& environment = world.resource<hierro::Environment>();
+  environment.ambient_intensity = 0.f;
+  environment.background_color = { 0.f, 0.f, 0.f };
+  hierro::DirectionalLight directional;
+  directional.intensity = 0.f;
+  directional.cast_shadows = false;
+  world.spawn(directional);
+
+  constexpr uint32_t HDRI_W = 16;
+  constexpr uint32_t HDRI_H = 8;
+  const auto pixels = make_split_hdr(HDRI_W, HDRI_H);
+  ASSIGN_OR_RETURN(
+    auto environment_asset,
+    hierro::add_environment_map_from_equirectangular(
+      world,
+      HDRI_W,
+      HDRI_H,
+      pixels,
+      16
+    )
+  );
+  world.registry().emplace<hierro::EnvironmentMap>(
+    camera,
+    hierro::EnvironmentMap { environment_asset, 1.f, 0.f }
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_environment_sh9() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    constexpr uint32_t W = 8;
+    constexpr uint32_t H = 4;
+    std::vector<float> pixels(size_t(W) * H * 4u, 1.f);
+    ASSIGN_OR_RETURN(
+      auto handle,
+      hierro::add_environment_map_from_equirectangular(world, W, H, pixels, 8)
+    );
+    auto* assets = world.try_resource<hierro::Assets<hierro::EnvironmentMapAsset>>();
+    const auto* asset = assets ? assets->get(handle) : nullptr;
+    test::check(asset != nullptr, "programmatic environment map is registered");
+    if (!asset) {
+      return hierro::Internal("environment map asset is missing");
+    }
+    test::check(
+      std::abs(asset->sh_irradiance[0].x - 1.f) < 0.02f
+        && std::abs(asset->sh_irradiance[0].y - 1.f) < 0.02f
+        && std::abs(asset->sh_irradiance[0].z - 1.f) < 0.02f,
+      "uniform white HDRI projects to unit L2 SH irradiance"
+    );
+    bool higher_bands_zero = true;
+    for (size_t band = 1; band < asset->sh_irradiance.size(); ++band) {
+      higher_bands_zero = higher_bands_zero
+        && std::abs(asset->sh_irradiance[band].x) < 0.02f
+        && std::abs(asset->sh_irradiance[band].y) < 0.02f
+        && std::abs(asset->sh_irradiance[band].z) < 0.02f;
+    }
+    test::check(higher_bands_zero, "uniform HDRI has zero L2 SH higher bands");
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.update());
+  return hierro::Ok();
+}
+
+hierro::Status run_environment_specular(bool deferred) {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  if (deferred) {
+    app.add_plugin<hierro::ScenePlugin>();
+    app.add_plugin<hierro::TransformPlugin>();
+    hierro::DeferredPbrConfig config;
+    config.target = color;
+    config.hdr_target = false;
+    app.add_plugin<hierro::DeferredPbrPlugin>(config);
+  } else {
+    add_scene_render_plugins(app, color);
+  }
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    return setup_environment_scene(world, true);
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  const size_t center = (size_t(32) * snapshot.width + 32) * 4;
+  const int luma = int(snapshot.pixels[center]) + int(snapshot.pixels[center + 1])
+    + int(snapshot.pixels[center + 2]);
+  test::check(
+    luma > 20,
+    deferred ? "deferred metallic sphere samples prefiltered HDRI"
+             : "forward metallic sphere samples prefiltered HDRI"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_environment_diffuse(bool deferred) {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  if (deferred) {
+    app.add_plugin<hierro::ScenePlugin>();
+    app.add_plugin<hierro::TransformPlugin>();
+    hierro::DeferredPbrConfig config;
+    config.target = color;
+    config.hdr_target = false;
+    app.add_plugin<hierro::DeferredPbrPlugin>(config);
+  } else {
+    add_scene_render_plugins(app, color);
+  }
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    return setup_environment_scene(world, false);
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  const auto sample = [&snapshot](uint32_t x, uint32_t y) {
+    const size_t index = (size_t(y) * snapshot.width + x) * 4;
+    return std::array<int, 3> {
+      int(snapshot.pixels[index]),
+      int(snapshot.pixels[index + 1]),
+      int(snapshot.pixels[index + 2]),
+    };
+  };
+  const auto top = sample(32, 24);
+  const auto bottom = sample(32, 40);
+  test::check(
+    top[0] > top[2] + 5 && bottom[2] > bottom[0] + 5,
+    deferred ? "deferred dielectric receives warm-top/cool-bottom SH irradiance"
+             : "forward dielectric receives warm-top/cool-bottom SH irradiance"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_environment_skybox() {
+  constexpr uint32_t W = 64, H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.5f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  add_scene_render_plugins(app, color, false, true);
+  entt::entity camera_entity = entt::null;
+  app.add_system(hierro::Stage::Startup, [&camera_entity](hierro::World& world) -> hierro::Status {
+    camera_entity = world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+      hierro::Camera {},
+      hierro::Skybox {}
+    );
+    auto& environment = world.resource<hierro::Environment>();
+    environment.background_color = { 0.8f, 0.02f, 0.02f };
+    environment.ambient_intensity = 0.f;
+    hierro::DirectionalLight directional;
+    directional.intensity = 0.f;
+    directional.cast_shadows = false;
+    world.spawn(directional);
+
+    constexpr uint32_t HDRI_W = 8;
+    constexpr uint32_t HDRI_H = 4;
+    std::vector<float> pixels(size_t(HDRI_W) * HDRI_H * 4u);
+    for (size_t texel = 0; texel < pixels.size(); texel += 4) {
+      pixels[texel + 0] = 0.05f;
+      pixels[texel + 1] = 0.2f;
+      pixels[texel + 2] = 0.9f;
+      pixels[texel + 3] = 1.f;
+    }
+    ASSIGN_OR_RETURN(
+      auto handle,
+      hierro::add_environment_map_from_equirectangular(world, HDRI_W, HDRI_H, pixels, 8)
+    );
+    world.registry().emplace<hierro::EnvironmentMap>(
+      camera_entity,
+      hierro::EnvironmentMap { handle, 1.f, 0.f }
+    );
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.update());
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  ASSIGN_OR_RETURN(auto with_hdri, render->get_renderer().snapshot(color));
+  const size_t center = (size_t(32) * with_hdri.width + 32) * 4;
+  test::check(
+    with_hdri.pixels[center + 2] > with_hdri.pixels[center] + 20,
+    "skybox samples the EnvironmentMap HDRI"
+  );
+
+  app.world().registry().remove<hierro::EnvironmentMap>(camera_entity);
+  RETURN_IF_ERROR(app.update());
+  ASSIGN_OR_RETURN(auto fallback, render->get_renderer().snapshot(color));
+  test::check(
+    fallback.pixels[center] > fallback.pixels[center + 2] + 20,
+    "skybox falls back to background_color when EnvironmentMap is removed"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -1996,6 +2233,12 @@ int main() {
   EXIT_IF_ERROR(run_forward_pbr_plugin());
   EXIT_IF_ERROR(run_runtime_toggles());
   EXIT_IF_ERROR(run_flat_ambient());
+  EXIT_IF_ERROR(run_environment_sh9());
+  EXIT_IF_ERROR(run_environment_specular(false));
+  EXIT_IF_ERROR(run_environment_specular(true));
+  EXIT_IF_ERROR(run_environment_diffuse(false));
+  EXIT_IF_ERROR(run_environment_diffuse(true));
+  EXIT_IF_ERROR(run_environment_skybox());
   EXIT_IF_ERROR(run_point_light());
   EXIT_IF_ERROR(run_skybox());
   EXIT_IF_ERROR(run_default_plugins_headless());

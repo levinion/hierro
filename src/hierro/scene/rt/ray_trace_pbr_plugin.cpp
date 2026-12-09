@@ -28,11 +28,16 @@ namespace {
     glm::vec4 background_color { 0.08f, 0.10f, 0.14f, 1.f };
     glm::vec4 params { 2.f, 1.f, 1.f, 0.f };
     glm::vec4 params1 { 0.f, 800.f, 600.f, 0.f };
+    uint32_t env_cubemap_tex = UINT32_MAX;
+    uint32_t env_cubemap_sampler = UINT32_MAX;
+    float env_max_mip = 0.f;
+    float env_intensity = 1.f;
+    glm::vec4 env_rotation { 1.f, 0.f, 0.f, 0.f };
     std::array<LocalLightData, FrameLights::kMaxLocalLights> local_lights {};
   };
 
-  static_assert(sizeof(RayTraceUbo) == 16624);
-  static_assert(offsetof(RayTraceUbo, local_lights) == 240);
+  static_assert(sizeof(RayTraceUbo) == 16656);
+  static_assert(offsetof(RayTraceUbo, local_lights) == 272);
 
   struct RayTracePush {
     GpuAddress instances = 0;
@@ -72,7 +77,11 @@ namespace {
     return hash;
   }
 
-  uint64_t lighting_signature(const FrameLights& lights, const Environment& environment) {
+  uint64_t lighting_signature(
+    const FrameLights& lights,
+    const Environment& environment,
+    const FrameEnvironmentMap& environment_map
+  ) {
     uint64_t hash = 1469598103934665603ull;
     hash = hash_value(hash, lights.directional_dir);
     hash = hash_value(hash, lights.directional_color);
@@ -80,6 +89,11 @@ namespace {
     hash = hash_value(hash, environment.ambient_color);
     hash = hash_value(hash, environment.ambient_intensity);
     hash = hash_value(hash, environment.background_color);
+    hash = hash_value(hash, environment_map.valid);
+    hash = hash_value(hash, environment_map.cubemap.texture);
+    hash = hash_value(hash, environment_map.cubemap.sampler);
+    hash = hash_value(hash, environment_map.intensity);
+    hash = hash_value(hash, environment_map.rotation);
     return hash;
   }
 
@@ -205,6 +219,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
         const auto& camera = world_ptr->resource<FrameCamera>();
         const auto& lights = world_ptr->resource<FrameLights>();
         const auto& environment = world_ptr->resource<Environment>();
+        const auto& environment_map = world_ptr->resource<FrameEnvironmentMap>();
         auto& settings = world_ptr->resource<RayTraceSettings>();
         auto& data = world_ptr->ensure_resource<SceneRayTracingData>();
         auto& stats = world_ptr->ensure_resource<RayTraceStats>();
@@ -212,7 +227,8 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
         const uint32_t width = std::max(extent.width, 1u);
         const uint32_t height = std::max(extent.height, 1u);
         const uint64_t next_camera = camera_signature(camera, width, height);
-        const uint64_t next_lighting = lighting_signature(lights, environment);
+        const uint64_t next_lighting =
+          lighting_signature(lights, environment, environment_map);
         uint64_t next_scene = hash_value(
           hash_value(1469598103934665603ull, data.instances_buffer),
           data.instance_count
@@ -262,6 +278,13 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
         ubo.sun_direction = glm::vec4(sun_dir, settings.sun_angular_radius);
         ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
         ubo.background_color = glm::vec4(environment.background_color, 1.f);
+        if (environment_map.valid) {
+          ubo.env_cubemap_tex = environment_map.cubemap.texture;
+          ubo.env_cubemap_sampler = environment_map.cubemap.sampler;
+          ubo.env_max_mip = environment_map.max_mip;
+          ubo.env_intensity = environment_map.intensity;
+          ubo.env_rotation = environment_map.rotation;
+        }
         ubo.params = glm::vec4(
           float(std::clamp(settings.max_bounces, 1u, 4u)),
           float(std::clamp(settings.samples_per_pixel, 1u, 4u)),
