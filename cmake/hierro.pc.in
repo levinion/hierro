@@ -1,0 +1,11 @@
+prefix=@HIERRO_PC_PREFIX@
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: @HIERRO_PC_NAME@
+Description: @HIERRO_PC_DESCRIPTION@
+Version: @PROJECT_VERSION@
+Requires: @HIERRO_PC_REQUIRES@
+Libs: -L${libdir} @HIERRO_PC_LIBS@
+Cflags: -I${includedir} @HIERRO_PC_CFLAGS@

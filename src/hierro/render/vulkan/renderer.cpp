@@ -107,10 +107,18 @@ Renderer::init(std::shared_ptr<SurfaceProvider> provider) {
 
 hierro::StatusOr<std::unique_ptr<Renderer>>
 Renderer::init_headless(Extent2D extent, Format format) {
+  GpuHeadlessDesc desc;
+  desc.extent = extent;
+  desc.format = format;
+  return RendererInternal::init_headless(desc);
+}
+
+hierro::StatusOr<std::unique_ptr<Renderer>>
+RendererInternal::init_headless(const GpuHeadlessDesc& desc) {
   std::unique_ptr<Renderer> renderer(new Renderer());
-  renderer->impl_ = std::make_unique<Impl>();
+  renderer->impl_ = std::make_unique<Renderer::Impl>();
   auto& impl = *renderer->impl_;
-  ASSIGN_OR_RETURN(impl.gpu, GpuContext::init_headless(extent, format));
+  ASSIGN_OR_RETURN(impl.gpu, GpuContext::init_headless(desc));
   ASSIGN_OR_RETURN(impl.descriptors, DescriptorBackend::create(*impl.gpu));
   impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu);
   RETURN_IF_ERROR(impl.scheduler->init());

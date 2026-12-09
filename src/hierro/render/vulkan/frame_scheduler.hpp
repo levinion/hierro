@@ -20,6 +20,22 @@ namespace hierro {
 
 class RenderGraph;
 
+struct ExternalRenderTarget {
+  vk::Image image {};
+  vk::ImageView image_view {};
+  vk::Format format = vk::Format::eB8G8R8A8Unorm;
+  Extent2D extent {};
+  vk::ImageLayout initial_layout = vk::ImageLayout::eUndefined;
+  vk::ImageLayout final_layout = vk::ImageLayout::eGeneral;
+  uint32_t foreign_queue_family = VK_QUEUE_FAMILY_IGNORED;
+};
+
+struct ExternalRenderSync {
+  std::span<const vk::SemaphoreSubmitInfo> wait_semaphores {};
+  std::span<const vk::SemaphoreSubmitInfo> signal_semaphores {};
+  bool wait_idle = false;
+};
+
 // Owns frame pacing, swapchain presentation and per-frame transient uploads.
 class FrameScheduler {
 public:
@@ -52,6 +68,11 @@ public:
   );
   void finish_gpu_timings();
   hierro::Status render_frame(RenderGraph& graph);
+  hierro::Status render_frame_to_external(
+    RenderGraph& graph,
+    const ExternalRenderTarget& target,
+    const ExternalRenderSync& sync = {}
+  );
   hierro::Status recreate_swapchain(RenderGraph& graph);
   hierro::StatusOr<GpuAddress> alloc_transient(const void* data, size_t size, size_t align);
 

@@ -2,6 +2,7 @@
 #include "hierro/render/vulkan/render_graph_internal.hpp"
 #include "hierro/render/vulkan/swapchain.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
+#include "hierro/render/vulkan/image.hpp"
 #include "hierro/render/renderer.hpp"
 #include <format>
 #include <limits>
@@ -626,6 +627,97 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
   }
   if (this->gpu_timings_supported()) {
     this->collect_gpu_timings(this->frame_index_);
+  }
+  this->frame_index_ = (this->frame_index_ + 1) % MAX_FRAMES_IN_FLIGHT;
+  return hierro::Ok();
+}
+
+hierro::Status FrameScheduler::render_frame_to_external(
+  RenderGraph& graph,
+  const ExternalRenderTarget& target,
+  const ExternalRenderSync& sync
+) {
+  if (this->unusable_) {
+    return hierro::FailedPrecondition(
+      "renderer cannot continue after a failed frame: " + this->unusable_reason_
+    );
+  }
+  if (
+    !target.image || !target.image_view || target.format == vk::Format::eUndefined
+    || target.extent.width == 0 || target.extent.height == 0
+  ) {
+    return hierro::InvalidArgument(
+      "render_frame_to_external: image, view, format and non-zero extent are required"
+    );
+  }
+  if (this->command_buffers_.empty() || this->in_flight_fences_.empty()) {
+    return hierro::NotInitialized("render_frame_to_external: renderer not initialized");
+  }
+  RETURN_IF_ERROR(this->begin_frame("render_frame_to_external"));
+
+  auto view_info = vk::ImageViewCreateInfo()
+                     .setImage(target.image)
+                     .setViewType(vk::ImageViewType::e2D)
+                     .setFormat(target.format)
+                     .setSubresourceRange(
+                       { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }
+                     );
+  ASSIGN_OR_RETURN(
+    auto external_image,
+    Image::borrow_external(*this->gpu_, target.image, target.image_view, view_info)
+  );
+  const RenderGraphExternalTarget graph_target {
+    target.extent,
+    target.initial_layout,
+    target.final_layout,
+    target.foreign_queue_family,
+  };
+  auto& command_buffer = this->command_buffers_[this->frame_index_];
+  auto execute_status =
+    RenderGraphInternal::get(graph).execute(command_buffer, external_image.get(), &graph_target);
+  if (!execute_status) {
+    return std::unexpected(execute_status.error());
+  }
+
+  auto reset_result =
+    this->gpu_->device->device.resetFences(*this->in_flight_fences_[this->frame_index_]);
+  if (reset_result != vk::Result::eSuccess) {
+    this->mark_unusable("failed to reset frame fence: " + vk::to_string(reset_result));
+    return hierro::DeviceError(this->unusable_reason_);
+  }
+  const auto command_info =
+    vk::CommandBufferSubmitInfo().setCommandBuffer(*command_buffer);
+  auto submit_info =
+    vk::SubmitInfo2()
+      .setCommandBufferInfoCount(1)
+      .setPCommandBufferInfos(&command_info)
+      .setWaitSemaphoreInfoCount(static_cast<uint32_t>(sync.wait_semaphores.size()))
+      .setPWaitSemaphoreInfos(sync.wait_semaphores.data())
+      .setSignalSemaphoreInfoCount(static_cast<uint32_t>(sync.signal_semaphores.size()))
+      .setPSignalSemaphoreInfos(sync.signal_semaphores.data());
+  const auto submit_result =
+    this->gpu_->device->queue.submit2(submit_info, *this->in_flight_fences_[this->frame_index_]);
+  if (submit_result != vk::Result::eSuccess) {
+    this->mark_unusable("failed to submit external frame: " + vk::to_string(submit_result));
+    return hierro::DeviceError(this->unusable_reason_);
+  }
+  this->recording_ = false;
+  this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
+  if (sync.wait_idle) {
+    auto wait_status = this->gpu_->wait_for_fence(
+      *this->in_flight_fences_[this->frame_index_],
+      "render_frame_to_external: submit"
+    );
+    if (!wait_status) {
+      this->mark_unusable(wait_status.error().message);
+      return std::unexpected(wait_status.error());
+    }
+    if (this->occlusion_capacity_ != 0) {
+      this->collect_occlusion_results(this->frame_index_);
+    }
+    if (this->gpu_timings_supported()) {
+      this->collect_gpu_timings(this->frame_index_);
+    }
   }
   this->frame_index_ = (this->frame_index_ + 1) % MAX_FRAMES_IN_FLIGHT;
   return hierro::Ok();

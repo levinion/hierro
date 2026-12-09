@@ -3,7 +3,10 @@
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 #include "hierro/core/status.hpp"
@@ -25,12 +28,20 @@ enum class BindingModel {
 
 struct DeviceSupport;
 
+struct DeviceInitOptions {
+  std::vector<std::string> extra_device_extensions;
+  std::vector<std::string> optional_device_extensions;
+  std::function<bool(vk::PhysicalDevice)> physical_device_selector;
+};
+
 class Device {
 public:
-  Device(Instance& instance, VkSurfaceKHR surface);
+  Device(Instance& instance, VkSurfaceKHR surface, DeviceInitOptions options = {});
   ~Device();
 
   static hierro::StatusOr<std::unique_ptr<Device>> init(Instance& instance, VkSurfaceKHR surface);
+  static hierro::StatusOr<std::unique_ptr<Device>>
+  init(Instance& instance, VkSurfaceKHR surface, DeviceInitOptions options);
   // Selects a physical device first, then lets the host create a surface for
   // that device before logical-device creation.
   static hierro::StatusOr<std::unique_ptr<Device>>
@@ -50,6 +61,7 @@ public:
   // Optional hardware ray-query support (VK_KHR_acceleration_structure + VK_KHR_ray_query).
   bool ray_query_enabled = false;
   bool acceleration_structure_update_after_bind = false;
+  bool has_extension(std::string_view name) const;
   // No-op without debug utils or for a null handle.
   void set_name(vk::ObjectType type, uint64_t handle, std::string_view name) const;
 
@@ -85,7 +97,9 @@ private:
 
   Instance* instance_ = nullptr;
   VkSurfaceKHR surface_ = VK_NULL_HANDLE;
+  DeviceInitOptions options_ {};
   std::unique_ptr<DeviceSupport> support_;
+  std::vector<std::string> enabled_extra_extensions_;
 
   // Core-only extensions live here. Synchronization2, buffer device address,
   // maintenance5 and the descriptor-heap extensions are negotiated per binding

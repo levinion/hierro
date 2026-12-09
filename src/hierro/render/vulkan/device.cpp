@@ -36,6 +36,7 @@ struct DeviceSupport {
   bool synchronization2 = false;
   bool shader_demote_to_helper_invocation = false;
   bool buffer_device_address = false;
+  bool timeline_semaphore = false;
   bool shader_draw_parameters = false;
   bool multi_draw_indirect = false;
   bool draw_indirect_first_instance = false;
@@ -177,6 +178,7 @@ query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceK
   support.synchronization2 = v13.synchronization2 == vk::True;
   support.shader_demote_to_helper_invocation = v13.shaderDemoteToHelperInvocation == vk::True;
   support.buffer_device_address = v12.bufferDeviceAddress == vk::True;
+  support.timeline_semaphore = v12.timelineSemaphore == vk::True;
   support.runtime_descriptor_array = v12.runtimeDescriptorArray == vk::True;
   support.shader_draw_parameters = v11.shaderDrawParameters == vk::True;
   support.multi_draw_indirect = features2.features.multiDrawIndirect == vk::True;
@@ -261,12 +263,18 @@ query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceK
   return support;
 }
 
-Device::Device(Instance& instance, VkSurfaceKHR surface) :
+Device::Device(Instance& instance, VkSurfaceKHR surface, DeviceInitOptions options) :
   instance_(&instance),
-  surface_(surface) {}
+  surface_(surface),
+  options_(std::move(options)) {}
 
 hierro::StatusOr<std::unique_ptr<Device>> Device::init(Instance& instance, VkSurfaceKHR surface) {
-  auto device = std::make_unique<Device>(instance, surface);
+  return Device::init(instance, surface, DeviceInitOptions {});
+}
+
+hierro::StatusOr<std::unique_ptr<Device>>
+Device::init(Instance& instance, VkSurfaceKHR surface, DeviceInitOptions options) {
+  auto device = std::make_unique<Device>(instance, surface, std::move(options));
   RETURN_IF_ERROR(device->pick_physical_device());
   RETURN_IF_ERROR(device->create_logical_device());
   return device;
@@ -326,8 +334,21 @@ hierro::Status Device::pick_physical_device() {
   const bool headless = this->surface_ == VK_NULL_HANDLE;
   std::optional<SelectedDevice> selected;
   for (auto& physical_device : physical_devices) {
+    if (
+      this->options_.physical_device_selector
+      && !this->options_.physical_device_selector(*physical_device)
+    ) {
+      continue;
+    }
     ASSIGN_OR_RETURN(auto support, query_device_support(physical_device, headless, this->surface_));
-    if (!support.has_common_features()) {
+    bool required_extension_missing = false;
+    for (const auto& extension : this->options_.extra_device_extensions) {
+      if (!support.has_extension(extension)) {
+        required_extension_missing = true;
+        break;
+      }
+    }
+    if (required_extension_missing || !support.has_common_features()) {
       continue;
     }
 
@@ -358,6 +379,13 @@ hierro::Status Device::pick_physical_device() {
   }
 
   if (!selected) {
+    if (
+      this->options_.physical_device_selector || !this->options_.extra_device_extensions.empty()
+    ) {
+      return hierro::NotFound(
+        "no physical device matched the requested selector or required device extensions"
+      );
+    }
     if (requested == RequestedModel::eHeap) {
       return hierro::Unsupported(
         "HIERRO_BINDING_MODEL=heap but no device supports VK_EXT_descriptor_heap "
@@ -383,6 +411,22 @@ hierro::Status Device::pick_physical_device() {
     selected->support.acceleration_structure_update_after_bind;
   this->device_fault_enabled = selected->support.device_fault;
   this->support_ = std::make_unique<DeviceSupport>(std::move(selected->support));
+  this->enabled_extra_extensions_.clear();
+  const auto add_extra_extensions = [&](const std::vector<std::string>& requested_extensions) {
+    for (const auto& extension : requested_extensions) {
+      if (!this->support_->has_extension(extension)) {
+        continue;
+      }
+      if (
+        std::ranges::find(this->enabled_extra_extensions_, extension)
+        == this->enabled_extra_extensions_.end()
+      ) {
+        this->enabled_extra_extensions_.push_back(extension);
+      }
+    }
+  };
+  add_extra_extensions(this->options_.extra_device_extensions);
+  add_extra_extensions(this->options_.optional_device_extensions);
 
   hierro::log::info(
     "render",
@@ -440,6 +484,15 @@ hierro::Status Device::create_logical_device() {
     enabled_extensions.push_back(vk::KHRDeferredHostOperationsExtensionName);
     enabled_extensions.push_back(vk::KHRRayQueryExtensionName);
   }
+  for (const auto& extension : this->enabled_extra_extensions_) {
+    if (
+      std::ranges::find_if(enabled_extensions, [&](const char* enabled) {
+        return extension == enabled;
+      }) == enabled_extensions.end()
+    ) {
+      enabled_extensions.push_back(extension.c_str());
+    }
+  }
 
   auto base_features =
     vk::PhysicalDeviceFeatures().setSamplerAnisotropy(vk::True).setSampleRateShading(vk::True);
@@ -460,10 +513,10 @@ hierro::Status Device::create_logical_device() {
   if (support.shader_demote_to_helper_invocation) {
     v13.setShaderDemoteToHelperInvocation(vk::True);
   }
-  auto v12 =
-    vk::PhysicalDeviceVulkan12Features().setRuntimeDescriptorArray(vk::True).setBufferDeviceAddress(
-      vk::True
-    );
+  auto v12 = vk::PhysicalDeviceVulkan12Features()
+               .setRuntimeDescriptorArray(vk::True)
+               .setBufferDeviceAddress(vk::True)
+               .setTimelineSemaphore(support.timeline_semaphore);
   auto v11 = vk::PhysicalDeviceVulkan11Features().setShaderDrawParameters(vk::True);
   auto ext_dynamic =
     vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT().setExtendedDynamicState(vk::True);
@@ -520,6 +573,10 @@ hierro::Status Device::create_logical_device() {
 
   this->queue = this->device.getQueue(this->queue_index, 0);
   return hierro::Ok();
+}
+
+bool Device::has_extension(std::string_view name) const {
+  return this->support_ && this->support_->has_extension(name);
 }
 
 void Device::set_name(vk::ObjectType type, uint64_t handle, std::string_view name) const {

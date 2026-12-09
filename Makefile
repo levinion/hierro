@@ -2,6 +2,7 @@
 
 BUILD_TYPE ?= Release
 BUILD_DIR  ?= build/$(shell printf '%s' '$(BUILD_TYPE)' | tr '[:upper:]' '[:lower:]')
+PREFIX     ?= $(HOME)/.local
 JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
 # Keep Release and Debug trees independent unless BUILD_DIR is supplied by the
@@ -97,6 +98,10 @@ run-debug: assets
 	cd dist && ./scene
 
 # ---- test ----------------------------------------------------------------
+.PHONY: install-sdk
+install-sdk: build
+	cmake --install $(BUILD_DIR) --prefix $(PREFIX)
+
 .PHONY: test test-debug
 test: build
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
@@ -165,6 +170,7 @@ help:
 	@echo "  run              fetch assets, build Release scene, and launch ./scene"
 	@echo "  run-debug        same, using build/debug (BUILD_TYPE=Debug)"
 	@echo "  test             build Release, then run ctest"
+	@echo "  install-sdk      install headers, libraries, shaders and pkg-config files"
 	@echo "  test-debug       same, using build/debug (BUILD_TYPE=Debug)"
 	@echo "  assets           fetch Fox, Sponza, and the Venice sunset HDRI"
 	@echo "  assets-clean     remove fetched example assets"

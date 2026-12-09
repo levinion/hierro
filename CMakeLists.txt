@@ -3,6 +3,8 @@ set(VERSION 0.1.0)
 cmake_minimum_required(VERSION 3.20)
 project(${NAME} VERSION ${VERSION} LANGUAGES C CXX)
 
+include(GNUInstallDirs)
+
 option(HIERRO_BUILD_TESTS "Build unit tests" ON)
 option(HIERRO_BUILD_SCENE "Build optional EnTT-backed scene module" ON)
 option(HIERRO_BUILD_EXAMPLES "Build example executables" ON)
@@ -106,3 +108,97 @@ if(HIERRO_BUILD_TESTS AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   enable_testing()
   add_subdirectory(tests)
 endif()
+
+# ---- install / pkg-config -------------------------------------------------
+set(HIERRO_INSTALL_TARGETS
+  hierro_core
+  hierro
+  hierro_vulkan_native
+)
+foreach(_target
+  hierro_scene
+  hierro_scene2d
+  hierro_ui
+  hierro_audio
+  hierro_window
+  hierro_debug
+  hierro_app
+  hierro_physics2d
+  stb_image
+  box2d
+  VulkanMemoryAllocator
+)
+  if(TARGET ${_target})
+    list(APPEND HIERRO_INSTALL_TARGETS ${_target})
+  endif()
+endforeach()
+
+foreach(_target IN LISTS HIERRO_INSTALL_TARGETS)
+  if(TARGET ${_target})
+    get_target_property(_imported ${_target} IMPORTED)
+    if(NOT _imported)
+      install(TARGETS ${_target}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+      )
+    endif()
+  endif()
+endforeach()
+
+install(
+  DIRECTORY ${HIERRO_ROOT_DIR}/src/hierro
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+  FILES_MATCHING PATTERN "*.hpp"
+)
+
+if(DEFINED CPM_PACKAGE_entt_SOURCE_DIR)
+  install(
+    DIRECTORY ${CPM_PACKAGE_entt_SOURCE_DIR}/src/entt
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+  )
+endif()
+
+install(
+  DIRECTORY ${CMAKE_BINARY_DIR}/shaders/
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/hierro/shaders
+  FILES_MATCHING PATTERN "*.spv"
+)
+
+set(HIERRO_PC_PREFIX "\${pcfiledir}/../..")
+set(HIERRO_PC_CFLAGS "-DGLM_ENABLE_EXPERIMENTAL -DGLM_FORCE_DEPTH_ZERO_TO_ONE")
+
+set(HIERRO_PC_NAME "hierro-core")
+set(HIERRO_PC_DESCRIPTION "Hierro core runtime and asset server")
+set(HIERRO_PC_REQUIRES "")
+set(HIERRO_PC_LIBS "-lhierro_core -lglm -lspdlog -lfmt -pthread")
+configure_file(cmake/hierro.pc.in ${CMAKE_CURRENT_BINARY_DIR}/hierro-core.pc @ONLY)
+
+set(HIERRO_PC_NAME "hierro-render")
+set(HIERRO_PC_DESCRIPTION "Hierro Vulkan renderer")
+set(HIERRO_PC_REQUIRES "hierro-core vulkan")
+set(HIERRO_PC_LIBS "-lhierro -lstb_image -lglm")
+set(HIERRO_PC_CFLAGS "-DGLM_ENABLE_EXPERIMENTAL -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DVULKAN_HPP_NO_EXCEPTIONS -DVK_ENABLE_BETA_EXTENSIONS")
+configure_file(cmake/hierro.pc.in ${CMAKE_CURRENT_BINARY_DIR}/hierro-render.pc @ONLY)
+
+set(HIERRO_PC_NAME "hierro-native")
+set(HIERRO_PC_DESCRIPTION "Hierro native Vulkan interop")
+set(HIERRO_PC_REQUIRES "hierro-render")
+set(HIERRO_PC_LIBS "-lhierro -lhierro_core -lstb_image -lglm -lspdlog -lfmt -pthread")
+set(HIERRO_PC_CFLAGS "-DGLM_ENABLE_EXPERIMENTAL -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DVULKAN_HPP_NO_EXCEPTIONS -DVK_ENABLE_BETA_EXTENSIONS")
+configure_file(cmake/hierro.pc.in ${CMAKE_CURRENT_BINARY_DIR}/hierro-native.pc @ONLY)
+
+set(HIERRO_PC_NAME "hierro")
+set(HIERRO_PC_DESCRIPTION "Hierro aggregate renderer package")
+set(HIERRO_PC_REQUIRES "hierro-render")
+set(HIERRO_PC_LIBS "")
+configure_file(cmake/hierro.pc.in ${CMAKE_CURRENT_BINARY_DIR}/hierro.pc @ONLY)
+
+install(
+  FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/hierro-core.pc
+    ${CMAKE_CURRENT_BINARY_DIR}/hierro-render.pc
+    ${CMAKE_CURRENT_BINARY_DIR}/hierro-native.pc
+    ${CMAKE_CURRENT_BINARY_DIR}/hierro.pc
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+)

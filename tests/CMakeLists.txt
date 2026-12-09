@@ -132,6 +132,8 @@ target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
 
 hierro_add_test(schedule test_schedule.cpp)
 hierro_add_test(asset_loaders test_asset_loaders.cpp)
+hierro_add_test(native_interop test_native_interop.cpp)
+target_link_libraries(hierro_test_native_interop PRIVATE hierro::vulkan_native)
 target_link_libraries(hierro_test_asset_loaders PRIVATE hierro::ui)
 
 # Pure core test: no rendering backend.
@@ -306,6 +308,7 @@ foreach(test_target
   hierro_test_app_core
   hierro_test_schedule
   hierro_test_asset_loaders
+  hierro_test_native_interop
   hierro_test_scene2d
 )
   add_dependencies(hierro_tests ${test_target})

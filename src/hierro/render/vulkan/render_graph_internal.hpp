@@ -19,6 +19,13 @@ class Buffer;
 class Renderer;
 class Texture;
 
+struct RenderGraphExternalTarget {
+  Extent2D extent {};
+  vk::ImageLayout initial_layout = vk::ImageLayout::eUndefined;
+  vk::ImageLayout final_layout = vk::ImageLayout::eGeneral;
+  uint32_t foreign_queue_family = VK_QUEUE_FAMILY_IGNORED;
+};
+
 struct RenderGraph::Impl {
   explicit Impl(Renderer& renderer) : renderer_(&renderer) {}
 
@@ -43,6 +50,7 @@ struct RenderGraph::Impl {
 
     std::vector<PassPlan> passes;
     std::optional<vk::ImageMemoryBarrier2> present_barrier;
+    std::optional<vk::ImageMemoryBarrier2> swapchain_acquire_barrier;
     std::unordered_map<ImageId, ImageTracingState> next_image_states;
     std::unordered_map<BufferId, BufferTracingState> next_buffer_states;
     std::map<vk::Image, ImageTracingState> next_swapchain_states;
@@ -111,8 +119,13 @@ struct RenderGraph::Impl {
   std::string describe(BufferId id) const;
 
   hierro::Status ensure_schedule();
-  hierro::Status execute(vk::raii::CommandBuffer& command_buffer, Image* swapchain_image);
-  hierro::StatusOr<FramePlan> build_frame_plan(Image* swapchain_image);
+  hierro::Status execute(
+    vk::raii::CommandBuffer& command_buffer,
+    Image* swapchain_image,
+    const RenderGraphExternalTarget* external = nullptr
+  );
+  hierro::StatusOr<FramePlan>
+  build_frame_plan(Image* swapchain_image, const RenderGraphExternalTarget* external = nullptr);
   hierro::StatusOr<hierro::Extent2D> resolve_pass_extent(
     const Pass& pass,
     const std::unordered_map<ImageId, Image*>& table,

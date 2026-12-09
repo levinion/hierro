@@ -47,6 +47,8 @@ struct RendererInternal {
   static Renderer::Impl& get(Renderer& renderer);
   static const Renderer::Impl& get(const Renderer& renderer);
 
+  static hierro::StatusOr<std::unique_ptr<Renderer>>
+  init_headless(const GpuHeadlessDesc& desc);
   static GpuContext& gpu(Renderer& renderer);
   static DescriptorBackend& descriptors(Renderer& renderer);
   static TransferManager& transfer(Renderer& renderer);

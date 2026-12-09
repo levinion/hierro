@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <string>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,15 @@ namespace hierro {
 
 // Owns the low-level Vulkan object graph and the immediate-submit command
 // pool. Everything above this layer depends on GpuContext, never on Renderer.
+struct GpuHeadlessDesc {
+  Extent2D extent { 1, 1 };
+  Format format = Format::eB8G8R8A8Unorm;
+  std::vector<std::string> extra_instance_extensions {};
+  std::vector<std::string> extra_device_extensions {};
+  std::vector<std::string> optional_device_extensions {};
+  std::function<bool(vk::PhysicalDevice)> physical_device_selector {};
+};
+
 class GpuContext {
 public:
   GpuContext() = default;
@@ -24,6 +34,7 @@ public:
   init(std::shared_ptr<SurfaceProvider> provider);
   static hierro::StatusOr<std::unique_ptr<GpuContext>>
   init_headless(Extent2D extent, Format format = Format::eR8G8B8A8Srgb);
+  static hierro::StatusOr<std::unique_ptr<GpuContext>> init_headless(const GpuHeadlessDesc& desc);
 
   bool has_surface() const;
   SampleCount clamp_sample_count(SampleCount requested) const;

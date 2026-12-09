@@ -99,14 +99,26 @@ GpuContext::init(std::shared_ptr<SurfaceProvider> provider) {
 
 hierro::StatusOr<std::unique_ptr<GpuContext>>
 GpuContext::init_headless(Extent2D extent, Format format) {
-  if (extent.width == 0 || extent.height == 0) {
+  GpuHeadlessDesc desc;
+  desc.extent = extent;
+  desc.format = format;
+  return GpuContext::init_headless(desc);
+}
+
+hierro::StatusOr<std::unique_ptr<GpuContext>>
+GpuContext::init_headless(const GpuHeadlessDesc& desc) {
+  if (desc.extent.width == 0 || desc.extent.height == 0) {
     return hierro::InvalidArgument("GpuContext::init_headless: extent must be non-zero");
   }
   auto gpu = std::make_unique<GpuContext>();
-  gpu->headless_extent = extent;
-  gpu->headless_format = format;
-  ASSIGN_OR_RETURN(gpu->instance, Instance::init(nullptr));
-  ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, nullptr));
+  gpu->headless_extent = desc.extent;
+  gpu->headless_format = desc.format;
+  ASSIGN_OR_RETURN(gpu->instance, Instance::init(nullptr, desc.extra_instance_extensions));
+  DeviceInitOptions options;
+  options.extra_device_extensions = desc.extra_device_extensions;
+  options.optional_device_extensions = desc.optional_device_extensions;
+  options.physical_device_selector = desc.physical_device_selector;
+  ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, nullptr, std::move(options)));
   gpu->init_timestamp_support();
   ASSIGN_OR_RETURN(gpu->allocator, Allocator::init(*gpu->instance, *gpu->device));
   RETURN_IF_ERROR(gpu->create_single_time_pool());

@@ -4,6 +4,8 @@
 #include "hierro/render/vulkan/format.hpp"
 #include "hierro/render/vulkan/renderer_internal.hpp"
 #include "hierro/render/vulkan/texture_data.hpp"
+#include "hierro/render/vulkan/gpu_context.hpp"
+#include "hierro/render/vulkan/frame_scheduler.hpp"
 
 namespace hierro::native::vulkan {
 namespace {
@@ -55,6 +57,56 @@ namespace {
 vk::Device device(Renderer& renderer) {
   return *RendererInternal::gpu(renderer).device->device;
 }
+hierro::StatusOr<std::unique_ptr<Renderer>> init_headless(const NativeHeadlessDesc& desc) {
+  GpuHeadlessDesc gpu_desc;
+  gpu_desc.extent = desc.extent;
+  gpu_desc.format = desc.format;
+  gpu_desc.extra_instance_extensions = desc.extra_instance_extensions;
+  gpu_desc.extra_device_extensions = desc.extra_device_extensions;
+  gpu_desc.optional_device_extensions = desc.optional_device_extensions;
+  gpu_desc.physical_device_selector = desc.physical_device_selector;
+  return RendererInternal::init_headless(gpu_desc);
+}
+
+hierro::Status render_frame_to_external(
+  Renderer& renderer,
+  const ExternalRenderTargetDesc& target,
+  const ExternalSyncDesc& sync
+) {
+  const ExternalRenderTarget scheduler_target {
+    target.image,
+    target.image_view,
+    target.format,
+    target.extent,
+    target.initial_layout,
+    target.final_layout,
+    target.foreign_queue_family,
+  };
+  const ExternalRenderSync scheduler_sync {
+    sync.wait_semaphores,
+    sync.signal_semaphores,
+    sync.wait_idle,
+  };
+  return RendererInternal::scheduler(renderer).render_frame_to_external(
+    renderer.graph(),
+    scheduler_target,
+    scheduler_sync
+  );
+}
+
+vk::Instance instance(Renderer& renderer) {
+  return *RendererInternal::gpu(renderer).instance->instance;
+}
+
+vk::Queue queue(Renderer& renderer) {
+  return *RendererInternal::gpu(renderer).device->queue;
+}
+
+bool has_device_extension(Renderer& renderer, std::string_view extension_name) {
+  const auto* device = RendererInternal::gpu(renderer).device.get();
+  return device && device->has_extension(extension_name);
+}
+
 
 vk::PhysicalDevice physical_device(Renderer& renderer) {
   return *RendererInternal::gpu(renderer).device->physical_device;

@@ -607,15 +607,45 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
 }
 
 hierro::StatusOr<RenderGraph::Impl::FramePlan>
-RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
+RenderGraph::Impl::build_frame_plan(
+  Image* swapchain_image,
+  const RenderGraphExternalTarget* external
+) {
   RETURN_IF_ERROR(this->ensure_schedule());
 
+  const hierro::Extent2D fallback_extent =
+    external ? external->extent : this->renderer_->get_extent();
   FramePlan plan;
   plan.next_image_states = this->current_image_states_;
   plan.next_buffer_states = this->current_buffer_states_;
   plan.next_swapchain_states = this->swapchain_states_;
   plan.next_initialized_images = this->initialized_images_;
   plan.passes.reserve(this->scheduled_passes_.size());
+  if (external && swapchain_image) {
+    plan.next_swapchain_states[swapchain_image->image] = ImageTracingState {
+      vk::PipelineStageFlagBits2::eTopOfPipe,
+      vk::AccessFlagBits2::eNone,
+      external->initial_layout,
+    };
+    if (external->foreign_queue_family != VK_QUEUE_FAMILY_IGNORED) {
+      plan.swapchain_acquire_barrier = vk::ImageMemoryBarrier2()
+                                        .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
+                                        .setSrcAccessMask(vk::AccessFlagBits2::eNone)
+                                        .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+                                        .setDstAccessMask(vk::AccessFlagBits2::eNone)
+                                        .setOldLayout(external->initial_layout)
+                                        .setNewLayout(external->initial_layout)
+                                        .setSrcQueueFamilyIndex(external->foreign_queue_family)
+                                        .setDstQueueFamilyIndex(
+                                          RendererInternal::gpu(*this->renderer_)
+                                            .device->queue_index
+                                        )
+                                        .setImage(swapchain_image->image)
+                                        .setSubresourceRange(
+                                          swapchain_image->image_view_info.subresourceRange
+                                        );
+    }
+  }
 
   std::unordered_map<ImageId, Image*> table;
   if (swapchain_image) {
@@ -634,7 +664,7 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
     if (!pass_impl.is_compute) {
       ASSIGN_OR_RETURN(
         pass_plan.extent,
-        this->resolve_pass_extent(*pass, table, this->renderer_->get_extent())
+        this->resolve_pass_extent(*pass, table, fallback_extent)
       );
     }
 
@@ -957,23 +987,35 @@ RenderGraph::Impl::build_frame_plan(Image* swapchain_image) {
 
   if (swapchain_image) {
     auto& cur = plan.next_swapchain_states[swapchain_image->image];
-    const ImageTracingState present {
+    const ImageTracingState final_state {
       vk::PipelineStageFlagBits2::eBottomOfPipe,
       vk::AccessFlagBits2::eNone,
-      vk::ImageLayout::ePresentSrcKHR,
+      external ? external->final_layout : vk::ImageLayout::ePresentSrcKHR,
     };
-    if (
-      auto barrier = transition_barrier(
-        cur,
-        present,
-        swapchain_image->image,
-        swapchain_image->image_view_info.subresourceRange,
-        vk::PipelineStageFlagBits2::eTopOfPipe
-      )
-    ) {
-      plan.present_barrier = *barrier;
+    auto barrier = transition_barrier(
+      cur,
+      final_state,
+      swapchain_image->image,
+      swapchain_image->image_view_info.subresourceRange,
+      vk::PipelineStageFlagBits2::eTopOfPipe
+    );
+    if (external && external->foreign_queue_family != VK_QUEUE_FAMILY_IGNORED) {
+      if (!barrier) {
+        barrier = vk::ImageMemoryBarrier2()
+                    .setSrcStageMask(cur.stage)
+                    .setSrcAccessMask(cur.access)
+                    .setDstStageMask(vk::PipelineStageFlagBits2::eBottomOfPipe)
+                    .setDstAccessMask(vk::AccessFlagBits2::eNone)
+                    .setOldLayout(cur.layout)
+                    .setNewLayout(final_state.layout)
+                    .setImage(swapchain_image->image)
+                    .setSubresourceRange(swapchain_image->image_view_info.subresourceRange);
+      }
+      barrier->srcQueueFamilyIndex = RendererInternal::gpu(*this->renderer_).device->queue_index;
+      barrier->dstQueueFamilyIndex = external->foreign_queue_family;
     }
-    cur = present;
+    plan.present_barrier = barrier;
+    cur = final_state;
   }
 
   return plan;

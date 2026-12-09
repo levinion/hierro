@@ -35,7 +35,10 @@ VKAPI_ATTR vk::Bool32 VKAPI_CALL debug_utils_callback(
 
 namespace hierro {
 
-hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(const SurfaceProvider* provider) {
+hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(
+  const SurfaceProvider* provider,
+  std::span<const std::string> extra_instance_extensions
+) {
   auto instance = std::make_unique<Instance>();
 
   // App version is the lower of what the loader offers and the newest API
@@ -78,6 +81,14 @@ hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(const SurfaceProvider
   std::vector<const char*> extensions;
   if (provider) {
     ASSIGN_OR_RETURN(extensions, provider->vulkan_instance_extensions());
+  }
+  for (const auto& extension : extra_instance_extensions) {
+    const bool already_enabled = std::ranges::any_of(extensions, [&](const char* enabled) {
+      return extension == enabled;
+    });
+    if (!already_enabled) {
+      extensions.push_back(extension.c_str());
+    }
   }
   VK_ASSIGN_OR_RETURN(
     auto extension_properties,

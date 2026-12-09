@@ -16,8 +16,12 @@
 
 namespace hierro {
 
-hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* swapchain_image) {
-  hierro::Extent2D ext = this->renderer_->get_extent();
+hierro::Status RenderGraph::Impl::execute(
+  vk::raii::CommandBuffer& cb,
+  Image* swapchain_image,
+  const RenderGraphExternalTarget* external
+) {
+  hierro::Extent2D ext = external ? external->extent : this->renderer_->get_extent();
   for (auto& [id, entry] : this->registered_) {
     if (entry.borrowed) {
       continue;
@@ -86,10 +90,15 @@ hierro::Status RenderGraph::Impl::execute(vk::raii::CommandBuffer& cb, Image* sw
     }
   }
 
-  ASSIGN_OR_RETURN(auto plan, this->build_frame_plan(swapchain_image));
+  ASSIGN_OR_RETURN(auto plan, this->build_frame_plan(swapchain_image, external));
 
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
+  if (plan.swapchain_acquire_barrier) {
+    cb.pipelineBarrier2(
+      vk::DependencyInfo {}.setImageMemoryBarriers(*plan.swapchain_acquire_barrier)
+    );
+  }
   // Query-pool resets must happen outside dynamic rendering.
   RendererInternal::scheduler(*this->renderer_).reset_occlusion_queries(cb);
   RendererInternal::scheduler(*this->renderer_).reset_gpu_timings(cb);

@@ -290,7 +290,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
     }
     vk::RenderingAttachmentInfo color_info =
       vk::RenderingAttachmentInfo()
-        .setImageView(*img->image_view)
+        .setImageView(img->view_handle())
         .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
         .setLoadOp(load_op)
         .setStoreOp(vk::AttachmentStoreOp::eStore)
@@ -304,7 +304,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
         RenderContextInternal::get_image(ctx, color_it->second.resolve_target)
       );
       color_info.setResolveMode(vk::ResolveModeFlagBits::eAverage)
-        .setResolveImageView(*resolve_img->image_view)
+        .setResolveImageView(resolve_img->view_handle())
         .setResolveImageLayout(vk::ImageLayout::eColorAttachmentOptimal);
     }
     this->color_infos.push_back(color_info);
@@ -333,7 +333,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       load_op = load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear;
     }
     this->depth_info = vk::RenderingAttachmentInfo()
-                         .setImageView(*img->image_view)
+                         .setImageView(img->view_handle())
                          .setImageLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
                          .setLoadOp(load_op)
                          .setStoreOp(vk::AttachmentStoreOp::eStore)
