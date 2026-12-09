@@ -3,8 +3,7 @@ dist/
 cache/
 .cache/
 
-# Fetched Sponza assets (see scripts/fetch_sponza.sh)
+# Fetched example assets (see `make assets`)
 examples/assets/sponza/
-
-# Fetched Fox skinning sample (see scripts/fetch_fox.sh)
 examples/assets/fox/
+examples/assets/env/

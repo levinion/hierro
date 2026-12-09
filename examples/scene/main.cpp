@@ -12,6 +12,8 @@ struct Hud {
 
 void setup_scene(hierro::World& world) {
   auto& assets = world.resource<hierro::AssetServer>();
+  const auto env =
+    assets.load<hierro::EnvironmentMapAsset>(world, "env/venice_sunset_1k.hdr");
   world.spawn(
     hierro::Transform::looking_at({ 0.f, 2.f, 0.f }, { -8.f, 2.f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera::perspective(65.f, 0.1f, 120.f),
@@ -22,7 +24,8 @@ void setup_scene(hierro::World& world) {
     hierro::ScreenSpaceReflections {},
     hierro::ScreenSpaceGi {},
     hierro::TemporalAntiAliasing {},
-    hierro::Skybox {}
+    hierro::Skybox {},
+    hierro::EnvironmentMap { env, 1.0f }
   );
   world.ensure_resource<hierro::Environment>();
   world.spawn(hierro::DirectionalLight {});
