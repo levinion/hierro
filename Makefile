@@ -1,9 +1,18 @@
 # hierro — common developer commands. Run `make` or `make help` for the list.
 
 BUILD_TYPE ?= Release
-BUILD_DIR  ?= build
+BUILD_DIR  ?= build/$(shell printf '%s' '$(BUILD_TYPE)' | tr '[:upper:]' '[:lower:]')
 JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-EXAMPLES   := scene
+
+# Keep Release and Debug trees independent unless BUILD_DIR is supplied by the
+# caller. Debug targets explicitly select build/debug.
+ifneq ($(filter command line environment,$(origin BUILD_DIR)),)
+  RELEASE_BUILD_DIR := $(BUILD_DIR)
+  DEBUG_BUILD_DIR   := $(BUILD_DIR)
+else
+  RELEASE_BUILD_DIR := build/release
+  DEBUG_BUILD_DIR   := build/debug
+endif
 
 # Use Ninja when available unless the caller explicitly picks a generator.
 GENERATOR ?=
@@ -11,6 +20,13 @@ CMAKE_GENERATOR_ARG := $(if $(GENERATOR),-G $(GENERATOR),$(if $(shell command -v
 
 # Share CPM downloads across build/ trees.
 export CPM_SOURCE_CACHE ?= $(HOME)/.cache/CPM
+
+# Homebrew Vulkan loaders on macOS do not always scan their own explicit layer
+# directory. Export it when present, unless the caller already supplied it.
+VULKAN_LAYER_DIR := $(firstword $(wildcard /opt/homebrew/share/vulkan/explicit_layer.d /usr/local/share/vulkan/explicit_layer.d))
+ifneq ($(VULKAN_LAYER_DIR),)
+  export VK_LAYER_PATH ?= $(VULKAN_LAYER_DIR)
+endif
 
 # Fetched example assets.
 ASSET_DIR     := examples/assets
@@ -30,8 +46,7 @@ TIDY_FILES = $(shell find src -name '*.cpp')
 .DEFAULT_GOAL := help
 
 # ---- configure / build ---------------------------------------------------
-.PHONY: all build init reconfigure debug rebuild
-all: build
+.PHONY: init build debug reconfigure rebuild clean help
 
 $(BUILD_DIR)/CMakeCache.txt: CMakeLists.txt cmake/CPM.cmake
 	@if [ -f "$(BUILD_DIR)/CMakeCache.txt" ]; then \
@@ -41,14 +56,20 @@ $(BUILD_DIR)/CMakeCache.txt: CMakeLists.txt cmake/CPM.cmake
 	fi
 
 # Keep BUILD_TYPE and the existing cache in sync without re-running CMake on
-# every invocation. The real configure step only happens when the cache is
-# missing or a CMake input changed.
+# every invocation. A configure only happens when the cache is missing or a
+# CMake input changed.
 init: $(BUILD_DIR)/CMakeCache.txt
 	@current=$$(sed -n 's/^CMAKE_BUILD_TYPE:STRING=//p' "$(BUILD_DIR)/CMakeCache.txt" | head -n 1); \
 	if [ "$$current" != "$(BUILD_TYPE)" ]; then \
 		echo "Configuring $(BUILD_DIR) with CMAKE_BUILD_TYPE=$(BUILD_TYPE)"; \
 		cmake -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE); \
 	fi
+
+build: init
+	cmake --build $(BUILD_DIR) -j $(JOBS)
+
+debug:
+	@$(MAKE) BUILD_TYPE=Debug BUILD_DIR=$(DEBUG_BUILD_DIR) build
 
 reconfigure:
 	@if [ -f "$(BUILD_DIR)/CMakeCache.txt" ]; then \
@@ -57,13 +78,31 @@ reconfigure:
 		cmake -B $(BUILD_DIR) $(CMAKE_GENERATOR_ARG) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE); \
 	fi
 
-build: init
-	cmake --build $(BUILD_DIR) -j $(JOBS)
+rebuild:
+	@$(MAKE) clean
+	@$(MAKE) BUILD_TYPE=$(BUILD_TYPE) BUILD_DIR=$(BUILD_DIR) build
 
-debug:
-	$(MAKE) BUILD_TYPE=Debug build
+# ---- run -----------------------------------------------------------------
+.PHONY: run run-debug
+run: assets
+	@$(MAKE) BUILD_TYPE=Release BUILD_DIR=$(RELEASE_BUILD_DIR) build
+	mkdir -p dist
+	install -m 755 $(RELEASE_BUILD_DIR)/examples/scene/scene dist/
+	cd dist && ./scene
 
-rebuild: clean build
+run-debug: assets
+	@$(MAKE) BUILD_TYPE=Debug BUILD_DIR=$(DEBUG_BUILD_DIR) build
+	mkdir -p dist
+	install -m 755 $(DEBUG_BUILD_DIR)/examples/scene/scene dist/
+	cd dist && ./scene
+
+# ---- test ----------------------------------------------------------------
+.PHONY: test test-debug
+test: build
+	ctest --test-dir $(BUILD_DIR) --output-on-failure
+
+test-debug:
+	@$(MAKE) BUILD_TYPE=Debug BUILD_DIR=$(DEBUG_BUILD_DIR) test
 
 # ---- assets --------------------------------------------------------------
 .PHONY: assets assets-clean
@@ -99,11 +138,6 @@ $(HDRI_ASSET):
 assets-clean:
 	rm -rf "$(ASSET_DIR)/fox" "$(ASSET_DIR)/sponza" "$(ASSET_DIR)/env"
 
-# ---- test ----------------------------------------------------------------
-.PHONY: test check
-test check: build
-	ctest --test-dir $(BUILD_DIR) --output-on-failure
-
 # ---- format / lint -------------------------------------------------------
 .PHONY: format format-check tidy
 format:
@@ -116,58 +150,33 @@ tidy: init
 	@echo "clang-tidy ($(TIDY_CHECKS)) on $(words $(TIDY_FILES)) files with -P $(JOBS)..."
 	@printf '%s\n' $(TIDY_FILES) | xargs -P $(JOBS) -n1 clang-tidy -p $(BUILD_DIR) -checks='$(TIDY_CHECKS)'
 
-# ---- examples ------------------------------------------------------------
-.PHONY: examples
-examples: init
-	cmake --build $(BUILD_DIR) --target hierro_examples -j $(JOBS)
-
-# Build one example target, install it, then run from dist/.
-.PHONY: run run-%
-run: run-scene
-
-run-%: assets init install-resources
-	cmake --build $(BUILD_DIR) --target $* -j $(JOBS)
-	mkdir -p dist
-	install -m 755 $(BUILD_DIR)/examples/$*/$* dist/
-	cd dist && ./$*
-
-# ---- install -------------------------------------------------------------
-# Shaders land in dist/shaders through shader compilation targets.
-.PHONY: install install-resources
-install: build examples install-resources
-	mkdir -p dist
-	install -m 755 $(BUILD_DIR)/examples/scene/scene dist/
-
-install-resources:
-	@mkdir -p dist
-
 # ---- clean ---------------------------------------------------------------
 .PHONY: clean
 clean:
-	rm -rf $(BUILD_DIR) dist examples/build
+	rm -rf build dist examples/build
 
 # ---- help ----------------------------------------------------------------
 .PHONY: help
 help:
 	@echo "usage: make <target>  (BUILD_TYPE=$(BUILD_TYPE) BUILD_DIR=$(BUILD_DIR) JOBS=$(JOBS))"
 	@echo
-	@echo "  build            configure if needed, then build library and tests"
-	@echo "  debug            same, with BUILD_TYPE=Debug"
-	@echo "  rebuild          clean, then build"
-	@echo "  reconfigure      force a CMake configure"
-	@echo "  test             build, then run ctest (alias: check)"
+	@echo "  build            configure if needed, then build Release library, tests, and scene"
+	@echo "  debug            same, using build/debug (BUILD_TYPE=Debug)"
+	@echo "  run              fetch assets, build Release scene, and launch ./scene"
+	@echo "  run-debug        same, using build/debug (BUILD_TYPE=Debug)"
+	@echo "  test             build Release, then run ctest"
+	@echo "  test-debug       same, using build/debug (BUILD_TYPE=Debug)"
 	@echo "  assets           fetch Fox, Sponza, and the Venice sunset HDRI"
 	@echo "  assets-clean     remove fetched example assets"
 	@echo "  format           clang-format sources in place"
 	@echo "  format-check     fail if sources are not clang-formatted"
 	@echo "  tidy             clang-tidy the engine sources"
-	@echo "  examples         build every example ($(EXAMPLES))"
-	@echo "  run-<name>       fetch assets, build, then run one example: $(EXAMPLES)"
-	@echo "  install          build lib + examples + shaders into dist/"
-	@echo "  clean            remove $(BUILD_DIR)/, dist/, legacy examples/build/"
+	@echo "  reconfigure      force a CMake configure for the current build tree"
+	@echo "  rebuild          clean all build trees, then rebuild the current build tree"
+	@echo "  clean            remove build/, dist/, and legacy examples/build/"
 	@echo "  help             this message"
 	@echo
-	@echo "Override a variable: make BUILD_TYPE=Debug test"
+	@echo "Override a variable: make BUILD_TYPE=Debug BUILD_DIR=build/custom build"
 	@echo "Force a generator:   make GENERATOR=Ninja build"
 
 cmake/CPM.cmake:
