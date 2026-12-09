@@ -377,9 +377,9 @@ hierro::Status Sprite2dPlugin::build(App& app) {
       .depth_write = false,
       .blend = BlendMode::eAlpha,
     };
-    RETURN_IF_ERROR(pass.attach_pipeline(this->config_.shader_path, alpha_state));
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(this->config_.shader_path, alpha_state));
     Pipeline* alpha_pipeline = pass.pipeline;
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto* additive_pipeline,
       pass.create_pipeline(
         this->config_.shader_path,
@@ -407,8 +407,8 @@ hierro::Status Sprite2dPlugin::build(App& app) {
           world_ptr->try_resource<Time>() ? world_ptr->resource<Time>().elapsed_seconds : 0.f,
           0.f
         );
-        ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
-        ASSIGN_OR_RETURN(
+        HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+        HIERRO_ASSIGN_OR_RETURN(
           auto instances_address,
           ctx.upload_transient(
             state.instances.data(),
@@ -420,7 +420,7 @@ hierro::Status Sprite2dPlugin::build(App& app) {
           if (batch.count == 0) {
             continue;
           }
-          RETURN_IF_ERROR(ctx.bind_pipeline(
+          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(
             batch.blend == BlendMode::eAdditive ? additive_pipeline : alpha_pipeline
           ));
           const GpuAddress batch_instances = instances_address

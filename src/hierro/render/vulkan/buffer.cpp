@@ -196,9 +196,9 @@ hierro::StatusOr<std::unique_ptr<Buffer>> create_buffer(GpuContext& gpu, BufferD
   if (desc.host_visible) {
     auto access = desc.host_random_access ? BufferInternal::HostAccess::eRandom
                                           : BufferInternal::HostAccess::eSequentialWrite;
-    ASSIGN_OR_RETURN(impl->buffer, BufferInternal::init(gpu, info, access));
+    HIERRO_ASSIGN_OR_RETURN(impl->buffer, BufferInternal::init(gpu, info, access));
   } else {
-    ASSIGN_OR_RETURN(impl->buffer, BufferInternal::init_device_local(gpu, info));
+    HIERRO_ASSIGN_OR_RETURN(impl->buffer, BufferInternal::init_device_local(gpu, info));
   }
   return BufferInternalAccess::create(std::move(impl));
 }

@@ -99,14 +99,14 @@ inline Status dispatch_rt_fallback(
   std::optional<ImageId> normal,
   ImageId output
 ) {
-  ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
-  ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(hiz));
+  HIERRO_ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
+  HIERRO_ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(hiz));
   SampledImage normal_image {};
   if (normal) {
-    ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+    HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
   }
-  ASSIGN_OR_RETURN(auto output_image, ctx.storage(output));
-  ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+  HIERRO_ASSIGN_OR_RETURN(auto output_image, ctx.storage(output));
+  HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
   const auto extent = ctx.extent();
   ctx.push_data(
     RtFallbackPush {

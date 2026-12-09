@@ -463,7 +463,7 @@ namespace {
 
 hierro::StatusOr<std::unique_ptr<DescriptorBackend>> create_bindless_set_backend(GpuContext& gpu) {
   auto backend = std::make_unique<BindlessSetBackend>(gpu);
-  RETURN_IF_ERROR(backend->init());
+  HIERRO_RETURN_IF_ERROR(backend->init());
   return backend;
 }
 

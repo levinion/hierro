@@ -491,7 +491,7 @@ void WindowImpl::drop_callback(::GLFWwindow* window, int count, const char** pat
 Window::Window(std::shared_ptr<WindowImpl> impl) : impl_(std::move(impl)) {}
 
 hierro::StatusOr<Window> Window::create(const WindowConfig& config) {
-  ASSIGN_OR_RETURN(auto impl, WindowImpl::create(config));
+  HIERRO_ASSIGN_OR_RETURN(auto impl, WindowImpl::create(config));
   return Window(std::move(impl));
 }
 

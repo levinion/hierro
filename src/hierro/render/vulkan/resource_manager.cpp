@@ -74,7 +74,7 @@ ResourceManager::create_texture(std::string_view name, const TextureDesc& desc, 
     return hierro::InvalidArgument("texture '" + std::string(name) + "' already registered");
   }
   auto& impl = *this->impl_;
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto texture,
     TextureInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors, desc, mipmapped)
   );
@@ -88,7 +88,7 @@ ResourceManager::load_texture(std::string_view name, const std::filesystem::path
     return existing;
   }
   auto& impl = *this->impl_;
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto texture,
     TextureInternal::load(*impl.gpu, *impl.transfer, *impl.descriptors, path, srgb)
   );
@@ -108,7 +108,7 @@ hierro::StatusOr<TextureHandle> ResourceManager::load_texture_memory(
     return existing;
   }
   auto& impl = *this->impl_;
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto texture,
     TextureInternal::load_memory(*impl.gpu, *impl.transfer, *impl.descriptors, encoded_bytes, srgb)
   );
@@ -229,7 +229,7 @@ hierro::StatusOr<MeshHandle> ResourceManager::add_mesh(std::string_view name, Me
     cpu.bounds.sphere_radius = std::sqrt(radius_sq);
     cpu.bounds.valid = true;
   }
-  ASSIGN_OR_RETURN(auto geometry, impl.transfer->upload_geometry(std::move(data)));
+  HIERRO_ASSIGN_OR_RETURN(auto geometry, impl.transfer->upload_geometry(std::move(data)));
   auto owned = std::make_unique<Geometry>(std::move(geometry));
   name_mesh(impl, *owned, name);
   auto handle = impl.meshes.emplace(std::move(owned));
@@ -325,7 +325,7 @@ ResourceManager::create_buffer(std::string_view name, BufferDesc desc) {
     return hierro::InvalidArgument("buffer '" + std::string(name) + "' already registered");
   }
   auto& impl = *this->impl_;
-  ASSIGN_OR_RETURN(auto buffer, ::hierro::create_buffer(*impl.gpu, desc));
+  HIERRO_ASSIGN_OR_RETURN(auto buffer, ::hierro::create_buffer(*impl.gpu, desc));
   auto handle = impl.buffers.emplace(std::move(buffer));
   impl.buffer_names.emplace(std::string(name), handle);
   return handle;

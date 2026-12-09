@@ -125,7 +125,7 @@ hierro::Status run_state_transition(World& world) {
   if (auto* hooks = world.try_resource<StateHooks<S>>()) {
     for (const auto& [value, callback] : hooks->on_exit) {
       if (value == old_state) {
-        RETURN_IF_ERROR(callback(world));
+        HIERRO_RETURN_IF_ERROR(callback(world));
       }
     }
   }
@@ -134,7 +134,7 @@ hierro::Status run_state_transition(World& world) {
   if (auto* hooks = world.try_resource<StateHooks<S>>()) {
     for (const auto& [value, callback] : hooks->on_enter) {
       if (value == new_state) {
-        RETURN_IF_ERROR(callback(world));
+        HIERRO_RETURN_IF_ERROR(callback(world));
       }
     }
   }

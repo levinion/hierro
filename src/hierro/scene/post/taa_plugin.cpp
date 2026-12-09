@@ -208,7 +208,7 @@ hierro::Status TaaPlugin::build(App& app) {
     resolve.set_phase(render_phases::kPostLighting);
     resolve.read(*input_color, *depth, taa_history);
     resolve.write_color(ColorAttachment { taa_output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
-    RETURN_IF_ERROR(resolve.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(resolve.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
@@ -228,9 +228,9 @@ hierro::Status TaaPlugin::build(App& app) {
         const bool history_valid = state.valid && state.extent == extent && temporal.history_valid;
         state.extent = extent;
         state.valid = true;
-        ASSIGN_OR_RETURN(auto current, ctx.sampled(*input_color));
-        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
-        ASSIGN_OR_RETURN(auto history, ctx.sampled(taa_history));
+        HIERRO_ASSIGN_OR_RETURN(auto current, ctx.sampled(*input_color));
+        HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
+        HIERRO_ASSIGN_OR_RETURN(auto history, ctx.sampled(taa_history));
         TaaUbo ubo;
         ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
         ubo.prev_view_proj = temporal.prev_view_proj_unjittered;
@@ -246,7 +246,7 @@ hierro::Status TaaPlugin::build(App& app) {
           1.f / float(std::max(1u, extent.width)),
           1.f / float(std::max(1u, extent.height))
         );
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+        HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           TaaPush {
             current.image,

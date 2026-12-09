@@ -94,10 +94,10 @@ Renderer::init(std::shared_ptr<SurfaceProvider> provider) {
   std::unique_ptr<Renderer> renderer(new Renderer());
   renderer->impl_ = std::make_unique<Impl>();
   auto& impl = *renderer->impl_;
-  ASSIGN_OR_RETURN(impl.gpu, GpuContext::init(std::move(provider)));
-  ASSIGN_OR_RETURN(impl.descriptors, DescriptorBackend::create(*impl.gpu));
+  HIERRO_ASSIGN_OR_RETURN(impl.gpu, GpuContext::init(std::move(provider)));
+  HIERRO_ASSIGN_OR_RETURN(impl.descriptors, DescriptorBackend::create(*impl.gpu));
   impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu);
-  RETURN_IF_ERROR(impl.scheduler->init());
+  HIERRO_RETURN_IF_ERROR(impl.scheduler->init());
   impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
   impl.graph = std::make_unique<RenderGraph>(*renderer);
   impl.resources =
@@ -118,10 +118,10 @@ RendererInternal::init_headless(const GpuHeadlessDesc& desc) {
   std::unique_ptr<Renderer> renderer(new Renderer());
   renderer->impl_ = std::make_unique<Renderer::Impl>();
   auto& impl = *renderer->impl_;
-  ASSIGN_OR_RETURN(impl.gpu, GpuContext::init_headless(desc));
-  ASSIGN_OR_RETURN(impl.descriptors, DescriptorBackend::create(*impl.gpu));
+  HIERRO_ASSIGN_OR_RETURN(impl.gpu, GpuContext::init_headless(desc));
+  HIERRO_ASSIGN_OR_RETURN(impl.descriptors, DescriptorBackend::create(*impl.gpu));
   impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu);
-  RETURN_IF_ERROR(impl.scheduler->init());
+  HIERRO_RETURN_IF_ERROR(impl.scheduler->init());
   impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
   impl.graph = std::make_unique<RenderGraph>(*renderer);
   impl.resources =
@@ -291,20 +291,20 @@ Renderer::readback_all<float>(std::span<const ImageId> ids) {
 template<>
 hierro::StatusOr<std::vector<uint8_t>> Renderer::readback<uint8_t>(ImageId id) {
   const ImageId ids[] = { id };
-  ASSIGN_OR_RETURN(auto planes, this->readback_all<uint8_t>(std::span<const ImageId>(ids, 1)));
+  HIERRO_ASSIGN_OR_RETURN(auto planes, this->readback_all<uint8_t>(std::span<const ImageId>(ids, 1)));
   return std::move(planes.front());
 }
 
 template<>
 hierro::StatusOr<std::vector<float>> Renderer::readback<float>(ImageId id) {
   const ImageId ids[] = { id };
-  ASSIGN_OR_RETURN(auto planes, this->readback_all<float>(std::span<const ImageId>(ids, 1)));
+  HIERRO_ASSIGN_OR_RETURN(auto planes, this->readback_all<float>(std::span<const ImageId>(ids, 1)));
   return std::move(planes.front());
 }
 
 hierro::StatusOr<Snapshot> Renderer::snapshot(ImageId id) {
-  ASSIGN_OR_RETURN(auto pixels, this->readback<uint8_t>(id));
-  ASSIGN_OR_RETURN(auto extent, this->impl_->transfer->image_extent(*this->impl_->graph, id));
+  HIERRO_ASSIGN_OR_RETURN(auto pixels, this->readback<uint8_t>(id));
+  HIERRO_ASSIGN_OR_RETURN(auto extent, this->impl_->transfer->image_extent(*this->impl_->graph, id));
   if (pixels.size() != size_t(extent.width) * extent.height * 4) {
     return hierro::Internal("snapshot: pixel count doesn't match image extent");
   }
@@ -362,10 +362,10 @@ vk::Format RendererInternal::color_format(Renderer& renderer) {
 hierro::Status RendererInternal::refresh_desc(Renderer& renderer, ImageId id, const Image& image) {
   auto& impl = get(renderer);
   if (auto it = impl.descriptor_cache.sampled.find(id); it != impl.descriptor_cache.sampled.end()) {
-    RETURN_IF_ERROR(impl.descriptors->update_image(it->second, image));
+    HIERRO_RETURN_IF_ERROR(impl.descriptors->update_image(it->second, image));
   }
   if (auto it = impl.descriptor_cache.storage.find(id); it != impl.descriptor_cache.storage.end()) {
-    RETURN_IF_ERROR(impl.descriptors->update_storage_image(it->second, image));
+    HIERRO_RETURN_IF_ERROR(impl.descriptors->update_storage_image(it->second, image));
   }
   return hierro::Ok();
 }
@@ -399,10 +399,10 @@ RendererInternal::create_pipeline(Renderer& renderer, PipelineDesc desc) {
   if (auto it = impl.pipelines.find(key); it != impl.pipelines.end()) {
     return it->second.pipeline.get();
   }
-  ASSIGN_OR_RETURN(auto resolved_spv, impl.descriptors->resolve_shader_path(desc.shader));
+  HIERRO_ASSIGN_OR_RETURN(auto resolved_spv, impl.descriptors->resolve_shader_path(desc.shader));
   std::error_code time_error;
   const auto mtime = std::filesystem::last_write_time(resolved_spv, time_error);
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto pipeline,
     create_pipeline_impl(
       *impl.gpu,
@@ -581,11 +581,11 @@ hierro::StatusOr<uint32_t> RendererInternal::get_sampler(Renderer& renderer, Sam
 hierro::StatusOr<SampledImage> RendererInternal::sampled(Renderer& renderer, ImageId id) {
   auto& impl = get(renderer);
   if (auto* entry = RenderGraphInternal::get(*impl.graph).find(id); entry && entry->texture) {
-    ASSIGN_OR_RETURN(auto handles, entry->texture->handles());
+    HIERRO_ASSIGN_OR_RETURN(auto handles, entry->texture->handles());
     return SampledImage { handles.texture, handles.sampler };
   }
-  ASSIGN_OR_RETURN(auto image, RendererInternal::get_desc(renderer, id, false));
-  ASSIGN_OR_RETURN(auto sampler, RendererInternal::get_sampler(renderer, Sampler::linear_clamp()));
+  HIERRO_ASSIGN_OR_RETURN(auto image, RendererInternal::get_desc(renderer, id, false));
+  HIERRO_ASSIGN_OR_RETURN(auto sampler, RendererInternal::get_sampler(renderer, Sampler::linear_clamp()));
   return SampledImage { image, sampler };
 }
 

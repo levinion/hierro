@@ -28,7 +28,7 @@ namespace {
     if (!texel_bytes) {
       return hierro::InvalidArgument("Texture::initialize_image: unsupported format");
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto image_size,
       texture_data::data_size(desc.width, desc.height, *texel_bytes)
     );
@@ -37,7 +37,7 @@ namespace {
         "Texture::initialize_image: image size exceeds host address space"
       );
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       impl.image,
       Image::init(
         *impl.gpu,
@@ -57,12 +57,12 @@ namespace {
           .setInitialLayout(vk::ImageLayout::eUndefined)
       )
     );
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto staging,
       impl.transfer->staging_buffer(image_size, TransferManager::StagingPurpose::eUpload)
     );
-    RETURN_IF_ERROR(staging.buffer->write(desc.data, static_cast<size_t>(image_size)));
-    RETURN_IF_ERROR(impl.transfer->upload_buffer_to_image(
+    HIERRO_RETURN_IF_ERROR(staging.buffer->write(desc.data, static_cast<size_t>(image_size)));
+    HIERRO_RETURN_IF_ERROR(impl.transfer->upload_buffer_to_image(
       staging.buffer->buffer,
       impl.image->image,
       desc.width,
@@ -91,7 +91,7 @@ namespace {
     if (!texel_bytes) {
       return hierro::InvalidArgument("Texture::create_cubemap: unsupported format");
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       impl.image,
       Image::init(
         *impl.gpu,
@@ -112,7 +112,7 @@ namespace {
           .setInitialLayout(vk::ImageLayout::eUndefined)
       )
     );
-    RETURN_IF_ERROR(impl.transfer->upload_cubemap_image(
+    HIERRO_RETURN_IF_ERROR(impl.transfer->upload_cubemap_image(
       impl.image->image,
       desc.face_size,
       desc.mip_levels,
@@ -166,7 +166,7 @@ namespace {
       static_cast<uint32_t>(std::floor(std::log2(std::max(tex_width, tex_height)))) + 1;
     const auto format = srgb ? Format::eR8G8B8A8Srgb : Format::eR8G8B8A8Unorm;
     const TextureDesc desc { tex_width, tex_height, format, pixels };
-    RETURN_IF_ERROR(initialize_image(*texture, desc, mip_levels));
+    HIERRO_RETURN_IF_ERROR(initialize_image(*texture, desc, mip_levels));
 
     auto properties = gpu.device->physical_device.getProperties();
     auto& impl = TextureInternal::get(*texture);
@@ -299,7 +299,7 @@ hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::create(
       )
       + 1u
     : 1u;
-  RETURN_IF_ERROR(initialize_image(*texture, desc, mip_levels));
+  HIERRO_RETURN_IF_ERROR(initialize_image(*texture, desc, mip_levels));
 
   auto properties = gpu.device->physical_device.getProperties();
   const vk::Filter filter =
@@ -335,7 +335,7 @@ hierro::StatusOr<std::unique_ptr<Texture>> TextureInternal::create_cubemap(
   const CubemapDesc& desc
 ) {
   auto texture = TextureInternal::create(gpu, transfer, descriptors);
-  RETURN_IF_ERROR(initialize_cubemap(*texture, desc));
+  HIERRO_RETURN_IF_ERROR(initialize_cubemap(*texture, desc));
   return texture;
 }
 
@@ -405,18 +405,18 @@ hierro::Status Texture::update_texture(std::span<const uint8_t> pixels) {
   if (!impl.image || pixels.empty()) {
     return hierro::InvalidArgument("Texture::update_texture: empty image or pixel data");
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto expected_size,
     texture_data::data_size(impl.info.width, impl.info.height, impl.info.texel_bytes)
   );
   if (pixels.size() != expected_size) {
     return hierro::InvalidArgument("Texture::update_texture: pixel size does not match texture");
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto staging,
     impl.transfer->staging_buffer(expected_size, TransferManager::StagingPurpose::eUpload)
   );
-  RETURN_IF_ERROR(staging.buffer->write(pixels.data(), pixels.size()));
+  HIERRO_RETURN_IF_ERROR(staging.buffer->write(pixels.data(), pixels.size()));
   return impl.transfer->update_texture(*this, staging.buffer->buffer);
 }
 

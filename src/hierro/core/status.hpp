@@ -106,7 +106,7 @@ inline std::unexpected<Error> Internal(std::string m) {
 #define HIERRO_CONCAT_INNER(x, y) x##y
 #define HIERRO_CONCAT(x, y) HIERRO_CONCAT_INNER(x, y)
 
-#define RETURN_IF_ERROR(expr) \
+#define HIERRO_RETURN_IF_ERROR(expr) \
   do { \
     const ::hierro::Status _hierro_s = (expr); \
     if (!_hierro_s.has_value()) { \
@@ -114,14 +114,14 @@ inline std::unexpected<Error> Internal(std::string m) {
     } \
   } while (0)
 
-#define ASSIGN_OR_RETURN(lhs, rexpr) \
+#define HIERRO_ASSIGN_OR_RETURN(lhs, rexpr) \
   auto HIERRO_CONCAT(_hierro_or_, __LINE__) = (rexpr); \
   if (!HIERRO_CONCAT(_hierro_or_, __LINE__).has_value()) { \
     return std::unexpected(HIERRO_CONCAT(_hierro_or_, __LINE__).error()); \
   } \
   lhs = std::move(HIERRO_CONCAT(_hierro_or_, __LINE__).value())
 
-#define ASSIGN_OR_EXIT(lhs, rexpr) \
+#define HIERRO_ASSIGN_OR_EXIT(lhs, rexpr) \
   auto HIERRO_CONCAT(_hierro_exit_or_, __LINE__) = (rexpr); \
   if (!HIERRO_CONCAT(_hierro_exit_or_, __LINE__).has_value()) { \
     const auto& _hierro_err = HIERRO_CONCAT(_hierro_exit_or_, __LINE__).error(); \
@@ -136,7 +136,7 @@ inline std::unexpected<Error> Internal(std::string m) {
   lhs = std::move(HIERRO_CONCAT(_hierro_exit_or_, __LINE__).value())
 
 // Main()-level: log to stderr and exit (no logging dependency).
-#define EXIT_IF_ERROR(expr) \
+#define HIERRO_EXIT_IF_ERROR(expr) \
   do { \
     const ::hierro::Status _hierro_e = (expr); \
     if (!_hierro_e.has_value()) { \
@@ -149,3 +149,12 @@ inline std::unexpected<Error> Internal(std::string m) {
       std::exit(1); \
     } \
   } while (0)
+
+// Backward-compatible short aliases. Define HIERRO_NO_SHORT_MACROS before
+// including this header to opt out of the unscoped names.
+#ifndef HIERRO_NO_SHORT_MACROS
+#define RETURN_IF_ERROR(expr) HIERRO_RETURN_IF_ERROR(expr)
+#define ASSIGN_OR_RETURN(lhs, rexpr) HIERRO_ASSIGN_OR_RETURN(lhs, rexpr)
+#define ASSIGN_OR_EXIT(lhs, rexpr) HIERRO_ASSIGN_OR_EXIT(lhs, rexpr)
+#define EXIT_IF_ERROR(expr) HIERRO_EXIT_IF_ERROR(expr)
+#endif

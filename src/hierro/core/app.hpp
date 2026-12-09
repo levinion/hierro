@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/events.hpp"
+#include "hierro/core/function.hpp"
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/schedule.hpp"
 #include "hierro/core/state.hpp"
@@ -19,7 +20,10 @@
 
 namespace hierro {
 
+class App;
 class PluginGroupBuilder;
+
+using AppRunner = MoveOnlyFunction<hierro::Status(App&)>;
 
 class App {
 public:
@@ -65,9 +69,61 @@ public:
     return this->schedule_.add_system(stage, std::forward<F>(fn));
   }
 
+  template<typename Label, typename F>
+  SystemBuilder add_system(F&& fn) {
+    return this->schedule_.add_system<Label>(std::forward<F>(fn));
+  }
+
+  template<typename F>
+  SystemBuilder add_system(ScheduleId id, F&& fn) {
+    return this->schedule_.add_system(id, std::forward<F>(fn));
+  }
+
   template<typename Tag>
   SetBuilder configure_set(Stage stage) {
     return this->schedule_.configure_set<Tag>(stage);
+  }
+
+  template<typename Tag>
+  SetBuilder configure_set(ScheduleId id) {
+    return this->schedule_.configure_set<Tag>(id);
+  }
+
+  template<typename Label, typename Tag>
+  SetBuilder configure_set() {
+    return this->schedule_.configure_set<Label, Tag>();
+  }
+
+  MainScheduleOrder& main_schedule_order() {
+    return this->schedule_.main_order();
+  }
+
+  const MainScheduleOrder& main_schedule_order() const {
+    return this->schedule_.main_order();
+  }
+
+  hierro::Status run_schedule(ScheduleId id) {
+    return this->schedule_.run_schedule(id, this->world_);
+  }
+
+  hierro::Status run_schedule(ScheduleId id, World& world) {
+    return this->schedule_.run_schedule(id, world);
+  }
+
+  template<typename Label>
+  hierro::Status run_schedule() {
+    return this->schedule_.run_schedule<Label>(this->world_);
+  }
+
+  template<typename Label>
+  hierro::Status run_schedule(World& world) {
+    return this->schedule_.run_schedule<Label>(world);
+  }
+
+  // Takes over App::run(). Shutdown still runs after the runner returns.
+  App& set_runner(AppRunner runner) {
+    this->runner_ = std::move(runner);
+    return *this;
   }
 
   App& set_fixed_time(FixedTimeConfig config) {
@@ -176,6 +232,8 @@ public:
 
   hierro::Status update();
   hierro::Status run();
+  // Runs the Shutdown schedule once; safe to call multiple times.
+  hierro::Status shutdown();
   bool should_exit() const;
 
 private:
@@ -188,6 +246,7 @@ private:
   World world_;
   TaskPool task_pool_;
   Schedule schedule_;
+  AppRunner runner_;
   std::vector<PendingPlugin> plugins_;
   std::unordered_set<PluginId> plugin_hashes_;
   std::unordered_set<entt::id_type> event_hashes_;
@@ -195,6 +254,7 @@ private:
   bool started_ = false;
   bool finished_ = false;
   bool building_ = false;
+  bool shutdown_ = false;
 };
 
 } // namespace hierro

@@ -134,7 +134,7 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
       auto& pass = graph.add_pass(std::move(name));
       pass.read(source);
       pass.write_color(ColorAttachment { destination, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
-      RETURN_IF_ERROR(pass.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
         this->config_.shader_path,
         GraphicsPipelineState { .cull_mode = CullMode::eNone }
       ));
@@ -144,7 +144,7 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
         if (!settings || !render) {
           return hierro::Ok();
         }
-        ASSIGN_OR_RETURN(auto sampled, ctx.sampled(source));
+        HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(source));
         const auto extent = render->get_renderer().get_extent();
         Post2dPush push;
         push.src_tex = sampled.image;
@@ -161,9 +161,9 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
       return hierro::Ok();
     };
 
-    RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_prefilter", *hdr, bloom_a, 0, 1));
-    RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_x", bloom_a, bloom_b, 1, 2));
-    RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_y", bloom_b, bloom_c, 2, 2));
+    HIERRO_RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_prefilter", *hdr, bloom_a, 0, 1));
+    HIERRO_RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_x", bloom_a, bloom_b, 1, 2));
+    HIERRO_RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_y", bloom_b, bloom_c, 2, 2));
 
     auto& composite = graph.add_pass("post2d_composite");
     composite.read(*hdr);
@@ -177,7 +177,7 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
         ColorAttachment { this->config_.target, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
       );
     }
-    RETURN_IF_ERROR(composite.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(composite.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
@@ -205,8 +205,8 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
         if (!settings) {
           return hierro::Ok();
         }
-        ASSIGN_OR_RETURN(auto scene, ctx.sampled(hdr));
-        ASSIGN_OR_RETURN(auto bloom_image, ctx.sampled(bloom));
+        HIERRO_ASSIGN_OR_RETURN(auto scene, ctx.sampled(hdr));
+        HIERRO_ASSIGN_OR_RETURN(auto bloom_image, ctx.sampled(bloom));
         Post2dPush push;
         push.src_tex = scene.image;
         push.src_samp = scene.sampler;

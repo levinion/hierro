@@ -207,7 +207,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
     pass.set_phase(render_phases::kMainOpaque);
     pass.read(accum);
     pass.write(output);
-    RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.sw_shader_path, "compMain"));
+    HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.sw_shader_path, "compMain"));
     Pipeline* hardware_pipeline = nullptr;
     if (hardware_shader) {
       auto created = pass.create_compute_pipeline(this->config_.hw_shader_path, "compMain");
@@ -258,7 +258,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
 
         stats.active_backend = data.active_backend;
         if (data.active_backend == RayTraceBackend::Hardware && hardware_pipeline) {
-          RETURN_IF_ERROR(ctx.bind_pipeline(hardware_pipeline));
+          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(hardware_pipeline));
         }
         stats.accum_frames = this->state_->accum_frames;
         stats.instance_count = data.instance_count;
@@ -302,9 +302,9 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
         for (uint32_t i = 0; i < local_count; ++i) {
           ubo.local_lights[i] = lights.local_lights[i];
         }
-        ASSIGN_OR_RETURN(auto history, ctx.sampled(accum));
-        ASSIGN_OR_RETURN(uint32_t output_image, ctx.storage(output));
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+        HIERRO_ASSIGN_OR_RETURN(auto history, ctx.sampled(accum));
+        HIERRO_ASSIGN_OR_RETURN(uint32_t output_image, ctx.storage(output));
+        HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           RayTracePush {
             data.instances_buffer,
@@ -319,7 +319,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
             ubo_address,
           }
         );
-        RETURN_IF_ERROR(ctx.dispatch_2d(width, height, 8, 8));
+        HIERRO_RETURN_IF_ERROR(ctx.dispatch_2d(width, height, 8, 8));
         ++this->state_->frame_index;
         return hierro::Ok();
       }

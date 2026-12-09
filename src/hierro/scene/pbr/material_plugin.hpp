@@ -283,7 +283,7 @@ public:
           frame.view = camera.view;
           frame.proj = camera.proj;
           frame.camera_pos = glm::vec4(camera.camera_pos, time ? time->elapsed_seconds : 0.f);
-          ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+          HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
           auto& resources = render->resources();
           for (const auto& draw : draws->items) {
             const auto* material = assets->get(draw.material);
@@ -315,9 +315,9 @@ public:
               pipeline = *created;
               state->pipelines.emplace(key, pipeline);
             }
-            RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+            HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
             const auto material_data = material->uniform_data(resources);
-            ASSIGN_OR_RETURN(auto material_address, ctx.upload_transient(material_data));
+            HIERRO_ASSIGN_OR_RETURN(auto material_address, ctx.upload_transient(material_data));
             ctx.push_data(
               CustomMaterialDrawPush {
                 CustomMaterialPush { draw.model, frame_address, material_address },

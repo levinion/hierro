@@ -143,7 +143,7 @@ add_texture(World& world, const TextureDesc& desc, bool mipmapped) {
     return hierro::FailedPrecondition("add_texture requires RenderDevice");
   }
   const auto name = "asset:texture:" + std::to_string(next_texture_asset_id());
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto handle,
     render->resources().create_texture(name, TextureDesc { desc.width, desc.height, desc.format,
                                                            desc.data, desc.filter },

@@ -71,12 +71,12 @@ hierro::Status RenderGraph::Impl::execute(
         info.setExtent(cur_ext);
       }
       hierro::log::debug("render", "allocating {} format {}", this->describe(id), (int)info.format);
-      ASSIGN_OR_RETURN(entry.owned, Image::init(RendererInternal::gpu(*this->renderer_), info));
+      HIERRO_ASSIGN_OR_RETURN(entry.owned, Image::init(RendererInternal::gpu(*this->renderer_), info));
       RendererInternal::gpu(*this->renderer_)
         .device->set_name(entry.owned->image, "rt:" + entry.name);
       RendererInternal::gpu(*this->renderer_)
         .device->set_name(*entry.owned->image_view, "rt:" + entry.name + ".view");
-      RETURN_IF_ERROR(RendererInternal::refresh_desc(*this->renderer_, id, *entry.owned));
+      HIERRO_RETURN_IF_ERROR(RendererInternal::refresh_desc(*this->renderer_, id, *entry.owned));
     }
   }
 
@@ -90,7 +90,7 @@ hierro::Status RenderGraph::Impl::execute(
     }
   }
 
-  ASSIGN_OR_RETURN(auto plan, this->build_frame_plan(swapchain_image, external));
+  HIERRO_ASSIGN_OR_RETURN(auto plan, this->build_frame_plan(swapchain_image, external));
 
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
@@ -153,10 +153,10 @@ hierro::Status RenderGraph::Impl::execute(
       auto& rctx = *rctx_ptr;
       if (pass_impl.is_compute) {
         if (pass->pipeline) {
-          RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
+          HIERRO_RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
         }
         if (pass_impl.ctx_callback) {
-          RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
+          HIERRO_RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
         }
       } else {
         auto info_res = pass_impl.build_rendering_info(rctx, pass_extent, active_initialized);
@@ -174,10 +174,10 @@ hierro::Status RenderGraph::Impl::execute(
           vk::Rect2D({ 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height })
         );
         if (pass->pipeline) {
-          RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
+          HIERRO_RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
         }
         if (pass_impl.ctx_callback) {
-          RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
+          HIERRO_RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
         }
         cb.endRendering();
       }

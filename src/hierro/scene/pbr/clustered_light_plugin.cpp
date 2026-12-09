@@ -111,7 +111,7 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
     };
     for (uint32_t i = 0; i < kLightBufferCount; ++i) {
       const auto name = "scene.cluster_lights." + std::to_string(i);
-      ASSIGN_OR_RETURN(auto handle, resources.create_buffer(name, light_desc));
+      HIERRO_ASSIGN_OR_RETURN(auto handle, resources.create_buffer(name, light_desc));
       this->state_->lights[i] = resources.get(handle);
       if (!this->state_->lights[i]) {
         return hierro::Internal("clustered light buffer creation returned a null buffer");
@@ -119,7 +119,7 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
       this->state_->light_ids[i] = graph.add_buffer(name, *this->state_->lights[i]);
       graph.bind_buffer(name, this->state_->light_ids[i]);
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto grid_handle,
       resources.create_buffer(
         "scene.cluster_grid",
@@ -130,7 +130,7 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
         }
       )
     );
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto index_handle,
       resources.create_buffer(
         "scene.cluster_indices",
@@ -160,7 +160,7 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
       pass.read_buffer(id);
     }
     pass.write_buffer(this->state_->grid_id, this->state_->index_id);
-    RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/hierro_scene_cluster_cull.spv"));
+    HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/hierro_scene_cluster_cull.spv"));
 
     auto* world_ptr = &world;
     pass.on_execute([this, world_ptr](RenderContext& ctx) -> hierro::Status {
@@ -187,7 +187,7 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
       for (uint32_t i = 0; i < count; ++i) {
         packed[i] = lights->local_lights[i];
       }
-      RETURN_IF_ERROR(this->state_->lights[slot]->write(packed.data(), kLightBytes));
+      HIERRO_RETURN_IF_ERROR(this->state_->lights[slot]->write(packed.data(), kLightBytes));
 
       const float near_plane = std::max(camera->near_plane, 1e-4f);
       const float far_plane = std::max(camera->far_plane, near_plane + 1e-3f);
@@ -200,7 +200,7 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
       ubo.z_scale = z_scale;
       ubo.z_bias = z_bias;
       ubo.light_count = count;
-      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+      HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
 
       cluster_data->lights_buffer = this->state_->lights[slot]->address();
       cluster_data->cluster_grid = this->state_->cluster_grid->address();

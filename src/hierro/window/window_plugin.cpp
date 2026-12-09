@@ -17,7 +17,7 @@ std::optional<std::string_view> WindowPlugin::slot() const {
 }
 
 hierro::Status WindowPlugin::build(App& app) {
-  ASSIGN_OR_RETURN(auto window, Window::create(this->config_));
+  HIERRO_ASSIGN_OR_RETURN(auto window, Window::create(this->config_));
   this->last_extent_ = window.extent();
   auto provider = window.surface_provider();
   app.insert_resource<Window>(std::move(window));

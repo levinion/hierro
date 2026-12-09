@@ -27,9 +27,9 @@ hierro::Status RenderPlugin::build(App& app) {
   std::unique_ptr<Renderer> renderer;
   auto* provider = app.world().try_resource<std::shared_ptr<SurfaceProvider>>();
   if (provider && *provider) {
-    ASSIGN_OR_RETURN(renderer, Renderer::init(*provider));
+    HIERRO_ASSIGN_OR_RETURN(renderer, Renderer::init(*provider));
   } else {
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       renderer,
       Renderer::init_headless(
         Extent2D { this->config_.width, this->config_.height },

@@ -542,9 +542,9 @@ hierro::Status Effects3dPlugin::build(App& app) {
       .samples = samples,
       .fragment_entry = "fragMain",
     };
-    RETURN_IF_ERROR(pass.attach_pipeline("shaders/hierro_scene_particle3d.spv", base_state));
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/hierro_scene_particle3d.spv", base_state));
     Pipeline* particle_alpha = pass.pipeline;
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto* particle_additive,
       pass.create_pipeline(
         "shaders/hierro_scene_particle3d.spv",
@@ -559,9 +559,9 @@ hierro::Status Effects3dPlugin::build(App& app) {
         }
       )
     );
-    RETURN_IF_ERROR(pass.attach_pipeline("shaders/hierro_scene_ribbon3d.spv", base_state));
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/hierro_scene_ribbon3d.spv", base_state));
     Pipeline* ribbon_alpha = pass.pipeline;
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto* ribbon_additive,
       pass.create_pipeline(
         "shaders/hierro_scene_ribbon3d.spv",
@@ -602,7 +602,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
           0.f,
           0.f
         );
-        ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+        HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
 
         const auto draw_particles = [&](
                                       const std::vector<Effects3dParticleGpu>& particles,
@@ -611,7 +611,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
           if (particles.empty() || !pipeline) {
             return hierro::Ok();
           }
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             auto particle_address,
             ctx.upload_transient(
               particles.data(),
@@ -619,7 +619,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
               16
             )
           );
-          RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
           ctx.push_data(Effects3dParticlePush { particle_address, frame_address });
           ctx.draw(6, static_cast<uint32_t>(particles.size()));
           return hierro::Ok();
@@ -629,20 +629,20 @@ hierro::Status Effects3dPlugin::build(App& app) {
           if (ribbons.empty() || !pipeline) {
             return hierro::Ok();
           }
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             auto ribbon_address,
             ctx.upload_transient(ribbons.data(), ribbons.size() * sizeof(Ribbon3dVertex), 16)
           );
-          RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
           ctx.push_data(Effects3dRibbonPush { ribbon_address, frame_address });
           ctx.draw(static_cast<uint32_t>(ribbons.size()));
           return hierro::Ok();
         };
 
-        RETURN_IF_ERROR(draw_ribbons(state.alpha_ribbons, ribbon_alpha));
-        RETURN_IF_ERROR(draw_particles(state.alpha_particles, particle_alpha));
-        RETURN_IF_ERROR(draw_ribbons(state.additive_ribbons, ribbon_additive));
-        RETURN_IF_ERROR(draw_particles(state.additive_particles, particle_additive));
+        HIERRO_RETURN_IF_ERROR(draw_ribbons(state.alpha_ribbons, ribbon_alpha));
+        HIERRO_RETURN_IF_ERROR(draw_particles(state.alpha_particles, particle_alpha));
+        HIERRO_RETURN_IF_ERROR(draw_ribbons(state.additive_ribbons, ribbon_additive));
+        HIERRO_RETURN_IF_ERROR(draw_particles(state.additive_particles, particle_additive));
         return hierro::Ok();
       }
     );

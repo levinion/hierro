@@ -16,24 +16,33 @@ namespace {
   }
 } // namespace
 
-Schedule::SystemNode& Schedule::node(Stage stage, size_t index) {
-  return this->systems_[static_cast<size_t>(stage)][index];
+Schedule::SystemNode& Schedule::node(ScheduleId id, size_t index) {
+  return this->schedules_[id].systems[index];
 }
 
-const Schedule::SystemNode& Schedule::node(Stage stage, size_t index) const {
-  return this->systems_[static_cast<size_t>(stage)][index];
+const Schedule::SystemNode& Schedule::node(ScheduleId id, size_t index) const {
+  const auto found = this->schedules_.find(id);
+  if (found == this->schedules_.end() || index >= found->second.systems.size()) {
+    static const SystemNode empty;
+    return empty;
+  }
+  return found->second.systems[index];
 }
 
 void Schedule::invalidate() {
   this->compiled_ = false;
-  for (auto& stage : this->compiled_stages_) {
-    stage = {};
+  for (auto& entry : this->schedules_) {
+    entry.second.compiled = {};
   }
 }
 
-hierro::Status Schedule::compile_stage(size_t stage_index) {
-  auto& nodes = this->systems_[stage_index];
-  auto& compiled = this->compiled_stages_[stage_index];
+hierro::Status Schedule::compile_schedule(ScheduleId id) {
+  const auto storage_it = this->schedules_.find(id);
+  if (storage_it == this->schedules_.end()) {
+    return hierro::Ok();
+  }
+  auto& nodes = storage_it->second.systems;
+  auto& compiled = storage_it->second.compiled;
   const size_t count = nodes.size();
   std::vector<std::unordered_set<size_t>> outgoing(count);
   std::vector<uint32_t> indegree(count, 0);
@@ -84,29 +93,29 @@ hierro::Status Schedule::compile_stage(size_t stage_index) {
     }
   }
 
-  // SystemSet configuration edges.
-  for (const auto& [set, config] : this->sets_) {
-    if (static_cast<size_t>(config.stage) != stage_index) {
-      continue;
-    }
-    const auto members = set_members.find(set);
-    if (members == set_members.end()) {
-      continue;
-    }
-    for (const auto other_set : config.before) {
-      if (const auto others = set_members.find(other_set); others != set_members.end()) {
-        for (const auto member : members->second) {
-          for (const auto other : others->second) {
-            add_edge(member, other);
+  // SystemSet configuration edges for this schedule.
+  const auto sets_it = this->sets_.find(id);
+  if (sets_it != this->sets_.end()) {
+    for (const auto& [set, config] : sets_it->second) {
+      const auto members = set_members.find(set);
+      if (members == set_members.end()) {
+        continue;
+      }
+      for (const auto other_set : config.before) {
+        if (const auto others = set_members.find(other_set); others != set_members.end()) {
+          for (const auto member : members->second) {
+            for (const auto other : others->second) {
+              add_edge(member, other);
+            }
           }
         }
       }
-    }
-    for (const auto other_set : config.after) {
-      if (const auto others = set_members.find(other_set); others != set_members.end()) {
-        for (const auto member : members->second) {
-          for (const auto other : others->second) {
-            add_edge(other, member);
+      for (const auto other_set : config.after) {
+        if (const auto others = set_members.find(other_set); others != set_members.end()) {
+          for (const auto member : members->second) {
+            for (const auto other : others->second) {
+              add_edge(other, member);
+            }
           }
         }
       }
@@ -179,23 +188,31 @@ hierro::Status Schedule::compile() {
   if (this->compiled_) {
     return hierro::Ok();
   }
-  for (size_t i = 0; i < kStageCount; ++i) {
-    RETURN_IF_ERROR(this->compile_stage(i));
+  for (auto& entry : this->schedules_) {
+    HIERRO_RETURN_IF_ERROR(this->compile_schedule(entry.first));
   }
   this->compiled_ = true;
   return hierro::Ok();
 }
 
-bool Schedule::condition_passes(size_t stage_index, size_t node_index, const World& world) const {
-  const auto& node = this->systems_[stage_index][node_index];
+bool Schedule::condition_passes(ScheduleId id, size_t node_index, const World& world) const {
+  const auto storage_it = this->schedules_.find(id);
+  if (storage_it == this->schedules_.end() || node_index >= storage_it->second.systems.size()) {
+    return true;
+  }
+  const auto& node = storage_it->second.systems[node_index];
   for (const auto& condition : node.run_if) {
     if (condition && !condition(world)) {
       return false;
     }
   }
+  const auto sets_it = this->sets_.find(id);
+  if (sets_it == this->sets_.end()) {
+    return true;
+  }
   for (const auto set : node.sets) {
-    const auto found = this->sets_.find(set);
-    if (found == this->sets_.end()) {
+    const auto found = sets_it->second.find(set);
+    if (found == sets_it->second.end()) {
       continue;
     }
     for (const auto& condition : found->second.run_if) {
@@ -207,9 +224,13 @@ bool Schedule::condition_passes(size_t stage_index, size_t node_index, const Wor
   return true;
 }
 
-hierro::Status Schedule::run_compiled(size_t stage_index, World& world) {
-  auto& compiled = this->compiled_stages_[stage_index];
-  auto& nodes = this->systems_[stage_index];
+hierro::Status Schedule::run_compiled(ScheduleId id, World& world) {
+  const auto storage_it = this->schedules_.find(id);
+  if (storage_it == this->schedules_.end()) {
+    return hierro::Ok();
+  }
+  auto& compiled = storage_it->second.compiled;
+  auto& nodes = storage_it->second.systems;
   if (!compiled.valid || nodes.empty()) {
     return hierro::Ok();
   }
@@ -228,7 +249,7 @@ hierro::Status Schedule::run_compiled(size_t stage_index, World& world) {
     }
     pending.flush(world);
     for (size_t i = 0; i < level.size(); ++i) {
-      this->run_mask_[i] = this->condition_passes(stage_index, level[i], world) ? 1u : 0u;
+      this->run_mask_[i] = this->condition_passes(id, level[i], world) ? 1u : 0u;
     }
 
     if (!use_pool) {
@@ -315,40 +336,40 @@ hierro::Status Schedule::run_stage(Stage stage, World& world) {
   if (!valid_stage(stage)) {
     return hierro::InvalidArgument("Schedule::run_stage: invalid stage");
   }
-  RETURN_IF_ERROR(this->compile());
-  return this->run_compiled(static_cast<size_t>(stage), world);
+  return this->run_schedule(stage_schedule_id(stage), world);
+}
+
+hierro::Status Schedule::run_schedule(ScheduleId id, World& world) {
+  HIERRO_RETURN_IF_ERROR(this->compile());
+  return this->run_compiled(id, world);
 }
 
 hierro::Status Schedule::run_frame(World& world) {
-  RETURN_IF_ERROR(this->run_stage(Stage::First, world));
-  RETURN_IF_ERROR(this->run_stage(Stage::PreUpdate, world));
-
-  if (auto* time = world.try_resource<Time>()) {
-    const float step = std::max(this->fixed_time_.step_seconds, 0.0001f);
-    const uint32_t max_steps = std::max(this->fixed_time_.max_steps_per_frame, 1u);
-    this->fixed_accumulator_ += double(std::max(time->delta_seconds, 0.f));
-    uint32_t steps = 0;
-    while (this->fixed_accumulator_ + 1e-7 >= double(step) && steps < max_steps) {
-      const float original_delta = time->delta_seconds;
-      time->delta_seconds = step;
-      const auto status = this->run_stage(Stage::FixedUpdate, world);
-      time->delta_seconds = original_delta;
-      RETURN_IF_ERROR(status);
-      this->fixed_accumulator_ -= double(step);
-      ++steps;
+  HIERRO_RETURN_IF_ERROR(this->compile());
+  for (const ScheduleId id : this->main_order_.schedules()) {
+    if (id == stage_schedule_id(Stage::FixedUpdate)) {
+      if (auto* time = world.try_resource<Time>()) {
+        const float step = std::max(this->fixed_time_.step_seconds, 0.0001f);
+        const uint32_t max_steps = std::max(this->fixed_time_.max_steps_per_frame, 1u);
+        this->fixed_accumulator_ += double(std::max(time->delta_seconds, 0.f));
+        uint32_t steps = 0;
+        while (this->fixed_accumulator_ + 1e-7 >= double(step) && steps < max_steps) {
+          const float original_delta = time->delta_seconds;
+          time->delta_seconds = step;
+          const auto status = this->run_stage(Stage::FixedUpdate, world);
+          time->delta_seconds = original_delta;
+          HIERRO_RETURN_IF_ERROR(status);
+          this->fixed_accumulator_ -= double(step);
+          ++steps;
+        }
+        if (this->fixed_accumulator_ >= double(step)) {
+          // Drop excess accumulated time instead of entering a death spiral.
+          this->fixed_accumulator_ = std::fmod(this->fixed_accumulator_, double(step));
+        }
+      }
+      continue;
     }
-    if (this->fixed_accumulator_ >= double(step)) {
-      // Drop excess accumulated time instead of entering a death spiral.
-      this->fixed_accumulator_ = std::fmod(this->fixed_accumulator_, double(step));
-    }
-  }
-
-  constexpr Stage stages[] = {
-    Stage::Update,        Stage::PostUpdate, Stage::TransformPropagate,
-    Stage::RenderExtract, Stage::Render,     Stage::Last,
-  };
-  for (const auto stage : stages) {
-    RETURN_IF_ERROR(this->run_stage(stage, world));
+    HIERRO_RETURN_IF_ERROR(this->run_compiled(id, world));
   }
   return hierro::Ok();
 }
@@ -359,7 +380,7 @@ namespace hierro {
 
 SystemBuilder& SystemBuilder::named(std::string name) {
   if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_).name = std::move(name);
+    this->schedule_->node(this->schedule_id_, this->index_).name = std::move(name);
     this->schedule_->invalidate();
   }
   return *this;
@@ -367,7 +388,7 @@ SystemBuilder& SystemBuilder::named(std::string name) {
 
 SystemBuilder& SystemBuilder::before_system(std::string_view name) {
   if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_).before_systems.emplace_back(name);
+    this->schedule_->node(this->schedule_id_, this->index_).before_systems.emplace_back(name);
     this->schedule_->invalidate();
   }
   return *this;
@@ -375,7 +396,7 @@ SystemBuilder& SystemBuilder::before_system(std::string_view name) {
 
 SystemBuilder& SystemBuilder::after_system(std::string_view name) {
   if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_).after_systems.emplace_back(name);
+    this->schedule_->node(this->schedule_id_, this->index_).after_systems.emplace_back(name);
     this->schedule_->invalidate();
   }
   return *this;
@@ -383,7 +404,7 @@ SystemBuilder& SystemBuilder::after_system(std::string_view name) {
 
 SystemBuilder& SystemBuilder::main_thread() {
   if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_).main_thread = true;
+    this->schedule_->node(this->schedule_id_, this->index_).main_thread = true;
     this->schedule_->invalidate();
   }
   return *this;

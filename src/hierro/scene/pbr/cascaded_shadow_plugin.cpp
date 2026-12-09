@@ -240,11 +240,11 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       auto& shadow_pass = graph.add_pass("mesh_shadow_" + std::to_string(i));
       shadow_pass.set_phase(render_phases::kShadow);
       shadow_pass.write_depth(DepthAttachment { shadow_map, LoadOp::eClear, 1.f, 0 });
-      RETURN_IF_ERROR(shadow_pass.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(shadow_pass.attach_pipeline(
         this->config_.shader_path,
         GraphicsPipelineState { .cull_mode = CullMode::eBack, .fragment_entry = "" }
       ));
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         auto* mask_pipeline,
         shadow_pass.create_pipeline(
           this->config_.shader_path,
@@ -283,7 +283,7 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
             ubo.albedo_tex = draw.albedo.image;
             ubo.albedo_samp = draw.albedo.sampler;
             ubo.alpha_cutoff = draw.alpha_cutoff;
-            ASSIGN_OR_RETURN(
+            HIERRO_ASSIGN_OR_RETURN(
               auto joint_matrices_address,
               scene_internal::upload_joint_matrices(ctx, draw)
             );
@@ -293,13 +293,13 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
               : 0u;
             ubo.skin_weights_address = draw.mesh.skin_weights;
             ubo.joint_matrices_address = joint_matrices_address;
-            ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+            HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
             ctx.push_data(ShadowPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
             ctx.draw(draw.mesh.index_count);
           }
           return hierro::Ok();
         };
-        RETURN_IF_ERROR(draw_batch(false));
+        HIERRO_RETURN_IF_ERROR(draw_batch(false));
         bool has_masked = false;
         for (const auto& draw : draws->items) {
           if (draw.alpha_mode == AlphaMode::Mask) {
@@ -308,8 +308,8 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
           }
         }
         if (has_masked) {
-          RETURN_IF_ERROR(ctx.bind_pipeline(mask_pipeline));
-          RETURN_IF_ERROR(draw_batch(true));
+          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(mask_pipeline));
+          HIERRO_RETURN_IF_ERROR(draw_batch(true));
         }
         return hierro::Ok();
       });

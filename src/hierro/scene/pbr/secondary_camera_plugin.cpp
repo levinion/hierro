@@ -79,14 +79,14 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       }
       pass.write_color(ColorAttachment { color, LoadOp::eClear, { 0.04f, 0.05f, 0.08f, 1.f } });
       pass.write_depth(DepthAttachment { depth, LoadOp::eClear, 1.f, 0 });
-      RETURN_IF_ERROR(pass.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
         this->config_.mesh_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
           .fragment_entry = "fragMain",
         }
       ));
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         auto* mask_pipeline,
         pass.create_pipeline(
           this->config_.mesh_shader_path,
@@ -96,7 +96,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
           }
         )
       );
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         auto* blend_pipeline,
         pass.create_pipeline(
           this->config_.mesh_shader_path,
@@ -161,7 +161,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       skybox.set_phase(render_phases::kSkybox);
       skybox.write_color(ColorAttachment { color, LoadOp::eLoad, {} });
       skybox.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
-      RETURN_IF_ERROR(skybox.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(skybox.attach_pipeline(
         this->config_.skybox_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eNone,

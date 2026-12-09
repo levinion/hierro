@@ -246,10 +246,10 @@ hierro::Status PostProcessPlugin::build(App& app) {
               }
               source_id = *current;
             }
-            ASSIGN_OR_RETURN(auto source, ctx.sampled(source_id));
+            HIERRO_ASSIGN_OR_RETURN(auto source, ctx.sampled(source_id));
             SampledImage secondary {};
             if (aux != INVALID_IMAGE_ID) {
-              ASSIGN_OR_RETURN(secondary, ctx.sampled(aux));
+              HIERRO_ASSIGN_OR_RETURN(secondary, ctx.sampled(aux));
             }
             const auto extent = ctx.extent();
             BloomPush push;
@@ -270,11 +270,11 @@ hierro::Status PostProcessPlugin::build(App& app) {
         return hierro::Ok();
       };
 
-      RETURN_IF_ERROR(
+      HIERRO_RETURN_IF_ERROR(
         add_bloom_pass("bloom_prefilter", *input_color, INVALID_IMAGE_ID, down[0], 0, true)
       );
       for (uint32_t i = 1; i < down.size(); ++i) {
-        RETURN_IF_ERROR(add_bloom_pass(
+        HIERRO_RETURN_IF_ERROR(add_bloom_pass(
           "bloom_down_" + std::to_string(i),
           down[i - 1],
           INVALID_IMAGE_ID,
@@ -284,7 +284,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
       }
       for (int i = 2; i >= 0; --i) {
         const ImageId src = i == 2 ? down[3] : up[static_cast<size_t>(i + 1)];
-        RETURN_IF_ERROR(add_bloom_pass(
+        HIERRO_RETURN_IF_ERROR(add_bloom_pass(
           "bloom_up_" + std::to_string(i),
           src,
           down[static_cast<size_t>(i)],
@@ -303,7 +303,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
     tonemap.write_color(
       ColorAttachment { this->config_.output_target, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
     );
-    RETURN_IF_ERROR(tonemap.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(tonemap.attach_pipeline(
       this->config_.tonemap_shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
@@ -319,10 +319,10 @@ hierro::Status PostProcessPlugin::build(App& app) {
         if (!current) {
           return hierro::NotFound("post_process: missing " + this->config_.input_color_name);
         }
-        ASSIGN_OR_RETURN(auto scene, ctx.sampled(*current));
+        HIERRO_ASSIGN_OR_RETURN(auto scene, ctx.sampled(*current));
         SampledImage bloom {};
         if (has_bloom) {
-          ASSIGN_OR_RETURN(bloom, ctx.sampled(bloom_texture));
+          HIERRO_ASSIGN_OR_RETURN(bloom, ctx.sampled(bloom_texture));
         }
         TonemapPush push;
         push.scene_tex = scene.image;

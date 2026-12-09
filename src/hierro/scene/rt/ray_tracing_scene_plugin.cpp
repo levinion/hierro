@@ -180,8 +180,8 @@ namespace {
     desc.size = size;
     desc.usage = BufferUsage::eStorage | BufferUsage::eDeviceAddress;
     desc.host_visible = true;
-    ASSIGN_OR_RETURN(auto buffer, Buffer::create(renderer, desc));
-    RETURN_IF_ERROR(buffer->write(data, size));
+    HIERRO_ASSIGN_OR_RETURN(auto buffer, Buffer::create(renderer, desc));
+    HIERRO_RETURN_IF_ERROR(buffer->write(data, size));
     return buffer;
   }
 
@@ -313,11 +313,11 @@ hierro::Status RayTracingScenePlugin::build(App& app) {
         auto software = std::make_unique<SoftwareMesh>();
         software->triangle_count = static_cast<uint32_t>(built.indices.size());
         if (!built.nodes.empty()) {
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             software->nodes,
             make_storage_buffer(renderer, built.nodes.data(), built.nodes.size() * sizeof(BvhNode))
           );
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             software->tri_indices,
             make_storage_buffer(
               renderer,
@@ -409,7 +409,7 @@ hierro::Status RayTracingScenePlugin::build(App& app) {
       this->state_->total_triangles = total_triangles;
 
       if (!instances.empty()) {
-        ASSIGN_OR_RETURN(
+        HIERRO_ASSIGN_OR_RETURN(
           this->state_->top.instances,
           make_storage_buffer(
             renderer,
@@ -418,11 +418,11 @@ hierro::Status RayTracingScenePlugin::build(App& app) {
           )
         );
         auto built = build_bvh(std::move(instance_refs));
-        ASSIGN_OR_RETURN(
+        HIERRO_ASSIGN_OR_RETURN(
           this->state_->top.nodes,
           make_storage_buffer(renderer, built.nodes.data(), built.nodes.size() * sizeof(BvhNode))
         );
-        ASSIGN_OR_RETURN(
+        HIERRO_ASSIGN_OR_RETURN(
           this->state_->top.instance_indices,
           make_storage_buffer(
             renderer,
@@ -461,12 +461,12 @@ hierro::Status RayTracingScenePlugin::build(App& app) {
         } else {
           this->state_->tlas = std::move(*built_tlas);
           if (this->state_->tlas_descriptor == UINT32_MAX) {
-            ASSIGN_OR_RETURN(
+            HIERRO_ASSIGN_OR_RETURN(
               this->state_->tlas_descriptor,
               renderer.register_acceleration_structure(*this->state_->tlas)
             );
           } else {
-            RETURN_IF_ERROR(renderer.update_acceleration_structure(
+            HIERRO_RETURN_IF_ERROR(renderer.update_acceleration_structure(
               this->state_->tlas_descriptor,
               *this->state_->tlas
             ));

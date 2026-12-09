@@ -270,7 +270,7 @@ inline SystemBuilder build_screen_space_trace(
         trace.read(*normal);
       }
       trace.write_color(ColorAttachment { raw, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
-      RETURN_IF_ERROR(trace.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(trace.attach_pipeline(
         config.trace_shader_path,
         GraphicsPipelineState { .cull_mode = CullMode::eNone }
       ));
@@ -279,12 +279,12 @@ inline SystemBuilder build_screen_space_trace(
           RenderContext& ctx
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
-          ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
-          ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
-          ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(*hiz));
+          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
+          HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
+          HIERRO_ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(*hiz));
           SampledImage normal_image {};
           if (normal) {
-            ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
           }
           const ScreenSpaceFrameInfo info {
             normal.has_value(), false, false, state_ptr->frame_index, {},
@@ -303,7 +303,7 @@ inline SystemBuilder build_screen_space_trace(
             camera.near_plane,
             camera.far_plane
           );
-          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+          HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(
             detail::TracePush {
               color_image.image,
@@ -378,7 +378,7 @@ inline SystemBuilder build_screen_space_resolve(
         denoise.read(*normal);
       }
       denoise.write_color(ColorAttachment { denoised, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
-      RETURN_IF_ERROR(denoise.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(denoise.attach_pipeline(
         config.denoise_shader_path,
         GraphicsPipelineState { .cull_mode = CullMode::eNone }
       ));
@@ -390,12 +390,12 @@ inline SystemBuilder build_screen_space_resolve(
           const auto full_extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
           const bool history_valid = state_ptr->active && state_ptr->extent == full_extent;
           const auto half_extent = ctx.extent();
-          ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
-          ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(hiz_input));
-          ASSIGN_OR_RETURN(auto history_image, ctx.sampled(history));
+          HIERRO_ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
+          HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(hiz_input));
+          HIERRO_ASSIGN_OR_RETURN(auto history_image, ctx.sampled(history));
           SampledImage normal_image {};
           if (normal) {
-            ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
           }
           const ScreenSpaceFrameInfo info {
             normal.has_value(), false, history_valid, state_ptr->frame_index, half_extent,
@@ -406,7 +406,7 @@ inline SystemBuilder build_screen_space_resolve(
           ubo.prev_view_proj = state_ptr->prev_view_proj;
           ubo.params0 = params_ubo.params0;
           ubo.params1 = params_ubo.params1;
-          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+          HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(
             detail::DenoisePush {
               raw_image.image,
@@ -442,7 +442,7 @@ inline SystemBuilder build_screen_space_resolve(
         composite.read(*albedo);
       }
       composite.write_color(ColorAttachment { output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
-      RETURN_IF_ERROR(composite.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(composite.attach_pipeline(
         config.composite_shader_path,
         GraphicsPipelineState { .cull_mode = CullMode::eNone }
       ));
@@ -452,16 +452,16 @@ inline SystemBuilder build_screen_space_resolve(
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
           const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
-          ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
-          ASSIGN_OR_RETURN(auto effect_image, ctx.sampled(denoised));
-          ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
+          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
+          HIERRO_ASSIGN_OR_RETURN(auto effect_image, ctx.sampled(denoised));
+          HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
           SampledImage albedo_image {};
           SampledImage normal_image {};
           if (albedo) {
-            ASSIGN_OR_RETURN(albedo_image, ctx.sampled(*albedo));
+            HIERRO_ASSIGN_OR_RETURN(albedo_image, ctx.sampled(*albedo));
           }
           if (normal) {
-            ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
           }
           const ScreenSpaceFrameInfo info {
             normal.has_value(), albedo.has_value(), false, 0, {},
@@ -478,7 +478,7 @@ inline SystemBuilder build_screen_space_resolve(
             0.f,
             0.f
           );
-          ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+          HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
           ctx.push_data(
             detail::CompositePush {
               color_image.image,

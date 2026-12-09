@@ -182,14 +182,14 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         .write_color(ColorAttachment { g_emissive, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
         .write(depth)
         .clear_depth(1.f);
-      RETURN_IF_ERROR(gbuffer.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(gbuffer.attach_pipeline(
         this->config_.gbuffer_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
           .fragment_entry = "fragMain",
         }
       ));
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         auto* gbuffer_mask_pipeline,
         gbuffer.create_pipeline(
           this->config_.gbuffer_shader_path,
@@ -206,14 +206,14 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         .write_color(ColorAttachment { g_normal, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_emissive, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
         .write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
-      RETURN_IF_ERROR(gbuffer_phase2.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(gbuffer_phase2.attach_pipeline(
         this->config_.gbuffer_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
           .fragment_entry = "fragMain",
         }
       ));
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         auto* gbuffer_phase2_mask_pipeline,
         gbuffer_phase2.create_pipeline(
           this->config_.gbuffer_shader_path,
@@ -278,7 +278,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
             ubo.normal_tex = draw.normal_map.image;
             ubo.normal_samp = draw.normal_map.sampler;
             ubo.alpha_cutoff = draw.alpha_cutoff;
-            ASSIGN_OR_RETURN(
+            HIERRO_ASSIGN_OR_RETURN(
               auto joint_matrices_address,
               scene_internal::upload_joint_matrices(ctx, draw)
             );
@@ -288,7 +288,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
               : 0u;
             ubo.skin_weights_address = draw.mesh.skin_weights;
             ubo.joint_matrices_address = joint_matrices_address;
-            ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+            HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
             ctx.push_data(SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
             if (commands && draw_index < indirect->max_draws) {
               ctx.draw_indirect(*commands, uint64_t(draw_index) * sizeof(DrawIndirectCommand), 1);
@@ -299,7 +299,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           return hierro::Ok();
         };
 
-        RETURN_IF_ERROR(draw_batch(false));
+        HIERRO_RETURN_IF_ERROR(draw_batch(false));
         bool has_masked = false;
         for (const uint32_t draw_index : visible_draws.visible) {
           if (
@@ -310,10 +310,10 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           }
         }
         if (has_masked) {
-          RETURN_IF_ERROR(
+          HIERRO_RETURN_IF_ERROR(
             ctx.bind_pipeline(phase2 ? gbuffer_phase2_mask_pipeline : gbuffer_mask_pipeline)
           );
-          RETURN_IF_ERROR(draw_batch(true));
+          HIERRO_RETURN_IF_ERROR(draw_batch(true));
         }
         return hierro::Ok();
       };
@@ -344,7 +344,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     lighting.write_color(
       ColorAttachment { color_target, LoadOp::eClear, this->config_.clear_color }
     );
-    RETURN_IF_ERROR(lighting.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(lighting.attach_pipeline(
       this->config_.lighting_shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
@@ -364,15 +364,15 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         const auto& environment = world_ptr->resource<Environment>();
         const auto& environment_map = world_ptr->resource<FrameEnvironmentMap>();
         const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
-        ASSIGN_OR_RETURN(auto albedo, ctx.sampled(g_albedo));
-        ASSIGN_OR_RETURN(auto normal, ctx.sampled(g_normal));
-        ASSIGN_OR_RETURN(auto emissive, ctx.sampled(g_emissive));
-        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
+        HIERRO_ASSIGN_OR_RETURN(auto albedo, ctx.sampled(g_albedo));
+        HIERRO_ASSIGN_OR_RETURN(auto normal, ctx.sampled(g_normal));
+        HIERRO_ASSIGN_OR_RETURN(auto emissive, ctx.sampled(g_emissive));
+        HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         const auto& graph = world_ptr->resource<RenderDevice>().graph();
         SampledImage ao_image {};
         uint32_t ao_flags = 0;
         if (const auto image = graph.find_image(graph_slots::kAoFiltered); image) {
-          ASSIGN_OR_RETURN(ao_image, ctx.sampled(*image));
+          HIERRO_ASSIGN_OR_RETURN(ao_image, ctx.sampled(*image));
           const auto* settings = camera.entity != entt::null
             ? world_ptr->registry().try_get<AmbientOcclusion>(camera.entity)
             : nullptr;
@@ -389,7 +389,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         SampledImage contact_shadow_image {};
         uint32_t contact_shadow_flags = 0;
         if (const auto image = graph.find_image(graph_slots::kContactShadow); image) {
-          ASSIGN_OR_RETURN(contact_shadow_image, ctx.sampled(*image));
+          HIERRO_ASSIGN_OR_RETURN(contact_shadow_image, ctx.sampled(*image));
           const auto* settings = camera.entity != entt::null
             ? world_ptr->registry().try_get<ContactShadows>(camera.entity)
             : nullptr;
@@ -402,7 +402,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         }
         std::array<SampledImage, 4> shadows {};
         for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
-          ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
+          HIERRO_ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
         }
         const auto* clustered = world_ptr->try_resource<FrameClusteredLights>();
         const auto cluster = scene_internal::make_cluster_push(clustered);
@@ -447,7 +447,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           shadow_resolutions,
           shadows
         );
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+        HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           DeferredLightingPush {
             albedo.image,

@@ -103,7 +103,7 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
       }
     }
 
-    RETURN_IF_ERROR(pass.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
@@ -158,7 +158,7 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
 
         std::array<SampledImage, 4> shadows {};
         for (uint32_t i = 0; i < shadow_count; ++i) {
-          ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
+          HIERRO_ASSIGN_OR_RETURN(shadows[i], ctx.sampled(shadow_maps[i]));
         }
         const uint32_t active_cascades = cascades && lights.cast_shadows
           ? std::min(shadow_count, static_cast<uint32_t>(cascades->count))
@@ -179,16 +179,16 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
           shadows,
           apply_tonemap
         );
-        ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+        HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
 
         for (const uint32_t draw_index : transparent) {
           const auto& draw = draws.items[draw_index];
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             auto joint_matrices_address,
             scene_internal::upload_joint_matrices(ctx, draw)
           );
           const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw, joint_matrices_address);
-          ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
+          HIERRO_ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
           ctx.push_data(
             scene_internal::SceneMeshPush {
               draw.mesh.verts,

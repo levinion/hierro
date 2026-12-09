@@ -332,7 +332,7 @@ namespace {
     desc.format = Format::eR16G16B16A16Sfloat;
     desc.filter = TextureFilter::eLinear;
     desc.mip_face_data = mip_faces;
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto texture,
       Texture::create_cubemap(render->get_renderer(), desc)
     );
@@ -341,7 +341,7 @@ namespace {
     const std::string base = data.path.empty()
       ? "environment_map.programmatic"
       : "environment_map:" + data.path.generic_string();
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto cube,
       render->resources().add_texture(base + "." + std::to_string(serial), std::move(texture))
     );
@@ -389,7 +389,7 @@ hierro::StatusOr<EnvironmentMapAsset> commit_environment_map(
   auto* assets = world.try_resource<Assets<EnvironmentMapAsset>>();
   const EnvironmentMapAsset* previous = assets ? assets->get(handle) : nullptr;
   const TextureHandle previous_cubemap = previous ? previous->cubemap : TextureHandle {};
-  ASSIGN_OR_RETURN(auto asset, upload_environment_map(world, data));
+  HIERRO_ASSIGN_OR_RETURN(auto asset, upload_environment_map(world, data));
   if (previous_cubemap.valid()) {
     if (auto* render = world.try_resource<RenderDevice>(); render) {
       (void)render->resources().destroy(previous_cubemap);
@@ -405,11 +405,11 @@ hierro::StatusOr<Handle<EnvironmentMapAsset>> add_environment_map_from_equirecta
   std::span<const float> rgba_pixels,
   uint32_t face_size
 ) {
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto cpu,
     prefilter_equirectangular(width, height, rgba_pixels, face_size, {})
   );
-  ASSIGN_OR_RETURN(auto asset, upload_environment_map(world, cpu));
+  HIERRO_ASSIGN_OR_RETURN(auto asset, upload_environment_map(world, cpu));
   auto& assets = world.ensure_resource<Assets<EnvironmentMapAsset>>();
   return assets.add(std::move(asset));
 }

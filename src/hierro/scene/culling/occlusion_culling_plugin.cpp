@@ -154,17 +154,17 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& renderer = render->get_renderer();
-    RETURN_IF_ERROR(renderer.enable_occlusion_queries(std::max(1u, this->config_.max_queries)));
+    HIERRO_RETURN_IF_ERROR(renderer.enable_occlusion_queries(std::max(1u, this->config_.max_queries)));
 
     auto& resources = render->resources();
     auto proxy_handle = resources.find_mesh("hierro_occlusion_proxy");
     if (!proxy_handle) {
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         proxy_handle,
         resources.add_mesh("hierro_occlusion_proxy", MeshData::cube())
       );
     }
-    ASSIGN_OR_RETURN(this->state_->proxy, resources.mesh_address(proxy_handle));
+    HIERRO_ASSIGN_OR_RETURN(this->state_->proxy, resources.mesh_address(proxy_handle));
 
     auto& graph = render->graph();
     const auto depth = graph.find_image(this->config_.depth_input_name);
@@ -177,7 +177,7 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
     auto& pass = graph.add_pass("occlusion_query");
     pass.set_phase(render_phases::kMainOpaque);
     pass.write_depth(DepthAttachment { *depth, LoadOp::eLoad, 1.f, 0 });
-    RETURN_IF_ERROR(pass.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
@@ -221,7 +221,7 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
         }
         const glm::mat4 mvp =
           camera.proj * camera.view * draw.model * aabb_matrix(draw.local_bounds);
-        RETURN_IF_ERROR(ctx.begin_occlusion_query(query_index));
+        HIERRO_RETURN_IF_ERROR(ctx.begin_occlusion_query(query_index));
         ctx.push_data(
           OcclusionPush {
             this->state_->proxy.verts,
@@ -230,7 +230,7 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
           }
         );
         ctx.draw(this->state_->proxy.index_count);
-        RETURN_IF_ERROR(ctx.end_occlusion_query(query_index));
+        HIERRO_RETURN_IF_ERROR(ctx.end_occlusion_query(query_index));
         queried_entities.push_back(draw.entity_id);
         ++query_index;
       }

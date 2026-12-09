@@ -611,7 +611,7 @@ RenderGraph::Impl::build_frame_plan(
   Image* swapchain_image,
   const RenderGraphExternalTarget* external
 ) {
-  RETURN_IF_ERROR(this->ensure_schedule());
+  HIERRO_RETURN_IF_ERROR(this->ensure_schedule());
 
   const hierro::Extent2D fallback_extent =
     external ? external->extent : this->renderer_->get_extent();
@@ -662,7 +662,7 @@ RenderGraph::Impl::build_frame_plan(
     pass_plan.pass = pass;
     auto& pass_impl = PassInternal::get(*pass);
     if (!pass_impl.is_compute) {
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         pass_plan.extent,
         this->resolve_pass_extent(*pass, table, fallback_extent)
       );

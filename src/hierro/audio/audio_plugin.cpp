@@ -308,7 +308,7 @@ hierro::Status AudioEngine::play_pcm(
   float volume,
   AudioBus bus
 ) {
-  RETURN_IF_ERROR(validate_pcm(samples, sample_rate, channels));
+  HIERRO_RETURN_IF_ERROR(validate_pcm(samples, sample_rate, channels));
   if (!this->impl_ || !this->impl_->engine_initialized) {
     return hierro::Ok();
   }
@@ -357,7 +357,7 @@ hierro::Status AudioEngine::play_spatial(
   if (path.empty()) {
     return hierro::InvalidArgument("AudioEngine::play_spatial: empty path");
   }
-  RETURN_IF_ERROR(validate_spatial(min_distance, max_distance));
+  HIERRO_RETURN_IF_ERROR(validate_spatial(min_distance, max_distance));
   if (!this->impl_ || !this->impl_->engine_initialized) {
     return hierro::Ok();
   }
@@ -396,8 +396,8 @@ hierro::Status AudioEngine::play_spatial_pcm(
   float max_distance,
   AudioBus bus
 ) {
-  RETURN_IF_ERROR(validate_pcm(samples, sample_rate, channels));
-  RETURN_IF_ERROR(validate_spatial(min_distance, max_distance));
+  HIERRO_RETURN_IF_ERROR(validate_pcm(samples, sample_rate, channels));
+  HIERRO_RETURN_IF_ERROR(validate_spatial(min_distance, max_distance));
   if (!this->impl_ || !this->impl_->engine_initialized) {
     return hierro::Ok();
   }

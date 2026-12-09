@@ -201,7 +201,7 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
     if (!view.texture || !view.texture->image) {
       return ParsedTextureRef {};
     }
-    ASSIGN_OR_RETURN(auto image_index, decode_image(view.texture->image));
+    HIERRO_ASSIGN_OR_RETURN(auto image_index, decode_image(view.texture->image));
     return ParsedTextureRef { image_index, srgb };
   };
 
@@ -219,8 +219,8 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
       };
       material.metallic = pbr.metallic_factor;
       material.roughness = pbr.roughness_factor;
-      ASSIGN_OR_RETURN(material.albedo, parse_texture(pbr.base_color_texture, true));
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(material.albedo, parse_texture(pbr.base_color_texture, true));
+      HIERRO_ASSIGN_OR_RETURN(
         material.metallic_roughness,
         parse_texture(pbr.metallic_roughness_texture, false)
       );
@@ -232,7 +232,7 @@ hierro::StatusOr<ParsedGltf> parse_gltf_cpu(const std::filesystem::path& path) {
       source.emissive_factor[1],
       source.emissive_factor[2],
     };
-    ASSIGN_OR_RETURN(material.normal, parse_texture(source.normal_texture, false));
+    HIERRO_ASSIGN_OR_RETURN(material.normal, parse_texture(source.normal_texture, false));
     material.normal_scale = source.normal_texture.scale;
     if (source.alpha_mode == cgltf_alpha_mode_mask) {
       material.alpha_mode = AlphaMode::Mask;
@@ -651,7 +651,7 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
   std::string_view name_prefix,
   bool retain_resources
 ) {
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     RenderDevice * render,
     world.require_resource<RenderDevice>("build_gltf_asset requires RenderPlugin")
   );
@@ -710,7 +710,7 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
       asset.textures.push_back(texture);
       return texture;
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto texture,
       Texture::create(
         renderer,
@@ -718,7 +718,7 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
         true
       )
     );
-    ASSIGN_OR_RETURN(auto handle, resources.add_texture(name, std::move(texture)));
+    HIERRO_ASSIGN_OR_RETURN(auto handle, resources.add_texture(name, std::move(texture)));
     const auto texture_asset =
       register_texture_asset(world, handle, image.width, image.height, format);
     if (!texture_asset.valid()) {
@@ -740,12 +740,12 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
     material.normal_scale = source.normal_scale;
     material.alpha_cutoff = source.alpha_cutoff;
     material.alpha_mode = source.alpha_mode;
-    ASSIGN_OR_RETURN(material.albedo_texture, upload_texture(source.albedo));
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(material.albedo_texture, upload_texture(source.albedo));
+    HIERRO_ASSIGN_OR_RETURN(
       material.metallic_roughness_texture,
       upload_texture(source.metallic_roughness)
     );
-    ASSIGN_OR_RETURN(material.normal_texture, upload_texture(source.normal));
+    HIERRO_ASSIGN_OR_RETURN(material.normal_texture, upload_texture(source.normal));
     asset.materials.push_back(material_assets.add(std::move(material)));
   }
 
@@ -753,7 +753,7 @@ hierro::StatusOr<GltfAsset> build_gltf_asset(
   asset.meshes.reserve(parsed.meshes.size());
   for (size_t i = 0; i < parsed.meshes.size(); ++i) {
     auto& source = parsed.meshes[i];
-    ASSIGN_OR_RETURN(mesh_handles[i], add_mesh(world, source.data, scoped_name(source.name)));
+    HIERRO_ASSIGN_OR_RETURN(mesh_handles[i], add_mesh(world, source.data, scoped_name(source.name)));
     asset.meshes.push_back(mesh_handles[i]);
   }
 
@@ -1017,20 +1017,20 @@ load_gltf_asset(World& world, const std::filesystem::path& path, std::string_vie
   if (const auto cached = find_cached_gltf_asset(world, path); cached.valid()) {
     return cached;
   }
-  ASSIGN_OR_RETURN(auto parsed, parse_gltf_cpu(path));
-  ASSIGN_OR_RETURN(auto asset, build_gltf_asset(world, std::move(parsed), name_prefix, true));
+  HIERRO_ASSIGN_OR_RETURN(auto parsed, parse_gltf_cpu(path));
+  HIERRO_ASSIGN_OR_RETURN(auto asset, build_gltf_asset(world, std::move(parsed), name_prefix, true));
   return world.ensure_resource<Assets<GltfAsset>>().add(std::move(asset));
 }
 
 hierro::StatusOr<LoadedGltf>
 commit_gltf(World& world, ParsedGltf parsed, std::string_view name_prefix) {
-  ASSIGN_OR_RETURN(auto asset, build_gltf_asset(world, std::move(parsed), name_prefix, false));
+  HIERRO_ASSIGN_OR_RETURN(auto asset, build_gltf_asset(world, std::move(parsed), name_prefix, false));
   return instantiate_gltf(world, asset, entt::null);
 }
 
 hierro::StatusOr<LoadedGltf>
 load_gltf(World& world, const std::filesystem::path& path, std::string_view name_prefix) {
-  ASSIGN_OR_RETURN(auto parsed, parse_gltf_cpu(path));
+  HIERRO_ASSIGN_OR_RETURN(auto parsed, parse_gltf_cpu(path));
   return commit_gltf(world, std::move(parsed), name_prefix);
 }
 

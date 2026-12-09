@@ -87,7 +87,7 @@ namespace {
       return hierro::DeviceError("driver returned empty acceleration-structure build sizes");
     }
 
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       state.storage,
       BufferInternal::init_device_local(
         gpu,
@@ -120,7 +120,7 @@ namespace {
     if (sizes.buildScratchSize > std::numeric_limits<vk::DeviceSize>::max() - alignment + 1) {
       return hierro::ResourceExhausted("acceleration-structure scratch buffer size overflow");
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto scratch,
       BufferInternal::init_device_local(
         gpu,
@@ -146,7 +146,7 @@ namespace {
                                .setTransformOffset(0);
     const std::array build_infos { build_info };
     const std::array build_ranges { &build_range };
-    RETURN_IF_ERROR(
+    HIERRO_RETURN_IF_ERROR(
       gpu.submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
         command_buffer.buildAccelerationStructuresKHR(build_infos, build_ranges);
         const auto barrier =
@@ -283,7 +283,7 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
 
   const vk::DeviceSize instance_bytes =
     sizeof(vk::AccelerationStructureInstanceKHR) * gpu_instances.size();
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto instance_buffer,
     BufferInternal::init(
       gpu,
@@ -295,7 +295,7 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
         )
     )
   );
-  RETURN_IF_ERROR(instance_buffer->write(gpu_instances.data(), instance_bytes));
+  HIERRO_RETURN_IF_ERROR(instance_buffer->write(gpu_instances.data(), instance_bytes));
 
   auto instances_data =
     vk::AccelerationStructureGeometryInstancesDataKHR().setArrayOfPointers(vk::False).setData(

@@ -153,7 +153,7 @@ public:
           },
         }
       );
-      RETURN_IF_ERROR(pass.attach_pipeline(
+      HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
         prototype.shader_path(),
         GraphicsPipelineState {
           .cull_mode = CullMode::eNone,
@@ -196,7 +196,7 @@ public:
           world_ptr->try_resource<Time>() ? world_ptr->resource<Time>().elapsed_seconds : 0.f,
           0.f
         );
-        ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+        HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
 
         std::vector<entt::entity> entities;
         for (const auto entity : registry.view<const GlobalTransform, const Quad2d<M>>()) {
@@ -216,7 +216,7 @@ public:
             continue;
           }
           const auto uniform = material->uniform_data(render->resources());
-          ASSIGN_OR_RETURN(auto material_address, ctx.upload_transient(uniform));
+          HIERRO_ASSIGN_OR_RETURN(auto material_address, ctx.upload_transient(uniform));
           ctx.push_data(
             Material2dPush {
               frame_address,

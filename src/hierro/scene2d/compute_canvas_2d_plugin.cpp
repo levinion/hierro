@@ -90,15 +90,15 @@ hierro::Status ComputeCanvas2dPlugin::build(App& app) {
       auto& pass = graph.add_pass(this->config_.image_name + (write_index == 0u ? ".a" : ".b"));
       pass.read(read_image);
       pass.write(write_image);
-      RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.shader_path, this->config_.entry));
+      HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.shader_path, this->config_.entry));
       auto* world_ptr = &world;
       pass.on_execute(
         [this, world_ptr, read_image, write_image, write_index](
           RenderContext& ctx
         ) -> hierro::Status {
           auto& state = *this->state_;
-          ASSIGN_OR_RETURN(auto read, ctx.sampled(read_image));
-          ASSIGN_OR_RETURN(const uint32_t write_storage, ctx.storage(write_image));
+          HIERRO_ASSIGN_OR_RETURN(auto read, ctx.sampled(read_image));
+          HIERRO_ASSIGN_OR_RETURN(const uint32_t write_storage, ctx.storage(write_image));
           const auto* time = world_ptr->try_resource<Time>();
           const auto* params = world_ptr->try_resource<ComputeCanvas2dParams>();
           ComputeCanvas2dPush push;
@@ -113,7 +113,7 @@ hierro::Status ComputeCanvas2dPlugin::build(App& app) {
           push.dt = time ? time->delta_seconds : 0.f;
           push.user_ubo_address = params ? params->user_ubo_address : 0u;
           ctx.push_data(push);
-          RETURN_IF_ERROR(
+          HIERRO_RETURN_IF_ERROR(
             ctx.dispatch_2d(push.width, push.height, state.workgroup_x, state.workgroup_y)
           );
           ++state.frame_index;
@@ -125,8 +125,8 @@ hierro::Status ComputeCanvas2dPlugin::build(App& app) {
       return hierro::Ok();
     };
 
-    RETURN_IF_ERROR(add_pass(0));
-    RETURN_IF_ERROR(add_pass(1));
+    HIERRO_RETURN_IF_ERROR(add_pass(0));
+    HIERRO_RETURN_IF_ERROR(add_pass(1));
     return hierro::Ok();
   });
   return hierro::Ok();

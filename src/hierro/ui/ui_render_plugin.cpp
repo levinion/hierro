@@ -114,7 +114,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
           return hierro::FailedPrecondition("FontAtlas commit requires RenderDevice");
         }
         auto& resources = render->resources();
-        RETURN_IF_ERROR(parsed.upload(resources));
+        HIERRO_RETURN_IF_ERROR(parsed.upload(resources));
         if (auto* assets = world.try_resource<Assets<FontAtlas>>(); assets) {
           if (auto* previous = assets->get(handle); previous) {
             previous->release_textures(resources);
@@ -293,14 +293,14 @@ hierro::Status UiRenderPlugin::build(App& app) {
         blur.set_phase(render_phases::kUiOverlay);
         blur.read(source);
         blur.write_color(ColorAttachment { destination, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
-        RETURN_IF_ERROR(blur.attach_pipeline(
+        HIERRO_RETURN_IF_ERROR(blur.attach_pipeline(
           this->config_.blur_shader_path,
           GraphicsPipelineState { .cull_mode = CullMode::eNone }
         ));
         blur.set_enabled(false);
         blur.on_execute(
           [world_ptr, source, source_divisor, mode](RenderContext& ctx) -> hierro::Status {
-            ASSIGN_OR_RETURN(auto sampled, ctx.sampled(source));
+            HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(source));
             const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
             BlurPush push;
             push.src_tex = sampled.image;
@@ -318,11 +318,11 @@ hierro::Status UiRenderPlugin::build(App& app) {
         return hierro::Ok();
       };
 
-      RETURN_IF_ERROR(make_blur_pass("ui_blur_down", blur_source, this->state_->blur_src, 1, 0));
-      RETURN_IF_ERROR(
+      HIERRO_RETURN_IF_ERROR(make_blur_pass("ui_blur_down", blur_source, this->state_->blur_src, 1, 0));
+      HIERRO_RETURN_IF_ERROR(
         make_blur_pass("ui_blur_mid", this->state_->blur_src, this->state_->blur_mid_image, 2, 0)
       );
-      RETURN_IF_ERROR(
+      HIERRO_RETURN_IF_ERROR(
         make_blur_pass("ui_blur_up", this->state_->blur_mid_image, this->state_->blur_out, 4, 1)
       );
       this->state_->blur_down = graph.find_pass("ui_blur_down");
@@ -364,7 +364,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
         pass.read(image.id);
       }
     }
-    RETURN_IF_ERROR(pass.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
@@ -374,7 +374,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
         .samples = graph.image_samples(this->config_.target),
       }
     ));
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto* premultiplied_pipeline,
       pass.create_pipeline(
         this->config_.shader_path,
@@ -403,7 +403,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
           if (premultiplied == premultiplied_bound) {
             return hierro::Ok();
           }
-          RETURN_IF_ERROR(
+          HIERRO_RETURN_IF_ERROR(
             ctx.bind_pipeline(premultiplied ? premultiplied_pipeline : alpha_pipeline)
           );
           premultiplied_bound = premultiplied;
@@ -417,8 +417,8 @@ hierro::Status UiRenderPlugin::build(App& app) {
           ) {
             return hierro::Ok();
           }
-          ASSIGN_OR_RETURN(auto sampled, ctx.sampled(this->state_->blur_out));
-          RETURN_IF_ERROR(bind_premultiplied(false));
+          HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(this->state_->blur_out));
+          HIERRO_RETURN_IF_ERROR(bind_premultiplied(false));
           ctx.set_scissor(0, 0, extent.width, extent.height);
           const float left = float(region.bounds.x);
           const float top = float(region.bounds.y);
@@ -439,11 +439,11 @@ hierro::Status UiRenderPlugin::build(App& app) {
                        pack_rgba(region.tint_rgba) },
           };
           const std::array<uint32_t, 6> indices { 0, 1, 2, 0, 2, 3 };
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             auto vertex_address,
             ctx.upload_transient(vertices.data(), sizeof(vertices), alignof(UiVertex))
           );
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             auto index_address,
             ctx.upload_transient(indices.data(), sizeof(indices), alignof(uint32_t))
           );
@@ -497,14 +497,14 @@ hierro::Status UiRenderPlugin::build(App& app) {
 
         for (const auto& event : events) {
           if (event.blur) {
-            RETURN_IF_ERROR(draw_blur_region(queue.blur_regions[event.index]));
+            HIERRO_RETURN_IF_ERROR(draw_blur_region(queue.blur_regions[event.index]));
             continue;
           }
           auto& list = queue.batches[event.index].list;
           if (list.vertices.empty() || list.indices.empty()) {
             continue;
           }
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             auto vertex_address,
             ctx.upload_transient(
               list.vertices.data(),
@@ -512,7 +512,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
               alignof(UiVertex)
             )
           );
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             auto index_address,
             ctx.upload_transient(
               list.indices.data(),
@@ -526,10 +526,10 @@ hierro::Status UiRenderPlugin::build(App& app) {
             }
             const bool premultiplied =
               (command.flags & static_cast<uint32_t>(UiDrawFlags::PremultipliedAlpha)) != 0u;
-            RETURN_IF_ERROR(bind_premultiplied(premultiplied));
+            HIERRO_RETURN_IF_ERROR(bind_premultiplied(premultiplied));
             SampledImage command_texture = command.texture;
             if (command.graph_image != INVALID_IMAGE_ID) {
-              ASSIGN_OR_RETURN(command_texture, ctx.sampled(command.graph_image));
+              HIERRO_ASSIGN_OR_RETURN(command_texture, ctx.sampled(command.graph_image));
             }
             if (command.scissor.width == 0 || command.scissor.height == 0) {
               ctx.set_scissor(0, 0, extent.width, extent.height);

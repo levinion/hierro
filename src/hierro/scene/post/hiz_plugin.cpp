@@ -87,7 +87,7 @@ hierro::Status HiZPlugin::build(App& app) {
       }
       pass.on_execute(
         [world_ptr, source, source_divisor, base](RenderContext& ctx) -> hierro::Status {
-          ASSIGN_OR_RETURN(auto sampled_source, ctx.sampled(source));
+          HIERRO_ASSIGN_OR_RETURN(auto sampled_source, ctx.sampled(source));
           const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
           const uint32_t source_width = std::max(1u, extent.width / source_divisor);
           const uint32_t source_height = std::max(1u, extent.height / source_divisor);
@@ -107,9 +107,9 @@ hierro::Status HiZPlugin::build(App& app) {
       return hierro::Ok();
     };
 
-    RETURN_IF_ERROR(add_hiz_pass("hiz_0", *depth, hiz[0], 1, true));
+    HIERRO_RETURN_IF_ERROR(add_hiz_pass("hiz_0", *depth, hiz[0], 1, true));
     for (uint32_t i = 1; i < hiz.size(); ++i) {
-      RETURN_IF_ERROR(
+      HIERRO_RETURN_IF_ERROR(
         add_hiz_pass("hiz_" + std::to_string(i), hiz[i - 1], hiz[i], divisors[i - 1], false)
       );
     }

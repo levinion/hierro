@@ -22,7 +22,7 @@ add_mesh(World& world, const MeshData& data, std::string_view name) {
   }
   const std::string mesh_name =
     name.empty() ? "asset:mesh:" + std::to_string(next_mesh_asset_id()) : std::string(name);
-  ASSIGN_OR_RETURN(auto handle, render->resources().add_mesh(mesh_name, MeshData(data)));
+  HIERRO_ASSIGN_OR_RETURN(auto handle, render->resources().add_mesh(mesh_name, MeshData(data)));
   const auto asset = register_mesh_asset(world, handle);
   if (!asset.valid()) {
     (void)render->resources().destroy(handle);

@@ -113,7 +113,7 @@ TransferManager::staging_buffer(vk::DeviceSize size, StagingPurpose purpose) {
     upload ? BufferInternal::HostAccess::eSequentialWrite : BufferInternal::HostAccess::eRandom;
   constexpr vk::DeviceSize kMaxCachedUploadSize = 16u << 20;
   if (upload && size > kMaxCachedUploadSize) {
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto temporary,
       BufferInternal::init(
         *this->gpu_,
@@ -136,7 +136,7 @@ TransferManager::staging_buffer(vk::DeviceSize size, StagingPurpose purpose) {
     }
     want *= 2;
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     buffer,
     BufferInternal::init(*this->gpu_, vk::BufferCreateInfo().setSize(want).setUsage(usage), access)
   );
@@ -322,7 +322,7 @@ hierro::Status TransferManager::upload_cubemap_image(
   const auto max_size = std::numeric_limits<vk::DeviceSize>::max();
   for (uint32_t level = 0; level < mip_levels; ++level) {
     const uint32_t extent = mip_extent(level);
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto expected_size,
       texture_data::data_size(extent, extent, *texel_bytes)
     );
@@ -350,9 +350,9 @@ hierro::Status TransferManager::upload_cubemap_image(
 
   StagingBuffer staging;
   if (total_size > 0) {
-    ASSIGN_OR_RETURN(staging, this->staging_buffer(total_size, StagingPurpose::eUpload));
+    HIERRO_ASSIGN_OR_RETURN(staging, this->staging_buffer(total_size, StagingPurpose::eUpload));
     for (const auto& copy : copies) {
-      RETURN_IF_ERROR(
+      HIERRO_RETURN_IF_ERROR(
         staging.buffer->write(copy.offset, copy.data.data(), copy.data.size())
       );
     }
@@ -591,7 +591,7 @@ TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderG
     if (info.width == 0 || info.height == 0 || info.texel_bytes == 0) {
       return hierro::InvalidArgument("upload_textures: texture has no recorded shape");
     }
-    ASSIGN_OR_RETURN(auto size, texture_data::data_size(info.width, info.height, info.texel_bytes));
+    HIERRO_ASSIGN_OR_RETURN(auto size, texture_data::data_size(info.width, info.height, info.texel_bytes));
     if (total > std::numeric_limits<vk::DeviceSize>::max() - (kAlignment - 1)) {
       return hierro::ResourceExhausted("upload_textures: staging offset overflow");
     }
@@ -603,9 +603,9 @@ TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderG
     total += size;
   }
 
-  ASSIGN_OR_RETURN(auto staging, this->staging_buffer(total, StagingPurpose::eUpload));
+  HIERRO_ASSIGN_OR_RETURN(auto staging, this->staging_buffer(total, StagingPurpose::eUpload));
   for (size_t i = 0; i < copies.size(); i++) {
-    RETURN_IF_ERROR(staging.buffer->write(copies[i].offset, uploads[i].data, copies[i].size));
+    HIERRO_RETURN_IF_ERROR(staging.buffer->write(copies[i].offset, uploads[i].data, copies[i].size));
   }
 
   std::vector<vk::ImageMemoryBarrier2> acquire;
@@ -624,7 +624,7 @@ TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderG
     );
   }
 
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
       command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(acquire));
       for (auto& copy : copies) {
@@ -743,20 +743,20 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
     usage |= vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR;
   }
 
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto staging,
     BufferInternal::init(
       *this->gpu_,
       vk::BufferCreateInfo().setSize(staging_size).setUsage(vk::BufferUsageFlagBits::eTransferSrc)
     )
   );
-  RETURN_IF_ERROR(staging->write(parsed.vertices.data(), vertex_size));
-  RETURN_IF_ERROR(staging->write(index_offset, parsed.indices.data(), index_size));
+  HIERRO_RETURN_IF_ERROR(staging->write(parsed.vertices.data(), vertex_size));
+  HIERRO_RETURN_IF_ERROR(staging->write(index_offset, parsed.indices.data(), index_size));
   if (skin_size > 0) {
-    RETURN_IF_ERROR(staging->write(skin_offset, parsed.skin_weights.data(), skin_size));
+    HIERRO_RETURN_IF_ERROR(staging->write(skin_offset, parsed.skin_weights.data(), skin_size));
   }
 
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto vertex_buffer,
     BufferInternal::init_device_local(
       *this->gpu_,
@@ -765,7 +765,7 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
         .setUsage(usage | vk::BufferUsageFlagBits::eTransferDst)
     )
   );
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto index_buffer,
     BufferInternal::init_device_local(
       *this->gpu_,
@@ -776,7 +776,7 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
   );
   std::unique_ptr<BufferInternal> skin_weights_buffer;
   if (skin_size > 0) {
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       skin_weights_buffer,
       BufferInternal::init_device_local(
         *this->gpu_,
@@ -787,7 +787,7 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
     );
   }
 
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
       command_buffer.copyBuffer(
         staging->buffer,
@@ -884,11 +884,11 @@ TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& grap
         "readback: " + RenderGraphInternal::get(graph).describe(id) + " has never been written"
       );
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto bytes_per_pixel,
       ReadbackTraits<T>::bytes_per_pixel(image->image_view_info.format)
     );
-    ASSIGN_OR_RETURN(auto extent, this->image_extent(graph, id));
+    HIERRO_ASSIGN_OR_RETURN(auto extent, this->image_extent(graph, id));
     const auto max_size = std::numeric_limits<vk::DeviceSize>::max();
     if (vk::DeviceSize(extent.width) > max_size / extent.height) {
       return hierro::ResourceExhausted("readback: image pixel count overflows VkDeviceSize");
@@ -906,8 +906,8 @@ TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& grap
     total += copy_size;
   }
 
-  ASSIGN_OR_RETURN(auto staging, this->staging_buffer(total, StagingPurpose::eReadback));
-  RETURN_IF_ERROR(
+  HIERRO_ASSIGN_OR_RETURN(auto staging, this->staging_buffer(total, StagingPurpose::eReadback));
+  HIERRO_RETURN_IF_ERROR(
     this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
       std::vector<vk::ImageMemoryBarrier2> barriers;
       barriers.reserve(copies.size());
@@ -982,7 +982,7 @@ TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& grap
     };
   }
   // No-op on coherent memory.
-  RETURN_IF_ERROR(staging.buffer->invalidate());
+  HIERRO_RETURN_IF_ERROR(staging.buffer->invalidate());
 
   auto mapped = staging.buffer->mapped();
   std::vector<std::vector<T>> planes;

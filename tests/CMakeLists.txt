@@ -131,10 +131,33 @@ hierro_add_test(app_loop test_app_loop.cpp)
 target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
 
 hierro_add_test(schedule test_schedule.cpp)
-hierro_add_test(asset_loaders test_asset_loaders.cpp)
+
+# hierro::ui already exposes hierro and hierro::core publicly; linking the
+# aggregate target as well duplicates libhierro.a on the link line.
+add_executable(hierro_test_asset_loaders test_asset_loaders.cpp)
+target_link_libraries(hierro_test_asset_loaders PRIVATE hierro::ui)
+target_compile_options(hierro_test_asset_loaders PRIVATE ${HIERRO_WARNINGS})
+add_test(NAME hierro_test_asset_loaders COMMAND hierro_test_asset_loaders)
+set_tests_properties(hierro_test_asset_loaders PROPERTIES
+  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
 hierro_add_test(native_interop test_native_interop.cpp)
 target_link_libraries(hierro_test_native_interop PRIVATE hierro::vulkan_native)
-target_link_libraries(hierro_test_asset_loaders PRIVATE hierro::ui)
+
+# Core-only tests for open schedule labels, lifecycle, and prefixed macros.
+add_executable(hierro_test_schedule_labels test_schedule_labels.cpp)
+target_link_libraries(hierro_test_schedule_labels PRIVATE hierro::core)
+target_compile_options(hierro_test_schedule_labels PRIVATE ${HIERRO_WARNINGS})
+add_test(NAME hierro_test_schedule_labels COMMAND hierro_test_schedule_labels)
+set_tests_properties(hierro_test_schedule_labels PROPERTIES
+  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
+
+add_executable(hierro_test_status_macros test_status_macros.cpp)
+target_link_libraries(hierro_test_status_macros PRIVATE hierro::core)
+target_compile_definitions(hierro_test_status_macros PRIVATE HIERRO_NO_SHORT_MACROS)
+target_compile_options(hierro_test_status_macros PRIVATE ${HIERRO_WARNINGS})
+add_test(NAME hierro_test_status_macros COMMAND hierro_test_status_macros)
+set_tests_properties(hierro_test_status_macros PROPERTIES
+  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
 
 # Pure core test: no rendering backend.
 add_executable(hierro_test_core_qol test_core_qol.cpp)
@@ -307,6 +330,8 @@ foreach(test_target
   hierro_test_core_qol
   hierro_test_app_core
   hierro_test_schedule
+  hierro_test_schedule_labels
+  hierro_test_status_macros
   hierro_test_asset_loaders
   hierro_test_native_interop
   hierro_test_scene2d

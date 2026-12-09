@@ -228,24 +228,46 @@ hierro::Status App::finish() {
 }
 
 hierro::Status App::update() {
-  RETURN_IF_ERROR(this->finish());
+  HIERRO_RETURN_IF_ERROR(this->finish());
   if (this->started_) {
     return this->schedule_.run_frame(this->world_);
   }
-  RETURN_IF_ERROR(this->schedule_.run_stage(Stage::Startup, this->world_));
+  HIERRO_RETURN_IF_ERROR(this->schedule_.run_stage(Stage::Startup, this->world_));
   this->started_ = true;
   return this->schedule_.run_frame(this->world_);
 }
 
 hierro::Status App::run() {
+  HIERRO_RETURN_IF_ERROR(this->finish());
+  if (this->runner_) {
+    const auto runner_status = this->runner_(*this);
+    const auto shutdown_status = this->shutdown();
+    if (!runner_status) {
+      return runner_status;
+    }
+    return shutdown_status;
+  }
   while (true) {
     if (auto status = this->update(); !status) {
+      (void)this->shutdown();
       return status;
     }
     if (this->should_exit()) {
-      return hierro::Ok();
+      break;
     }
   }
+  return this->shutdown();
+}
+
+hierro::Status App::shutdown() {
+  if (this->shutdown_) {
+    return hierro::Ok();
+  }
+  HIERRO_RETURN_IF_ERROR(this->finish());
+  // Mark before running the schedule so a failing shutdown system cannot run
+  // twice.
+  this->shutdown_ = true;
+  return this->schedule_.run_stage(Stage::Shutdown, this->world_);
 }
 
 bool App::should_exit() const {

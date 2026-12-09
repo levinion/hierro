@@ -9,7 +9,7 @@ namespace hierro {
 
 hierro::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(GpuContext& gpu) {
   auto swapchain = std::make_unique<Swapchain>(gpu);
-  RETURN_IF_ERROR(swapchain->init());
+  HIERRO_RETURN_IF_ERROR(swapchain->init());
   return swapchain;
 }
 
@@ -48,7 +48,7 @@ hierro::Status Swapchain::init() {
     auto available_formats,
     this->gpu_->device->physical_device.getSurfaceFormatsKHR(*this->gpu_->surface)
   );
-  ASSIGN_OR_RETURN(this->surface_format, this->choose_surface_format(available_formats));
+  HIERRO_ASSIGN_OR_RETURN(this->surface_format, this->choose_surface_format(available_formats));
 
   auto present_mode = this->choose_present_mode();
 
@@ -74,7 +74,7 @@ hierro::Status Swapchain::init() {
 
   VK_ASSIGN_OR_RETURN(auto images_, this->swapchain.getImages());
   for (auto&& image_ : images_) {
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto image,
       Image::borrow(
         *this->gpu_,

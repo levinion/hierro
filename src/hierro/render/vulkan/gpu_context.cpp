@@ -71,9 +71,9 @@ hierro::StatusOr<std::unique_ptr<GpuContext>>
 GpuContext::init(std::shared_ptr<SurfaceProvider> provider) {
   auto gpu = std::make_unique<GpuContext>();
   gpu->surface_provider = std::move(provider);
-  ASSIGN_OR_RETURN(gpu->instance, Instance::init(gpu->surface_provider.get()));
+  HIERRO_ASSIGN_OR_RETURN(gpu->instance, Instance::init(gpu->surface_provider.get()));
   if (gpu->surface_provider && gpu->surface_provider->needs_physical_device_for_surface()) {
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       gpu->device,
       Device::init_with_surface_provider(*gpu->instance, *gpu->surface_provider)
     );
@@ -82,18 +82,18 @@ GpuContext::init(std::shared_ptr<SurfaceProvider> provider) {
     if (gpu->surface_provider) {
       uint64_t raw_surface = 0;
       const auto instance_handle = static_cast<VkInstance>(*gpu->instance->instance);
-      RETURN_IF_ERROR(gpu->surface_provider->create_vulkan_surface(
+      HIERRO_RETURN_IF_ERROR(gpu->surface_provider->create_vulkan_surface(
         reinterpret_cast<void*>(instance_handle),
         &raw_surface
       ));
       gpu->surface =
         vk::raii::SurfaceKHR(gpu->instance->instance, reinterpret_cast<VkSurfaceKHR>(raw_surface));
     }
-    ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, *gpu->surface));
+    HIERRO_ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, *gpu->surface));
   }
   gpu->init_timestamp_support();
-  ASSIGN_OR_RETURN(gpu->allocator, Allocator::init(*gpu->instance, *gpu->device));
-  RETURN_IF_ERROR(gpu->create_single_time_pool());
+  HIERRO_ASSIGN_OR_RETURN(gpu->allocator, Allocator::init(*gpu->instance, *gpu->device));
+  HIERRO_RETURN_IF_ERROR(gpu->create_single_time_pool());
   return gpu;
 }
 
@@ -113,15 +113,15 @@ GpuContext::init_headless(const GpuHeadlessDesc& desc) {
   auto gpu = std::make_unique<GpuContext>();
   gpu->headless_extent = desc.extent;
   gpu->headless_format = desc.format;
-  ASSIGN_OR_RETURN(gpu->instance, Instance::init(nullptr, desc.extra_instance_extensions));
+  HIERRO_ASSIGN_OR_RETURN(gpu->instance, Instance::init(nullptr, desc.extra_instance_extensions));
   DeviceInitOptions options;
   options.extra_device_extensions = desc.extra_device_extensions;
   options.optional_device_extensions = desc.optional_device_extensions;
   options.physical_device_selector = desc.physical_device_selector;
-  ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, nullptr, std::move(options)));
+  HIERRO_ASSIGN_OR_RETURN(gpu->device, Device::init(*gpu->instance, nullptr, std::move(options)));
   gpu->init_timestamp_support();
-  ASSIGN_OR_RETURN(gpu->allocator, Allocator::init(*gpu->instance, *gpu->device));
-  RETURN_IF_ERROR(gpu->create_single_time_pool());
+  HIERRO_ASSIGN_OR_RETURN(gpu->allocator, Allocator::init(*gpu->instance, *gpu->device));
+  HIERRO_RETURN_IF_ERROR(gpu->create_single_time_pool());
   return gpu;
 }
 
@@ -248,7 +248,7 @@ hierro::Status GpuContext::submit_immediate(
     vk::CommandBufferBeginInfo().setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
   auto begin_result = vk_check(command_buffer.begin(begin_info));
   if (!begin_result) {
-    RETURN_IF_ERROR(reset_pool());
+    HIERRO_RETURN_IF_ERROR(reset_pool());
     return begin_result;
   }
 
@@ -257,13 +257,13 @@ hierro::Status GpuContext::submit_immediate(
     // A failed record may leave the command buffer in the recording state;
     // end it before resetting the pool.
     (void)command_buffer.end();
-    RETURN_IF_ERROR(reset_pool());
+    HIERRO_RETURN_IF_ERROR(reset_pool());
     return record_result;
   }
 
   auto end_result = vk_check(command_buffer.end());
   if (!end_result) {
-    RETURN_IF_ERROR(reset_pool());
+    HIERRO_RETURN_IF_ERROR(reset_pool());
     return end_result;
   }
 
@@ -271,7 +271,7 @@ hierro::Status GpuContext::submit_immediate(
   auto submit_info = vk::SubmitInfo().setCommandBufferCount(1).setPCommandBuffers(&*command_buffer);
   auto submit_result = this->device->queue.submit(submit_info, *fence);
   if (submit_result != vk::Result::eSuccess) {
-    RETURN_IF_ERROR(reset_pool());
+    HIERRO_RETURN_IF_ERROR(reset_pool());
     return hierro::DeviceError(
       "single-time command: failed to submit: " + vk::to_string(submit_result)
     );
@@ -279,7 +279,7 @@ hierro::Status GpuContext::submit_immediate(
 
   auto wait_status = this->wait_for_fence(*fence, "single-time command");
   if (!wait_status) {
-    RETURN_IF_ERROR(reset_pool());
+    HIERRO_RETURN_IF_ERROR(reset_pool());
     return wait_status;
   }
   return reset_pool();

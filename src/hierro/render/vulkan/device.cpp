@@ -275,20 +275,20 @@ hierro::StatusOr<std::unique_ptr<Device>> Device::init(Instance& instance, VkSur
 hierro::StatusOr<std::unique_ptr<Device>>
 Device::init(Instance& instance, VkSurfaceKHR surface, DeviceInitOptions options) {
   auto device = std::make_unique<Device>(instance, surface, std::move(options));
-  RETURN_IF_ERROR(device->pick_physical_device());
-  RETURN_IF_ERROR(device->create_logical_device());
+  HIERRO_RETURN_IF_ERROR(device->pick_physical_device());
+  HIERRO_RETURN_IF_ERROR(device->create_logical_device());
   return device;
 }
 
 hierro::StatusOr<std::unique_ptr<Device>>
 Device::init_with_surface_provider(Instance& instance, const SurfaceProvider& provider) {
   auto device = std::make_unique<Device>(instance, VK_NULL_HANDLE);
-  RETURN_IF_ERROR(device->pick_physical_device());
+  HIERRO_RETURN_IF_ERROR(device->pick_physical_device());
 
   uint64_t raw_surface = 0;
   const auto instance_handle = static_cast<VkInstance>(*instance.instance);
   const auto physical_handle = static_cast<VkPhysicalDevice>(*device->physical_device);
-  RETURN_IF_ERROR(provider.create_vulkan_surface_for_device(
+  HIERRO_RETURN_IF_ERROR(provider.create_vulkan_surface_for_device(
     reinterpret_cast<void*>(instance_handle),
     reinterpret_cast<void*>(physical_handle),
     &raw_surface
@@ -304,7 +304,7 @@ Device::init_with_surface_provider(Instance& instance, const SurfaceProvider& pr
       "the selected physical device/queue cannot present to the host-provided surface"
     );
   }
-  RETURN_IF_ERROR(device->create_logical_device());
+  HIERRO_RETURN_IF_ERROR(device->create_logical_device());
   return device;
 }
 
@@ -340,7 +340,7 @@ hierro::Status Device::pick_physical_device() {
     ) {
       continue;
     }
-    ASSIGN_OR_RETURN(auto support, query_device_support(physical_device, headless, this->surface_));
+    HIERRO_ASSIGN_OR_RETURN(auto support, query_device_support(physical_device, headless, this->surface_));
     bool required_extension_missing = false;
     for (const auto& extension : this->options_.extra_device_extensions) {
       if (!support.has_extension(extension)) {

@@ -228,7 +228,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     if (!texture) {
       return SampledImage {};
     }
-    ASSIGN_OR_RETURN(auto handles, texture->handles());
+    HIERRO_ASSIGN_OR_RETURN(auto handles, texture->handles());
     return SampledImage { handles.texture, handles.sampler };
   };
   const auto resolve_material_texture =
@@ -265,7 +265,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       item.joint_matrices = skinned->joint_matrices;
     }
     item.entity_id = static_cast<uint32_t>(entt::to_integral(entity));
-    ASSIGN_OR_RETURN(item.local_bounds, resources.mesh_bounds(mesh_handle));
+    HIERRO_ASSIGN_OR_RETURN(item.local_bounds, resources.mesh_bounds(mesh_handle));
     item.world_sphere_center =
       glm::vec3(item.model * glm::vec4(item.local_bounds.sphere_center, 1.f));
     const float max_scale = std::max(
@@ -286,12 +286,12 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       item.color_tint = tint->color_tint;
       item.emissive_add = tint->emissive_add;
     }
-    ASSIGN_OR_RETURN(item.albedo, resolve_material_texture(resolved.albedo_texture));
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(item.albedo, resolve_material_texture(resolved.albedo_texture));
+    HIERRO_ASSIGN_OR_RETURN(
       item.metallic_roughness,
       resolve_material_texture(resolved.metallic_roughness_texture)
     );
-    ASSIGN_OR_RETURN(item.normal_map, resolve_material_texture(resolved.normal_texture));
+    HIERRO_ASSIGN_OR_RETURN(item.normal_map, resolve_material_texture(resolved.normal_texture));
     item.normal_scale = resolved.normal_scale;
     item.alpha_cutoff = resolved.alpha_cutoff;
     item.alpha_mode = resolved.alpha_mode;

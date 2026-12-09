@@ -176,7 +176,7 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
     pass.set_phase(render_phases::kPreLighting);
     pass.read(*depth, *normal);
     pass.write_color(ColorAttachment { output, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
-    RETURN_IF_ERROR(pass.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
@@ -189,10 +189,10 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
         if (!settings || !settings->enabled) {
           return hierro::Ok();
         }
-        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
-        ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
+        HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
+        HIERRO_ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
         const auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+        HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           ContactShadowsPush {
             depth_image.image,

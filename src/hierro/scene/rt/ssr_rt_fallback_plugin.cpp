@@ -102,7 +102,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
           pass.read(*normal);
         }
         pass.write(merged);
-        RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.sw_shader_path));
+        HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.sw_shader_path));
 
         Pipeline* hardware_pipeline = nullptr;
         if (
@@ -130,7 +130,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
               this->shadow_default_applied_ = true;
             }
             if (data->active_backend == RayTraceBackend::Hardware && hardware_pipeline) {
-              RETURN_IF_ERROR(ctx.bind_pipeline(hardware_pipeline));
+              HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(hardware_pipeline));
             }
             const auto& camera = world_ptr->resource<FrameCamera>();
             const auto& lights = world_ptr->resource<FrameLights>();

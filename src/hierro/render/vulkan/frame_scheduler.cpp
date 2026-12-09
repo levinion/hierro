@@ -54,10 +54,10 @@ void FrameScheduler::reset_swapchain() {
 hierro::Status FrameScheduler::init() {
   auto* surface = this->gpu_->surface_provider.get();
   if (this->gpu_->has_surface() && surface && !surface->is_minimized()) {
-    ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_));
+    HIERRO_ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_));
   }
   for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto buffer,
       BufferInternal::init(
         *this->gpu_,
@@ -76,9 +76,9 @@ hierro::Status FrameScheduler::init() {
       "xfer:frame" + std::to_string(this->transient_buffers_.size() - 1)
     );
   }
-  RETURN_IF_ERROR(this->create_command_pool());
-  RETURN_IF_ERROR(this->create_command_buffers());
-  RETURN_IF_ERROR(this->create_sync_objects());
+  HIERRO_RETURN_IF_ERROR(this->create_command_pool());
+  HIERRO_RETURN_IF_ERROR(this->create_command_buffers());
+  HIERRO_RETURN_IF_ERROR(this->create_sync_objects());
   if (this->gpu_->gpu_timings_supported()) {
     for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
       VK_ASSIGN_OR_RETURN(
@@ -453,9 +453,9 @@ hierro::Status FrameScheduler::recreate_swapchain(RenderGraph& graph) {
   this->in_flight_fences_.clear();
   this->images_in_flight_.clear();
   this->command_buffers_.clear();
-  ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_));
-  RETURN_IF_ERROR(this->create_sync_objects());
-  RETURN_IF_ERROR(this->create_command_buffers());
+  HIERRO_ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_));
+  HIERRO_RETURN_IF_ERROR(this->create_sync_objects());
+  HIERRO_RETURN_IF_ERROR(this->create_command_buffers());
   return hierro::Ok();
 }
 
@@ -486,7 +486,7 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
   if (!this->swapchain_) {
     return hierro::FailedPrecondition("present_frame: swapchain is unavailable");
   }
-  RETURN_IF_ERROR(this->begin_frame("present_frame"));
+  HIERRO_RETURN_IF_ERROR(this->begin_frame("present_frame"));
 
   auto [result, image_index] = this->swapchain_->swapchain.acquireNextImage(
     UINT64_MAX,
@@ -591,7 +591,7 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
   if (this->command_buffers_.empty() || this->in_flight_fences_.empty()) {
     return hierro::NotInitialized("render_once: renderer not initialized");
   }
-  RETURN_IF_ERROR(this->begin_frame("render_once"));
+  HIERRO_RETURN_IF_ERROR(this->begin_frame("render_once"));
 
   auto& command_buffer = this->command_buffers_[this->frame_index_];
   auto execute_status = RenderGraphInternal::get(graph).execute(command_buffer, nullptr);
@@ -653,7 +653,7 @@ hierro::Status FrameScheduler::render_frame_to_external(
   if (this->command_buffers_.empty() || this->in_flight_fences_.empty()) {
     return hierro::NotInitialized("render_frame_to_external: renderer not initialized");
   }
-  RETURN_IF_ERROR(this->begin_frame("render_frame_to_external"));
+  HIERRO_RETURN_IF_ERROR(this->begin_frame("render_frame_to_external"));
 
   auto view_info = vk::ImageViewCreateInfo()
                      .setImage(target.image)
@@ -662,7 +662,7 @@ hierro::Status FrameScheduler::render_frame_to_external(
                      .setSubresourceRange(
                        { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }
                      );
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto external_image,
     Image::borrow_external(*this->gpu_, target.image, target.image_view, view_info)
   );
@@ -767,7 +767,7 @@ FrameScheduler::alloc_transient(const void* data, size_t size, size_t align) {
   }
   auto destination = mapped.subspan(aligned, size);
   memcpy(destination.data(), data, size);
-  RETURN_IF_ERROR(buffer->flush(aligned, size));
+  HIERRO_RETURN_IF_ERROR(buffer->flush(aligned, size));
   GpuAddress base = buffer->get_address();
   if (base > std::numeric_limits<GpuAddress>::max() - aligned) {
     return hierro::ResourceExhausted("alloc_transient: device address arithmetic overflow");

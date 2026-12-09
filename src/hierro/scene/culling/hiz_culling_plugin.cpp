@@ -169,7 +169,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     const uint64_t command_bytes = uint64_t(this->state_->max_draws) * kDrawCommandBytes;
     const uint64_t visible_bytes = uint64_t(this->state_->max_draws) * sizeof(uint32_t);
 
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       this->state_->objects,
       Buffer::create(
         renderer,
@@ -180,7 +180,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
         }
       )
     );
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       this->state_->phase1_commands,
       Buffer::create(
         renderer,
@@ -191,7 +191,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
         }
       )
     );
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       this->state_->phase2_commands,
       Buffer::create(
         renderer,
@@ -202,7 +202,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
         }
       )
     );
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       this->state_->phase1_visible,
       Buffer::create(
         renderer,
@@ -213,7 +213,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
         }
       )
     );
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       this->state_->stats,
       Buffer::create(
         renderer,
@@ -259,7 +259,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     auto& reset = graph.add_pass("hiz_cull_reset");
     reset.set_phase(render_phases::kPrepare);
     reset.write_buffer(this->state_->stats_id);
-    RETURN_IF_ERROR(reset.attach_compute_pipeline(this->config_.shader_path, "resetMain"));
+    HIERRO_RETURN_IF_ERROR(reset.attach_compute_pipeline(this->config_.shader_path, "resetMain"));
     reset.on_execute([this](RenderContext& ctx) -> hierro::Status {
       if (!this->state_->stats) {
         return hierro::Ok();
@@ -278,7 +278,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     for (const auto image : this->state_->hiz_prev) {
       phase1.read(image);
     }
-    RETURN_IF_ERROR(phase1.attach_compute_pipeline(this->config_.shader_path, "compMain"));
+    HIERRO_RETURN_IF_ERROR(phase1.attach_compute_pipeline(this->config_.shader_path, "compMain"));
     phase1.on_execute([this, world_ptr](RenderContext& ctx) -> hierro::Status {
       return this->state_->available ? this->execute_cull(ctx, *world_ptr, true) : hierro::Ok();
     });
@@ -290,7 +290,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
       phase2.read(image);
     }
     phase2.write_buffer(this->state_->phase2_id, this->state_->stats_id);
-    RETURN_IF_ERROR(phase2.attach_compute_pipeline(this->config_.shader_path, "compMain"));
+    HIERRO_RETURN_IF_ERROR(phase2.attach_compute_pipeline(this->config_.shader_path, "compMain"));
     phase2.on_execute([this, world_ptr](RenderContext& ctx) -> hierro::Status {
       return this->state_->available ? this->execute_cull(ctx, *world_ptr, false) : hierro::Ok();
     });
@@ -433,7 +433,7 @@ hierro::Status HiZCullingPlugin::update_objects(World& world) {
     object.aabb_min = glm::vec4(world_min, 1.f);
     object.aabb_max = glm::vec4(world_max, 1.f);
   }
-  RETURN_IF_ERROR(this->state_->objects->write(
+  HIERRO_RETURN_IF_ERROR(this->state_->objects->write(
     this->state_->packed_objects.data(),
     this->state_->packed_objects.size() * sizeof(HiZObjectGpu)
   ));
@@ -473,7 +473,7 @@ hierro::Status HiZCullingPlugin::execute_cull(RenderContext& ctx, World& world, 
     phase1 ? 1u : 2u,
     0u
   );
-  ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+  HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
 
   auto commands =
     phase1 ? this->state_->phase1_commands.get() : this->state_->phase2_commands.get();
@@ -485,7 +485,7 @@ hierro::Status HiZCullingPlugin::execute_cull(RenderContext& ctx, World& world, 
   push.ubo = ubo_address;
   const auto& hiz = phase1 ? this->state_->hiz_prev : this->state_->hiz;
   for (uint32_t i = 0; i < kHiZLevels; ++i) {
-    ASSIGN_OR_RETURN(auto image, ctx.sampled(hiz[i]));
+    HIERRO_ASSIGN_OR_RETURN(auto image, ctx.sampled(hiz[i]));
     push.hiz_tex[i] = image.image;
     push.hiz_samp[i] = image.sampler;
   }
@@ -515,7 +515,7 @@ hierro::Status HiZCullingPlugin::publish_stats(World& world) {
   if (!stats) {
     return hierro::Ok();
   }
-  RETURN_IF_ERROR(this->state_->stats->invalidate());
+  HIERRO_RETURN_IF_ERROR(this->state_->stats->invalidate());
   const auto mapped = this->state_->stats->mapped();
   if (mapped.size() < 4 * sizeof(uint32_t)) {
     return hierro::Ok();

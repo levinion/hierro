@@ -121,7 +121,7 @@ Pass::attach_pipeline(const std::filesystem::path& shader, GraphicsPipelineState
   if (!this->impl_->renderer) {
     return hierro::NotInitialized("attach_pipeline: pass '" + this->name + "' has no renderer");
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     this->pipeline,
     RendererInternal::create_pipeline_for_pass(
       *this->impl_->renderer,
@@ -157,7 +157,7 @@ Pass::attach_compute_pipeline(const std::filesystem::path& shader, std::string e
   desc.shader = shader;
   desc.compute = true;
   desc.compute_entry = std::move(entry);
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto* pipe,
     RendererInternal::create_pipeline(*this->impl_->renderer, std::move(desc))
   );
@@ -261,7 +261,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
     if (resolve_targets.contains(id)) {
       continue;
     }
-    ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, id));
+    HIERRO_ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, id));
     if (id != SWAPCHAIN_ID && is_depth_vk_format(img->image_view_info.format)) {
       if (depth_id != INVALID_IMAGE_ID) {
         return hierro::InvalidArgument("pass writes multiple depth targets");
@@ -299,7 +299,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       color_it != this->color_attachments.end()
       && color_it->second.resolve_target != INVALID_IMAGE_ID
     ) {
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         auto resolve_img,
         RenderContextInternal::get_image(ctx, color_it->second.resolve_target)
       );
@@ -310,7 +310,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
     this->color_infos.push_back(color_info);
   }
   if (depth_id != INVALID_IMAGE_ID) {
-    ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, depth_id));
+    HIERRO_ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, depth_id));
     vk::ClearValue cv;
     vk::AttachmentLoadOp load_op = vk::AttachmentLoadOp::eClear;
     auto depth_it = this->depth_attachments.find(depth_id);

@@ -80,7 +80,7 @@ hierro::StatusOr<std::unique_ptr<Instance>> Instance::init(
 
   std::vector<const char*> extensions;
   if (provider) {
-    ASSIGN_OR_RETURN(extensions, provider->vulkan_instance_extensions());
+    HIERRO_ASSIGN_OR_RETURN(extensions, provider->vulkan_instance_extensions());
   }
   for (const auto& extension : extra_instance_extensions) {
     const bool already_enabled = std::ranges::any_of(extensions, [&](const char* enabled) {

@@ -37,7 +37,7 @@ namespace {
         .setViewType(vk::ImageViewType::e2D)
         .setFormat(desc.format)
         .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto image,
       Image::borrow_external(*impl.gpu, desc.image, desc.image_view, view_info)
     );
@@ -129,7 +129,7 @@ hierro::StatusOr<TextureHandle> import_external_image(
   if (resources.find_texture(name)) {
     return hierro::InvalidArgument("external image name is already registered");
   }
-  ASSIGN_OR_RETURN(auto texture, make_external_texture(renderer, desc));
+  HIERRO_ASSIGN_OR_RETURN(auto texture, make_external_texture(renderer, desc));
   return resources.add_texture(name, std::move(texture));
 }
 
@@ -143,12 +143,12 @@ hierro::Status update_external_image(
   if (!texture) {
     return hierro::NotFound("external image handle is invalid");
   }
-  ASSIGN_OR_RETURN(auto replacement, make_external_texture(renderer, desc));
+  HIERRO_ASSIGN_OR_RETURN(auto replacement, make_external_texture(renderer, desc));
   auto& target = TextureInternal::get(*texture);
   auto& replacement_impl = TextureInternal::get(*replacement);
   if (target.cached_texture_handle != UINT32_MAX) {
     auto& descriptors = RendererInternal::descriptors(renderer);
-    RETURN_IF_ERROR(
+    HIERRO_RETURN_IF_ERROR(
       descriptors.update_image(target.cached_texture_handle, *replacement_impl.image)
     );
   }
@@ -167,7 +167,7 @@ vk::CommandBuffer command_buffer(RenderContext& context) {
 }
 
 hierro::StatusOr<vk::ImageView> image_view(RenderContext& context, ImageId id) {
-  ASSIGN_OR_RETURN(auto* image, RenderContextInternal::get_image(context, id));
+  HIERRO_ASSIGN_OR_RETURN(auto* image, RenderContextInternal::get_image(context, id));
   return image->view_handle();
 }
 

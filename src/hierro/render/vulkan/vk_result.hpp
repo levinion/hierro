@@ -24,6 +24,6 @@ auto vk_try(T&& res_val) {
 
 } // namespace hierro
 
-#define VK_RETURN_IF_ERROR(expr) RETURN_IF_ERROR(::hierro::vk_check(expr))
+#define VK_RETURN_IF_ERROR(expr) HIERRO_RETURN_IF_ERROR(::hierro::vk_check(expr))
 
-#define VK_ASSIGN_OR_RETURN(lhs, rexpr) ASSIGN_OR_RETURN(lhs, ::hierro::vk_try(rexpr))
+#define VK_ASSIGN_OR_RETURN(lhs, rexpr) HIERRO_ASSIGN_OR_RETURN(lhs, ::hierro::vk_try(rexpr))

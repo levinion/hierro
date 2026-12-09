@@ -6,13 +6,18 @@ namespace hierro {
 
 template<typename F>
 SystemBuilder Schedule::add_system(Stage stage, F&& fn) {
-  if (static_cast<size_t>(stage) >= kStageCount) {
+  if (static_cast<size_t>(stage) >= static_cast<size_t>(Stage::Count)) {
     return {};
   }
-  auto& systems = this->systems_[static_cast<size_t>(stage)];
+  return this->add_system(stage_schedule_id(stage), std::forward<F>(fn));
+}
+
+template<typename F>
+SystemBuilder Schedule::add_system(ScheduleId id, F&& fn) {
+  auto& systems = this->schedules_[id].systems;
   const size_t index = systems.size();
   SystemNode node;
-  node.stage = stage;
+  node.schedule = id;
   using Decayed = std::decay_t<F>;
   if constexpr (std::is_invocable_v<Decayed&, World&, Commands&>) {
     using Result = std::invoke_result_t<Decayed&, World&, Commands&>;
@@ -51,7 +56,7 @@ SystemBuilder Schedule::add_system(Stage stage, F&& fn) {
   }
   systems.push_back(std::move(node));
   this->invalidate();
-  return SystemBuilder(this, stage, index);
+  return SystemBuilder(this, id, index);
 }
 
 namespace detail {
@@ -77,10 +82,18 @@ SystemBuilder SystemBuilder::add_system(Stage stage, F&& fn) {
   return this->schedule_->add_system(stage, std::forward<F>(fn));
 }
 
+template<typename F>
+SystemBuilder SystemBuilder::add_system(ScheduleId id, F&& fn) {
+  if (!this->schedule_) {
+    return {};
+  }
+  return this->schedule_->add_system(id, std::forward<F>(fn));
+}
+
 template<typename Fn>
 SystemBuilder& SystemBuilder::run_if(Fn&& fn) {
   if (this->schedule_) {
-    this->schedule_->node(this->stage_, this->index_)
+    this->schedule_->node(this->schedule_id_, this->index_)
       .run_if.push_back(detail::make_condition(std::forward<Fn>(fn)));
     this->schedule_->invalidate();
   }
@@ -90,7 +103,7 @@ SystemBuilder& SystemBuilder::run_if(Fn&& fn) {
 template<typename Fn>
 SetBuilder& SetBuilder::run_if(Fn&& fn) {
   if (this->schedule_) {
-    this->schedule_->sets_[this->id_].run_if.push_back(
+    this->schedule_->sets_[this->schedule_id_][this->id_].run_if.push_back(
       detail::make_condition(std::forward<Fn>(fn))
     );
     this->schedule_->invalidate();

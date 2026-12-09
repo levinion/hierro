@@ -112,7 +112,7 @@ hierro::Status SkyboxPlugin::build(App& app) {
       .depth_write = false,
       .samples = msaa_color ? graph.image_samples(*msaa_color) : SampleCount::e1,
     };
-    RETURN_IF_ERROR(skybox.attach_pipeline(this->config_.shader_path, state));
+    HIERRO_RETURN_IF_ERROR(skybox.attach_pipeline(this->config_.shader_path, state));
     skybox.on_execute([world_ptr, apply_tonemap](RenderContext& ctx) -> hierro::Status {
       return scene_internal::draw_skybox(
         ctx,

@@ -138,7 +138,7 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
       pass.write_color(ColorAttachment { *color_target, LoadOp::eLoad, {} });
     }
     pass.write_depth(DepthAttachment { *depth_target, LoadOp::eLoad, 1.f, 0 });
-    RETURN_IF_ERROR(pass.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
@@ -162,8 +162,8 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
       }
       Gizmo3dFrameUbo frame;
       frame.view_proj = camera.proj_unjittered * camera.view;
-      ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+      HIERRO_ASSIGN_OR_RETURN(
         auto vertices_address,
         ctx.upload_transient(
           gizmos->vertices.data(),

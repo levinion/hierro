@@ -117,7 +117,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     if (msaa_color != INVALID_IMAGE_ID) {
       graph.bind_image(std::string(graph_slots::kMsaaColor), msaa_color);
     }
-    RETURN_IF_ERROR(pass.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eBack,
@@ -125,7 +125,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         .fragment_entry = "fragMain",
       }
     ));
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto* mask_pipeline,
       pass.create_pipeline(
         this->config_.shader_path,
@@ -150,7 +150,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     if (depth != INVALID_IMAGE_ID) {
       phase2.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
     }
-    RETURN_IF_ERROR(phase2.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(phase2.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eBack,
@@ -158,7 +158,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         .fragment_entry = "fragMain",
       }
     ));
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto* phase2_mask_pipeline,
       phase2.create_pipeline(
         this->config_.shader_path,

@@ -191,7 +191,7 @@ hierro::Status GtaoPlugin::build(App& app) {
     ao.set_phase(render_phases::kPreLighting);
     ao.read(*depth, *normal);
     ao.write_color(ColorAttachment { raw, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
-    RETURN_IF_ERROR(ao.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(ao.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
@@ -204,10 +204,10 @@ hierro::Status GtaoPlugin::build(App& app) {
         if (!settings || !settings->enabled) {
           return hierro::Ok();
         }
-        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
-        ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
+        HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
+        HIERRO_ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
         const auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+        HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           GtaoPush {
             depth_image.image,
@@ -228,7 +228,7 @@ hierro::Status GtaoPlugin::build(App& app) {
     blur.after(ao);
     blur.read(raw, *depth, *normal);
     blur.write_color(ColorAttachment { filtered, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
-    RETURN_IF_ERROR(blur.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(blur.attach_pipeline(
       this->config_.blur_shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
@@ -243,12 +243,12 @@ hierro::Status GtaoPlugin::build(App& app) {
         if (!settings || !settings->enabled) {
           return hierro::Ok();
         }
-        ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
-        ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
-        ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
+        HIERRO_ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
+        HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
+        HIERRO_ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
         auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
         ubo.params0.w = settings->bilateral_blur ? 1.f : 0.f;
-        ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+        HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           GtaoBlurPush {
             raw_image.image,

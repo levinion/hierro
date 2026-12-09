@@ -94,7 +94,7 @@ hierro::Status Gizmos2dPlugin::build(App& app) {
     if (auto* sprite_pass = graph.find_pass("sprite_2d"); sprite_pass) {
       pass.after(*sprite_pass);
     }
-    RETURN_IF_ERROR(pass.attach_pipeline(
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
@@ -129,8 +129,8 @@ hierro::Status Gizmos2dPlugin::build(App& app) {
       const auto extent = ctx.extent();
       Gizmo2dFrameUbo frame;
       frame.view_proj = view_proj_2d(camera, camera_transform, extent);
-      ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+      HIERRO_ASSIGN_OR_RETURN(
         auto vertices_address,
         ctx.upload_transient(
           gizmos->vertices.data(),

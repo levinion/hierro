@@ -189,12 +189,12 @@ namespace {
       pixels.data(),
     };
     const auto name = "ui_font_atlas_" + std::to_string(next_atlas_id());
-    ASSIGN_OR_RETURN(auto handle, resources.create_texture(name, desc, false));
+    HIERRO_ASSIGN_OR_RETURN(auto handle, resources.create_texture(name, desc, false));
     auto* texture = resources.get(handle);
     if (!texture) {
       return hierro::Internal("font atlas texture was not registered");
     }
-    ASSIGN_OR_RETURN(auto handles, texture->handles());
+    HIERRO_ASSIGN_OR_RETURN(auto handles, texture->handles());
     return UploadedAtlas { handle, SampledImage { handles.texture, handles.sampler } };
   }
 
@@ -531,7 +531,7 @@ FontAtlas::ensure_codepoints(ResourceManager& resources, std::span<const uint32_
         }
         stbtt_PackEnd(&pack);
         if (!packed_glyphs.empty()) {
-          ASSIGN_OR_RETURN(
+          HIERRO_ASSIGN_OR_RETURN(
             auto uploaded,
             upload_atlas(
               resources,
@@ -561,7 +561,7 @@ FontAtlas::ensure_codepoints(ResourceManager& resources, std::span<const uint32_
     }
   }
   for (auto& fallback : this->impl_->fallbacks) {
-    RETURN_IF_ERROR(fallback.ensure_codepoints(resources, remaining));
+    HIERRO_RETURN_IF_ERROR(fallback.ensure_codepoints(resources, remaining));
   }
   return hierro::Ok();
 }
@@ -573,7 +573,7 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_from_file(
   std::span<const uint32_t> extra_codepoints,
   float logical_scale
 ) {
-  ASSIGN_OR_RETURN(auto bytes, hierro::read_to_bytes(ttf_path));
+  HIERRO_ASSIGN_OR_RETURN(auto bytes, hierro::read_to_bytes(ttf_path));
   return load_from_memory(
     resources,
     std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()),
@@ -590,7 +590,7 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_ttf(
   std::span<const uint32_t> extra_codepoints,
   float logical_scale
 ) {
-  ASSIGN_OR_RETURN(auto bytes, hierro::read_to_bytes(ttf_path));
+  HIERRO_ASSIGN_OR_RETURN(auto bytes, hierro::read_to_bytes(ttf_path));
   return load_ttf_memory(
     resources,
     std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()),
@@ -616,7 +616,7 @@ hierro::StatusOr<FontAtlas> FontAtlas::parse_file(
   std::span<const uint32_t> extra_codepoints,
   float logical_scale
 ) {
-  ASSIGN_OR_RETURN(auto bytes, hierro::read_to_bytes(ttf_path));
+  HIERRO_ASSIGN_OR_RETURN(auto bytes, hierro::read_to_bytes(ttf_path));
   return parse_memory(
     std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()),
     pixel_height,
@@ -771,7 +771,7 @@ hierro::Status FontAtlas::upload(ResourceManager& resources) {
   if (this->impl_->valid) {
     return hierro::Ok();
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto uploaded,
     upload_atlas(
       resources,
@@ -806,11 +806,11 @@ hierro::StatusOr<FontAtlas> FontAtlas::load_from_memory(
   std::span<const uint32_t> extra_codepoints,
   float logical_scale
 ) {
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto atlas,
     parse_memory(ttf_bytes, pixel_height, extra_codepoints, logical_scale)
   );
-  RETURN_IF_ERROR(atlas.upload(resources));
+  HIERRO_RETURN_IF_ERROR(atlas.upload(resources));
   return atlas;
 }
 
@@ -866,7 +866,7 @@ FontAtlas::create_builtin_bitmap(ResourceManager& resources, uint32_t scale) {
     glyph.advance = float(8 * scale);
     glyphs.emplace(codepoint, glyph);
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto uploaded,
     upload_atlas(resources, std::move(pixels), atlas_width, atlas_height)
   );

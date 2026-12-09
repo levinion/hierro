@@ -128,7 +128,7 @@ namespace {
       if (alignment == 0 || (alignment & (alignment - 1)) != 0) {
         return hierro::DeviceError(std::string(name) + ": invalid heap address alignment");
       }
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         range_size,
         aligned_heap_range(descriptor_size, descriptor_count, reserved_size, max_heap_size)
       );
@@ -136,7 +136,7 @@ namespace {
       if (!checked_add(range_size, alignment - 1, buffer_size)) {
         return hierro::ResourceExhausted(std::string(name) + ": aligned heap allocation overflows");
       }
-      ASSIGN_OR_RETURN(
+      HIERRO_ASSIGN_OR_RETURN(
         buffer,
         BufferInternal::init(
           *this->gpu_,
@@ -165,7 +165,7 @@ namespace {
       return hierro::Ok();
     };
 
-    RETURN_IF_ERROR(make_buffer(
+    HIERRO_RETURN_IF_ERROR(make_buffer(
       this->properties_.imageDescriptorSize,
       this->resource_descriptor_limit_,
       this->properties_.minResourceHeapReservedRange,
@@ -176,7 +176,7 @@ namespace {
       this->resource_heap_range_size_,
       "heap:resource"
     ));
-    RETURN_IF_ERROR(make_buffer(
+    HIERRO_RETURN_IF_ERROR(make_buffer(
       this->properties_.samplerDescriptorSize,
       this->sampler_descriptor_limit_,
       this->properties_.minSamplerHeapReservedRange,
@@ -488,7 +488,7 @@ namespace {
 hierro::StatusOr<std::unique_ptr<DescriptorBackend>>
 create_descriptor_heap_backend(GpuContext& gpu) {
   auto backend = std::make_unique<DescriptorHeapBackend>(gpu);
-  RETURN_IF_ERROR(backend->init());
+  HIERRO_RETURN_IF_ERROR(backend->init());
   return backend;
 }
 

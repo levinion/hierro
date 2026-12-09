@@ -97,7 +97,7 @@ hierro::Status draw_forward_pbr(
 
   std::array<SampledImage, FrameShadowCascades::kMaxCascades> shadows {};
   for (size_t i = 0; i < options.shadow_maps.size(); ++i) {
-    ASSIGN_OR_RETURN(shadows[i], ctx.sampled(options.shadow_maps[i]));
+    HIERRO_ASSIGN_OR_RETURN(shadows[i], ctx.sampled(options.shadow_maps[i]));
   }
   const uint32_t active_cascades = cascades && lights->cast_shadows && !options.shadow_maps.empty()
     ? static_cast<uint32_t>(std::min<size_t>(
@@ -124,14 +124,14 @@ hierro::Status draw_forward_pbr(
     shadows,
     options.apply_tonemap
   );
-  ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+  HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
   const ClusterPush cluster = make_cluster_push(clustered);
 
   const auto draw_mesh = [&](uint32_t draw_index) -> hierro::Status {
     const auto& draw = options.draws[draw_index];
-    ASSIGN_OR_RETURN(auto joint_matrices_address, upload_joint_matrices(ctx, draw));
+    HIERRO_ASSIGN_OR_RETURN(auto joint_matrices_address, upload_joint_matrices(ctx, draw));
     const auto draw_ubo = make_scene_draw_ubo(draw, joint_matrices_address);
-    ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
+    HIERRO_ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
     ctx.push_data(
       SceneMeshPush {
         draw.mesh.verts,
@@ -154,14 +154,14 @@ hierro::Status draw_forward_pbr(
   };
 
   if (opaque_pipeline) {
-    RETURN_IF_ERROR(ctx.bind_pipeline(opaque_pipeline));
+    HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(opaque_pipeline));
   }
   for (const uint32_t index : selected) {
     const auto& draw = options.draws[index];
     if (draw.alpha_mode != AlphaMode::Opaque) {
       continue;
     }
-    RETURN_IF_ERROR(draw_mesh(index));
+    HIERRO_RETURN_IF_ERROR(draw_mesh(index));
   }
 
   bool has_masked = false;
@@ -172,10 +172,10 @@ hierro::Status draw_forward_pbr(
     }
   }
   if (has_masked && mask_pipeline) {
-    RETURN_IF_ERROR(ctx.bind_pipeline(mask_pipeline));
+    HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(mask_pipeline));
     for (const uint32_t index : selected) {
       if (options.draws[index].alpha_mode == AlphaMode::Mask) {
-        RETURN_IF_ERROR(draw_mesh(index));
+        HIERRO_RETURN_IF_ERROR(draw_mesh(index));
       }
     }
   }
@@ -193,9 +193,9 @@ hierro::Status draw_forward_pbr(
         const glm::vec3 pb = glm::vec3(options.draws[b].model[3]) - camera.camera_pos;
         return glm::dot(pa, pa) > glm::dot(pb, pb);
       });
-      RETURN_IF_ERROR(ctx.bind_pipeline(blend_pipeline));
+      HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(blend_pipeline));
       for (const uint32_t index : transparent) {
-        RETURN_IF_ERROR(draw_mesh(index));
+        HIERRO_RETURN_IF_ERROR(draw_mesh(index));
       }
     }
   }
@@ -227,7 +227,7 @@ draw_skybox(RenderContext& ctx, World& world, const FrameCamera& camera, bool ap
     ubo.env_intensity = environment_map.intensity * intensity;
     ubo.env_rotation = environment_map.rotation;
   }
-  ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+  HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
   ctx.push_data(SceneSkyPush { ubo_address });
   ctx.draw(3);
   return hierro::Ok();

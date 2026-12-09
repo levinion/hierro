@@ -150,7 +150,7 @@ hierro::StatusOr<ConfigFile> ConfigFile::parse(std::string_view toml_text) {
       const toml_datum_t& value = table.u.tab.value[i];
       if (value.type == TOML_TABLE) {
         const std::string nested = prefix.empty() ? key : prefix + "." + key;
-        RETURN_IF_ERROR(self(self, value, nested));
+        HIERRO_RETURN_IF_ERROR(self(self, value, nested));
         continue;
       }
       switch (value.type) {

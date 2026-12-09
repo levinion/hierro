@@ -143,7 +143,7 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
   auto pipeline = PipelineInternal::create(std::move(impl));
   auto& pipeline_state = PipelineInternal::get(*pipeline);
 
-  ASSIGN_OR_RETURN(auto shader_path, descriptors.resolve_shader_path(desc.shader));
+  HIERRO_ASSIGN_OR_RETURN(auto shader_path, descriptors.resolve_shader_path(desc.shader));
   std::vector<char> shader_code;
   if (auto disk_code = hierro::read_to_bytes(shader_path); disk_code) {
     shader_code = std::move(*disk_code);
@@ -173,10 +173,10 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
       "invalid SPIR-V shader '" + shader_path.string() + "': bad magic number"
     );
   }
-  ASSIGN_OR_RETURN(auto shader_module, gpu.create_shader_module(shader_code));
+  HIERRO_ASSIGN_OR_RETURN(auto shader_module, gpu.create_shader_module(shader_code));
 
   if (desc.compute) {
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       pipeline_state.pipeline,
       descriptors.create_compute_pipeline(*shader_module, desc.compute_entry.c_str())
     );
@@ -289,7 +289,7 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
                                           .setPColorAttachmentFormats(vk_colors.data())
                                           .setDepthAttachmentFormat(vk_depth);
 
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     pipeline_state.pipeline,
     descriptors
       .create_graphics_pipeline(graphics_pipeline_create_info, pipeline_rendering_create_info)
