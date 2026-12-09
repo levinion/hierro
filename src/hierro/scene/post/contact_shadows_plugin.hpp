@@ -9,7 +9,7 @@
 
 namespace hierro {
 
-struct ScreenSpaceShadows {
+struct ContactShadows {
   bool enabled = true;
   float max_distance = 4.0f;
   uint32_t max_steps = 32;
@@ -19,20 +19,20 @@ struct ScreenSpaceShadows {
   float edge_fade = 0.08f;
   bool debug_view = false;
 
-  bool operator==(const ScreenSpaceShadows&) const = default;
+  bool operator==(const ContactShadows&) const = default;
 };
 
-struct SssConfig {
+struct ContactShadowsConfig {
   std::string depth_input_name = std::string(graph_slots::kMainDepth);
   std::string normal_input_name = std::string(graph_slots::kGBufferNormal);
-  std::string output_name = std::string(graph_slots::kScreenSpaceShadow);
+  std::string output_name = std::string(graph_slots::kContactShadow);
   Format shadow_format = Format::eR8Unorm;
-  std::filesystem::path shader_path = "shaders/hierro_scene_sss.spv";
+  std::filesystem::path shader_path = "shaders/hierro_scene_contact_shadows.spv";
 };
 
-class ScreenSpaceShadowsPlugin final: public Plugin {
+class ContactShadowsPlugin final: public Plugin {
 public:
-  explicit ScreenSpaceShadowsPlugin(SssConfig config = {});
+  explicit ContactShadowsPlugin(ContactShadowsConfig config = {});
 
   std::string_view name() const override;
   std::optional<std::string_view> slot() const override;
@@ -41,7 +41,7 @@ public:
   hierro::Status build(App& app) override;
 
 private:
-  SssConfig config_;
+  ContactShadowsConfig config_;
   uint64_t frame_index_ = 0;
 };
 

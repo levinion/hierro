@@ -209,8 +209,8 @@ if(HIERRO_BUILD_SCENE)
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao_blur.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao_blur.bindless.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_sss.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_sss.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_contact_shadows.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_contact_shadows.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.spv
@@ -249,7 +249,7 @@ if(HIERRO_BUILD_SCENE)
       hierro_shader_hierro_scene_gbuffer
       hierro_shader_hierro_scene_gtao
       hierro_shader_hierro_scene_gtao_blur
-      hierro_shader_hierro_scene_sss
+      hierro_shader_hierro_scene_contact_shadows
       hierro_shader_hierro_scene_deferred_lighting
       hierro_shader_hierro_scene_taa
       hierro_shader_hierro_scene_cluster_cull

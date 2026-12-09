@@ -415,8 +415,8 @@ hierro::Status run_debug_registration_and_presets() {
     test::check(has_panel("SSGI"), "SsgiPlugin registers its debug panel");
     test::check(has_panel("Ambient Occlusion"), "GtaoPlugin registers its debug panel");
     test::check(
-      has_panel("Screen-Space Shadows"),
-      "ScreenSpaceShadowsPlugin registers its debug panel"
+      has_panel("Contact Shadows"),
+      "ContactShadowsPlugin registers its debug panel"
     );
     test::check(has_panel("Animation"), "AnimationPlugin registers its debug panel");
     test::check(has_panel("Picking & Entity"), "PickingPlugin registers its debug panel");
@@ -500,7 +500,7 @@ hierro::Status run_configured_plugins() {
       && app.has_plugin<hierro::TaaPlugin>() && app.has_plugin<hierro::HiZPlugin>()
       && app.has_plugin<hierro::HiZCullingPlugin>() && app.has_plugin<hierro::SsrPlugin>()
       && app.has_plugin<hierro::SsgiPlugin>() && app.has_plugin<hierro::GtaoPlugin>()
-      && app.has_plugin<hierro::ScreenSpaceShadowsPlugin>(),
+      && app.has_plugin<hierro::ContactShadowsPlugin>(),
     "DefaultPlugins assembles mutually compatible optional plugins"
   );
   test::check(
@@ -514,7 +514,7 @@ hierro::Status run_configured_plugins() {
     hierro::Bloom { .enabled = true, .intensity = 0.2f, .threshold = 2.f },
     hierro::PostProcess { .exposure = 1.3f, .vignette_strength = 0.4f },
     hierro::AmbientOcclusion {},
-    hierro::ScreenSpaceShadows {},
+    hierro::ContactShadows {},
     hierro::ScreenSpaceReflections { .enabled = false },
     hierro::ScreenSpaceGi { .enabled = false },
     hierro::TemporalAntiAliasing { .enabled = false },
@@ -532,7 +532,7 @@ hierro::Status run_configured_plugins() {
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
   test::check(pass_enabled("gtao"), "camera component enables GTAO pass");
   test::check(pass_enabled("gtao_blur"), "camera component enables GTAO blur pass");
-  test::check(pass_enabled("screen_space_shadows"), "camera component enables SSS pass");
+  test::check(pass_enabled("contact_shadows"), "camera component enables contact shadows pass");
   test::check(pass_enabled("bloom_prefilter"), "camera component enables bloom pass");
   test::check(
     !pass_enabled("ssr_trace") && !pass_enabled("ssgi_trace") && !pass_enabled("taa_resolve")
@@ -547,7 +547,7 @@ hierro::Status run_configured_plugins() {
 
   auto& registry = app.world().registry();
   registry.get<hierro::AmbientOcclusion>(camera).enabled = false;
-  registry.get<hierro::ScreenSpaceShadows>(camera).enabled = false;
+  registry.get<hierro::ContactShadows>(camera).enabled = false;
   registry.get<hierro::Bloom>(camera).enabled = false;
   registry.get<hierro::ScreenSpaceReflections>(camera).enabled = true;
   registry.get<hierro::ScreenSpaceGi>(camera).enabled = true;
@@ -555,7 +555,7 @@ hierro::Status run_configured_plugins() {
   registry.get<hierro::Skybox>(camera).enabled = true;
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
   test::check(
-    !pass_enabled("gtao") && !pass_enabled("gtao_blur") && !pass_enabled("screen_space_shadows")
+    !pass_enabled("gtao") && !pass_enabled("gtao_blur") && !pass_enabled("contact_shadows")
       && !pass_enabled("bloom_prefilter"),
     "disabling camera components disables their passes without stale settings"
   );
@@ -569,7 +569,7 @@ hierro::Status run_configured_plugins() {
   );
   test::check(
     pbr_children.contains<hierro::GtaoPlugin>()
-      && pbr_children.contains<hierro::ScreenSpaceShadowsPlugin>()
+      && pbr_children.contains<hierro::ContactShadowsPlugin>()
       && pbr_children.contains<hierro::SsrPlugin>() && pbr_children.contains<hierro::SsgiPlugin>()
       && pbr_children.contains<hierro::TaaPlugin>(),
     "PbrPlugin registers screen-space effects for camera-component opt-in"

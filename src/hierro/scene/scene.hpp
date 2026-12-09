@@ -22,7 +22,7 @@
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
-#include "hierro/scene/post/sss_plugin.hpp"
+#include "hierro/scene/post/contact_shadows_plugin.hpp"
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"

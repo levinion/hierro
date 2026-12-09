@@ -18,7 +18,7 @@
 #include "hierro/scene/post/post_process_plugin.hpp"
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
-#include "hierro/scene/post/sss_plugin.hpp"
+#include "hierro/scene/post/contact_shadows_plugin.hpp"
 #include "hierro/scene/post/taa_plugin.hpp"
 #include "hierro/scene/rt/ray_trace_pbr_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
@@ -70,7 +70,7 @@ PluginGroupBuilder PbrPlugin::build_group(const PbrConfig& config) {
   if (screen_space_effects) {
     builder.add<TaaPlugin>().add<SsrPlugin>().add<SsgiPlugin>();
     if (deferred) {
-      builder.add<GtaoPlugin>().add<ScreenSpaceShadowsPlugin>();
+      builder.add<GtaoPlugin>().add<ContactShadowsPlugin>();
     }
   }
   const bool need_hiz =

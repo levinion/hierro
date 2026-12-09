@@ -1,7 +1,7 @@
 #include "bindless.slang"
 #include "hierro_scene_screen.slang"
 
-struct SssUbo {
+struct ContactShadowsUbo {
   float4x4 inv_view_proj;
   float4x4 view_proj;
   float4x4 view;
@@ -17,7 +17,7 @@ struct Push {
   uint depth_samp;
   uint normal_tex;
   uint normal_samp;
-  SssUbo* ubo;
+  ContactShadowsUbo* ubo;
 };
 
 [[vk::push_constant]]
@@ -30,7 +30,7 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 
 [shader("fragment")]
 float4 fragMain(FullscreenVSOut input) : SV_Target {
-  const SssUbo ubo = *push.ubo;
+  const ContactShadowsUbo ubo = *push.ubo;
   if (ubo.params1.z < 0.5) {
     return float4(1.0, 1.0, 1.0, 1.0);
   }

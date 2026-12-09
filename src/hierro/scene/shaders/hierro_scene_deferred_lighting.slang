@@ -49,10 +49,10 @@ struct Push {
   uint cluster_valid;
   uint ao_tex;
   uint ao_samp;
-  uint sss_tex;
-  uint sss_samp;
+  uint contact_shadow_tex;
+  uint contact_shadow_samp;
   uint ao_flags;
-  uint sss_flags;
+  uint contact_shadow_flags;
 };
 
 [[vk::push_constant]]
@@ -97,12 +97,12 @@ Push push;
     directional_light_dir,
     ubo.shadow_bias
   );
-  float sss_visibility = 1.0;
-  if ((push.sss_flags & 1u) != 0u) {
-    sss_visibility = hierro_texture(push.sss_tex)
-                       .SampleLevel(hierro_sampler(push.sss_samp), input.uv, 0.0).r;
+  float contact_shadow_visibility = 1.0;
+  if ((push.contact_shadow_flags & 1u) != 0u) {
+    contact_shadow_visibility = hierro_texture(push.contact_shadow_tex)
+                       .SampleLevel(hierro_sampler(push.contact_shadow_samp), input.uv, 0.0).r;
   }
-  const float visibility = min(csm_visibility, sss_visibility);
+  const float visibility = min(csm_visibility, contact_shadow_visibility);
   float3 direct = eval_pbr_light(
     albedo,
     metallic,
@@ -174,8 +174,8 @@ Push push;
   if ((push.ao_flags & 4u) != 0u) {
     hdr = float3(ao, ao, ao);
   }
-  if ((push.sss_flags & 2u) != 0u) {
-    hdr = float3(sss_visibility, sss_visibility, sss_visibility);
+  if ((push.contact_shadow_flags & 2u) != 0u) {
+    hdr = float3(contact_shadow_visibility, contact_shadow_visibility, contact_shadow_visibility);
   }
   if (ubo.cascades.debug != 0u && ubo.cascades.count > 0u) {
     hdr = lerp(hdr, cascade_debug_color(ubo.cascades, ubo.view, world_pos) * 0.6, 0.15);

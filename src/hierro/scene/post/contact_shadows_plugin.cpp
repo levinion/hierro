@@ -1,4 +1,4 @@
-#include "hierro/scene/post/sss_plugin.hpp"
+#include "hierro/scene/post/contact_shadows_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/render/context.hpp"
@@ -15,7 +15,7 @@
 
 namespace hierro {
 namespace {
-  struct alignas(16) SssUbo {
+  struct alignas(16) ContactShadowsUbo {
     glm::mat4 inv_view_proj { 1.f };
     glm::mat4 view_proj { 1.f };
     glm::mat4 view { 1.f };
@@ -26,9 +26,9 @@ namespace {
     glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.1f, 100.f };
   };
 
-  static_assert(sizeof(SssUbo) == 272);
+  static_assert(sizeof(ContactShadowsUbo) == 272);
 
-  struct SssPush {
+  struct ContactShadowsPush {
     uint32_t depth_tex = UINT32_MAX;
     uint32_t depth_samp = UINT32_MAX;
     uint32_t normal_tex = UINT32_MAX;
@@ -36,15 +36,15 @@ namespace {
     GpuAddress ubo = 0;
   };
 
-  static_assert(sizeof(SssPush) == 24);
+  static_assert(sizeof(ContactShadowsPush) == 24);
 
-  SssUbo make_ubo(World& world, const ScreenSpaceShadows& settings, uint64_t frame_index) {
+  ContactShadowsUbo make_ubo(World& world, const ContactShadows& settings, uint64_t frame_index) {
     const auto& camera = world.resource<FrameCamera>();
     const auto& lights = world.resource<FrameLights>();
     const auto extent = world.resource<RenderDevice>().get_renderer().get_extent();
     const glm::vec4 light_direction =
       scene_internal::normalized_light_direction(lights.directional_dir);
-    SssUbo ubo;
+    ContactShadowsUbo ubo;
     ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
     ubo.view_proj = camera.proj * camera.view;
     ubo.view = camera.view;
@@ -77,29 +77,30 @@ namespace {
   }
 } // namespace
 
-ScreenSpaceShadowsPlugin::ScreenSpaceShadowsPlugin(SssConfig config) : config_(std::move(config)) {}
+ContactShadowsPlugin::ContactShadowsPlugin(ContactShadowsConfig config) :
+  config_(std::move(config)) {}
 
-std::string_view ScreenSpaceShadowsPlugin::name() const {
-  return "screen_space_shadows";
+std::string_view ContactShadowsPlugin::name() const {
+  return "contact_shadows";
 }
 
-std::optional<std::string_view> ScreenSpaceShadowsPlugin::slot() const {
-  return "screen_space_shadows";
+std::optional<std::string_view> ContactShadowsPlugin::slot() const {
+  return "contact_shadows";
 }
 
-std::vector<PluginId> ScreenSpaceShadowsPlugin::requires_plugins() const {
+std::vector<PluginId> ContactShadowsPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
 
-std::vector<std::string_view> ScreenSpaceShadowsPlugin::after_slots() const {
+std::vector<std::string_view> ContactShadowsPlugin::after_slots() const {
   return { "main_renderer", "ao" };
 }
 
-hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
+hierro::Status ContactShadowsPlugin::build(App& app) {
   app.add_system(Stage::Startup, [](World& world) {
     register_debug_panel_if_present(
       world,
-      "Screen-Space Shadows",
+      "Contact Shadows",
       186,
       false,
       [](World& w, DebugUi& ui) {
@@ -108,18 +109,18 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
           ui.text_muted("No active primary camera.");
           return;
         }
-        auto* settings = w.registry().try_get<ScreenSpaceShadows>(camera);
+        auto* settings = w.registry().try_get<ContactShadows>(camera);
         bool enabled = settings && settings->enabled;
         if (ui.checkbox("Enabled", enabled)) {
           if (!settings && enabled) {
-            settings = &w.registry().emplace<ScreenSpaceShadows>(camera);
+            settings = &w.registry().emplace<ContactShadows>(camera);
           }
           if (settings) {
             settings->enabled = enabled;
           }
         }
         if (!settings) {
-          ui.text_muted("ScreenSpaceShadows is not attached to the primary camera.");
+          ui.text_muted("ContactShadows is not attached to the primary camera.");
           return;
         }
         ui.slider_float("Max distance", settings->max_distance, 0.1f, 20.f);
@@ -146,9 +147,9 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
         }
         const auto camera = scene_internal::find_primary_camera_entity(world);
         const auto* component = camera != entt::null
-          ? world.registry().try_get<ScreenSpaceShadows>(camera)
+          ? world.registry().try_get<ContactShadows>(camera)
           : nullptr;
-        if (auto* pass = render->graph().find_pass("screen_space_shadows")) {
+        if (auto* pass = render->graph().find_pass("contact_shadows")) {
           pass->set_enabled(component && component->enabled);
         }
         return hierro::Ok();
@@ -165,14 +166,14 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
     const auto depth = graph.find_image(this->config_.depth_input_name);
     const auto normal = graph.find_image(this->config_.normal_input_name);
     if (!depth || !normal) {
-      graph.add_diagnostic("screen-space shadows skipped: missing deferred depth or normal");
+      graph.add_diagnostic("contact shadows skipped: missing deferred depth or normal");
       return hierro::Ok();
     }
     auto* world_ptr = &world;
     const auto output = graph.add_color_target(this->config_.shadow_format);
     graph.bind_image(this->config_.output_name, output);
 
-    auto& pass = graph.add_pass("screen_space_shadows");
+    auto& pass = graph.add_pass("contact_shadows");
     pass.read(*depth, *normal);
     pass.write_color(ColorAttachment { output, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     RETURN_IF_ERROR(pass.attach_pipeline(
@@ -183,7 +184,7 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
       [world_ptr, this, depth = *depth, normal = *normal](RenderContext& ctx) -> hierro::Status {
         const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
         const auto* settings = camera_entity != entt::null
-          ? world_ptr->registry().try_get<ScreenSpaceShadows>(camera_entity)
+          ? world_ptr->registry().try_get<ContactShadows>(camera_entity)
           : nullptr;
         if (!settings || !settings->enabled) {
           return hierro::Ok();
@@ -193,7 +194,7 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
         const auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
         ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
-          SssPush {
+          ContactShadowsPush {
             depth_image.image,
             depth_image.sampler,
             normal_image.image,
@@ -212,7 +213,7 @@ hierro::Status ScreenSpaceShadowsPlugin::build(App& app) {
       lighting->read(output);
       lighting->after(pass);
     } else {
-      graph.add_diagnostic("screen-space shadows skipped: deferred_lighting pass not found");
+      graph.add_diagnostic("contact shadows skipped: deferred_lighting pass not found");
     }
     // The sky pass eLoads depth; keep it after the depth-based shadow pass so
     // that attachment write/read hazards cannot close back into lighting.

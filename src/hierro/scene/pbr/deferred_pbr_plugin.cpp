@@ -9,7 +9,7 @@
 #include "hierro/scene/internal/lighting_ubo.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/post/gtao_plugin.hpp"
-#include "hierro/scene/post/sss_plugin.hpp"
+#include "hierro/scene/post/contact_shadows_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
 #include <algorithm>
@@ -87,10 +87,10 @@ namespace {
     scene_internal::ClusterPush cluster {};
     uint32_t ao_tex = UINT32_MAX;
     uint32_t ao_samp = UINT32_MAX;
-    uint32_t sss_tex = UINT32_MAX;
-    uint32_t sss_samp = UINT32_MAX;
+    uint32_t contact_shadow_tex = UINT32_MAX;
+    uint32_t contact_shadow_samp = UINT32_MAX;
     uint32_t ao_flags = 0;
-    uint32_t sss_flags = 0;
+    uint32_t contact_shadow_flags = 0;
   };
 
   static_assert(sizeof(DeferredLightingPush) == 112);
@@ -383,17 +383,17 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
             }
           }
         }
-        SampledImage sss_image {};
-        uint32_t sss_flags = 0;
-        if (const auto image = graph.find_image(graph_slots::kScreenSpaceShadow); image) {
-          ASSIGN_OR_RETURN(sss_image, ctx.sampled(*image));
+        SampledImage contact_shadow_image {};
+        uint32_t contact_shadow_flags = 0;
+        if (const auto image = graph.find_image(graph_slots::kContactShadow); image) {
+          ASSIGN_OR_RETURN(contact_shadow_image, ctx.sampled(*image));
           const auto* settings = camera.entity != entt::null
-            ? world_ptr->registry().try_get<ScreenSpaceShadows>(camera.entity)
+            ? world_ptr->registry().try_get<ContactShadows>(camera.entity)
             : nullptr;
           if (settings && settings->enabled) {
-            sss_flags |= 1u;
+            contact_shadow_flags |= 1u;
             if (settings->debug_view) {
-              sss_flags |= 2u;
+              contact_shadow_flags |= 2u;
             }
           }
         }
@@ -463,10 +463,10 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
             cluster,
             ao_image.image,
             ao_image.sampler,
-            sss_image.image,
-            sss_image.sampler,
+            contact_shadow_image.image,
+            contact_shadow_image.sampler,
             ao_flags,
-            sss_flags,
+            contact_shadow_flags,
           }
         );
         ctx.draw(3);

@@ -3,7 +3,7 @@
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/pbr_plugin.hpp"
 #include "hierro/scene/post/gtao_plugin.hpp"
-#include "hierro/scene/post/sss_plugin.hpp"
+#include "hierro/scene/post/contact_shadows_plugin.hpp"
 
 namespace {
 
@@ -163,7 +163,7 @@ hierro::Status setup_external_scene(hierro::World& world) {
     hierro::Transform::looking_at({ 0.f, 0.f, 0.f }, { 0.f, 0.f, -1.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera::perspective(50.f, kNearPlane, kFarPlane),
     hierro::AmbientOcclusion {},
-    hierro::ScreenSpaceShadows { .max_distance = 8.f, .max_steps = 64, .thickness = 2.f }
+    hierro::ContactShadows { .max_distance = 8.f, .max_steps = 64, .thickness = 2.f }
   );
   hierro::DirectionalLight light;
   light.direction = glm::normalize(glm::vec3(0.95f, 0.f, -0.312f));
@@ -205,11 +205,11 @@ hierro::Status run_external_gbuffer_effects() {
       && ao_defaults.steps_per_slice == 4 && ao_defaults.multi_bounce,
     "AmbientOcclusion defaults match the GTAO contract"
   );
-  hierro::ScreenSpaceShadows shadow_defaults;
+  hierro::ContactShadows shadow_defaults;
   test::check(
     shadow_defaults.enabled && shadow_defaults.max_distance == 4.f
       && shadow_defaults.max_steps == 32 && shadow_defaults.thickness == 0.15f,
-    "ScreenSpaceShadows defaults match the SSS contract"
+    "ContactShadows defaults match the contact shadows contract"
   );
   hierro::Environment environment;
   test::check(
@@ -230,7 +230,7 @@ hierro::Status run_external_gbuffer_effects() {
   deferred.hdr_target = false;
   app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
   app.add_plugin<hierro::GtaoPlugin>();
-  app.add_plugin<hierro::ScreenSpaceShadowsPlugin>();
+  app.add_plugin<hierro::ContactShadowsPlugin>();
   app.add_system(hierro::Stage::Startup, setup_external_scene);
   RETURN_IF_ERROR(app.update());
 
@@ -246,14 +246,14 @@ hierro::Status run_external_gbuffer_effects() {
       && graph.find_image(hierro::graph_slots::kMainDepth).has_value()
       && graph.find_image(hierro::graph_slots::kAoRaw).has_value()
       && graph.find_image(hierro::graph_slots::kAoFiltered).has_value()
-      && graph.find_image(hierro::graph_slots::kScreenSpaceShadow).has_value(),
-    "standard G-Buffer slots drive AO and screen-space shadow consumers"
+      && graph.find_image(hierro::graph_slots::kContactShadow).has_value(),
+    "standard G-Buffer slots drive AO and contact shadow consumers"
   );
   test::check(
     graph.find_pass("deferred_gbuffer") == nullptr
       && graph.find_pass("deferred_gbuffer_phase2") == nullptr && graph.find_pass("gtao") != nullptr
       && graph.find_pass("gtao_blur") != nullptr
-      && graph.find_pass("screen_space_shadows") != nullptr,
+      && graph.find_pass("contact_shadows") != nullptr,
     "pre-bound G-Buffer slots skip geometry passes while effects still register"
   );
 
@@ -263,8 +263,8 @@ hierro::Status run_external_gbuffer_effects() {
   auto& camera_component = app.world().registry().get<hierro::AmbientOcclusion>(
     *app.world().registry().view<hierro::AmbientOcclusion>().begin()
   );
-  auto& shadow_component = app.world().registry().get<hierro::ScreenSpaceShadows>(
-    *app.world().registry().view<hierro::ScreenSpaceShadows>().begin()
+  auto& shadow_component = app.world().registry().get<hierro::ContactShadows>(
+    *app.world().registry().view<hierro::ContactShadows>().begin()
   );
   camera_component.enabled = false;
   shadow_component.enabled = false;
@@ -287,7 +287,7 @@ hierro::Status run_external_gbuffer_effects() {
   ASSIGN_OR_RETURN(auto shadow_only, render->get_renderer().snapshot(color));
   test::check(
     changed_pixels(plain, shadow_only, 1) > 8,
-    "screen-space shadows modulate the external 2.5D G-Buffer lighting"
+    "contact shadows modulate the external 2.5D G-Buffer lighting"
   );
   return hierro::Ok();
 }
@@ -314,7 +314,7 @@ hierro::Status run_camera_effect_opt_in() {
   for (const std::string_view name : { "ssr_trace",
                                        "ssgi_trace",
                                        "gtao",
-                                       "screen_space_shadows",
+                                       "contact_shadows",
                                        "taa_resolve",
                                        "taa_copy_history",
                                        "bloom_prefilter" }) {
@@ -357,7 +357,7 @@ hierro::Status run_full_deferred_hiz_effects() {
       hierro::FlyCamera {},
       hierro::Bloom {},
       hierro::AmbientOcclusion {},
-      hierro::ScreenSpaceShadows {},
+      hierro::ContactShadows {},
       hierro::ScreenSpaceReflections {},
       hierro::ScreenSpaceGi {},
       hierro::TemporalAntiAliasing {},

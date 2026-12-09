@@ -20,7 +20,7 @@ void setup_scene(hierro::World& world) {
     hierro::FlyCamera {},
     hierro::Bloom {},
     hierro::AmbientOcclusion {},
-    hierro::ScreenSpaceShadows {},
+    hierro::ContactShadows {},
     hierro::ScreenSpaceReflections {},
     hierro::ScreenSpaceGi {},
     hierro::TemporalAntiAliasing {},

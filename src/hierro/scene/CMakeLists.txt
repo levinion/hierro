@@ -71,8 +71,8 @@ hierro_compile_slang(hierro_scene_gtao_blur
   ENTRIES vertMain fragMain
   TARGET hierro_scene
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
-hierro_compile_slang(hierro_scene_sss
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_sss.slang
+hierro_compile_slang(hierro_scene_contact_shadows
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_contact_shadows.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
