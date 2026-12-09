@@ -119,6 +119,14 @@ hierro_add_test(schedule test_schedule.cpp)
 hierro_add_test(asset_loaders test_asset_loaders.cpp)
 target_link_libraries(hierro_test_asset_loaders PRIVATE hierro::ui)
 
+# Pure core test: no rendering backend.
+add_executable(hierro_test_core_qol test_core_qol.cpp)
+target_link_libraries(hierro_test_core_qol PRIVATE hierro::core)
+target_compile_options(hierro_test_core_qol PRIVATE ${HIERRO_WARNINGS})
+add_test(NAME hierro_test_core_qol COMMAND hierro_test_core_qol)
+set_tests_properties(hierro_test_core_qol PROPERTIES
+  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
+
 # Core-only test: no rendering backend; links the optional audio module when present.
 add_executable(hierro_test_app_core test_app_core.cpp)
 if(TARGET hierro::audio)
@@ -272,6 +280,7 @@ foreach(test_target
   hierro_test_graphics
   hierro_test_graph
   hierro_test_app_loop
+  hierro_test_core_qol
   hierro_test_app_core
   hierro_test_schedule
   hierro_test_asset_loaders

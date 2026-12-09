@@ -72,7 +72,10 @@ public:
   entt::entity spawn(Components&&... components) {
     const entt::entity entity = this->registry_.create();
     (this->registry_
-       .emplace<std::decay_t<Components>>(entity, std::forward<Components>(components)),
+       .emplace_or_replace<std::decay_t<Components>>(
+         entity,
+         std::forward<Components>(components)
+       ),
      ...);
     return entity;
   }
