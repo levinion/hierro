@@ -49,15 +49,32 @@ target_link_libraries(hierro PUBLIC hierro::core glm::glm)
 target_link_libraries(hierro PRIVATE stb_image VulkanMemoryAllocator)
 target_include_directories(hierro PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
 
-add_library(hierro_vulkan_native INTERFACE)
+# Keep a real build target for SDK/minimal-build checks while exposing the
+# same header-only usage surface to consumers. The anchor TU adds no runtime
+# behavior.
+set(HIERRO_VULKAN_NATIVE_ANCHOR "${CMAKE_CURRENT_BINARY_DIR}/hierro_vulkan_native_anchor.cpp")
+set(_vulkan_native_anchor_content "namespace hierro::detail { void vulkan_native_anchor() {} }\n")
+set(_existing_vulkan_native_anchor "")
+if(EXISTS "${HIERRO_VULKAN_NATIVE_ANCHOR}")
+  file(READ "${HIERRO_VULKAN_NATIVE_ANCHOR}" _existing_vulkan_native_anchor)
+endif()
+if(NOT "${_existing_vulkan_native_anchor}" STREQUAL "${_vulkan_native_anchor_content}")
+  file(WRITE "${HIERRO_VULKAN_NATIVE_ANCHOR}" "${_vulkan_native_anchor_content}")
+endif()
+
+add_library(hierro_vulkan_native STATIC "${HIERRO_VULKAN_NATIVE_ANCHOR}")
 add_library(hierro::vulkan_native ALIAS hierro_vulkan_native)
-target_include_directories(hierro_vulkan_native INTERFACE ${HIERRO_ROOT_DIR}/src)
-target_compile_definitions(hierro_vulkan_native INTERFACE VULKAN_HPP_NO_EXCEPTIONS)
+target_include_directories(hierro_vulkan_native PUBLIC ${HIERRO_ROOT_DIR}/src)
+target_compile_definitions(hierro_vulkan_native PUBLIC VULKAN_HPP_NO_EXCEPTIONS)
+target_compile_options(hierro_vulkan_native PRIVATE
+  ${HIERRO_WARNINGS}
+  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
+)
 if(TARGET Vulkan::Vulkan)
-  target_link_libraries(hierro_vulkan_native INTERFACE Vulkan::Vulkan)
+  target_link_libraries(hierro_vulkan_native PUBLIC Vulkan::Vulkan)
 elseif(TARGET PkgConfig::vulkan)
-  target_link_libraries(hierro_vulkan_native INTERFACE PkgConfig::vulkan)
+  target_link_libraries(hierro_vulkan_native PUBLIC PkgConfig::vulkan)
 else()
-  target_link_libraries(hierro_vulkan_native INTERFACE ${Vulkan_LIBRARIES})
-  target_include_directories(hierro_vulkan_native INTERFACE ${Vulkan_INCLUDE_DIRS})
+  target_link_libraries(hierro_vulkan_native PUBLIC ${Vulkan_LIBRARIES})
+  target_include_directories(hierro_vulkan_native PUBLIC ${Vulkan_INCLUDE_DIRS})
 endif()

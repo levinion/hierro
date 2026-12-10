@@ -6,6 +6,9 @@ project(${NAME} VERSION ${VERSION} LANGUAGES C CXX)
 include(GNUInstallDirs)
 
 option(HIERRO_BUILD_TESTS "Build unit tests" ON)
+option(HIERRO_BUILD_WINDOW "Build windowing module" ON)
+option(HIERRO_BUILD_UI "Build UI module" ON)
+option(HIERRO_BUILD_SCENE2D "Build 2D scene module" ON)
 option(HIERRO_BUILD_SCENE "Build optional EnTT-backed scene module" ON)
 option(HIERRO_BUILD_EXAMPLES "Build example executables" ON)
 option(HIERRO_BUILD_DEBUG_UI "Build native debug overlay module" ON)
@@ -36,12 +39,14 @@ find_package(glm REQUIRED)
 include(${HIERRO_ROOT_DIR}/cmake/CPM.cmake)
 CPMAddPackage("gh:skypjack/entt#v3.14.0")
 CPMAddPackage("gh:levinion/stb_image#main")
-CPMAddPackage(
-  NAME stb_truetype
-  GITHUB_REPOSITORY nothings/stb
-  GIT_TAG master
-  DOWNLOAD_ONLY YES
-)
+if(HIERRO_BUILD_UI)
+  CPMAddPackage(
+    NAME stb_truetype
+    GITHUB_REPOSITORY nothings/stb
+    GIT_TAG master
+    DOWNLOAD_ONLY YES
+  )
+endif()
 CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#b3cbbb43ea")
 CPMAddPackage(
   NAME tomlc17
@@ -49,13 +54,15 @@ CPMAddPackage(
   GIT_TAG R261116
   DOWNLOAD_ONLY YES
 )
-CPMAddPackage(
-  NAME cgltf
-  GITHUB_REPOSITORY jkuhlmann/cgltf
-  GIT_TAG v1.14
-  DOWNLOAD_ONLY YES
-)
-if(HIERRO_BUILD_PHYSICS2D)
+if(HIERRO_BUILD_SCENE)
+  CPMAddPackage(
+    NAME cgltf
+    GITHUB_REPOSITORY jkuhlmann/cgltf
+    GIT_TAG v1.14
+    DOWNLOAD_ONLY YES
+  )
+endif()
+if(HIERRO_BUILD_PHYSICS2D AND HIERRO_BUILD_SCENE2D)
   CPMAddPackage(
     NAME box2d
     GITHUB_REPOSITORY erincatto/box2d
@@ -81,21 +88,27 @@ add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/core)
 if(HIERRO_BUILD_AUDIO)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/audio)
 endif()
-add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/window)
+if(HIERRO_BUILD_WINDOW)
+  add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/window)
+endif()
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/render)
-add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/ui)
-add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/scene2d)
-if(HIERRO_BUILD_PHYSICS2D)
+if(HIERRO_BUILD_UI)
+  add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/ui)
+endif()
+if(HIERRO_BUILD_SCENE2D)
+  add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/scene2d)
+endif()
+if(HIERRO_BUILD_PHYSICS2D AND HIERRO_BUILD_SCENE2D)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/physics2d)
 endif()
 if(HIERRO_BUILD_SCENE)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/scene)
 endif()
-if(HIERRO_BUILD_DEBUG_UI AND NOT HIERRO_DEBUG_TOOLS_SKIP)
+if(HIERRO_BUILD_DEBUG_UI AND HIERRO_BUILD_UI AND NOT HIERRO_DEBUG_TOOLS_SKIP)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/debug)
 endif()
 
-if(HIERRO_BUILD_SCENE)
+if(HIERRO_BUILD_SCENE AND HIERRO_BUILD_WINDOW AND HIERRO_BUILD_UI)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/app)
 endif()
 
@@ -160,11 +173,14 @@ if(DEFINED CPM_PACKAGE_entt_SOURCE_DIR)
   )
 endif()
 
-install(
-  DIRECTORY ${CMAKE_BINARY_DIR}/shaders/
-  DESTINATION ${CMAKE_INSTALL_DATADIR}/hierro/shaders
-  FILES_MATCHING PATTERN "*.spv"
-)
+if(HIERRO_BUILD_SCENE OR HIERRO_BUILD_UI OR HIERRO_BUILD_SCENE2D)
+  install(
+    DIRECTORY ${CMAKE_BINARY_DIR}/shaders/
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/hierro/shaders
+    OPTIONAL
+    FILES_MATCHING PATTERN "*.spv"
+  )
+endif()
 
 set(HIERRO_PC_PREFIX "\${pcfiledir}/../..")
 set(HIERRO_PC_CFLAGS "-DGLM_ENABLE_EXPERIMENTAL -DGLM_FORCE_DEPTH_ZERO_TO_ONE")
