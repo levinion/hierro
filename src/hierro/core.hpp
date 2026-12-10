@@ -14,6 +14,7 @@
 #include "hierro/core/config.hpp"
 #include "hierro/core/procedural.hpp"
 #include "hierro/core/debug_panel.hpp"
+#include "hierro/core/easing.hpp"
 #include "hierro/core/log.hpp"
 #include "hierro/core/parallel.hpp"
 #include "hierro/core/schedule.hpp"

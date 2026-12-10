@@ -85,6 +85,59 @@ public:
     }
   }
 
+  bool valid(entt::entity entity) const {
+    return this->registry_.valid(entity);
+  }
+
+  template<typename... Components>
+  bool has(entt::entity entity) const {
+    return this->valid(entity) && this->registry_.all_of<Components...>(entity);
+  }
+
+  template<typename... Components>
+  bool any_of(entt::entity entity) const {
+    return this->valid(entity) && this->registry_.any_of<Components...>(entity);
+  }
+
+  // Read-only access. Mutable writes go through get_mut/try_get_mut/modify so
+  // they participate in change tracking.
+  template<typename T>
+  const T& get(entt::entity entity) const {
+    return this->registry_.get<T>(entity);
+  }
+
+  template<typename T>
+  const T* try_get(entt::entity entity) const {
+    return this->valid(entity) ? this->registry_.try_get<T>(entity) : nullptr;
+  }
+
+  template<typename T, typename... Args>
+  T& emplace(entt::entity entity, Args&&... args) {
+    return this->registry_.emplace<T>(entity, std::forward<Args>(args)...);
+  }
+
+  template<typename T, typename... Args>
+  T& emplace_or_replace(entt::entity entity, Args&&... args) {
+    return this->registry_.emplace_or_replace<T>(entity, std::forward<Args>(args)...);
+  }
+
+  template<typename... Components>
+  void remove(entt::entity entity) {
+    if (this->valid(entity)) {
+      (this->registry_.remove<Components>(entity), ...);
+    }
+  }
+
+  template<typename... Components>
+  auto view() {
+    return this->registry_.view<Components...>();
+  }
+
+  template<typename... Components>
+  auto view() const {
+    return this->registry_.view<Components...>();
+  }
+
   void set_parent(entt::entity child, entt::entity parent) {
     hierro::set_parent(this->registry_, child, parent);
   }
@@ -334,6 +387,41 @@ public:
 
   entt::entity id() const {
     return this->entity_;
+  }
+
+  bool valid() const {
+    return this->world_ != nullptr && this->world_->valid(this->entity_);
+  }
+
+  template<typename... Components>
+  bool has() const {
+    return this->valid() && this->world_->has<Components...>(this->entity_);
+  }
+
+  template<typename T>
+  const T& get() const {
+    return this->world_->get<T>(this->entity_);
+  }
+
+  template<typename T>
+  const T* try_get() const {
+    return this->valid() ? this->world_->try_get<T>(this->entity_) : nullptr;
+  }
+
+  template<typename T>
+  T& get_mut() {
+    return this->world_->get_mut<T>(this->entity_);
+  }
+
+  template<typename T>
+  T* try_get_mut() {
+    return this->valid() ? this->world_->try_get_mut<T>(this->entity_) : nullptr;
+  }
+
+  template<typename T, typename Fn>
+  bool modify(Fn&& fn) {
+    return this->valid()
+      && this->world_->modify<T>(this->entity_, std::forward<Fn>(fn));
   }
 
   template<typename... Components>

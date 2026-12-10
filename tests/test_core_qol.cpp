@@ -1,6 +1,9 @@
 #include "hierro/core.hpp"
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <span>
 #include <vector>
 
 #include "check.hpp"
@@ -16,6 +19,18 @@ struct RequiredB {
 };
 
 struct EntityTag {
+  int value = 0;
+};
+
+struct FacadePosition {
+  int x = 0;
+};
+
+struct FacadeVelocity {
+  int dx = 0;
+};
+
+struct FacadeTracked {
   int value = 0;
 };
 
@@ -313,6 +328,332 @@ hierro::Status run_observers() {
   return hierro::Ok();
 }
 
+hierro::Status run_world_facade() {
+  hierro::World world;
+  const auto entity = world.spawn(FacadePosition { 3 }, FacadeVelocity { 4 });
+
+  test::check(world.valid(entity), "World::valid reports live entities");
+  test::check(world.has<FacadePosition>(entity), "World::has checks one component");
+  test::check(
+    world.has<FacadePosition, FacadeVelocity>(entity),
+    "World::has checks several components"
+  );
+  test::check(!world.has<FacadePosition, int>(entity), "World::has rejects missing components");
+  test::check(
+    world.any_of<FacadeVelocity, int>(entity),
+    "World::any_of checks alternative components"
+  );
+  test::check(!world.any_of<int, float>(entity), "World::any_of rejects absent components");
+
+  const hierro::World& const_world = world;
+  test::check(const_world.valid(entity), "const World::valid reports live entities");
+  test::check(const_world.has<FacadePosition>(entity), "const World::has checks components");
+  test::check(
+    const_world.any_of<FacadeVelocity>(entity),
+    "const World::any_of checks components"
+  );
+  test::check(
+    const_world.get<FacadePosition>(entity).x == 3,
+    "const World::get reads components"
+  );
+  const FacadePosition* const_position = const_world.try_get<FacadePosition>(entity);
+  test::check(
+    const_position != nullptr && const_position->x == 3,
+    "const World::try_get reads components"
+  );
+  test::check(
+    const_world.try_get<int>(entity) == nullptr,
+    "const World::try_get is null for missing components"
+  );
+
+  const auto dormant = world.spawn(FacadePosition { 9 });
+  world.despawn(dormant);
+  test::check(!world.valid(dormant), "World::valid rejects despawned entities");
+  test::check(!world.has<FacadePosition>(dormant), "World::has is false for despawned entities");
+  test::check(
+    !world.any_of<FacadePosition>(dormant),
+    "World::any_of is false for despawned entities"
+  );
+  test::check(
+    world.try_get<FacadePosition>(dormant) == nullptr,
+    "World::try_get is null for despawned entities"
+  );
+  test::check(
+    world.try_get<FacadePosition>(entt::null) == nullptr,
+    "World::try_get is null for invalid entities"
+  );
+
+  const auto mutated = world.spawn();
+  auto& emplaced = world.emplace<FacadePosition>(mutated, 7);
+  test::check(
+    emplaced.x == 7 && world.has<FacadePosition>(mutated),
+    "World::emplace adds components"
+  );
+  auto& replaced = world.emplace_or_replace<FacadePosition>(mutated, 11);
+  test::check(
+    replaced.x == 11 && world.get<FacadePosition>(mutated).x == 11,
+    "World::emplace_or_replace replaces components"
+  );
+  auto& inserted = world.emplace_or_replace<FacadeVelocity>(mutated, 2);
+  test::check(
+    inserted.dx == 2 && world.has<FacadeVelocity>(mutated),
+    "World::emplace_or_replace adds missing components"
+  );
+  world.remove<FacadePosition, FacadeVelocity>(mutated);
+  test::check(
+    !world.has<FacadePosition>(mutated) && !world.has<FacadeVelocity>(mutated),
+    "World::remove removes components"
+  );
+  world.remove<FacadePosition>(mutated);
+  world.remove<FacadePosition>(entt::null);
+
+  world.view<FacadePosition, FacadeVelocity>().each(
+    [](FacadePosition& position, FacadeVelocity& velocity) { position.x += velocity.dx; }
+  );
+  test::check(
+    world.get<FacadePosition>(entity).x == 7,
+    "World::view mutates matching components"
+  );
+
+  int const_view_count = 0;
+  bool const_view_ok = true;
+  const_world.view<FacadePosition, FacadeVelocity>().each(
+    [&](const FacadePosition& position, const FacadeVelocity& velocity) {
+      const_view_ok = const_view_ok && position.x == 7 && velocity.dx == 4;
+      ++const_view_count;
+    }
+  );
+  test::check(
+    const_view_count == 1 && const_view_ok,
+    "const World::view exposes const components"
+  );
+
+  hierro::World tracked_world;
+  auto& tracker = tracked_world.enable_change_tracking<FacadeTracked>();
+  const auto tracked_entity = tracked_world.spawn();
+  tracker.clear();
+  tracked_world.emplace<FacadeTracked>(tracked_entity, 1);
+  test::check(
+    tracker.added().contains(tracked_entity),
+    "ChangeTracker observes World::emplace construction"
+  );
+  test::check(
+    tracker.changed().contains(tracked_entity),
+    "ChangeTracker observes World::emplace changes"
+  );
+  tracker.clear();
+  tracked_world.emplace_or_replace<FacadeTracked>(tracked_entity, 2);
+  test::check(
+    !tracker.added().contains(tracked_entity),
+    "World::emplace_or_replace does not re-add existing components"
+  );
+  test::check(
+    tracker.changed().contains(tracked_entity),
+    "ChangeTracker observes World::emplace_or_replace updates"
+  );
+  tracker.clear();
+  tracked_world.remove<FacadeTracked>(tracked_entity);
+  test::check(
+    tracker.removed().contains(tracked_entity),
+    "ChangeTracker observes World::remove destruction"
+  );
+  tracker.clear();
+  tracked_world.emplace_or_replace<FacadeTracked>(tracked_entity, 3);
+  test::check(
+    tracker.added().contains(tracked_entity),
+    "ChangeTracker observes World::emplace_or_replace construction"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_entity_mut_facade() {
+  hierro::World world;
+  const auto entity = world.spawn(FacadePosition { 2 }, FacadeVelocity { 5 });
+  auto view = world.entity(entity);
+
+  test::check(view.valid(), "EntityMut::valid reports live entities");
+  test::check(view.has<FacadePosition>(), "EntityMut::has checks components");
+  test::check(!view.has<int>(), "EntityMut::has rejects missing components");
+  test::check(view.get<FacadePosition>().x == 2, "EntityMut::get reads components");
+  const FacadePosition* const_position = view.try_get<FacadePosition>();
+  test::check(
+    const_position != nullptr && const_position->x == 2,
+    "EntityMut::try_get reads components"
+  );
+  test::check(
+    view.try_get<int>() == nullptr,
+    "EntityMut::try_get is null for missing components"
+  );
+
+  auto& mutable_position = view.get_mut<FacadePosition>();
+  mutable_position.x = 8;
+  test::check(
+    world.get<FacadePosition>(entity).x == 8,
+    "EntityMut::get_mut mutates components"
+  );
+
+  FacadePosition* mutable_try = view.try_get_mut<FacadePosition>();
+  test::check(mutable_try != nullptr, "EntityMut::try_get_mut returns components");
+  if (mutable_try) {
+    mutable_try->x = 9;
+  }
+  test::check(
+    world.get<FacadePosition>(entity).x == 9,
+    "EntityMut::try_get_mut mutates components"
+  );
+  test::check(
+    view.try_get_mut<int>() == nullptr,
+    "EntityMut::try_get_mut is null for missing components"
+  );
+
+  const bool modified =
+    view.modify<FacadePosition>([](FacadePosition& position) { position.x = 12; });
+  test::check(
+    modified && world.get<FacadePosition>(entity).x == 12,
+    "EntityMut::modify mutates components"
+  );
+  test::check(
+    !view.modify<int>([](int&) {}),
+    "EntityMut::modify reports missing components"
+  );
+
+  hierro::EntityMut default_entity;
+  test::check(!default_entity.valid(), "default EntityMut is invalid");
+  test::check(!default_entity.has<FacadePosition>(), "default EntityMut::has is false");
+  test::check(
+    default_entity.try_get<FacadePosition>() == nullptr,
+    "default EntityMut::try_get is null"
+  );
+  test::check(
+    default_entity.try_get_mut<FacadePosition>() == nullptr,
+    "default EntityMut::try_get_mut is null"
+  );
+  test::check(
+    !default_entity.modify<FacadePosition>([](FacadePosition&) {}),
+    "default EntityMut::modify is a no-op"
+  );
+
+  world.despawn(entity);
+  test::check(!view.valid(), "EntityMut::valid rejects despawned entities");
+  test::check(!view.has<FacadePosition>(), "EntityMut::has is false for despawned entities");
+  test::check(
+    view.try_get<FacadePosition>() == nullptr,
+    "EntityMut::try_get is null for despawned entities"
+  );
+  test::check(
+    view.try_get_mut<FacadePosition>() == nullptr,
+    "EntityMut::try_get_mut is null for despawned entities"
+  );
+  test::check(
+    !view.modify<FacadePosition>([](FacadePosition&) {}),
+    "EntityMut::modify is a no-op for despawned entities"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_easing_curve() {
+  const auto linear = hierro::EasingCurve::linear();
+  test::check(approx(linear.sample(0.f), 0.f), "EasingCurve::linear starts at zero");
+  test::check(approx(linear.sample(0.25f), 0.25f), "EasingCurve::linear is the identity at 0.25");
+  test::check(approx(linear.sample(0.5f), 0.5f), "EasingCurve::linear is the identity at 0.5");
+  test::check(approx(linear.sample(0.75f), 0.75f), "EasingCurve::linear is the identity at 0.75");
+  test::check(approx(linear.sample(1.f), 1.f), "EasingCurve::linear ends at one");
+  test::check(linear.sample(-0.5f) == 0.f, "EasingCurve::sample clamps below zero");
+  test::check(linear.sample(1.5f) == 1.f, "EasingCurve::sample clamps above one");
+  test::check(
+    linear.sample(std::numeric_limits<float>::quiet_NaN()) == 0.f,
+    "EasingCurve::sample maps NaN to zero"
+  );
+  test::check(
+    linear.sample(std::nextafter(1.0f, 0.0f)) <= 1.0f,
+    "EasingCurve::sample handles values just below one"
+  );
+
+  const auto identity = hierro::EasingCurve::cubic_bezier(0.f, 0.f, 1.f, 1.f);
+  bool identity_matches = true;
+  for (int i = 0; i <= 16; ++i) {
+    const float t = static_cast<float>(i) / 16.f;
+    identity_matches = identity_matches && approx(identity.sample(t), linear.sample(t));
+  }
+  test::check(identity_matches, "cubic_bezier(0,0,1,1) matches linear");
+
+  const auto ease_in_out = hierro::EasingCurve::cubic_bezier(0.42f, 0.f, 0.58f, 1.f);
+  test::check(approx(ease_in_out.sample(0.f), 0.f), "cubic_bezier starts at zero");
+  test::check(approx(ease_in_out.sample(0.5f), 0.5f), "cubic_bezier hits the midpoint");
+  test::check(approx(ease_in_out.sample(1.f), 1.f), "cubic_bezier ends at one");
+  bool monotonic = true;
+  float previous = ease_in_out.sample(0.f);
+  for (int i = 1; i <= 128; ++i) {
+    const float value = ease_in_out.sample(static_cast<float>(i) / 128.f);
+    monotonic = monotonic && value + 1e-5f >= previous;
+    previous = value;
+  }
+  test::check(monotonic, "cubic_bezier ease-in-out is monotonically non-decreasing");
+
+  const auto overshoot = hierro::EasingCurve::cubic_bezier(0.2f, 0.8f, 0.4f, 1.5f);
+  test::check(overshoot.sample(0.8f) > 1.f, "cubic_bezier preserves overshoot values");
+  test::check(
+    approx(overshoot.sample(0.f), 0.f) && approx(overshoot.sample(1.f), 1.f),
+    "cubic_bezier overshoot curve keeps exact endpoints"
+  );
+
+  const std::array<float, 3> samples { 0.f, 1.f, 2.f };
+  const auto resampled =
+    hierro::EasingCurve::from_samples(std::span<const float>(samples));
+  test::check(approx(resampled.sample(0.f), 0.f), "from_samples preserves the first value");
+  test::check(approx(resampled.sample(0.5f), 1.f), "from_samples interpolates the midpoint");
+  test::check(approx(resampled.sample(1.f), 2.f), "from_samples preserves the last value");
+
+  const std::array<float, 1> single_sample { 4.f };
+  const auto fallback =
+    hierro::EasingCurve::from_samples(std::span<const float>(single_sample));
+  test::check(
+    approx(fallback.sample(0.25f), 0.25f),
+    "from_samples falls back to linear with fewer than two samples"
+  );
+
+  const auto custom = hierro::EasingCurve::from_function([](float t) { return t * t; });
+  test::check(
+    approx(custom.sample(0.f), 0.f) && approx(custom.sample(0.5f), 0.25f)
+      && approx(custom.sample(1.f), 1.f),
+    "from_function bakes a custom curve"
+  );
+
+  test::check(
+    approx(hierro::EasingCurve::ease_in_quad().sample(0.5f), 0.25f),
+    "ease_in_quad preset"
+  );
+  test::check(
+    approx(hierro::EasingCurve::ease_out_quad().sample(0.5f), 0.75f),
+    "ease_out_quad preset"
+  );
+  test::check(
+    approx(hierro::EasingCurve::ease_in_out_quad().sample(0.5f), 0.5f),
+    "ease_in_out_quad preset"
+  );
+  test::check(
+    approx(hierro::EasingCurve::ease_in_cubic().sample(0.5f), 0.125f),
+    "ease_in_cubic preset"
+  );
+  test::check(
+    approx(hierro::EasingCurve::ease_out_cubic().sample(0.5f), 0.875f),
+    "ease_out_cubic preset"
+  );
+  test::check(
+    approx(hierro::EasingCurve::ease_in_out_cubic().sample(0.5f), 0.5f),
+    "ease_in_out_cubic preset"
+  );
+  test::check(
+    approx(hierro::EasingCurve::ease_out_expo().sample(0.5f), 0.96875f),
+    "ease_out_expo preset"
+  );
+  test::check(
+    approx(hierro::EasingCurve::ease_in_out_sine().sample(0.5f), 0.5f),
+    "ease_in_out_sine preset"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int main() {
@@ -321,5 +662,8 @@ int main() {
   EXIT_IF_ERROR(run_state_scoped());
   EXIT_IF_ERROR(run_entity_mut_and_children());
   EXIT_IF_ERROR(run_observers());
+  EXIT_IF_ERROR(run_world_facade());
+  EXIT_IF_ERROR(run_entity_mut_facade());
+  EXIT_IF_ERROR(run_easing_curve());
   return test::report();
 }
