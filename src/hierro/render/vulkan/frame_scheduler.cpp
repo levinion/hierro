@@ -668,6 +668,7 @@ hierro::Status FrameScheduler::render_frame_to_external(
   );
   const RenderGraphExternalTarget graph_target {
     target.extent,
+    target.render_area,
     target.initial_layout,
     target.final_layout,
     target.foreign_queue_family,

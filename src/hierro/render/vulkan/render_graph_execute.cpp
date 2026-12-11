@@ -173,15 +173,45 @@ hierro::Status RenderGraph::Impl::execute(
           return std::unexpected(info_res.error());
         }
         auto info = std::move(*info_res);
+        vk::Rect2D scissor { { 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height } };
+        if (
+          external && external->render_area
+          && std::find(
+               pass_impl.image_writes.begin(),
+               pass_impl.image_writes.end(),
+               SWAPCHAIN_ID
+             ) != pass_impl.image_writes.end()
+        ) {
+          const auto& area = *external->render_area;
+          const int64_t x0 = std::clamp<int64_t>(area.offset.x, 0, pass_extent.width);
+          const int64_t y0 = std::clamp<int64_t>(area.offset.y, 0, pass_extent.height);
+          const int64_t x1 = std::clamp<int64_t>(
+            static_cast<int64_t>(area.offset.x) + static_cast<int64_t>(area.extent.width),
+            0,
+            pass_extent.width
+          );
+          const int64_t y1 = std::clamp<int64_t>(
+            static_cast<int64_t>(area.offset.y) + static_cast<int64_t>(area.extent.height),
+            0,
+            pass_extent.height
+          );
+          if (x1 > x0 && y1 > y0) {
+            scissor = vk::Rect2D(
+              { static_cast<int32_t>(x0), static_cast<int32_t>(y0) },
+              vk::Extent2D {
+                static_cast<uint32_t>(x1 - x0),
+                static_cast<uint32_t>(y1 - y0),
+              }
+            );
+            info.setRenderArea(scissor);
+          }
+        }
         cb.beginRendering(info);
         cb.setViewport(
           0,
           vk::Viewport(0, 0, float(pass_extent.width), float(pass_extent.height), 0, 1)
         );
-        cb.setScissor(
-          0,
-          vk::Rect2D({ 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height })
-        );
+        cb.setScissor(0, scissor);
         if (pass->pipeline) {
           HIERRO_RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
         }

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -26,6 +27,7 @@ struct ExternalRenderTarget {
   vk::ImageView image_view {};
   vk::Format format = vk::Format::eB8G8R8A8Unorm;
   Extent2D extent {};
+  std::optional<vk::Rect2D> render_area {};
   vk::ImageLayout initial_layout = vk::ImageLayout::eUndefined;
   vk::ImageLayout final_layout = vk::ImageLayout::eGeneral;
   uint32_t foreign_queue_family = VK_QUEUE_FAMILY_IGNORED;

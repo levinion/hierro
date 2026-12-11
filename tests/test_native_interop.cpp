@@ -5,6 +5,7 @@
 #include "hierro/render/vulkan/texture_data.hpp"
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <string>
 #include <vector>
@@ -368,6 +369,153 @@ hierro::Status run_native_interop() {
   }
   device.unmapMemory(resources.buffer_memory);
   test::check(matches, "pre_render runs before the graph clears the external target");
+
+  // Seed the target with magenta, then exercise an explicit eLoad on
+  // SWAPCHAIN_ID with a sub-rect render_area: the load must be honoured
+  // (not downgraded to a clear to the zero clear colour) inside the area,
+  // and pixels outside it must be left untouched.
+  RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
+    *renderer,
+    [&](vk::CommandBuffer command_buffer) -> hierro::Status {
+      const vk::ClearColorValue magenta(std::array<float, 4> { 1.f, 0.f, 1.f, 1.f });
+      const std::array<vk::ImageSubresourceRange, 1> ranges {
+        vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1),
+      };
+      command_buffer.clearColorImage(resources.image, vk::ImageLayout::eGeneral, magenta, ranges);
+      return hierro::Ok();
+    }
+  ));
+
+  std::array<uint8_t, 64> external_pixels {};
+  auto copy_external_pixels = [&]() -> hierro::Status {
+    RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
+      *renderer,
+      [&](vk::CommandBuffer command_buffer) -> hierro::Status {
+        const std::array<vk::ImageMemoryBarrier2, 1> to_transfer {
+          vk::ImageMemoryBarrier2()
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+            .setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+            .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
+            .setOldLayout(vk::ImageLayout::eGeneral)
+            .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
+            .setImage(resources.image)
+            .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }),
+        };
+        command_buffer.pipelineBarrier2(
+          vk::DependencyInfo().setImageMemoryBarriers(to_transfer)
+        );
+        command_buffer.copyImageToBuffer(
+          resources.image,
+          vk::ImageLayout::eTransferSrcOptimal,
+          resources.buffer,
+          vk::BufferImageCopy()
+            .setBufferOffset(0)
+            .setBufferRowLength(0)
+            .setBufferImageHeight(0)
+            .setImageSubresource({ vk::ImageAspectFlagBits::eColor, 0, 0, 1 })
+            .setImageOffset({ 0, 0, 0 })
+            .setImageExtent(extent)
+        );
+        const std::array<vk::MemoryBarrier2, 1> to_host {
+          vk::MemoryBarrier2()
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+            .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+            .setDstAccessMask(vk::AccessFlagBits2::eHostRead),
+        };
+        command_buffer.pipelineBarrier2(vk::DependencyInfo().setMemoryBarriers(to_host));
+        const std::array<vk::ImageMemoryBarrier2, 1> to_general {
+          vk::ImageMemoryBarrier2()
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+            .setSrcAccessMask(vk::AccessFlagBits2::eTransferRead)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+            .setDstAccessMask(vk::AccessFlagBits2::eMemoryRead)
+            .setOldLayout(vk::ImageLayout::eTransferSrcOptimal)
+            .setNewLayout(vk::ImageLayout::eGeneral)
+            .setImage(resources.image)
+            .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 }),
+        };
+        command_buffer.pipelineBarrier2(
+          vk::DependencyInfo().setImageMemoryBarriers(to_general)
+        );
+        return hierro::Ok();
+      }
+    ));
+    auto* mapped = static_cast<const uint8_t*>(
+      device.mapMemory(resources.buffer_memory, 0, buffer_size).value
+    );
+    if (!mapped) {
+      return hierro::DeviceError("failed to map external readback buffer");
+    }
+    std::memcpy(external_pixels.data(), mapped, external_pixels.size());
+    device.unmapMemory(resources.buffer_memory);
+    return hierro::Ok();
+  };
+  const auto pixel_at = [&external_pixels](uint32_t x, uint32_t y) {
+    const size_t offset = (static_cast<size_t>(y) * 4 + x) * 4;
+    return std::array<uint8_t, 4> {
+      external_pixels[offset],
+      external_pixels[offset + 1],
+      external_pixels[offset + 2],
+      external_pixels[offset + 3],
+    };
+  };
+  const std::array<uint8_t, 4> magenta_bgra { 255, 0, 255, 255 };
+  const std::array<uint8_t, 4> blue_bgra { 255, 0, 0, 255 };
+
+  auto* external_pass = graph.find_pass("native_external_clear");
+  test::check(external_pass != nullptr, "external clear pass is registered");
+  if (!external_pass) {
+    return hierro::Internal("external clear pass is missing");
+  }
+  hierro::native::vulkan::ExternalSyncDesc subrect_sync;
+  subrect_sync.wait_idle = true;
+  target.pre_render = {};
+  target.render_area = vk::Rect2D { { 1, 1 }, { 2, 2 } };
+
+  external_pass->write_color(
+    hierro::ColorAttachment { hierro::SWAPCHAIN_ID, hierro::LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } }
+  );
+  RETURN_IF_ERROR(
+    hierro::native::vulkan::render_frame_to_external(*renderer, target, subrect_sync)
+  );
+  RETURN_IF_ERROR(copy_external_pixels());
+  bool load_preserved = true;
+  for (uint32_t y = 0; y < 4; ++y) {
+    for (uint32_t x = 0; x < 4; ++x) {
+      load_preserved = load_preserved && pixel_at(x, y) == magenta_bgra;
+    }
+  }
+  test::check(
+    load_preserved,
+    "eLoad on SWAPCHAIN_ID is honoured under a sub-rect render_area (pixels are not cleared to 0)"
+  );
+
+  external_pass->write_color(
+    hierro::ColorAttachment { hierro::SWAPCHAIN_ID, hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } }
+  );
+  RETURN_IF_ERROR(
+    hierro::native::vulkan::render_frame_to_external(*renderer, target, subrect_sync)
+  );
+  RETURN_IF_ERROR(copy_external_pixels());
+  bool inside_updated = true;
+  bool outside_preserved = true;
+  for (uint32_t y = 0; y < 4; ++y) {
+    for (uint32_t x = 0; x < 4; ++x) {
+      const bool inside = x >= 1 && x < 3 && y >= 1 && y < 3;
+      if (inside) {
+        inside_updated = inside_updated && pixel_at(x, y) == blue_bgra;
+      } else {
+        outside_preserved = outside_preserved && pixel_at(x, y) == magenta_bgra;
+      }
+    }
+  }
+  test::check(inside_updated, "sub-rect render_area updates pixels inside the area");
+  test::check(
+    outside_preserved,
+    "sub-rect render_area preserves pixels outside the area"
+  );
 
   const auto null_record = hierro::native::vulkan::immediate_submit(*renderer, {});
   test::check(

@@ -278,7 +278,9 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       const auto& attachment = color_it->second;
       cv.setColor(vk::ClearColorValue(attachment.clear_color));
       load_op = to_vk_load_op(attachment.load_op);
-      if (load_op == vk::AttachmentLoadOp::eLoad && !initialized.contains(id)) {
+      if (
+        load_op == vk::AttachmentLoadOp::eLoad && id != SWAPCHAIN_ID && !initialized.contains(id)
+      ) {
         load_op = vk::AttachmentLoadOp::eClear;
       }
     } else {
