@@ -4,6 +4,7 @@
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/render/vulkan/swapchain.hpp"
 #include "hierro/render/renderer.hpp"
+#include "hierro/core/function.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <array>
@@ -137,7 +138,36 @@ public:
   void flush_frame_deletions(uint32_t slot);
   void flush_all_deletions();
 
+  // Timeline-backed deferred release. Every queue submission made by
+  // present_frame()/render_once()/render_frame_to_external() signals the
+  // timeline semaphore with the next monotonic serial (starting from 1).
+  uint64_t last_submitted_serial() const;
+  // The serial the next submission will be assigned.
+  uint64_t next_submit_serial() const;
+  // Queues `action` to run once `serial` has completed on the GPU (serial 0
+  // is already complete). Entries run from collect_released(), which
+  // begin_frame() calls automatically; anything left runs on destruction.
+  void defer_release_at(uint64_t serial, MoveOnlyFunction<void()> action);
+  // Moves every entry whose serial has completed into a local list before
+  // invoking any of them (so callbacks may re-enter defer_release_at), then
+  // repeats until no completed entries remain. Returns how many ran.
+  size_t collect_released();
+  // Waits (up to `timeout_ns`) for `serial` via the timeline semaphore,
+  // collecting released entries on success. A timeout collects nothing.
+  hierro::Status wait_serial(uint64_t serial, uint64_t timeout_ns);
+
 private:
+  struct TimelineRelease {
+    uint64_t serial = 0;
+    MoveOnlyFunction<void()> action;
+  };
+
+  hierro::Status create_timeline_semaphore();
+  bool has_timeline_semaphore() const;
+  uint64_t completed_serial() const;
+  void note_submitted_serial(uint64_t serial, uint32_t slot);
+  std::optional<vk::SemaphoreSubmitInfo> timeline_signal_info(uint64_t serial) const;
+  void drain_timeline_releases();
   hierro::Status begin_frame(std::string_view what);
   hierro::Status present_frame(RenderGraph& graph);
   hierro::Status render_once(RenderGraph& graph);
@@ -157,6 +187,16 @@ private:
   std::vector<vk::raii::Semaphore> render_finished_semaphores_;
   std::vector<vk::raii::Fence> in_flight_fences_;
   std::vector<VkFence> images_in_flight_;
+
+  vk::raii::Semaphore timeline_semaphore_ = nullptr;
+  uint64_t next_submit_serial_ = 1;
+  uint64_t last_submitted_serial_ = 0;
+  // Highest serial known complete from fence waits; only consulted when the
+  // device has no timeline semaphore (completed_serial() otherwise queries
+  // the semaphore directly).
+  uint64_t fallback_completed_serial_ = 0;
+  std::array<uint64_t, MAX_FRAMES_IN_FLIGHT> submitted_serials_ {};
+  std::vector<TimelineRelease> timeline_releases_;
 
   uint32_t frame_index_ = 0;
   int last_submitted_frame_ = -1;

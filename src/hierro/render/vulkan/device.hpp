@@ -60,6 +60,8 @@ public:
   bool device_fault_enabled = false;
   // Optional hardware ray-query support (VK_KHR_acceleration_structure + VK_KHR_ray_query).
   bool ray_query_enabled = false;
+  // Vulkan 1.2 timeline semaphores were enabled on the logical device.
+  bool timeline_semaphore_enabled = false;
   bool acceleration_structure_update_after_bind = false;
   bool has_extension(std::string_view name) const;
   // No-op without debug utils or for a null handle.

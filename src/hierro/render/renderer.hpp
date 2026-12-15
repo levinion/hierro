@@ -7,6 +7,7 @@
 #include "hierro/render/resource_id.hpp"
 #include "hierro/render/snapshot.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/core/function.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/surface_provider.hpp"
 #include "hierro/core/types.hpp"
@@ -90,6 +91,20 @@ public:
   // Batch replacement of existing textures (same shape and format) in one submit.
   hierro::Status upload_textures(std::span<const TextureUpload> uploads);
 
+  // Timeline-backed deferred release: every GPU submission made by
+  // render_frame()/render_frame_to_external() is assigned a monotonically
+  // increasing serial (starting from 1). Callbacks queued with
+  // defer_release() run once the GPU has completed the given serial.
+  uint64_t last_submitted_serial() const;
+  void defer_release(uint64_t serial, MoveOnlyFunction<void()> callback);
+  // Defaults to last_submitted_serial().
+  void defer_release(MoveOnlyFunction<void()> callback);
+  // Runs every queued callback whose serial has completed; returns how many ran.
+  size_t collect_released();
+  // Waits up to `timeout_ns` for `serial`, then collects released callbacks.
+  // Timed-out waits return hierro::DeadlineExceeded and collect nothing.
+  hierro::Status wait_serial(uint64_t serial, uint64_t timeout_ns);
+
   hierro::Status recreate_swapchain();
 
   // Rebuilds cached pipelines whose resolved .spv changed on disk. The
@@ -113,6 +128,15 @@ public:
   hierro::StatusOr<std::vector<std::vector<T>>> readback_all(std::span<const ImageId> ids);
   // readback() + extent. Does NOT render.
   hierro::StatusOr<Snapshot> snapshot(ImageId id);
+  // Copies a sub-rectangle of `id` directly into caller-owned memory without
+  // intermediate vector allocation. `dst_stride == 0` means tightly packed.
+  // A zero-area region is a no-op and returns Ok. Does NOT render.
+  hierro::Status readback_region(
+    ImageId id,
+    Rect2D region,
+    std::span<uint8_t> dst,
+    uint32_t dst_stride = 0
+  );
 
   // Imported images keep their sampler; graph targets use linear-clamp.
   // Storage images occupy separate descriptor slots.

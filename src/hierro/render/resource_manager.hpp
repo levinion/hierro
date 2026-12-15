@@ -2,6 +2,7 @@
 
 #include "hierro/render/buffer.hpp"
 #include "hierro/render/geometry.hpp"
+#include "hierro/render/texture.hpp"
 #include "hierro/render/vertex.hpp"
 #include "hierro/core/handle.hpp"
 #include "hierro/core/status.hpp"
@@ -47,6 +48,12 @@ public:
   create_texture(std::string_view name, const TextureDesc& desc, bool mipmapped = false);
   // Updates mip 0 in place while preserving the handle and descriptor index.
   hierro::Status update_texture(TextureHandle handle, std::span<const uint8_t> pixels);
+  // Updates mip-0 sub-rectangles in one batched submit while preserving the
+  // handle and descriptor index. Empty spans and zero-area entries are no-ops.
+  hierro::Status update_texture_regions(
+    TextureHandle handle,
+    std::span<const TextureRegionUpload> regions
+  );
   hierro::StatusOr<TextureHandle> load_texture_memory(
     std::string_view name,
     std::span<const uint8_t> encoded_bytes,

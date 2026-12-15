@@ -11,6 +11,17 @@ struct Extent2D {
   bool operator==(const Extent2D&) const = default;
 };
 
+// Backend-free 2D rectangle (top-left origin, signed origin) for sub-region
+// upload/readback APIs; converted at the engine boundary.
+struct Rect2D {
+  int32_t x = 0;
+  int32_t y = 0;
+  uint32_t width = 0;
+  uint32_t height = 0;
+
+  bool operator==(const Rect2D&) const = default;
+};
+
 // Opaque buffer-device-address.
 using GpuAddress = uint64_t;
 

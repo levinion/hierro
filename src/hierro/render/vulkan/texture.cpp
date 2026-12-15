@@ -420,4 +420,28 @@ hierro::Status Texture::update_texture(std::span<const uint8_t> pixels) {
   return impl.transfer->update_texture(*this, staging.buffer->buffer);
 }
 
+hierro::Status Texture::update_regions(std::span<const TextureRegionUpload> regions) {
+  auto& impl = *this->impl_;
+  if (regions.empty()) {
+    return hierro::Ok();
+  }
+  if (!impl.image || !impl.transfer) {
+    return hierro::InvalidArgument("Texture::update_regions: texture has no image");
+  }
+  bool has_area = false;
+  for (const auto& region : regions) {
+    has_area = has_area || (region.width != 0 && region.height != 0);
+  }
+  if (!has_area) {
+    return hierro::Ok();
+  }
+  HIERRO_RETURN_IF_ERROR(texture_data::validate_region_uploads(
+    impl.info.width,
+    impl.info.height,
+    impl.info.texel_bytes,
+    regions
+  ));
+  return impl.transfer->update_texture_regions(*this, regions);
+}
+
 } // namespace hierro

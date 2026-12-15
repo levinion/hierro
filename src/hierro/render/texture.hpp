@@ -23,6 +23,18 @@ struct TextureUpload {
   const void* data = nullptr;
 };
 
+// One sub-rectangle of a texture upload, in texels (mip 0).
+struct TextureRegionUpload {
+  uint32_t x = 0;
+  uint32_t y = 0;
+  uint32_t width = 0;
+  uint32_t height = 0;
+  // Row stride in bytes of `pixels`. 0 means tightly packed (width * texel_bytes).
+  uint32_t row_stride = 0;
+  // Pointer to the top-left of this region (size must cover height rows).
+  std::span<const uint8_t> pixels {};
+};
+
 struct TextureHandles {
   uint32_t texture = UINT32_MAX;
   uint32_t sampler = UINT32_MAX;
@@ -82,6 +94,10 @@ public:
   hierro::StatusOr<TextureHandles> handles();
   // Replaces mip 0 in place; the VkImage and descriptor slot stay unchanged.
   hierro::Status update_texture(std::span<const uint8_t> pixels);
+  // Updates mip-0 sub-rectangles in place in one batched submit; the image
+  // and descriptor slot stay unchanged. Empty spans and zero-area entries
+  // are clean no-ops. All regions are validated before any GPU work.
+  hierro::Status update_regions(std::span<const TextureRegionUpload> regions);
 
   struct Impl;
 

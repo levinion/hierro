@@ -239,6 +239,44 @@ hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads)
   return this->impl_->transfer->upload_textures(uploads, *this->impl_->graph);
 }
 
+uint64_t Renderer::last_submitted_serial() const {
+  return this->impl_ && this->impl_->scheduler ? this->impl_->scheduler->last_submitted_serial()
+                                               : 0;
+}
+
+void Renderer::defer_release(uint64_t serial, MoveOnlyFunction<void()> callback) {
+  if (this->impl_ && this->impl_->scheduler && callback) {
+    this->impl_->scheduler->defer_release_at(serial, std::move(callback));
+  }
+}
+
+void Renderer::defer_release(MoveOnlyFunction<void()> callback) {
+  this->defer_release(this->last_submitted_serial(), std::move(callback));
+}
+
+size_t Renderer::collect_released() {
+  return this->impl_ && this->impl_->scheduler ? this->impl_->scheduler->collect_released() : 0;
+}
+
+hierro::Status Renderer::wait_serial(uint64_t serial, uint64_t timeout_ns) {
+  if (!this->impl_ || !this->impl_->scheduler) {
+    return hierro::NotInitialized("Renderer::wait_serial: renderer is not initialized");
+  }
+  return this->impl_->scheduler->wait_serial(serial, timeout_ns);
+}
+
+hierro::Status Renderer::readback_region(
+  ImageId id,
+  Rect2D region,
+  std::span<uint8_t> dst,
+  uint32_t dst_stride
+) {
+  if (!this->impl_ || !this->impl_->transfer || !this->impl_->graph) {
+    return hierro::NotInitialized("Renderer::readback_region: renderer is not initialized");
+  }
+  return this->impl_->transfer->readback_region(id, region, dst, dst_stride, *this->impl_->graph);
+}
+
 hierro::StatusOr<Geometry> Renderer::create_geometry(MeshData parsed) {
   return this->impl_->transfer->upload_geometry(std::move(parsed));
 }

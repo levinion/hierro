@@ -410,6 +410,7 @@ hierro::Status Device::pick_physical_device() {
   this->acceleration_structure_update_after_bind =
     selected->support.acceleration_structure_update_after_bind;
   this->device_fault_enabled = selected->support.device_fault;
+  this->timeline_semaphore_enabled = selected->support.timeline_semaphore;
   this->support_ = std::make_unique<DeviceSupport>(std::move(selected->support));
   this->enabled_extra_extensions_.clear();
   const auto add_extra_extensions = [&](const std::vector<std::string>& requested_extensions) {

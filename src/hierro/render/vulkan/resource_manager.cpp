@@ -142,6 +142,17 @@ ResourceManager::update_texture(TextureHandle handle, std::span<const uint8_t> p
   return texture->update_texture(pixels);
 }
 
+hierro::Status ResourceManager::update_texture_regions(
+  TextureHandle handle,
+  std::span<const TextureRegionUpload> regions
+) {
+  auto* texture = this->get(handle);
+  if (!texture) {
+    return hierro::NotFound("texture handle is invalid");
+  }
+  return texture->update_regions(regions);
+}
+
 TextureHandle ResourceManager::find_texture(std::string_view name) const {
   auto it = this->impl_->texture_names.find(std::string(name));
   return it == this->impl_->texture_names.end() ? TextureHandle {} : it->second;

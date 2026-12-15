@@ -2,8 +2,10 @@
 
 #include <limits>
 #include <optional>
+#include <span>
 #include <vulkan/vulkan.hpp>
 #include "hierro/core/status.hpp"
+#include "hierro/render/texture.hpp"
 
 namespace hierro {
 namespace texture_data {
@@ -46,6 +48,59 @@ namespace texture_data {
       return hierro::ResourceExhausted("texture byte size overflows VkDeviceSize");
     }
     return pixels * bytes_per_texel;
+  }
+
+  // Effective source row stride for a region upload (0 = tightly packed).
+  inline uint64_t region_row_stride(const TextureRegionUpload& region, uint32_t texel_bytes) {
+    const uint64_t row_bytes = uint64_t(region.width) * texel_bytes;
+    return region.row_stride == 0 ? row_bytes : uint64_t(region.row_stride);
+  }
+
+  // Bytes of `pixels` a region must cover: full strides for all but the
+  // last row, which only needs its texels. Zero-area regions need nothing.
+  inline uint64_t region_required_bytes(
+    const TextureRegionUpload& region,
+    uint32_t texel_bytes
+  ) {
+    if (region.width == 0 || region.height == 0) {
+      return 0;
+    }
+    const uint64_t row_bytes = uint64_t(region.width) * texel_bytes;
+    return uint64_t(region.height - 1) * region_row_stride(region, texel_bytes) + row_bytes;
+  }
+
+  // Validates every non-zero-area region against a texture shape before any
+  // GPU work happens. Zero-area entries are skipped (clean no-ops).
+  inline hierro::Status validate_region_uploads(
+    uint32_t texture_width,
+    uint32_t texture_height,
+    uint32_t texel_bytes,
+    std::span<const TextureRegionUpload> regions
+  ) {
+    if (texel_bytes == 0) {
+      return hierro::InvalidArgument("update_regions: texture has no recorded texel size");
+    }
+    for (const auto& region : regions) {
+      if (region.width == 0 || region.height == 0) {
+        continue;
+      }
+      if (
+        uint64_t(region.x) + region.width > texture_width
+        || uint64_t(region.y) + region.height > texture_height
+      ) {
+        return hierro::InvalidArgument("update_regions: region is outside the texture");
+      }
+      const uint64_t row_bytes = uint64_t(region.width) * texel_bytes;
+      if (region_row_stride(region, texel_bytes) < row_bytes) {
+        return hierro::InvalidArgument(
+          "update_regions: row_stride is smaller than one row of texels"
+        );
+      }
+      if (uint64_t(region.pixels.size()) < region_required_bytes(region, texel_bytes)) {
+        return hierro::InvalidArgument("update_regions: pixel data does not cover the region");
+      }
+    }
+    return hierro::Ok();
   }
 
 } // namespace texture_data

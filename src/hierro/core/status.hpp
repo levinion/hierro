@@ -20,6 +20,7 @@ enum class Code {
   DeviceError, // a device call failed at runtime (drivers; often transient)
   NotInitialized, // object used before ready (init/create it first)
   Internal, // violated engine invariant (file a bug)
+  DeadlineExceeded, // waited operation did not complete within its timeout
 };
 
 inline const char* to_string(Code code) {
@@ -44,6 +45,8 @@ inline const char* to_string(Code code) {
       return "NotInitialized";
     case Code::Internal:
       return "Internal";
+    case Code::DeadlineExceeded:
+      return "DeadlineExceeded";
   }
   return "Unknown";
 }
@@ -99,6 +102,10 @@ inline std::unexpected<Error> NotInitialized(std::string m) {
 
 inline std::unexpected<Error> Internal(std::string m) {
   return std::unexpected(Error { Code::Internal, std::move(m) });
+}
+
+inline std::unexpected<Error> DeadlineExceeded(std::string m) {
+  return std::unexpected(Error { Code::DeadlineExceeded, std::move(m) });
 }
 
 } // namespace hierro

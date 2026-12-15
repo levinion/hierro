@@ -556,6 +556,130 @@ hierro::Status TransferManager::update_texture(Texture& texture, vk::Buffer stag
   );
 }
 
+hierro::Status TransferManager::update_texture_regions(
+  Texture& texture,
+  std::span<const TextureRegionUpload> regions
+) {
+  auto& impl = TextureInternal::get(texture);
+  if (!impl.image || impl.image->image == nullptr) {
+    return hierro::InvalidArgument("update_texture_regions: texture has no image");
+  }
+  const auto& info = texture.info();
+  if (info.width == 0 || info.height == 0 || info.texel_bytes == 0) {
+    return hierro::InvalidArgument("update_texture_regions: texture has no recorded shape");
+  }
+  HIERRO_RETURN_IF_ERROR(texture_data::validate_region_uploads(
+    info.width,
+    info.height,
+    info.texel_bytes,
+    regions
+  ));
+
+  // Pack every region's rows tightly (dropping any source padding) into one
+  // staging buffer, aligned like the batched upload_textures path.
+  constexpr vk::DeviceSize kAlignment = 256;
+  struct PackedRegion {
+    const TextureRegionUpload* region = nullptr;
+    vk::DeviceSize offset = 0;
+  };
+  std::vector<PackedRegion> packed;
+  packed.reserve(regions.size());
+  vk::DeviceSize total = 0;
+  for (const auto& region : regions) {
+    if (region.width == 0 || region.height == 0) {
+      continue;
+    }
+    const uint64_t packed_size = uint64_t(region.width) * region.height * info.texel_bytes;
+    if (packed_size > std::numeric_limits<vk::DeviceSize>::max()) {
+      return hierro::ResourceExhausted("update_texture_regions: staging size overflow");
+    }
+    if (total > std::numeric_limits<vk::DeviceSize>::max() - (kAlignment - 1)) {
+      return hierro::ResourceExhausted("update_texture_regions: staging size overflow");
+    }
+    total = (total + kAlignment - 1) / kAlignment * kAlignment;
+    if (packed_size > std::numeric_limits<vk::DeviceSize>::max() - total) {
+      return hierro::ResourceExhausted("update_texture_regions: staging size overflow");
+    }
+    packed.push_back(PackedRegion { &region, total });
+    total += packed_size;
+  }
+  if (packed.empty()) {
+    return hierro::Ok();
+  }
+
+  HIERRO_ASSIGN_OR_RETURN(auto staging, this->staging_buffer(total, StagingPurpose::eUpload));
+  for (const auto& entry : packed) {
+    const auto& region = *entry.region;
+    const uint64_t row_bytes = uint64_t(region.width) * info.texel_bytes;
+    const uint64_t stride = texture_data::region_row_stride(region, info.texel_bytes);
+    for (uint32_t row = 0; row < region.height; ++row) {
+      HIERRO_RETURN_IF_ERROR(staging.buffer->write(
+        static_cast<size_t>(entry.offset) + size_t(row) * size_t(row_bytes),
+        region.pixels.data() + size_t(row) * size_t(stride),
+        size_t(row_bytes)
+      ));
+    }
+  }
+
+  std::vector<vk::BufferImageCopy> copies;
+  copies.reserve(packed.size());
+  for (const auto& entry : packed) {
+    const auto& region = *entry.region;
+    copies.push_back(
+      vk::BufferImageCopy()
+        .setBufferOffset(entry.offset)
+        .setBufferRowLength(0)
+        .setBufferImageHeight(0)
+        .setImageSubresource(
+          vk::ImageSubresourceLayers()
+            .setAspectMask(vk::ImageAspectFlagBits::eColor)
+            .setMipLevel(0)
+            .setBaseArrayLayer(0)
+            .setLayerCount(1)
+        )
+        .setImageOffset({
+          static_cast<int32_t>(region.x),
+          static_cast<int32_t>(region.y),
+          0,
+        })
+        .setImageExtent({ region.width, region.height, 1 })
+    );
+  }
+
+  return this->gpu_->submit_immediate(
+    [&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      const auto range = vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
+      const auto acquire = vk::ImageMemoryBarrier2()
+                             .setImage(impl.image->image)
+                             .setOldLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                             .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+                             .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+                             .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                             .setSrcAccessMask(vk::AccessFlagBits2::eShaderRead)
+                             .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                             .setSubresourceRange(range);
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(acquire));
+      command_buffer.copyBufferToImage(
+        staging.buffer->buffer,
+        impl.image->image,
+        vk::ImageLayout::eTransferDstOptimal,
+        copies
+      );
+      const auto release = vk::ImageMemoryBarrier2()
+                             .setImage(impl.image->image)
+                             .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
+                             .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                             .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                             .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+                             .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                             .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
+                             .setSubresourceRange(range);
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(release));
+      return hierro::Ok();
+    }
+  );
+}
+
 hierro::Status
 TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderGraph& graph) {
   if (uploads.empty()) {
@@ -850,6 +974,133 @@ TransferManager::image_extent(const RenderGraph& graph, ImageId id) const {
     return hierro::Internal(RenderGraphInternal::get(graph).describe(id) + ": zero extent");
   }
   return vk::Extent2D { width, height };
+}
+
+hierro::Status TransferManager::readback_region(
+  ImageId id,
+  Rect2D region,
+  std::span<uint8_t> dst,
+  uint32_t dst_stride,
+  RenderGraph& graph
+) {
+  if (region.width == 0 || region.height == 0) {
+    return hierro::Ok();
+  }
+  if (region.x < 0 || region.y < 0) {
+    return hierro::InvalidArgument("readback_region: region origin must be non-negative");
+  }
+  auto* image = RenderGraphInternal::get(graph).image_of(id);
+  if (!image) {
+    return hierro::NotFound(
+      "readback_region: " + RenderGraphInternal::get(graph).describe(id)
+      + " not allocated yet (call render_frame() first?)"
+    );
+  }
+  if (!RenderGraphInternal::get(graph).is_initialized(id)) {
+    return hierro::FailedPrecondition(
+      "readback_region: " + RenderGraphInternal::get(graph).describe(id)
+      + " has never been written"
+    );
+  }
+  HIERRO_ASSIGN_OR_RETURN(
+    auto bytes_per_pixel,
+    ReadbackTraits<uint8_t>::bytes_per_pixel(image->image_view_info.format)
+  );
+  HIERRO_ASSIGN_OR_RETURN(auto extent, this->image_extent(graph, id));
+  if (
+    uint64_t(region.x) + region.width > extent.width
+    || uint64_t(region.y) + region.height > extent.height
+  ) {
+    return hierro::InvalidArgument("readback_region: region is outside the image");
+  }
+  const uint64_t row_bytes = uint64_t(region.width) * bytes_per_pixel;
+  const uint64_t effective_stride = dst_stride == 0 ? row_bytes : uint64_t(dst_stride);
+  if (effective_stride < row_bytes) {
+    return hierro::InvalidArgument(
+      "readback_region: dst_stride is smaller than one row of texels"
+    );
+  }
+  const uint64_t required = uint64_t(region.height - 1) * effective_stride + row_bytes;
+  if (uint64_t(dst.size()) < required) {
+    return hierro::InvalidArgument("readback_region: destination buffer is too small");
+  }
+  const vk::DeviceSize staging_size = vk::DeviceSize(row_bytes) * region.height;
+
+  HIERRO_ASSIGN_OR_RETURN(auto staging, this->staging_buffer(staging_size, StagingPurpose::eReadback));
+  HIERRO_RETURN_IF_ERROR(
+    this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      const RenderGraph::Impl::ImageTracingState transfer_read {
+        vk::PipelineStageFlagBits2::eTransfer,
+        vk::AccessFlagBits2::eTransferRead,
+        vk::ImageLayout::eTransferSrcOptimal,
+      };
+      auto state_it = RenderGraphInternal::get(graph).current_image_states_.find(id);
+      RenderGraph::Impl::ImageTracingState current =
+        state_it == RenderGraphInternal::get(graph).current_image_states_.end()
+          ? RenderGraph::Impl::ImageTracingState {}
+          : state_it->second;
+      if (
+        auto barrier = RenderGraph::Impl::transition_barrier(
+          current,
+          transfer_read,
+          image->image,
+          vk::ImageSubresourceRange { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 },
+          vk::PipelineStageFlagBits2::eTopOfPipe
+        )
+      ) {
+        command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(*barrier));
+      }
+      const auto copy_region = vk::BufferImageCopy()
+                                 .setBufferOffset(0)
+                                 .setBufferRowLength(0)
+                                 .setBufferImageHeight(0)
+                                 .setImageSubresource(
+                                   vk::ImageSubresourceLayers()
+                                     .setAspectMask(vk::ImageAspectFlagBits::eColor)
+                                     .setMipLevel(0)
+                                     .setBaseArrayLayer(0)
+                                     .setLayerCount(1)
+                                 )
+                                 .setImageOffset({ region.x, region.y, 0 })
+                                 .setImageExtent({ region.width, region.height, 1 });
+      command_buffer.copyImageToBuffer(
+        image->image,
+        vk::ImageLayout::eTransferSrcOptimal,
+        staging.buffer->buffer,
+        copy_region
+      );
+      const auto host_read = vk::BufferMemoryBarrier2()
+                               .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                               .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                               .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+                               .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
+                               .setBuffer(staging.buffer->buffer)
+                               .setOffset(0)
+                               .setSize(staging_size);
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(host_read));
+      return hierro::Ok();
+    })
+  );
+  RenderGraphInternal::get(graph).current_image_states_[id] = {
+    vk::PipelineStageFlagBits2::eTransfer,
+    vk::AccessFlagBits2::eTransferRead,
+    vk::ImageLayout::eTransferSrcOptimal,
+  };
+  // No-op on coherent memory.
+  HIERRO_RETURN_IF_ERROR(staging.buffer->invalidate());
+
+  const auto mapped = staging.buffer->mapped();
+  if (mapped.size() < staging_size) {
+    return hierro::Internal("readback_region: staging buffer is smaller than the copy");
+  }
+  for (uint32_t row = 0; row < region.height; ++row) {
+    std::memcpy(
+      dst.data() + size_t(row) * size_t(effective_stride),
+      mapped.data() + size_t(row) * size_t(row_bytes),
+      size_t(row_bytes)
+    );
+  }
+  return hierro::Ok();
 }
 
 template<typename T>

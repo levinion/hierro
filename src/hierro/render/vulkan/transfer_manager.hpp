@@ -56,6 +56,12 @@ public:
   );
   // Replaces mip 0 of an already sampled image without recreating it.
   hierro::Status update_texture(Texture& texture, vk::Buffer staging_buffer);
+  // Packs every region tightly into one staging buffer (source strides are
+  // honoured) and records a single multi-region copy into mip 0.
+  hierro::Status update_texture_regions(
+    Texture& texture,
+    std::span<const TextureRegionUpload> regions
+  );
 
   hierro::Status upload_textures(std::span<const TextureUpload> uploads, RenderGraph& graph);
 
@@ -64,6 +70,16 @@ public:
   template<typename T>
   hierro::StatusOr<std::vector<std::vector<T>>>
   readback_images(std::span<const ImageId> ids, RenderGraph& graph);
+
+  // Copies one sub-rectangle of a graph image into caller-owned memory,
+  // row by row, honouring `dst_stride` (0 = tightly packed).
+  hierro::Status readback_region(
+    ImageId id,
+    Rect2D region,
+    std::span<uint8_t> dst,
+    uint32_t dst_stride,
+    RenderGraph& graph
+  );
 
   hierro::StatusOr<vk::Extent2D> image_extent(const RenderGraph& graph, ImageId id) const;
 
