@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/scene/culling/culling_stats.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -9,10 +10,6 @@
 #include <vector>
 
 namespace hierro {
-
-struct OcclusionCullingSettings {
-  bool enabled = true;
-};
 
 struct OcclusionCullingConfig {
   uint32_t max_queries = 1024;

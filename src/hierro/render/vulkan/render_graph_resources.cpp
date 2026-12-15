@@ -35,24 +35,6 @@ const Pass* RenderGraph::Impl::pass(PassId id) const {
   return this->passes_[id.id - 1].get();
 }
 
-Pass* RenderGraph::find_pass(std::string_view name) {
-  for (const auto& pass : this->impl_->passes_) {
-    if (pass->name == name) {
-      return pass.get();
-    }
-  }
-  return nullptr;
-}
-
-const Pass* RenderGraph::find_pass(std::string_view name) const {
-  for (const auto& pass : this->impl_->passes_) {
-    if (pass->name == name) {
-      return pass.get();
-    }
-  }
-  return nullptr;
-}
-
 Pass& RenderGraph::Impl::add_pass(std::string name) {
   auto pass = std::make_unique<Pass>(std::move(name));
   PassInternal::get(*pass).renderer = this->renderer_;
@@ -149,7 +131,22 @@ const std::vector<std::string>& RenderGraph::diagnostics() const {
 }
 
 std::vector<RenderGraph::PassInfo> RenderGraph::pass_infos() const {
-  return this->impl_->pass_infos_;
+  if (!this->impl_->schedule_dirty_) {
+    return this->impl_->pass_infos_;
+  }
+  std::vector<PassInfo> infos;
+  infos.reserve(this->impl_->passes_.size());
+  for (const auto& pass : this->impl_->passes_) {
+    const auto& impl = PassInternal::get(*pass);
+    infos.push_back(PassInfo {
+      pass->name,
+      impl.enabled,
+      false,
+      impl.image_writes,
+      pass->id(),
+    });
+  }
+  return infos;
 }
 
 void RenderGraph::Impl::set_debug_name(ImageId id, std::string_view name) {

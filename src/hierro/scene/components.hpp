@@ -178,6 +178,15 @@ enum class DiffuseModel : uint8_t {
   Lambert = 2,
 };
 
+struct Skybox {
+  bool enabled = true;
+  bool sun_disk = true;
+  float intensity = 1.0f;
+  float sun_intensity = 1.0f;
+
+  bool operator==(const Skybox&) const = default;
+};
+
 struct Environment {
   glm::vec3 ambient_color { 1.f, 1.f, 1.f };
   float ambient_intensity = 0.25f;

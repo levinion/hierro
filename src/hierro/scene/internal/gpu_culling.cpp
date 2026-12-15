@@ -3,14 +3,12 @@
 #include "hierro/core/world.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
-#include "hierro/render/render_plugin.hpp"
+#include "hierro/render/render_device.hpp"
+#include "hierro/render/render_targets.hpp"
 #include "hierro/scene/culling/culling_stats.hpp"
-#include "hierro/scene/culling/hiz_culling_plugin.hpp"
-#include "hierro/scene/culling/occlusion_culling_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/pbr/shadow_cascades.hpp"
-#include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <cstring>

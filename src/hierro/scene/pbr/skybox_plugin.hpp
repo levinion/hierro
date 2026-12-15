@@ -1,19 +1,11 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/scene/components.hpp"
 #include <filesystem>
 #include <string>
 
 namespace hierro {
-
-struct Skybox {
-  bool enabled = true;
-  bool sun_disk = true;
-  float intensity = 1.0f;
-  float sun_intensity = 1.0f;
-
-  bool operator==(const Skybox&) const = default;
-};
 
 struct SkyboxConfig {
   std::filesystem::path shader_path = "shaders/hierro_scene_skybox.spv";

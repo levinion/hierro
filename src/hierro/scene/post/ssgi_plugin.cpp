@@ -1,7 +1,9 @@
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/debug_panel.hpp"
+#include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
+#include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
 #include <algorithm>
@@ -139,7 +141,7 @@ hierro::Status SsgiPlugin::build(App& app) {
           ? world.registry().try_get<ScreenSpaceGi>(camera)
           : nullptr;
         const bool enabled = gi && gi->enabled;
-        scene_internal::set_screen_space_active(
+        scene_internal::set_screen_space_active<SsgiTargets>(
           world,
           make_config(this->config_),
           *this->state_,
@@ -149,7 +151,7 @@ hierro::Status SsgiPlugin::build(App& app) {
       }
     )
     .after<ExtractCoreSet>();
-  scene_internal::build_screen_space_trace(
+  scene_internal::build_screen_space_trace<SsgiTargets>(
     app,
     make_config(this->config_),
     *this->state_,
@@ -160,7 +162,7 @@ hierro::Status SsgiPlugin::build(App& app) {
     .in_set<SsgiPlugin>()
     .after<SsrPlugin>()
     .after<HiZPlugin>();
-  scene_internal::build_screen_space_resolve(
+  scene_internal::build_screen_space_resolve<SsgiTargets>(
     app,
     make_config(this->config_),
     *this->state_,

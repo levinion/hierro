@@ -523,8 +523,13 @@ hierro::Status run_configured_plugins() {
     return pass && pass->enabled();
   };
   const auto pass_enabled_by_name = [&](std::string_view name) {
-    auto* pass = render->graph().find_pass(name);
-    return pass && pass->enabled();
+    for (const auto& info : render->graph().pass_infos()) {
+      if (info.name == name) {
+        auto* pass = render->graph().pass(info.id);
+        return pass && pass->enabled();
+      }
+    }
+    return false;
   };
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));

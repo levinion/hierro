@@ -4,14 +4,12 @@
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_graph.hpp"
-#include "hierro/render/render_plugin.hpp"
+#include "hierro/render/render_device.hpp"
+#include "hierro/render/render_targets.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
-#include "hierro/scene/post/hiz_plugin.hpp"
-#include "hierro/scene/post/ssgi_plugin.hpp"
-#include "hierro/scene/post/ssr_plugin.hpp"
-#include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/pbr/gbuffer_targets.hpp"
+#include "hierro/scene/post/hiz_targets.hpp"
 #include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -170,18 +168,15 @@ namespace detail {
     return targets.levels[0];
   }
 
-  inline ImageId& raw_image(World& world, bool ssgi) {
-    return ssgi ? world.ensure_resource<SsgiTargets>().raw
-                : world.ensure_resource<SsrTargets>().raw;
+  template <typename TargetsT>
+  inline ImageId& raw_image(World& world) {
+    return world.ensure_resource<TargetsT>().raw;
   }
 
-  inline ImageId raw_image(const World& world, bool ssgi) {
-    const auto* ssgi_targets = world.try_resource<SsgiTargets>();
-    const auto* ssr_targets = world.try_resource<SsrTargets>();
-    if (ssgi) {
-      return ssgi_targets ? ssgi_targets->raw : ImageId{};
-    }
-    return ssr_targets ? ssr_targets->raw : ImageId{};
+  template <typename TargetsT>
+  inline ImageId raw_image(const World& world) {
+    const auto* targets = world.try_resource<TargetsT>();
+    return targets ? targets->raw : ImageId{};
   }
 
   inline bool supported(
@@ -221,6 +216,7 @@ namespace detail {
   }
 } // namespace detail
 
+template <typename TargetsT>
 inline void set_screen_space_active(
   World& world,
   const ScreenSpaceEffectConfig& config,
@@ -243,12 +239,11 @@ inline void set_screen_space_active(
   set_enabled(state.denoise_pass, enabled);
   set_enabled(state.composite_pass, enabled);
   set_enabled(state.copy_history_pass, enabled);
-  const PassId fallback_pass = config.ssgi
-    ? world.ensure_resource<SsgiTargets>().rt_fallback_pass
-    : world.ensure_resource<SsrTargets>().rt_fallback_pass;
+  const PassId fallback_pass = world.ensure_resource<TargetsT>().rt_fallback_pass;
   set_enabled(fallback_pass, enabled);
 }
 
+template <typename TargetsT>
 inline SystemBuilder build_screen_space_trace(
   App& app,
   ScreenSpaceEffectConfig config,
@@ -281,7 +276,7 @@ inline SystemBuilder build_screen_space_trace(
 
       const auto raw = graph.add_color_target_scaled(config.color_format, config.raw_divisor);
       graph.set_debug_name(raw, config.ssgi ? "scene.ssgi.raw" : "scene.ssr.raw");
-      detail::raw_image(world, config.ssgi) = raw;
+      detail::raw_image<TargetsT>(world) = raw;
       auto& trace = graph.add_pass(config.pass_prefix + "_trace");
       trace.set_phase(render_phases::kPostLighting);
       state_ptr->trace_pass = trace.id();
@@ -347,6 +342,7 @@ inline SystemBuilder build_screen_space_trace(
   );
 }
 
+template <typename TargetsT>
 inline SystemBuilder build_screen_space_resolve(
   App& app,
   ScreenSpaceEffectConfig config,
@@ -370,7 +366,7 @@ inline SystemBuilder build_screen_space_resolve(
       const ImageId input = targets.hdr_color;
       const ImageId depth = targets.main_depth;
       const ImageId hiz = detail::resolve_hiz(hiz_targets, config.ssgi);
-      const ImageId raw_found = detail::raw_image(world, config.ssgi);
+      const ImageId raw_found = detail::raw_image<TargetsT>(world);
       if (!detail::supported(targets, input, depth, hiz)) {
         graph.add_diagnostic(detail::unsupported_reason(config, targets, input, depth, hiz));
         return hierro::Ok();

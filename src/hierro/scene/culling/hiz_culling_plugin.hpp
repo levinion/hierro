@@ -2,6 +2,7 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/render/resource_id.hpp"
+#include "hierro/scene/culling/culling_stats.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -11,10 +12,6 @@
 #include <vector>
 
 namespace hierro {
-
-struct HiZCullingSettings {
-  bool enabled = true;
-};
 
 class Buffer;
 class World;

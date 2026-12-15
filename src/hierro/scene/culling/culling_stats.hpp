@@ -15,6 +15,14 @@ struct CullingStats {
   uint32_t mdi_draw_calls = 0;
 };
 
+struct HiZCullingSettings {
+  bool enabled = true;
+};
+
+struct OcclusionCullingSettings {
+  bool enabled = true;
+};
+
 // Lightweight marker consumed by the debug overlay.
 struct OcclusionCullingInfo {
   bool hardware_query = false;

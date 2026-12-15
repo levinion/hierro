@@ -255,7 +255,12 @@ hierro::Status run_external_gbuffer_effects() {
     "typed scene targets drive AO and contact shadow consumers"
   );
   const auto pass_by_name = [&](std::string_view name) -> const hierro::Pass* {
-    return graph.find_pass(name);
+    for (const auto& info : graph.pass_infos()) {
+      if (info.name == name) {
+        return graph.pass(info.id);
+      }
+    }
+    return nullptr;
   };
   test::check(
     graph.pass(targets.main_pass) == nullptr
@@ -320,11 +325,16 @@ hierro::Status run_camera_effect_opt_in() {
   }
   auto& graph = render->graph();
   const auto& hiz_targets = app.world().resource<hierro::HiZTargets>();
-  const auto find_pass = [&](std::string_view name) -> hierro::Pass* {
-    return graph.find_pass(name);
+  const auto lookup_pass = [&](std::string_view name) -> hierro::Pass* {
+    for (const auto& info : graph.pass_infos()) {
+      if (info.name == name) {
+        return graph.pass(info.id);
+      }
+    }
+    return nullptr;
   };
   const auto check_disabled = [&](std::string_view name) {
-    auto* pass = find_pass(name);
+    auto* pass = lookup_pass(name);
     const auto message = std::string(name) + " is disabled without a camera component";
     test::check(pass != nullptr && !pass->enabled(), message.c_str());
   };

@@ -3,19 +3,13 @@
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/types.hpp"
 #include "hierro/render/resource_id.hpp"
+#include "hierro/scene/pbr/gbuffer_targets.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
 
 namespace hierro {
-
-struct GbufferTargets {
-  ImageId albedo {};
-  ImageId normal {};
-  ImageId material {};
-  PassId deferred_lighting_pass {};
-};
 
 struct DeferredPbrConfig {
   std::filesystem::path gbuffer_shader_path = "shaders/hierro_scene_gbuffer.spv";

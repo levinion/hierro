@@ -2,17 +2,12 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/render/resource_id.hpp"
+#include "hierro/scene/post/hiz_targets.hpp"
 #include <filesystem>
 #include <string_view>
 #include <vector>
 
 namespace hierro {
-
-struct HiZTargets {
-  std::vector<ImageId> levels;
-  std::vector<ImageId> prev_levels;
-  std::vector<PassId> passes;
-};
 
 struct HizConfig {
   std::filesystem::path shader_path = "shaders/hierro_scene_hiz.spv";

@@ -2,7 +2,7 @@
 #include "hierro/core/world.hpp"
 #include "hierro/render/buffer.hpp"
 #include "hierro/render/context.hpp"
-#include "hierro/render/render_plugin.hpp"
+#include "hierro/render/render_device.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/environment_map.hpp"
 #include "hierro/scene/internal/gpu_culling.hpp"
@@ -11,7 +11,6 @@
 #include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/pbr/cluster_light.hpp"
 #include "hierro/scene/pbr/shadow_cascades.hpp"
-#include "hierro/scene/pbr/skybox_plugin.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
