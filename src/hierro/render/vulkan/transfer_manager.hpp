@@ -81,6 +81,15 @@ public:
     RenderGraph& graph
   );
 
+  // Copies one mip-0 sub-rectangle of a 2D texture into caller-owned memory,
+  // restoring shader-read layout afterwards and honouring `dst_stride`.
+  hierro::Status readback_texture(
+    Texture& texture,
+    Rect2D region,
+    std::span<uint8_t> dst,
+    uint32_t dst_stride
+  );
+
   hierro::StatusOr<vk::Extent2D> image_extent(const RenderGraph& graph, ImageId id) const;
 
 private:

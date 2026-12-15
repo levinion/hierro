@@ -397,6 +397,135 @@ hierro::Status run_readback_region() {
   return hierro::Ok();
 }
 
+hierro::Status run_texture_readback() {
+  constexpr uint32_t W = 8;
+  constexpr uint32_t H = 8;
+  const std::array<uint8_t, 4> background { 10, 20, 30, 255 };
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+
+  std::vector<uint8_t> base(size_t(W) * H * 4);
+  for (uint32_t y = 0; y < H; ++y) {
+    for (uint32_t x = 0; x < W; ++x) {
+      set_pixel(base, W, x, y, background);
+    }
+  }
+  hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, base.data() };
+  ASSIGN_OR_RETURN(
+    auto handle,
+    renderer->resources().create_texture("readback_source", desc)
+  );
+
+  constexpr uint32_t region_x = 2;
+  constexpr uint32_t region_y = 1;
+  constexpr uint32_t region_w = 3;
+  constexpr uint32_t region_h = 2;
+  std::vector<uint8_t> region_pixels(size_t(region_w) * region_h * 4);
+  for (uint32_t row = 0; row < region_h; ++row) {
+    for (uint32_t col = 0; col < region_w; ++col) {
+      set_pixel(
+        region_pixels,
+        region_w,
+        col,
+        row,
+        std::array<uint8_t, 4> {
+          static_cast<uint8_t>(50 + col * 20),
+          static_cast<uint8_t>(70 + row * 30),
+          200,
+          255,
+        }
+      );
+    }
+  }
+  const std::array<hierro::TextureRegionUpload, 1> regions {{
+    hierro::TextureRegionUpload {
+      .x = region_x,
+      .y = region_y,
+      .width = region_w,
+      .height = region_h,
+      .row_stride = 0,
+      .pixels = region_pixels,
+    },
+  }};
+  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, regions));
+
+  const hierro::Rect2D region { region_x, region_y, region_w, region_h };
+  std::vector<uint8_t> tight(size_t(region_w) * region_h * 4, 0);
+  RETURN_IF_ERROR(renderer->readback_texture(handle, region, tight, 0));
+  test::check(
+    tight == region_pixels,
+    "readback_texture with dst_stride 0 is tightly packed"
+  );
+
+  constexpr uint32_t kStride = region_w * 4 + 7;
+  std::vector<uint8_t> strided(size_t(region_h) * kStride + region_w * 4, 0xAB);
+  RETURN_IF_ERROR(renderer->readback_texture(handle, region, strided, kStride));
+  bool strided_matches = true;
+  bool padding_intact = true;
+  for (uint32_t row = 0; row < region_h; ++row) {
+    const size_t expected_row = size_t(row) * region_w * 4;
+    const size_t dst_row = size_t(row) * kStride;
+    for (uint32_t byte = 0; byte < region_w * 4; ++byte) {
+      strided_matches = strided_matches
+        && strided[dst_row + byte] == region_pixels[expected_row + byte];
+    }
+    if (row + 1 < region_h) {
+      for (uint32_t pad = region_w * 4; pad < kStride; ++pad) {
+        padding_intact = padding_intact && strided[dst_row + pad] == 0xAB;
+      }
+    }
+  }
+  test::check(
+    strided_matches && padding_intact,
+    "readback_texture honours dst_stride and leaves padding bytes untouched"
+  );
+
+  // A following full readback exercises mip-0 layout restoration.
+  std::vector<uint8_t> full(size_t(W) * H * 4, 0);
+  RETURN_IF_ERROR(renderer->readback_texture(handle, { 0, 0, W, H }, full, 0));
+  bool background_intact = true;
+  for (uint32_t y = 0; y < H; ++y) {
+    for (uint32_t x = 0; x < W; ++x) {
+      const bool inside = x >= region_x && x < region_x + region_w
+        && y >= region_y && y < region_y + region_h;
+      if (!inside) {
+        background_intact = background_intact && get_pixel(full, W, x, y) == background;
+      }
+    }
+  }
+  test::check(
+    background_intact,
+    "readback_texture reads mip 0 and leaves other texels intact"
+  );
+
+  std::vector<uint8_t> dst(16, 0);
+  auto oob = renderer->readback_texture(handle, { 7, 0, 2, 1 }, dst, 0);
+  test::check(
+    !oob && oob.error().code == hierro::Code::InvalidArgument,
+    "readback_texture rejects a region past the texture edge"
+  );
+  auto negative = renderer->readback_texture(handle, { -1, 0, 2, 1 }, dst, 0);
+  test::check(
+    !negative && negative.error().code == hierro::Code::InvalidArgument,
+    "readback_texture rejects a negative region origin"
+  );
+  auto bad_stride = renderer->readback_texture(handle, region, strided, 4);
+  test::check(
+    !bad_stride && bad_stride.error().code == hierro::Code::InvalidArgument,
+    "readback_texture rejects a dst_stride smaller than one texel row"
+  );
+  auto invalid_handle = renderer->readback_texture(
+    hierro::TextureHandle {},
+    region,
+    tight,
+    0
+  );
+  test::check(
+    !invalid_handle && invalid_handle.error().code == hierro::Code::InvalidArgument,
+    "readback_texture rejects an invalid texture handle"
+  );
+  return hierro::Ok();
+}
+
 struct SamplePush {
   uint32_t src_image = UINT32_MAX;
   uint32_t src_sampler = UINT32_MAX;
@@ -623,6 +752,7 @@ int suite_deferred_release() {
 
 int suite_region_readback() {
   EXIT_IF_ERROR(run_readback_region());
+  EXIT_IF_ERROR(run_texture_readback());
   return 0;
 }
 

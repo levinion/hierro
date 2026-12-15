@@ -8,6 +8,7 @@
 #include "hierro/render/snapshot.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/core/function.hpp"
+#include "hierro/core/handle.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/surface_provider.hpp"
 #include "hierro/core/types.hpp"
@@ -133,6 +134,15 @@ public:
   // A zero-area region is a no-op and returns Ok. Does NOT render.
   hierro::Status readback_region(
     ImageId id,
+    Rect2D region,
+    std::span<uint8_t> dst,
+    uint32_t dst_stride = 0
+  );
+  // Reads back a mip-0 sub-rectangle from a 2D TextureHandle into caller-owned
+  // bytes (dst_stride == 0 means tightly packed width * texel_bytes).
+  // Assumes the texture is in shader-read layout and restores it to shader-read.
+  hierro::Status readback_texture(
+    TextureHandle handle,
     Rect2D region,
     std::span<uint8_t> dst,
     uint32_t dst_stride = 0

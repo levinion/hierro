@@ -239,6 +239,51 @@ namespace {
     return hierro::Ok();
   }
 
+  // Shared validation for readback destinations (graph image or texture).
+  struct ReadbackRegionLayout {
+    uint64_t row_bytes = 0;
+    uint64_t stride = 0;
+  };
+
+  hierro::StatusOr<ReadbackRegionLayout> validate_readback_region_layout(
+    Rect2D region,
+    uint32_t extent_width,
+    uint32_t extent_height,
+    uint32_t bytes_per_pixel,
+    std::span<uint8_t> dst,
+    uint32_t dst_stride,
+    const char* what
+  ) {
+    if (region.x < 0 || region.y < 0) {
+      return hierro::InvalidArgument(
+        std::string(what) + ": region origin must be non-negative"
+      );
+    }
+    if (
+      uint64_t(region.x) + region.width > extent_width
+      || uint64_t(region.y) + region.height > extent_height
+    ) {
+      return hierro::InvalidArgument(std::string(what) + ": region is outside the image");
+    }
+    if (bytes_per_pixel == 0) {
+      return hierro::InvalidArgument(std::string(what) + ": unsupported texel size");
+    }
+    const uint64_t row_bytes = uint64_t(region.width) * bytes_per_pixel;
+    const uint64_t stride = dst_stride == 0 ? row_bytes : uint64_t(dst_stride);
+    if (stride < row_bytes) {
+      return hierro::InvalidArgument(
+        std::string(what) + ": dst_stride is smaller than one row of texels"
+      );
+    }
+    const uint64_t required = uint64_t(region.height - 1) * stride + row_bytes;
+    if (uint64_t(dst.size()) < required) {
+      return hierro::InvalidArgument(
+        std::string(what) + ": destination buffer is too small"
+      );
+    }
+    return ReadbackRegionLayout { row_bytes, stride };
+  }
+
   // Shared single-mip region upload: acquire (shader-read -> transfer-dst),
   // copy every region from the staging buffer, then release back to
   // shader-read.
@@ -1046,9 +1091,6 @@ hierro::Status TransferManager::readback_region(
   if (region.width == 0 || region.height == 0) {
     return hierro::Ok();
   }
-  if (region.x < 0 || region.y < 0) {
-    return hierro::InvalidArgument("readback_region: region origin must be non-negative");
-  }
   auto* image = RenderGraphInternal::get(graph).image_of(id);
   if (!image) {
     return hierro::NotFound(
@@ -1067,24 +1109,19 @@ hierro::Status TransferManager::readback_region(
     ReadbackTraits<uint8_t>::bytes_per_pixel(image->image_view_info.format)
   );
   HIERRO_ASSIGN_OR_RETURN(auto extent, this->image_extent(graph, id));
-  if (
-    uint64_t(region.x) + region.width > extent.width
-    || uint64_t(region.y) + region.height > extent.height
-  ) {
-    return hierro::InvalidArgument("readback_region: region is outside the image");
-  }
-  const uint64_t row_bytes = uint64_t(region.width) * bytes_per_pixel;
-  const uint64_t effective_stride = dst_stride == 0 ? row_bytes : uint64_t(dst_stride);
-  if (effective_stride < row_bytes) {
-    return hierro::InvalidArgument(
-      "readback_region: dst_stride is smaller than one row of texels"
-    );
-  }
-  const uint64_t required = uint64_t(region.height - 1) * effective_stride + row_bytes;
-  if (uint64_t(dst.size()) < required) {
-    return hierro::InvalidArgument("readback_region: destination buffer is too small");
-  }
-  const vk::DeviceSize staging_size = vk::DeviceSize(row_bytes) * region.height;
+  HIERRO_ASSIGN_OR_RETURN(
+    auto layout,
+    validate_readback_region_layout(
+      region,
+      extent.width,
+      extent.height,
+      bytes_per_pixel,
+      dst,
+      dst_stride,
+      "readback_region"
+    )
+  );
+  const vk::DeviceSize staging_size = vk::DeviceSize(layout.row_bytes) * region.height;
 
   HIERRO_ASSIGN_OR_RETURN(auto staging, this->staging_buffer(staging_size, StagingPurpose::eReadback));
   HIERRO_RETURN_IF_ERROR(
@@ -1144,9 +1181,113 @@ hierro::Status TransferManager::readback_region(
   }
   for (uint32_t row = 0; row < region.height; ++row) {
     std::memcpy(
-      dst.data() + size_t(row) * size_t(effective_stride),
-      mapped.data() + size_t(row) * size_t(row_bytes),
-      size_t(row_bytes)
+      dst.data() + size_t(row) * size_t(layout.stride),
+      mapped.data() + size_t(row) * size_t(layout.row_bytes),
+      size_t(layout.row_bytes)
+    );
+  }
+  return hierro::Ok();
+}
+
+hierro::Status TransferManager::readback_texture(
+  Texture& texture,
+  Rect2D region,
+  std::span<uint8_t> dst,
+  uint32_t dst_stride
+) {
+  auto& impl = TextureInternal::get(texture);
+  if (!impl.image || impl.image->image == nullptr) {
+    return hierro::InvalidArgument("readback_texture: texture has no image");
+  }
+  const auto& info = texture.info();
+  if (info.is_cubemap) {
+    return hierro::InvalidArgument("readback_texture: cubemap textures are not supported");
+  }
+  if (info.width == 0 || info.height == 0) {
+    return hierro::InvalidArgument("readback_texture: texture has no recorded shape");
+  }
+  if (region.width == 0 || region.height == 0) {
+    return hierro::Ok();
+  }
+  HIERRO_ASSIGN_OR_RETURN(
+    auto layout,
+    validate_readback_region_layout(
+      region,
+      info.width,
+      info.height,
+      info.texel_bytes,
+      dst,
+      dst_stride,
+      "readback_texture"
+    )
+  );
+  const vk::DeviceSize staging_size = vk::DeviceSize(layout.row_bytes) * region.height;
+  HIERRO_ASSIGN_OR_RETURN(
+    auto staging,
+    this->staging_buffer(staging_size, StagingPurpose::eReadback)
+  );
+  const vk::Image image = impl.image->image;
+  const vk::Buffer staging_buffer = staging.buffer->buffer;
+  HIERRO_RETURN_IF_ERROR(
+    this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
+      const auto range = single_mip_color_range();
+      emit_image_barrier(
+        command_buffer,
+        make_image_barrier(
+          image,
+          range,
+          vk::ImageLayout::eShaderReadOnlyOptimal,
+          vk::ImageLayout::eTransferSrcOptimal,
+          vk::PipelineStageFlagBits2::eAllCommands,
+          vk::AccessFlagBits2::eShaderRead,
+          vk::PipelineStageFlagBits2::eTransfer,
+          vk::AccessFlagBits2::eTransferRead
+        )
+      );
+      const auto copy_region = make_buffer_image_copy(
+        0,
+        0,
+        0,
+        vk::Offset3D(region.x, region.y, 0),
+        vk::Extent3D(region.width, region.height, 1)
+      );
+      command_buffer.copyImageToBuffer(
+        image,
+        vk::ImageLayout::eTransferSrcOptimal,
+        staging_buffer,
+        copy_region
+      );
+      emit_image_barrier(
+        command_buffer,
+        make_image_barrier(
+          image,
+          range,
+          vk::ImageLayout::eTransferSrcOptimal,
+          vk::ImageLayout::eShaderReadOnlyOptimal,
+          vk::PipelineStageFlagBits2::eTransfer,
+          vk::AccessFlagBits2::eTransferRead,
+          vk::PipelineStageFlagBits2::eAllCommands,
+          vk::AccessFlagBits2::eShaderRead
+        )
+      );
+      emit_buffer_barrier(
+        command_buffer,
+        make_host_read_barrier(staging_buffer, 0, staging_size)
+      );
+      return hierro::Ok();
+    })
+  );
+  // No-op on coherent memory.
+  HIERRO_RETURN_IF_ERROR(staging.buffer->invalidate());
+  const auto mapped = staging.buffer->mapped();
+  if (mapped.size() < staging_size) {
+    return hierro::Internal("readback_texture: staging buffer is smaller than the copy");
+  }
+  for (uint32_t row = 0; row < region.height; ++row) {
+    std::memcpy(
+      dst.data() + size_t(row) * size_t(layout.stride),
+      mapped.data() + size_t(row) * size_t(layout.row_bytes),
+      size_t(layout.row_bytes)
     );
   }
   return hierro::Ok();

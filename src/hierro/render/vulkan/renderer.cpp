@@ -277,6 +277,29 @@ hierro::Status Renderer::readback_region(
   return this->impl_->transfer->readback_region(id, region, dst, dst_stride, *this->impl_->graph);
 }
 
+hierro::Status Renderer::readback_texture(
+  TextureHandle handle,
+  Rect2D region,
+  std::span<uint8_t> dst,
+  uint32_t dst_stride
+) {
+  if (!this->impl_ || !this->impl_->transfer || !this->impl_->resources) {
+    return hierro::NotInitialized("Renderer::readback_texture: renderer is not initialized");
+  }
+  Texture* texture = this->resources().get(handle);
+  if (!texture) {
+    return hierro::InvalidArgument("readback_texture: invalid texture handle");
+  }
+  auto& texture_impl = TextureInternal::get(*texture);
+  if (!texture_impl.image || !texture_impl.image->image) {
+    return hierro::InvalidArgument("readback_texture: texture has no image");
+  }
+  if (texture->info().is_cubemap) {
+    return hierro::InvalidArgument("readback_texture: cubemap textures are not supported");
+  }
+  return this->impl_->transfer->readback_texture(*texture, region, dst, dst_stride);
+}
+
 hierro::StatusOr<Geometry> Renderer::create_geometry(MeshData parsed) {
   return this->impl_->transfer->upload_geometry(std::move(parsed));
 }
