@@ -18,8 +18,6 @@ struct PostProcess2d {
 
 struct PostProcess2dConfig {
   ImageId target = SWAPCHAIN_ID;
-  std::string hdr_image_name = "scene2d.hdr";
-  std::string output_color_name = "scene2d.final_color";
   std::filesystem::path shader_path = "shaders/hierro_post_2d.spv";
 };
 

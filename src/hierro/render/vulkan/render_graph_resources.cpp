@@ -20,13 +20,18 @@ bool RenderGraph::Impl::is_initialized(ImageId id) const {
   return this->initialized_images_.contains(id);
 }
 
-Pass* RenderGraph::Impl::find_pass(std::string_view name) {
-  for (auto& pass : this->passes_) {
-    if (pass->name == name) {
-      return pass.get();
-    }
+Pass* RenderGraph::Impl::pass(PassId id) {
+  if (id == INVALID_PASS_ID || id.id == 0 || id.id > this->passes_.size()) {
+    return nullptr;
   }
-  return nullptr;
+  return this->passes_[id.id - 1].get();
+}
+
+const Pass* RenderGraph::Impl::pass(PassId id) const {
+  if (id == INVALID_PASS_ID || id.id == 0 || id.id > this->passes_.size()) {
+    return nullptr;
+  }
+  return this->passes_[id.id - 1].get();
 }
 
 Pass& RenderGraph::Impl::add_pass(std::string name) {
@@ -47,12 +52,13 @@ const RenderGraph::Impl::RegisteredImage* RenderGraph::Impl::find(ImageId id) co
   return it == this->registered_.end() ? nullptr : &it->second;
 }
 
-RenderGraph::Impl::RegisteredBuffer* RenderGraph::Impl::find_buffer(BufferId id) {
+RenderGraph::Impl::RegisteredBuffer* RenderGraph::Impl::buffer_entry(BufferId id) {
   auto it = this->registered_buffers_.find(id);
   return it == this->registered_buffers_.end() ? nullptr : &it->second;
 }
 
-const RenderGraph::Impl::RegisteredBuffer* RenderGraph::Impl::find_buffer(BufferId id) const {
+const RenderGraph::Impl::RegisteredBuffer*
+RenderGraph::Impl::buffer_entry(BufferId id) const {
   auto it = this->registered_buffers_.find(id);
   return it == this->registered_buffers_.end() ? nullptr : &it->second;
 }
@@ -69,34 +75,22 @@ std::string RenderGraph::Impl::describe(ImageId id) const {
   if (id == SWAPCHAIN_ID) {
     return "swapchain";
   }
-  std::string bound_name;
-  for (const auto& [name, value] : this->named_images_) {
-    if (value == id && (bound_name.empty() || name < bound_name)) {
-      bound_name = name;
-    }
-  }
-  if (!bound_name.empty()) {
-    return bound_name;
-  }
-  auto* entry = this->find(id);
+  const auto* entry = this->find(id);
   if (!entry) {
+    return "image" + std::to_string(id.id);
+  }
+  if (entry->name.empty()) {
     return "image" + std::to_string(id.id);
   }
   return entry->name + "(id=" + std::to_string(id.id) + ")";
 }
 
 std::string RenderGraph::Impl::describe(BufferId id) const {
-  std::string bound_name;
-  for (const auto& [name, value] : this->named_buffers_) {
-    if (value == id && (bound_name.empty() || name < bound_name)) {
-      bound_name = name;
-    }
-  }
-  if (!bound_name.empty()) {
-    return bound_name;
-  }
-  auto* entry = this->find_buffer(id);
+  const auto* entry = this->buffer_entry(id);
   if (!entry) {
+    return "buffer" + std::to_string(id.id);
+  }
+  if (entry->name.empty()) {
     return "buffer" + std::to_string(id.id);
   }
   return entry->name + "(buffer id=" + std::to_string(id.id) + ")";
@@ -123,16 +117,30 @@ std::vector<RenderGraph::PassInfo> RenderGraph::pass_infos() const {
   return this->impl_->pass_infos_;
 }
 
-std::vector<RenderGraph::NamedImageEntry> RenderGraph::Impl::named_images() const {
-  std::vector<RenderGraph::NamedImageEntry> result;
-  result.reserve(this->named_images_.size());
-  for (const auto& [name, id] : this->named_images_) {
-    result.push_back(RenderGraph::NamedImageEntry { name, id });
+void RenderGraph::Impl::set_debug_name(ImageId id, std::string_view name) {
+  if (auto* entry = this->find(id); entry) {
+    entry->name = std::string(name);
+  }
+}
+
+void RenderGraph::Impl::set_debug_name(BufferId id, std::string_view name) {
+  if (auto* entry = this->buffer_entry(id); entry) {
+    entry->name = std::string(name);
+  }
+}
+
+std::vector<RenderGraph::DebugImageEntry> RenderGraph::Impl::debug_images() const {
+  std::vector<RenderGraph::DebugImageEntry> result;
+  result.reserve(this->registered_.size());
+  for (const auto& [id, entry] : this->registered_) {
+    if (!entry.name.empty()) {
+      result.push_back(RenderGraph::DebugImageEntry { entry.name, id });
+    }
   }
   std::sort(
     result.begin(),
     result.end(),
-    [](const RenderGraph::NamedImageEntry& a, const RenderGraph::NamedImageEntry& b) {
+    [](const RenderGraph::DebugImageEntry& a, const RenderGraph::DebugImageEntry& b) {
       return a.name < b.name;
     }
   );
@@ -294,38 +302,6 @@ BufferId RenderGraph::Impl::add_buffer(std::string_view name, Buffer& buffer) {
   this->registered_buffers_.emplace(id, std::move(entry));
   this->invalidate_schedule();
   return id;
-}
-
-void RenderGraph::Impl::bind_image(std::string_view name, ImageId id) {
-  if (id == INVALID_IMAGE_ID) {
-    this->named_images_.erase(std::string(name));
-    return;
-  }
-  this->named_images_.insert_or_assign(std::string(name), id);
-}
-
-std::optional<ImageId> RenderGraph::Impl::find_image(std::string_view name) const {
-  const auto found = this->named_images_.find(std::string(name));
-  if (found == this->named_images_.end()) {
-    return std::nullopt;
-  }
-  return found->second;
-}
-
-void RenderGraph::Impl::bind_buffer(std::string_view name, BufferId id) {
-  if (id == INVALID_BUFFER_ID) {
-    this->named_buffers_.erase(std::string(name));
-    return;
-  }
-  this->named_buffers_.insert_or_assign(std::string(name), id);
-}
-
-std::optional<BufferId> RenderGraph::Impl::find_buffer(std::string_view name) const {
-  const auto found = this->named_buffers_.find(std::string(name));
-  if (found == this->named_buffers_.end()) {
-    return std::nullopt;
-  }
-  return found->second;
 }
 
 Format RenderGraph::Impl::image_format(ImageId id) const {

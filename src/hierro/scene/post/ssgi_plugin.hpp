@@ -29,12 +29,6 @@ struct ScreenSpaceGi {
 };
 
 struct SsgiConfig {
-  std::string input_color_name = std::string(graph_slots::kHdrColor);
-  std::string depth_input_name = std::string(graph_slots::kMainDepth);
-  std::string normal_input_name = std::string(graph_slots::kGBufferNormal);
-  std::string albedo_input_name = std::string(graph_slots::kGBufferAlbedo);
-  std::string hiz_input_name = std::string(graph_slots::kHiZ1);
-  std::string output_color_name = std::string(graph_slots::kHdrColor);
   Format color_format = Format::eR16G16B16A16F;
   std::filesystem::path trace_shader_path = "shaders/hierro_scene_ssgi_trace.spv";
   std::filesystem::path denoise_shader_path = "shaders/hierro_scene_ssgi_denoise.spv";

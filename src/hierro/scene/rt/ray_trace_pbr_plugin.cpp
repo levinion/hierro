@@ -191,11 +191,14 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
     }
     auto& graph = render->graph();
     auto& renderer = render->get_renderer();
+    auto& targets = world.ensure_resource<SceneTargets>();
 
     const auto accum = graph.add_storage_target(this->config_.hdr_format);
     const auto output = graph.add_storage_target(this->config_.hdr_format);
     graph.export_image(accum);
-    graph.bind_image(this->config_.color_output_name, output);
+    targets.hdr_color = output;
+    auto& outputs = world.ensure_resource<RenderOutputs>();
+    outputs.scene_color = output;
     this->state_->accum = accum;
     this->state_->output = output;
 
@@ -205,6 +208,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
     auto* world_ptr = &world;
     auto& pass = graph.add_pass("raytrace_pbr");
     pass.set_phase(render_phases::kMainOpaque);
+    targets.main_pass = pass.id();
     pass.read(accum);
     pass.write(output);
     HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.sw_shader_path, "compMain"));
@@ -327,6 +331,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
 
     auto& accum_copy = graph.add_copy_pass("raytrace_accum_copy", output, accum);
     accum_copy.set_phase(render_phases::kMainOpaque);
+    targets.main_phase2_pass = accum_copy.id();
     return hierro::Ok();
   }).in_set<render_startup_sets::MainRenderer>();
   return hierro::Ok();

@@ -367,7 +367,7 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     auto& impl = PassInternal::get(pass);
     std::unordered_set<BufferId> ids;
     for (auto id : impl.buffer_reads) {
-      if (!this->find_buffer(id)) {
+      if (!this->buffer_entry(id)) {
         return hierro::InvalidArgument(
           "pass '" + pass.name + "' reads " + this->describe(id) + " which was not registered"
         );
@@ -375,7 +375,7 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
       ids.insert(id);
     }
     for (auto id : impl.buffer_writes) {
-      if (!this->find_buffer(id)) {
+      if (!this->buffer_entry(id)) {
         return hierro::InvalidArgument(
           "pass '" + pass.name + "' writes " + this->describe(id) + " which was not registered"
         );
@@ -588,6 +588,7 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
         impl.enabled,
         impl.enabled && !keep[index],
         impl.image_writes,
+        this->passes_[index]->id(),
       }
     );
   };
@@ -937,7 +938,7 @@ RenderGraph::Impl::build_frame_plan(
       merged.access |= state.access;
     };
     for (auto id : pass_impl.buffer_reads) {
-      if (!this->find_buffer(id)) {
+      if (!this->buffer_entry(id)) {
         return hierro::InvalidArgument(
           "pass '" + pass->name + "' reads " + this->describe(id) + " which was not registered"
         );
@@ -945,7 +946,7 @@ RenderGraph::Impl::build_frame_plan(
       merge_expected_buffer(id, BufferTracingState { buffer_stage, buffer_read_access });
     }
     for (auto id : pass_impl.buffer_writes) {
-      if (!this->find_buffer(id)) {
+      if (!this->buffer_entry(id)) {
         return hierro::InvalidArgument(
           "pass '" + pass->name + "' writes " + this->describe(id) + " which was not registered"
         );
@@ -956,7 +957,7 @@ RenderGraph::Impl::build_frame_plan(
       );
     }
     for (auto& [id, exp] : expected_buffers) {
-      auto* entry = this->find_buffer(id);
+      auto* entry = this->buffer_entry(id);
       if (!entry) {
         return hierro::Internal("missing buffer entry for barrier: " + this->describe(id));
       }

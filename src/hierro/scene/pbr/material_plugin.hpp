@@ -239,29 +239,29 @@ public:
         return hierro::Ok();
       }
       auto& graph = render->graph();
-      const auto hdr = graph.find_image(graph_slots::kHdrColor);
-      if (!hdr) {
-        graph.add_diagnostic(
-          "custom_material skipped: missing " + std::string(graph_slots::kHdrColor)
-        );
+      auto& targets = world.ensure_resource<SceneTargets>();
+      const auto hdr = targets.hdr_color;
+      if (hdr == INVALID_IMAGE_ID) {
+        graph.add_diagnostic("custom_material skipped: missing scene color target");
         return hierro::Ok();
       }
-      const auto depth = graph.find_image(graph_slots::kMainDepth);
-      const auto msaa = graph.find_image(graph_slots::kMsaaColor);
-      const bool use_msaa = msaa && graph.image_samples(*msaa) != SampleCount::e1;
-      const SampleCount samples = use_msaa ? graph.image_samples(*msaa) : SampleCount::e1;
+      const auto depth = targets.main_depth;
+      const auto msaa = targets.msaa_color;
+      const bool use_msaa = msaa != INVALID_IMAGE_ID && graph.image_samples(msaa) != SampleCount::e1;
+      const SampleCount samples =
+        use_msaa ? graph.image_samples(msaa) : SampleCount::e1;
 
       auto& pass = graph.add_pass("custom_material_" + std::to_string(entt::type_hash<M>::value()));
       pass.set_phase(render_phases::kTransparent);
       if (use_msaa) {
-        pass.write_color(ColorAttachment { *msaa, LoadOp::eLoad, {}, *hdr });
+        pass.write_color(ColorAttachment { msaa, LoadOp::eLoad, {}, hdr });
       } else {
-        pass.write_color(ColorAttachment { *hdr, LoadOp::eLoad, {} });
+        pass.write_color(ColorAttachment { hdr, LoadOp::eLoad, {} });
       }
-      if (depth) {
-        pass.write_depth(DepthAttachment { *depth, LoadOp::eLoad, 1.f, 0 });
+      if (depth != INVALID_IMAGE_ID) {
+        pass.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
       }
-      const bool has_depth = depth.has_value();
+      const bool has_depth = depth != INVALID_IMAGE_ID;
       auto* pass_ptr = &pass;
       auto* world_ptr = &world;
       auto state = this->state_;

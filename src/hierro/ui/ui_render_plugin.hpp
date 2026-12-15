@@ -17,9 +17,7 @@ struct UiRenderConfig {
   // without eagerly rasterizing their full character sets.
   std::vector<std::filesystem::path> fallback_font_paths;
   float font_size = 14.f;
-  std::string blur_input_name = "scene.final_color";
-  std::string blur_fallback_input_name = "scene.main_color";
-  std::vector<std::string> extra_read_image_names;
+  ImageId blur_input = INVALID_IMAGE_ID;
 };
 
 class UiRenderPlugin final: public Plugin {

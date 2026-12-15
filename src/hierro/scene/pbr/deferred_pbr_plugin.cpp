@@ -126,18 +126,18 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
+    auto& targets = world.ensure_resource<SceneTargets>();
     auto* world_ptr = &world;
     std::array<ImageId, 4> shadow_maps {};
     std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
     uint32_t shadow_cascade_count = 0;
-    for (uint32_t i = 0; i < shadow_maps.size(); ++i) {
-      const auto shadow =
-        graph.find_image(this->config_.shadow_input_prefix + "." + std::to_string(i));
-      if (!shadow) {
+    for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
+      const auto shadow = targets.shadow_maps[i];
+      if (shadow == INVALID_IMAGE_ID) {
         continue;
       }
-      shadow_maps[shadow_cascade_count++] = *shadow;
-      if (const auto extent = graph.image_extent(*shadow); extent && extent->width > 0) {
+      shadow_maps[shadow_cascade_count++] = shadow;
+      if (const auto extent = graph.image_extent(shadow); extent && extent->width > 0) {
         shadow_resolutions[i] = extent->width;
       }
     }
@@ -150,29 +150,29 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
       apply_tonemap = color_target == SWAPCHAIN_ID;
     }
 
-    const auto external_albedo = graph.find_image(graph_slots::kGBufferAlbedo);
-    const auto external_normal = graph.find_image(graph_slots::kGBufferNormal);
-    const auto external_material = graph.find_image(graph_slots::kGBufferMaterial);
-    const auto external_depth = graph.find_image(graph_slots::kMainDepth);
     const bool external_gbuffer =
-      external_albedo && external_normal && external_material && external_depth;
+      targets.g_albedo != INVALID_IMAGE_ID && targets.g_normal != INVALID_IMAGE_ID
+      && targets.g_material != INVALID_IMAGE_ID && targets.main_depth != INVALID_IMAGE_ID;
 
     ImageId g_albedo =
-      external_gbuffer ? *external_albedo : graph.add_color_target(Format::eR8G8B8A8Unorm);
+      external_gbuffer ? targets.g_albedo : graph.add_color_target(Format::eR8G8B8A8Unorm);
     ImageId g_normal =
-      external_gbuffer ? *external_normal : graph.add_color_target(Format::eR16G16B16A16F);
+      external_gbuffer ? targets.g_normal : graph.add_color_target(Format::eR16G16B16A16F);
     ImageId g_emissive =
-      external_gbuffer ? *external_material : graph.add_color_target(Format::eR16G16B16A16F);
-    ImageId depth = external_gbuffer ? *external_depth : graph.add_depth_target(Format::eD32Sfloat);
-    graph.bind_image(this->config_.color_output_name, color_target);
-    graph.bind_image(this->config_.depth_output_name, depth);
-    graph.bind_image(std::string(graph_slots::kGBufferAlbedo), g_albedo);
-    graph.bind_image(std::string(graph_slots::kGBufferNormal), g_normal);
-    graph.bind_image(std::string(graph_slots::kGBufferMaterial), g_emissive);
+      external_gbuffer ? targets.g_material : graph.add_color_target(Format::eR16G16B16A16F);
+    ImageId depth = external_gbuffer ? targets.main_depth : graph.add_depth_target(Format::eD32Sfloat);
+    targets.hdr_color = color_target;
+    targets.main_depth = depth;
+    targets.g_albedo = g_albedo;
+    targets.g_normal = g_normal;
+    targets.g_material = g_emissive;
+    auto& outputs = world.ensure_resource<RenderOutputs>();
+    outputs.scene_color = color_target;
 
     if (!external_gbuffer) {
       auto& gbuffer = graph.add_pass("deferred_gbuffer");
       gbuffer.set_phase(render_phases::kGBuffer);
+      targets.main_pass = gbuffer.id();
       gbuffer.write_color(ColorAttachment { g_albedo, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_normal, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_emissive, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
@@ -197,6 +197,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
       );
       auto& gbuffer_phase2 = graph.add_pass("deferred_gbuffer_phase2");
       gbuffer_phase2.set_phase(render_phases::kGBuffer);
+      targets.main_phase2_pass = gbuffer_phase2.id();
       gbuffer_phase2
         .write_color(ColorAttachment { g_albedo, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_normal, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
@@ -324,13 +325,16 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
 
     auto& lighting = graph.add_pass("deferred_lighting");
     lighting.set_phase(render_phases::kMainOpaque);
-    const std::array<std::string_view, 5> cluster_buffer_names {
-      "scene.cluster_grid",     "scene.cluster_indices",  "scene.cluster_lights.0",
-      "scene.cluster_lights.1", "scene.cluster_lights.2",
-    };
-    for (const auto name : cluster_buffer_names) {
-      if (const auto buffer = graph.find_buffer(name)) {
-        lighting.read_buffer(*buffer);
+    targets.deferred_lighting_pass = lighting.id();
+    if (targets.cluster_grid != INVALID_BUFFER_ID) {
+      lighting.read_buffer(targets.cluster_grid);
+    }
+    if (targets.cluster_indices != INVALID_BUFFER_ID) {
+      lighting.read_buffer(targets.cluster_indices);
+    }
+    for (const auto buffer : targets.clustered_lights) {
+      if (buffer != INVALID_BUFFER_ID) {
+        lighting.read_buffer(buffer);
       }
     }
     lighting.read(g_albedo, g_normal, g_emissive, depth);
@@ -364,11 +368,13 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         HIERRO_ASSIGN_OR_RETURN(auto normal, ctx.sampled(g_normal));
         HIERRO_ASSIGN_OR_RETURN(auto emissive, ctx.sampled(g_emissive));
         HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
-        const auto& graph = world_ptr->resource<RenderDevice>().graph();
         SampledImage ao_image {};
         uint32_t ao_flags = 0;
-        if (const auto image = graph.find_image(graph_slots::kAoFiltered); image) {
-          HIERRO_ASSIGN_OR_RETURN(ao_image, ctx.sampled(*image));
+        const auto* scene_targets = world_ptr->try_resource<SceneTargets>();
+        if (
+          scene_targets && scene_targets->ao_filtered != INVALID_IMAGE_ID
+        ) {
+          HIERRO_ASSIGN_OR_RETURN(ao_image, ctx.sampled(scene_targets->ao_filtered));
           const auto* settings = camera.entity != entt::null
             ? world_ptr->registry().try_get<AmbientOcclusion>(camera.entity)
             : nullptr;
@@ -384,8 +390,13 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         }
         SampledImage contact_shadow_image {};
         uint32_t contact_shadow_flags = 0;
-        if (const auto image = graph.find_image(graph_slots::kContactShadow); image) {
-          HIERRO_ASSIGN_OR_RETURN(contact_shadow_image, ctx.sampled(*image));
+        if (
+          scene_targets && scene_targets->contact_shadow != INVALID_IMAGE_ID
+        ) {
+          HIERRO_ASSIGN_OR_RETURN(
+            contact_shadow_image,
+            ctx.sampled(scene_targets->contact_shadow)
+          );
           const auto* settings = camera.entity != entt::null
             ? world_ptr->registry().try_get<ContactShadows>(camera.entity)
             : nullptr;

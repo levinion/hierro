@@ -22,6 +22,7 @@ std::vector<PluginId> RenderPlugin::after_plugins() const {
 }
 
 hierro::Status RenderPlugin::build(App& app) {
+  app.world().ensure_resource<RenderOutputs>();
   app.configure_set<render_startup_sets::Prepare>(Stage::Startup);
   app.configure_set<render_startup_sets::MainRenderer>(Stage::Startup)
     .after<render_startup_sets::Prepare>();

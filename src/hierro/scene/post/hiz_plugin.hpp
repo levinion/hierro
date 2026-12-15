@@ -8,7 +8,6 @@
 namespace hierro {
 
 struct HizConfig {
-  std::string depth_input_name = std::string(graph_slots::kMainDepth);
   std::filesystem::path shader_path = "shaders/hierro_scene_hiz.spv";
 };
 

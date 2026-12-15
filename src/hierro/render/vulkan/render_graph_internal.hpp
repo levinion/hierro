@@ -92,7 +92,8 @@ struct RenderGraph::Impl {
   }
 
   Pass& add_pass(std::string name);
-  Pass* find_pass(std::string_view name);
+  Pass* pass(PassId id);
+  const Pass* pass(PassId id) const;
   ImageId add_target(vk::Format format, vk::ImageUsageFlags usage);
   ImageId add_color_target(Format format = Format::eUndefined);
   ImageId add_color_target(Format format, hierro::Extent2D extent);
@@ -106,11 +107,9 @@ struct RenderGraph::Impl {
   ImageId add_depth_target(Format format, hierro::Extent2D extent);
   ImageId add_texture(std::string_view name, Texture& texture);
   BufferId add_buffer(std::string_view name, Buffer& buffer);
-  void bind_image(std::string_view name, ImageId id);
-  std::optional<ImageId> find_image(std::string_view name) const;
-  std::vector<RenderGraph::NamedImageEntry> named_images() const;
-  void bind_buffer(std::string_view name, BufferId id);
-  std::optional<BufferId> find_buffer(std::string_view name) const;
+  void set_debug_name(ImageId id, std::string_view name);
+  void set_debug_name(BufferId id, std::string_view name);
+  std::vector<RenderGraph::DebugImageEntry> debug_images() const;
   std::optional<hierro::Extent2D> image_extent(ImageId id) const;
   Format image_format(ImageId id) const;
   SampleCount image_samples(ImageId id) const;
@@ -146,8 +145,8 @@ struct RenderGraph::Impl {
 
   RegisteredImage* find(ImageId id);
   const RegisteredImage* find(ImageId id) const;
-  RegisteredBuffer* find_buffer(BufferId id);
-  const RegisteredBuffer* find_buffer(BufferId id) const;
+  RegisteredBuffer* buffer_entry(BufferId id);
+  const RegisteredBuffer* buffer_entry(BufferId id) const;
   Image* image_of(ImageId id);
 
   Renderer* renderer_;
@@ -164,8 +163,6 @@ struct RenderGraph::Impl {
   std::unordered_map<BufferId, BufferTracingState> current_buffer_states_;
   std::unordered_set<ImageId> exported_images_;
   std::unordered_set<BufferId> exported_buffers_;
-  std::unordered_map<std::string, ImageId> named_images_;
-  std::unordered_map<std::string, BufferId> named_buffers_;
   std::vector<std::string> diagnostics_;
   std::vector<RenderGraph::PassInfo> pass_infos_;
 

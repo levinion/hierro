@@ -46,17 +46,21 @@ hierro::Status HiZPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto depth = graph.find_image(this->config_.depth_input_name);
-    if (!depth || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()) {
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto depth = targets.main_depth;
+    if (depth == INVALID_IMAGE_ID || targets.msaa_color != INVALID_IMAGE_ID) {
       return hierro::Ok();
     }
+    targets.hiz.clear();
+    targets.hiz_passes.clear();
     auto* world_ptr = &world;
     constexpr uint32_t kHiZLevels = 6;
     std::array<ImageId, kHiZLevels> hiz {};
     const std::array<uint32_t, kHiZLevels> divisors { 2, 4, 8, 16, 32, 64 };
     for (uint32_t i = 0; i < hiz.size(); ++i) {
       hiz[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, divisors[i]);
-      graph.bind_image(std::string(graph_slots::kHiZPrefix) + std::to_string(i), hiz[i]);
+      graph.set_debug_name(hiz[i], "scene.hiz." + std::to_string(i));
+      targets.hiz.push_back(hiz[i]);
     }
 
     const auto add_hiz_pass = [&](
@@ -68,6 +72,7 @@ hierro::Status HiZPlugin::build(App& app) {
                               ) {
       auto& pass = graph.add_pass(std::move(name));
       pass.set_phase(render_phases::kGBuffer);
+      targets.hiz_passes.push_back(pass.id());
       pass.read(source);
       pass.write_color(ColorAttachment { destination, LoadOp::eClear, { 1.f, 1.f, 0.f, 1.f } });
       auto status = pass.attach_pipeline(
@@ -99,7 +104,7 @@ hierro::Status HiZPlugin::build(App& app) {
       return hierro::Ok();
     };
 
-    HIERRO_RETURN_IF_ERROR(add_hiz_pass("hiz_0", *depth, hiz[0], 1, true));
+    HIERRO_RETURN_IF_ERROR(add_hiz_pass("hiz_0", depth, hiz[0], 1, true));
     for (uint32_t i = 1; i < hiz.size(); ++i) {
       HIERRO_RETURN_IF_ERROR(
         add_hiz_pass("hiz_" + std::to_string(i), hiz[i - 1], hiz[i], divisors[i - 1], false)
@@ -128,8 +133,9 @@ hierro::Status HiZPlugin::build(App& app) {
           needed = (ssr && ssr->enabled) || (ssgi && ssgi->enabled);
         }
         auto& graph = render->graph();
-        for (uint32_t i = 0; i < 6; ++i) {
-          if (auto* pass = graph.find_pass("hiz_" + std::to_string(i)); pass) {
+        const auto& targets = world.ensure_resource<SceneTargets>();
+        for (const auto id : targets.hiz_passes) {
+          if (auto* pass = graph.pass(id); pass) {
             pass->set_enabled(needed);
           }
         }

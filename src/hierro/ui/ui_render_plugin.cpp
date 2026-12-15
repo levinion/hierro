@@ -8,7 +8,6 @@
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/ui/ui_components.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_hit_test.hpp"
@@ -87,9 +86,10 @@ namespace {
 } // namespace
 
 struct UiRenderPlugin::State {
-  Pass* blur_down = nullptr;
-  Pass* blur_mid = nullptr;
-  Pass* blur_up = nullptr;
+  PassId blur_down = INVALID_PASS_ID;
+  PassId blur_mid = INVALID_PASS_ID;
+  PassId blur_up = INVALID_PASS_ID;
+  PassId overlay_pass = INVALID_PASS_ID;
   ImageId blur_source = INVALID_IMAGE_ID;
   ImageId blur_src = INVALID_IMAGE_ID;
   ImageId blur_mid_image = INVALID_IMAGE_ID;
@@ -244,14 +244,19 @@ hierro::Status UiRenderPlugin::build(App& app) {
     const auto* queue = world.try_resource<UiDrawQueue>();
     const bool enabled =
       this->state_->blur_out != INVALID_IMAGE_ID && queue && !queue->blur_regions.empty();
-    if (this->state_->blur_down) {
-      this->state_->blur_down->set_enabled(enabled);
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return;
     }
-    if (this->state_->blur_mid) {
-      this->state_->blur_mid->set_enabled(enabled);
+    auto& graph = render->graph();
+    if (auto* pass = graph.pass(this->state_->blur_down); pass) {
+      pass->set_enabled(enabled);
     }
-    if (this->state_->blur_up) {
-      this->state_->blur_up->set_enabled(enabled);
+    if (auto* pass = graph.pass(this->state_->blur_mid); pass) {
+      pass->set_enabled(enabled);
+    }
+    if (auto* pass = graph.pass(this->state_->blur_up); pass) {
+      pass->set_enabled(enabled);
     }
   });
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
@@ -265,41 +270,24 @@ hierro::Status UiRenderPlugin::build(App& app) {
     auto& graph = render->graph();
     auto* world_ptr = &world;
 
-    const auto resolve_blur_source = [&](std::string_view name) -> ImageId {
-      if (name.empty()) {
-        return INVALID_IMAGE_ID;
-      }
-      const auto image = graph.find_image(name);
-      if (
-        !image || *image == SWAPCHAIN_ID || *image == this->config_.target
-        || graph.image_samples(*image) != SampleCount::e1
-      ) {
-        return INVALID_IMAGE_ID;
-      }
-      return *image;
+    const auto& outputs = world.ensure_resource<RenderOutputs>();
+    const auto valid_blur_source = [&](ImageId image) -> bool {
+      return image != INVALID_IMAGE_ID && image != SWAPCHAIN_ID
+        && image != this->config_.target && graph.image_samples(image) == SampleCount::e1;
     };
-    const std::array<std::string_view, 4> blur_candidates {
-      this->config_.blur_input_name,
-      this->config_.blur_fallback_input_name,
-      "scene2d.final_color",
-      "scene2d.hdr",
-    };
-    ImageId blur_source = INVALID_IMAGE_ID;
-    for (const auto name : blur_candidates) {
-      blur_source = resolve_blur_source(name);
-      if (blur_source != INVALID_IMAGE_ID) {
-        break;
-      }
+    ImageId blur_source = this->config_.blur_input;
+    if (!valid_blur_source(blur_source)) {
+      blur_source = outputs.scene_color;
     }
-    if (blur_source != INVALID_IMAGE_ID) {
+    if (valid_blur_source(blur_source)) {
       this->state_->blur_source = blur_source;
-      Format blur_format = graph.image_format(blur_source);
+      const Format blur_format = graph.image_format(blur_source);
       this->state_->blur_src = graph.add_color_target_scaled(blur_format, 2);
       this->state_->blur_mid_image = graph.add_color_target_scaled(blur_format, 4);
       this->state_->blur_out = graph.add_color_target_scaled(blur_format, 2);
-      graph.bind_image("ui.blur.src", this->state_->blur_src);
-      graph.bind_image("ui.blur.mid", this->state_->blur_mid_image);
-      graph.bind_image("ui.blur.out", this->state_->blur_out);
+      graph.set_debug_name(this->state_->blur_src, "ui.blur.src");
+      graph.set_debug_name(this->state_->blur_mid_image, "ui.blur.mid");
+      graph.set_debug_name(this->state_->blur_out, "ui.blur.out");
 
       const auto make_blur_pass = [&](
                                     std::string name,
@@ -308,7 +296,16 @@ hierro::Status UiRenderPlugin::build(App& app) {
                                     uint32_t source_divisor,
                                     uint32_t mode
                                   ) -> hierro::Status {
+        const bool is_down = name == "ui_blur_down";
+        const bool is_mid = name == "ui_blur_mid";
         auto& blur = graph.add_pass(std::move(name));
+        if (is_down) {
+          this->state_->blur_down = blur.id();
+        } else if (is_mid) {
+          this->state_->blur_mid = blur.id();
+        } else {
+          this->state_->blur_up = blur.id();
+        }
         blur.set_phase(render_phases::kUiOverlay);
         blur.read(source);
         blur.write_color(ColorAttachment { destination, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
@@ -337,50 +334,36 @@ hierro::Status UiRenderPlugin::build(App& app) {
         return hierro::Ok();
       };
 
-      HIERRO_RETURN_IF_ERROR(make_blur_pass("ui_blur_down", blur_source, this->state_->blur_src, 1, 0));
+      HIERRO_RETURN_IF_ERROR(
+        make_blur_pass("ui_blur_down", blur_source, this->state_->blur_src, 1, 0)
+      );
       HIERRO_RETURN_IF_ERROR(
         make_blur_pass("ui_blur_mid", this->state_->blur_src, this->state_->blur_mid_image, 2, 0)
       );
       HIERRO_RETURN_IF_ERROR(
         make_blur_pass("ui_blur_up", this->state_->blur_mid_image, this->state_->blur_out, 4, 1)
       );
-      this->state_->blur_down = graph.find_pass("ui_blur_down");
-      this->state_->blur_mid = graph.find_pass("ui_blur_mid");
-      this->state_->blur_up = graph.find_pass("ui_blur_up");
     }
     auto& pass = graph.add_pass("ui_overlay");
+    this->state_->overlay_pass = pass.id();
+    auto& mutable_outputs = world.ensure_resource<RenderOutputs>();
+    mutable_outputs.ui_overlay_pass = pass.id();
     pass.set_phase(render_phases::kUiOverlay);
     pass.write_color(ColorAttachment { this->config_.target, LoadOp::eLoad, {} });
-    for (const std::string_view dependency_name : {
-           "sprite_2d",
-           "gizmos_2d",
-           "post2d_bloom_y",
-           "post2d_composite",
-         }) {
-      if (auto* dependency = graph.find_pass(dependency_name); dependency) {
+    for (const auto id : outputs.ui_dependencies) {
+      if (auto* dependency = graph.pass(id); dependency) {
         pass.after(*dependency);
       }
     }
     if (this->state_->blur_out != INVALID_IMAGE_ID) {
       pass.read(this->state_->blur_out);
     }
-    for (const auto& name : this->config_.extra_read_image_names) {
-      const auto image = graph.find_image(name);
+    for (const auto image : outputs.ui_readable_images) {
       if (
-        image && *image != SWAPCHAIN_ID && *image != this->config_.target
-        && graph.image_samples(*image) == SampleCount::e1
+        image != INVALID_IMAGE_ID && image != SWAPCHAIN_ID
+        && image != this->config_.target && graph.image_samples(image) == SampleCount::e1
       ) {
-        pass.read(*image);
-      }
-    }
-    // Secondary-camera and other host-provided camera.* images are read by
-    // name; no user-side extra_read_image_names bookkeeping is required.
-    for (const auto& image : graph.named_images()) {
-      if (image.id == SWAPCHAIN_ID || image.id == this->config_.target) {
-        continue;
-      }
-      if (image.name.starts_with("camera.") && graph.image_samples(image.id) == SampleCount::e1) {
-        pass.read(image.id);
+        pass.read(image);
       }
     }
     pass.on_execute(

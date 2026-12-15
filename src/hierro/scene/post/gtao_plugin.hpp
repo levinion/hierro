@@ -25,10 +25,6 @@ struct AmbientOcclusion {
 };
 
 struct GtaoConfig {
-  std::string depth_input_name = std::string(graph_slots::kMainDepth);
-  std::string normal_input_name = std::string(graph_slots::kGBufferNormal);
-  std::string raw_output_name = std::string(graph_slots::kAoRaw);
-  std::string filtered_output_name = std::string(graph_slots::kAoFiltered);
   Format ao_format = Format::eR8Unorm;
   std::filesystem::path shader_path = "shaders/hierro_scene_gtao.spv";
   std::filesystem::path blur_shader_path = "shaders/hierro_scene_gtao_blur.spv";

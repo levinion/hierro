@@ -23,6 +23,7 @@
 #include <typeinfo>
 #include <type_traits>
 #include <utility>
+#include "hierro/scene2d/render_targets_2d.hpp"
 
 namespace hierro {
 
@@ -114,16 +115,18 @@ public:
       if constexpr (requires { prototype.blend_mode(); }) {
         blend = prototype.blend_mode();
       }
+      auto& targets = world.ensure_resource<Scene2dTargets>();
       ImageId pass_target = this->target_;
-      if (const auto hdr = graph.find_image("scene2d.hdr"); hdr) {
-        pass_target = *hdr;
+      if (targets.hdr_color != INVALID_IMAGE_ID) {
+        pass_target = targets.hdr_color;
       }
-      auto* sprite_pass = graph.find_pass("sprite_2d");
+      auto* sprite_pass = graph.pass(targets.sprite_pass);
       bool shares_sprite_target = false;
       if (auto* sprite_target = world.try_resource<Sprite2dRenderTarget>(); sprite_target) {
         shares_sprite_target = sprite_target->target == pass_target;
       }
       auto& pass = graph.add_pass("material_2d_" + std::to_string(typeid(M).hash_code()));
+      targets.hdr_writers.push_back(pass.id());
       LoadOp load_op = LoadOp::eLoad;
       if (this->layer_ == Material2dLayer::Background) {
         auto& background = world.ensure_resource<Scene2dBackgroundLayer>();

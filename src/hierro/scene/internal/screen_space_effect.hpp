@@ -44,6 +44,10 @@ struct ScreenSpaceEffectState {
   Extent2D extent {};
   glm::mat4 prev_view_proj { 1.f };
   uint64_t frame_index = 0;
+  PassId trace_pass = INVALID_PASS_ID;
+  PassId denoise_pass = INVALID_PASS_ID;
+  PassId composite_pass = INVALID_PASS_ID;
+  PassId copy_history_pass = INVALID_PASS_ID;
 };
 
 struct ScreenSpaceUboPair {
@@ -69,14 +73,7 @@ struct ScreenSpaceParams {
 
 struct ScreenSpaceEffectConfig {
   std::string pass_prefix;
-  std::string raw_image_name;
-  std::string input_color_name;
-  std::string depth_input_name;
-  std::string normal_input_name;
-  std::string albedo_input_name;
-  std::string hiz_input_name;
-  std::string hiz_fallback_name;
-  std::string output_color_name;
+  bool ssgi = false;
   Format color_format = Format::eR16G16B16A16F;
   uint32_t raw_divisor = 2;
   std::filesystem::path trace_shader_path;
@@ -159,51 +156,58 @@ namespace detail {
 
   static_assert(sizeof(CompositePush) == 48);
 
-  inline std::optional<ImageId>
-  resolve_hiz(RenderGraph& graph, const ScreenSpaceEffectConfig& config) {
-    if (const auto hiz = graph.find_image(config.hiz_input_name); hiz) {
-      return hiz;
+  inline ImageId resolve_hiz(const SceneTargets& targets, bool ssgi) {
+    if (targets.hiz.empty()) {
+      return INVALID_IMAGE_ID;
     }
-    if (!config.hiz_fallback_name.empty()) {
-      return graph.find_image(config.hiz_fallback_name);
+    if (ssgi && targets.hiz.size() > 1) {
+      return targets.hiz[1];
     }
-    return std::nullopt;
+    return targets.hiz[0];
   }
 
-  inline bool blocked_by_msaa(const RenderGraph& graph) {
-    return graph.find_image(std::string(graph_slots::kMsaaColor)).has_value();
+  inline ImageId& raw_image(SceneTargets& targets, bool ssgi) {
+    return ssgi ? targets.ssgi_raw : targets.ssr_raw;
+  }
+
+  inline ImageId raw_image(const SceneTargets& targets, bool ssgi) {
+    return ssgi ? targets.ssgi_raw : targets.ssr_raw;
   }
 
   inline bool supported(
-    const RenderGraph& graph,
-    std::optional<ImageId> input,
-    std::optional<ImageId> depth,
-    std::optional<ImageId> hiz,
-    bool require_hiz = true
+    const SceneTargets& targets,
+    ImageId input,
+    ImageId depth,
+    ImageId hiz
   ) {
-    return input && depth && (!require_hiz || hiz) && *input != SWAPCHAIN_ID
-      && !blocked_by_msaa(graph);
+    return input != INVALID_IMAGE_ID && depth != INVALID_IMAGE_ID
+      && hiz != INVALID_IMAGE_ID && input != SWAPCHAIN_ID
+      && targets.msaa_color == INVALID_IMAGE_ID;
   }
 
   inline std::string unsupported_reason(
     const ScreenSpaceEffectConfig& config,
-    std::optional<ImageId> input,
-    std::optional<ImageId> depth,
-    std::optional<ImageId> hiz
+    const SceneTargets& targets,
+    ImageId input,
+    ImageId depth,
+    ImageId hiz
   ) {
-    if (!input) {
-      return config.pass_prefix + " skipped: missing " + config.input_color_name;
+    if (input == INVALID_IMAGE_ID) {
+      return config.pass_prefix + " skipped: missing scene color target";
     }
-    if (!depth) {
-      return config.pass_prefix + " skipped: missing " + config.depth_input_name;
+    if (depth == INVALID_IMAGE_ID) {
+      return config.pass_prefix + " skipped: missing scene depth target";
     }
-    if (!hiz) {
-      return config.pass_prefix + " skipped: missing " + config.hiz_input_name;
+    if (hiz == INVALID_IMAGE_ID) {
+      return config.pass_prefix + " skipped: missing scene Hi-Z target";
     }
-    if (*input == SWAPCHAIN_ID) {
+    if (input == SWAPCHAIN_ID) {
       return config.pass_prefix + " skipped: color target is the swapchain";
     }
-    return config.pass_prefix + " skipped: MSAA is enabled";
+    if (targets.msaa_color != INVALID_IMAGE_ID) {
+      return config.pass_prefix + " skipped: MSAA is enabled";
+    }
+    return config.pass_prefix + " skipped";
   }
 } // namespace detail
 
@@ -218,20 +222,21 @@ inline void set_screen_space_active(
     return;
   }
   auto& graph = render->graph();
-  if (enabled && state.output_color != INVALID_IMAGE_ID) {
-    graph.bind_image(config.output_color_name, state.output_color);
-  } else if (!enabled && state.input_color != INVALID_IMAGE_ID) {
-    graph.bind_image(config.output_color_name, state.input_color);
-  }
-  for (const auto& name : { config.pass_prefix + "_trace",
-                            config.pass_prefix + "_denoise",
-                            config.pass_prefix + "_composite",
-                            config.pass_prefix + "_copy_history",
-                            config.pass_prefix + "_rt_fallback" }) {
-    if (auto* pass = graph.find_pass(name); pass) {
-      pass->set_enabled(enabled);
+  auto& targets = world.ensure_resource<SceneTargets>();
+  targets.hdr_color = enabled ? state.output_color : state.input_color;
+  const auto set_enabled = [&](PassId id, bool value) {
+    if (auto* pass = graph.pass(id); pass) {
+      pass->set_enabled(value);
     }
-  }
+  };
+  set_enabled(state.trace_pass, enabled);
+  set_enabled(state.denoise_pass, enabled);
+  set_enabled(state.composite_pass, enabled);
+  set_enabled(state.copy_history_pass, enabled);
+  set_enabled(
+    config.ssgi ? targets.ssgi_rt_fallback_pass : targets.ssr_rt_fallback_pass,
+    enabled
+  );
 }
 
 inline SystemBuilder build_screen_space_trace(
@@ -251,23 +256,31 @@ inline SystemBuilder build_screen_space_trace(
         return hierro::Ok();
       }
       auto& graph = render->graph();
-      const auto input = graph.find_image(config.input_color_name);
-      const auto depth = graph.find_image(config.depth_input_name);
-      const auto hiz = detail::resolve_hiz(graph, config);
-      if (!detail::supported(graph, input, depth, hiz)) {
-        graph.add_diagnostic(detail::unsupported_reason(config, input, depth, hiz));
+      auto& targets = world.ensure_resource<SceneTargets>();
+      const ImageId input = targets.hdr_color;
+      const ImageId depth = targets.main_depth;
+      const ImageId hiz = detail::resolve_hiz(targets, config.ssgi);
+      if (!detail::supported(targets, input, depth, hiz)) {
+        graph.add_diagnostic(detail::unsupported_reason(config, targets, input, depth, hiz));
         return hierro::Ok();
       }
-      const auto normal = graph.find_image(config.normal_input_name);
+      const ImageId normal = targets.g_normal;
       auto* world_ptr = &world;
 
       const auto raw = graph.add_color_target_scaled(config.color_format, config.raw_divisor);
-      graph.bind_image(config.raw_image_name, raw);
+      graph.set_debug_name(raw, config.ssgi ? "scene.ssgi.raw" : "scene.ssr.raw");
+      detail::raw_image(targets, config.ssgi) = raw;
       auto& trace = graph.add_pass(config.pass_prefix + "_trace");
       trace.set_phase(render_phases::kPostLighting);
-      trace.read(*input, *depth, *hiz);
-      if (normal) {
-        trace.read(*normal);
+      state_ptr->trace_pass = trace.id();
+      if (config.ssgi) {
+        targets.ssgi_trace_pass = trace.id();
+      } else {
+        targets.ssr_trace_pass = trace.id();
+      }
+      trace.read(input, depth, hiz);
+      if (normal != INVALID_IMAGE_ID) {
+        trace.read(normal);
       }
       trace.write_color(ColorAttachment { raw, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
       HIERRO_RETURN_IF_ERROR(trace.attach_pipeline(
@@ -279,15 +292,15 @@ inline SystemBuilder build_screen_space_trace(
           RenderContext& ctx
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
-          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
-          HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
-          HIERRO_ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(*hiz));
+          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(input));
+          HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
+          HIERRO_ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(hiz));
           SampledImage normal_image {};
-          if (normal) {
-            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+          if (normal != INVALID_IMAGE_ID) {
+            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(normal));
           }
           const ScreenSpaceFrameInfo info {
-            normal.has_value(), false, false, state_ptr->frame_index, {},
+            normal != INVALID_IMAGE_ID, false, false, state_ptr->frame_index, {},
           };
           const auto params_ubo = params.trace(*world_ptr, info);
           detail::TraceUbo ubo;
@@ -344,38 +357,45 @@ inline SystemBuilder build_screen_space_resolve(
         return hierro::Ok();
       }
       auto& graph = render->graph();
-      const auto input = graph.find_image(config.input_color_name);
-      const auto depth = graph.find_image(config.depth_input_name);
-      const auto hiz = detail::resolve_hiz(graph, config);
-      const auto raw_found = graph.find_image(config.raw_image_name);
-      if (!detail::supported(graph, input, depth, hiz)) {
-        graph.add_diagnostic(detail::unsupported_reason(config, input, depth, hiz));
+      auto& targets = world.ensure_resource<SceneTargets>();
+      const ImageId input = targets.hdr_color;
+      const ImageId depth = targets.main_depth;
+      const ImageId hiz = detail::resolve_hiz(targets, config.ssgi);
+      const ImageId raw_found = detail::raw_image(targets, config.ssgi);
+      if (!detail::supported(targets, input, depth, hiz)) {
+        graph.add_diagnostic(detail::unsupported_reason(config, targets, input, depth, hiz));
         return hierro::Ok();
       }
-      if (!raw_found) {
-        graph.add_diagnostic(config.pass_prefix + " skipped: missing " + config.raw_image_name);
+      if (raw_found == INVALID_IMAGE_ID) {
+        graph.add_diagnostic(config.pass_prefix + " skipped: missing raw trace target");
         return hierro::Ok();
       }
-      const auto normal = graph.find_image(config.normal_input_name);
-      const auto albedo = graph.find_image(config.albedo_input_name);
+      const ImageId normal = targets.g_normal;
+      const ImageId albedo = targets.g_albedo;
       auto* world_ptr = &world;
-      const ImageId raw = *raw_found;
-      const ImageId hiz_input = *hiz;
+      const ImageId raw = raw_found;
+      const ImageId hiz_input = hiz;
 
       const auto history = graph.add_color_target_scaled(config.color_format, config.raw_divisor);
       const auto denoised = graph.add_color_target_scaled(config.color_format, config.raw_divisor);
       graph.export_image(history);
       const auto output = graph.add_color_target(config.color_format);
-      graph.bind_image(config.output_color_name, output);
-      state_ptr->input_color = *input;
+      targets.hdr_color = output;
+      state_ptr->input_color = input;
       state_ptr->output_color = output;
       state_ptr->registered = true;
 
       auto& denoise = graph.add_pass(config.pass_prefix + "_denoise");
       denoise.set_phase(render_phases::kPostLighting);
+      state_ptr->denoise_pass = denoise.id();
+      if (config.ssgi) {
+        targets.ssgi_denoise_pass = denoise.id();
+      } else {
+        targets.ssr_denoise_pass = denoise.id();
+      }
       denoise.read(raw, hiz_input, history);
-      if (normal) {
-        denoise.read(*normal);
+      if (normal != INVALID_IMAGE_ID) {
+        denoise.read(normal);
       }
       denoise.write_color(ColorAttachment { denoised, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
       HIERRO_RETURN_IF_ERROR(denoise.attach_pipeline(
@@ -394,11 +414,11 @@ inline SystemBuilder build_screen_space_resolve(
           HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(hiz_input));
           HIERRO_ASSIGN_OR_RETURN(auto history_image, ctx.sampled(history));
           SampledImage normal_image {};
-          if (normal) {
-            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+          if (normal != INVALID_IMAGE_ID) {
+            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(normal));
           }
           const ScreenSpaceFrameInfo info {
-            normal.has_value(), false, history_valid, state_ptr->frame_index, half_extent,
+            normal != INVALID_IMAGE_ID, false, history_valid, state_ptr->frame_index, half_extent,
           };
           const auto params_ubo = params.denoise(*world_ptr, info);
           detail::DenoiseUbo ubo;
@@ -431,15 +451,22 @@ inline SystemBuilder build_screen_space_resolve(
       auto& copy_history =
         graph.add_copy_pass(config.pass_prefix + "_copy_history", denoised, history);
       copy_history.set_phase(render_phases::kPostLighting);
+      state_ptr->copy_history_pass = copy_history.id();
 
       auto& composite = graph.add_pass(config.pass_prefix + "_composite");
       composite.set_phase(render_phases::kPostLighting);
-      composite.read(*input, denoised, *depth);
-      if (normal) {
-        composite.read(*normal);
+      state_ptr->composite_pass = composite.id();
+      if (config.ssgi) {
+        targets.ssgi_composite_pass = composite.id();
+      } else {
+        targets.ssr_composite_pass = composite.id();
       }
-      if (albedo) {
-        composite.read(*albedo);
+      composite.read(input, denoised, depth);
+      if (normal != INVALID_IMAGE_ID) {
+        composite.read(normal);
+      }
+      if (albedo != INVALID_IMAGE_ID) {
+        composite.read(albedo);
       }
       composite.write_color(ColorAttachment { output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
       HIERRO_RETURN_IF_ERROR(composite.attach_pipeline(
@@ -452,19 +479,19 @@ inline SystemBuilder build_screen_space_resolve(
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
           const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
-          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(*input));
+          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(input));
           HIERRO_ASSIGN_OR_RETURN(auto effect_image, ctx.sampled(denoised));
-          HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
+          HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
           SampledImage albedo_image {};
           SampledImage normal_image {};
-          if (albedo) {
-            HIERRO_ASSIGN_OR_RETURN(albedo_image, ctx.sampled(*albedo));
+          if (albedo != INVALID_IMAGE_ID) {
+            HIERRO_ASSIGN_OR_RETURN(albedo_image, ctx.sampled(albedo));
           }
-          if (normal) {
-            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(*normal));
+          if (normal != INVALID_IMAGE_ID) {
+            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(normal));
           }
           const ScreenSpaceFrameInfo info {
-            normal.has_value(), albedo.has_value(), false, 0, {},
+            normal != INVALID_IMAGE_ID, albedo != INVALID_IMAGE_ID, false, 0, {},
           };
           const auto params_ubo = params.composite(*world_ptr, info);
           detail::CompositeUbo ubo;

@@ -332,7 +332,7 @@ uint32_t ResourceManager::ref_count(MeshHandle handle) const {
 
 hierro::StatusOr<BufferHandle>
 ResourceManager::create_buffer(std::string_view name, BufferDesc desc) {
-  if (this->find_buffer(name)) {
+  if (this->lookup_buffer(name)) {
     return hierro::InvalidArgument("buffer '" + std::string(name) + "' already registered");
   }
   auto& impl = *this->impl_;
@@ -342,7 +342,7 @@ ResourceManager::create_buffer(std::string_view name, BufferDesc desc) {
   return handle;
 }
 
-BufferHandle ResourceManager::find_buffer(std::string_view name) const {
+BufferHandle ResourceManager::lookup_buffer(std::string_view name) const {
   auto it = this->impl_->buffer_names.find(std::string(name));
   return it == this->impl_->buffer_names.end() ? BufferHandle {} : it->second;
 }

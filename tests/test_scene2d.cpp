@@ -136,9 +136,10 @@ hierro::Status run_hdr_post_process() {
   });
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
+  const auto* targets = app.world().try_resource<hierro::Scene2dTargets>();
   test::check(
-    render && render->graph().find_image("scene2d.hdr").has_value(),
-    "Sprite2dConfig hdr_target binds scene2d.hdr"
+    render && targets && targets->hdr_color != hierro::INVALID_IMAGE_ID,
+    "Sprite2dConfig hdr_target publishes Scene2dTargets::hdr_color"
   );
   if (render) {
     ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
@@ -169,8 +170,9 @@ hierro::Status run_post_process2d_camera_first() {
   });
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  auto* composite = render ? render->graph().find_pass("post2d_composite") : nullptr;
-  auto* bloom = render ? render->graph().find_pass("post2d_bloom_prefilter") : nullptr;
+  const auto* targets = app.world().try_resource<hierro::Scene2dTargets>();
+  auto* composite = render && targets ? render->graph().pass(targets->post_composite_pass) : nullptr;
+  auto* bloom = render && targets ? render->graph().pass(targets->bloom_prefilter_pass) : nullptr;
   test::check(
     composite && bloom && !composite->enabled() && !bloom->enabled(),
     "PostProcess2d component disabled keeps every 2D post pass disabled"
@@ -744,9 +746,10 @@ hierro::Status run_material2d_hdr() {
   });
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
+  const auto* targets = app.world().try_resource<hierro::Scene2dTargets>();
   test::check(
-    render && render->graph().find_image("scene2d.hdr").has_value(),
-    "Material2dPlugin can target the named scene2d HDR image"
+    render && targets && targets->hdr_color != hierro::INVALID_IMAGE_ID,
+    "Material2dPlugin can target Scene2dTargets::hdr_color"
   );
   if (render) {
     ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
@@ -876,9 +879,10 @@ hierro::Status run_hdr_ordering_with_ui() {
     RETURN_IF_ERROR(app.update());
   }
   auto* render = app.world().try_resource<hierro::RenderDevice>();
+  const auto* targets = app.world().try_resource<hierro::Scene2dTargets>();
   test::check(
-    render && render->graph().find_image("scene2d.hdr").has_value()
-      && render->graph().find_image("scene2d.final_color").has_value(),
+    render && targets && targets->hdr_color != hierro::INVALID_IMAGE_ID
+      && targets->final_color != hierro::INVALID_IMAGE_ID,
     "HDR background/foreground materials and UI blur passes compile without a cycle"
   );
   return hierro::Ok();
@@ -890,23 +894,23 @@ hierro::Status run_compute_canvas2d() {
   app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
   app.add_plugin<hierro::ComputeCanvas2dPlugin>(hierro::ComputeCanvas2dConfig {
-    .image_name = "test.compute",
     .extent = { 32, 32 },
     .shader_path = "shaders/compute_canvas_2d.spv",
   });
   for (uint32_t frame = 0; frame < 3; ++frame) {
     RETURN_IF_ERROR(app.update());
-    auto* render = app.world().try_resource<hierro::RenderDevice>();
+    const auto* targets = app.world().try_resource<hierro::ComputeCanvas2dTargets>();
     test::check(
-      render && render->graph().find_image("test.compute").has_value(),
-      "ComputeCanvas2dPlugin repeatedly exports its ping-pong image"
+      targets && targets->current_output != hierro::INVALID_IMAGE_ID,
+      "ComputeCanvas2dPlugin repeatedly publishes its ping-pong image"
     );
   }
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  if (render) {
-    const auto output = render->graph().find_image("test.compute");
+  const auto* targets = app.world().try_resource<hierro::ComputeCanvas2dTargets>();
+  if (render && targets) {
     test::check(
-      output && render->graph().is_initialized(*output),
+      targets->current_output != hierro::INVALID_IMAGE_ID
+        && render->graph().is_initialized(targets->current_output),
       "ComputeCanvas2dPlugin runs the alternate compute canvas frames headlessly"
     );
   }

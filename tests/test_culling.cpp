@@ -323,9 +323,11 @@ hierro::Status run_hiz_culling_two_phase() {
   const auto* indirect = world.try_resource<hierro::GpuIndirectDraws>();
   test::check(indirect && indirect->active, "Hi-Z culling publishes active indirect draws");
   auto* hiz_render = world.try_resource<hierro::RenderDevice>();
+  const auto& targets = world.resource<hierro::SceneTargets>();
   test::check(
-    hiz_render && hiz_render->graph().find_image("scene.hiz.5").has_value()
-      && hiz_render->graph().find_image("scene.hiz.prev.5").has_value(),
+    hiz_render && targets.hiz.size() >= 6 && targets.hiz[5] != hierro::INVALID_IMAGE_ID
+      && targets.hiz_prev.size() >= 6
+      && targets.hiz_prev[5] != hierro::INVALID_IMAGE_ID,
     "Hi-Z builds all six pyramid levels"
   );
   const auto& stats = world.resource<hierro::CullingStats>();

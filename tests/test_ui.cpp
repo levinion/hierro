@@ -566,7 +566,7 @@ hierro::Status run_headless_blur() {
     auto& graph = render->graph();
     (void)graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
     const auto backdrop = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
-    graph.bind_image("scene.final_color", backdrop);
+    world.ensure_resource<hierro::RenderOutputs>().scene_color = backdrop;
     graph.add_pass("blur_backdrop")
       .write_color(
         hierro::ColorAttachment { backdrop, hierro::LoadOp::eClear, { 1.f, 0.1f, 0.05f, 1.f } }

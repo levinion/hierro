@@ -12,7 +12,6 @@
 namespace hierro {
 
 struct RayTracePbrConfig {
-  std::string color_output_name = std::string(graph_slots::kHdrColor);
   Format hdr_format = Format::eR16G16B16A16F;
   std::filesystem::path hw_shader_path = "shaders/hierro_scene_raytrace_hw.spv";
   std::filesystem::path sw_shader_path = "shaders/hierro_scene_raytrace_sw.spv";

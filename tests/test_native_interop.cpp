@@ -199,7 +199,9 @@ hierro::Status run_native_interop() {
   }
 
   auto& graph = renderer->graph();
-  graph.add_pass("native_external_clear")
+  auto& external_clear_pass = graph.add_pass("native_external_clear");
+  const auto external_clear_pass_id = external_clear_pass.id();
+  external_clear_pass
     .write_color(
       hierro::ColorAttachment {
         hierro::SWAPCHAIN_ID,
@@ -464,7 +466,7 @@ hierro::Status run_native_interop() {
   const std::array<uint8_t, 4> magenta_bgra { 255, 0, 255, 255 };
   const std::array<uint8_t, 4> blue_bgra { 255, 0, 0, 255 };
 
-  auto* external_pass = graph.find_pass("native_external_clear");
+  auto* external_pass = graph.pass(external_clear_pass_id);
   test::check(external_pass != nullptr, "external clear pass is registered");
   if (!external_pass) {
     return hierro::Internal("external clear pass is missing");

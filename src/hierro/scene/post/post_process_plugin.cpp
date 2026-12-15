@@ -142,22 +142,18 @@ hierro::Status PostProcessPlugin::build(App& app) {
         const auto* bloom = active_bloom(world);
         const bool bloom_enabled = bloom && bloom->enabled;
         auto& graph = render->graph();
-        for (const std::string_view name : { "bloom_prefilter",
-                                             "bloom_down_1",
-                                             "bloom_down_2",
-                                             "bloom_down_3",
-                                             "bloom_up_0",
-                                             "bloom_up_1",
-                                             "bloom_up_2" }) {
-          if (auto* pass = graph.find_pass(name); pass) {
+        for (const auto id : this->bloom_passes_) {
+          if (auto* pass = graph.pass(id); pass) {
             pass->set_enabled(bloom_enabled);
           }
         }
-        if (const auto current = graph.find_image(this->config_.input_color_name); current) {
-          for (const std::string_view name : { "bloom_prefilter", "post_tonemap" }) {
-            if (auto* pass = graph.find_pass(name); pass) {
-              pass->set_dynamic_read(*current);
-            }
+        const auto& targets = world.ensure_resource<SceneTargets>();
+        if (targets.hdr_color != INVALID_IMAGE_ID) {
+          if (auto* pass = graph.pass(this->bloom_prefilter_pass_); pass) {
+            pass->set_dynamic_read(targets.hdr_color);
+          }
+          if (auto* pass = graph.pass(this->tonemap_pass_); pass) {
+            pass->set_dynamic_read(targets.hdr_color);
           }
         }
         return hierro::Ok();
@@ -170,17 +166,25 @@ hierro::Status PostProcessPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto input_color = graph.find_image(this->config_.input_color_name);
-    if (!input_color || *input_color == this->config_.output_target) {
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto input_color = targets.hdr_color;
+    if (input_color == INVALID_IMAGE_ID || input_color == this->config_.output_target) {
       graph.add_diagnostic(
-        !input_color ? "post_process skipped: missing " + this->config_.input_color_name
-                     : "post_process skipped: input and output targets are the same"
+        input_color == INVALID_IMAGE_ID
+          ? "post_process skipped: missing scene color target"
+          : "post_process skipped: input and output targets are the same"
       );
       return hierro::Ok();
     }
     if (this->config_.output_target != SWAPCHAIN_ID) {
       graph.export_image(this->config_.output_target);
     }
+    targets.final_color = this->config_.output_target;
+    auto& outputs = world.ensure_resource<RenderOutputs>();
+    outputs.scene_color = this->config_.output_target != SWAPCHAIN_ID
+      ? this->config_.output_target
+      : targets.hdr_color;
+    this->bloom_passes_.clear();
     auto* world_ptr = &world;
 
     std::array<ImageId, 4> down {};
@@ -204,6 +208,10 @@ hierro::Status PostProcessPlugin::build(App& app) {
                                   ) {
         auto& pass = graph.add_pass(name);
         pass.set_phase(render_phases::kPostProcess);
+        this->bloom_passes_.push_back(pass.id());
+        if (name == "bloom_prefilter") {
+          this->bloom_prefilter_pass_ = pass.id();
+        }
         if (scene_input) {
           pass.set_dynamic_read(src);
         } else {
@@ -221,7 +229,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
           return status;
         }
         pass.on_execute(
-          [src, aux, mode, scene_input, input_name = this->config_.input_color_name, world_ptr](
+          [src, aux, mode, scene_input, world_ptr](
             RenderContext& ctx
           ) -> hierro::Status {
             const auto* settings = active_bloom(*world_ptr);
@@ -230,12 +238,10 @@ hierro::Status PostProcessPlugin::build(App& app) {
             }
             ImageId source_id = src;
             if (scene_input) {
-              const auto current =
-                world_ptr->resource<RenderDevice>().graph().find_image(input_name);
-              if (!current) {
-                return hierro::NotFound("post_process: missing " + input_name);
+              source_id = world_ptr->ensure_resource<SceneTargets>().hdr_color;
+              if (source_id == INVALID_IMAGE_ID) {
+                return hierro::NotFound("post_process: missing scene color target");
               }
-              source_id = *current;
             }
             HIERRO_ASSIGN_OR_RETURN(auto source, ctx.sampled(source_id));
             SampledImage secondary {};
@@ -262,7 +268,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
       };
 
       HIERRO_RETURN_IF_ERROR(
-        add_bloom_pass("bloom_prefilter", *input_color, INVALID_IMAGE_ID, down[0], 0, true)
+        add_bloom_pass("bloom_prefilter", input_color, INVALID_IMAGE_ID, down[0], 0, true)
       );
       for (uint32_t i = 1; i < down.size(); ++i) {
         HIERRO_RETURN_IF_ERROR(add_bloom_pass(
@@ -285,9 +291,11 @@ hierro::Status PostProcessPlugin::build(App& app) {
       }
     }
 
+    targets.bloom_prefilter_pass = this->bloom_prefilter_pass_;
     auto& tonemap = graph.add_pass("post_tonemap");
     tonemap.set_phase(render_phases::kPostProcess);
-    tonemap.set_dynamic_read(*input_color);
+    this->tonemap_pass_ = tonemap.id();
+    tonemap.set_dynamic_read(input_color);
     if (has_bloom) {
       tonemap.read(up[0]);
     }
@@ -298,19 +306,17 @@ hierro::Status PostProcessPlugin::build(App& app) {
       this->config_.tonemap_shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
-    graph.bind_image(this->config_.output_color_name, this->config_.output_target);
     tonemap.on_execute(
-      [this, has_bloom, bloom_texture = has_bloom ? up[0] : INVALID_IMAGE_ID, world_ptr](
+      [has_bloom, bloom_texture = has_bloom ? up[0] : INVALID_IMAGE_ID, world_ptr](
         RenderContext& ctx
       ) -> hierro::Status {
         const auto* bloom_settings = active_bloom(*world_ptr);
         const auto* post_settings = active_post_process(*world_ptr);
-        const auto current =
-          world_ptr->resource<RenderDevice>().graph().find_image(this->config_.input_color_name);
-        if (!current) {
-          return hierro::NotFound("post_process: missing " + this->config_.input_color_name);
+        const auto current = world_ptr->ensure_resource<SceneTargets>().hdr_color;
+        if (current == INVALID_IMAGE_ID) {
+          return hierro::NotFound("post_process: missing scene color target");
         }
-        HIERRO_ASSIGN_OR_RETURN(auto scene, ctx.sampled(*current));
+        HIERRO_ASSIGN_OR_RETURN(auto scene, ctx.sampled(current));
         SampledImage bloom {};
         if (has_bloom) {
           HIERRO_ASSIGN_OR_RETURN(bloom, ctx.sampled(bloom_texture));

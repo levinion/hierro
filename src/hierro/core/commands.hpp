@@ -73,6 +73,27 @@ public:
     });
   }
 
+  template<typename E>
+  void trigger(E event) {
+    this->push([event = std::move(event)](World& world) { world.trigger(event); });
+  }
+
+  template<typename E>
+  void trigger(entt::entity target, E event) {
+    this->push([target, event = std::move(event)](World& world) {
+      if (target == entt::null || world.valid(target)) {
+        world.trigger(target, event);
+      }
+    });
+  }
+
+  template<typename E>
+  void send_event(E event) {
+    this->push([event = std::move(event)](World& world) mutable {
+      world.send_event(std::move(event));
+    });
+  }
+
   template<typename T, typename... Args>
   void insert_resource(Args&&... args) {
     auto values = std::make_tuple(std::forward<Args>(args)...);

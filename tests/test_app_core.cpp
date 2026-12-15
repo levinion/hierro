@@ -803,25 +803,155 @@ hierro::Status run_hierarchy_and_change_tracking() {
 
   const auto existing_entity = world.spawn(Position { 1 });
   auto& tracker = world.enable_change_tracking<Position>();
+  hierro::ChangeCursor cursor;
   test::check(
-    !tracker.is_changed(existing_entity),
+    !tracker.is_changed(existing_entity, cursor),
     "ChangeTracker only observes changes after it is enabled"
   );
   const auto tracked_entity = world.spawn(Position { 1 });
   test::check(
-    tracker.added().contains(tracked_entity) && tracker.is_changed(tracked_entity),
+    tracker.is_added(tracked_entity, cursor) && tracker.is_changed(tracked_entity, cursor),
     "ChangeTracker reports component additions"
   );
-  tracker.clear();
+  tracker.advance(cursor);
+  world.advance_change_tick();
   world.mark_changed<Position>(tracked_entity);
-  test::check(tracker.changed().contains(tracked_entity), "mark_changed triggers on_update");
-  world.registry().remove<Position>(tracked_entity);
   test::check(
-    tracker.removed().contains(tracked_entity),
+    tracker.is_changed(tracked_entity, cursor),
+    "mark_changed triggers on_update"
+  );
+  tracker.advance(cursor);
+  world.advance_change_tick();
+  world.registry().remove<Position>(tracked_entity);
+  bool saw_removed = false;
+  tracker.for_each_removed(cursor, [&](entt::entity entity) {
+    saw_removed = saw_removed || entity == tracked_entity;
+  });
+  test::check(
+    tracker.any_removed_since(cursor) && saw_removed,
     "ChangeTracker reports removed components"
   );
-  tracker.clear();
-  test::check(!tracker.any(), "ChangeTracker::clear resets all dirty sets");
+  tracker.advance(cursor);
+  test::check(
+    !tracker.any_since(cursor) && !tracker.any_removed_since(cursor),
+    "ChangeCursor advancement consumes observed changes"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_change_cursor_independence() {
+  struct Tracked {
+    int value = 0;
+  };
+  struct Observed {
+    int added = 0;
+    int changed = 0;
+    int removed = 0;
+  };
+
+  hierro::World world;
+  auto& tracker = world.enable_change_tracking<Tracked>();
+  hierro::ChangeCursor first_cursor;
+  hierro::ChangeCursor second_cursor;
+  Observed first;
+  Observed second;
+  const auto observe = [&tracker](hierro::ChangeCursor& cursor, Observed& out) {
+    tracker.for_each_added(cursor, [&out](entt::entity) { ++out.added; });
+    tracker.for_each_changed(cursor, [&out](entt::entity) { ++out.changed; });
+    tracker.for_each_removed(cursor, [&out](entt::entity) { ++out.removed; });
+    tracker.advance(cursor);
+  };
+
+  hierro::Schedule schedule;
+  schedule.add_system(hierro::Stage::Update, [&](hierro::World&) {
+    observe(first_cursor, first);
+  });
+  schedule.add_system(hierro::Stage::Update, [&](hierro::World&) {
+    observe(second_cursor, second);
+  });
+
+  const auto entity = world.spawn(Tracked { 1 });
+  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  test::check(
+    first.added == 1 && second.added == 1 && first.changed == 1 && second.changed == 1,
+    "independent cursors both observe component additions"
+  );
+
+  world.advance_change_tick();
+  world.emplace_or_replace<Tracked>(entity, 2);
+  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  test::check(
+    first.changed == 2 && second.changed == 2,
+    "independent cursors both observe component updates"
+  );
+
+  world.advance_change_tick();
+  world.mark_changed<Tracked>(entity);
+  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  test::check(
+    first.changed == 3 && second.changed == 3,
+    "independent cursors both observe mark_changed"
+  );
+
+  world.advance_change_tick();
+  world.registry().remove<Tracked>(entity);
+  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  test::check(
+    first.removed == 1 && second.removed == 1,
+    "independent cursors both observe component removal"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_deferred_events() {
+  struct TriggerEvent {
+    int value = 0;
+  };
+
+  hierro::World world;
+  const auto target = world.spawn();
+  const auto despawned = world.spawn();
+  world.despawn(despawned);
+  int triggered = 0;
+  int last_value = 0;
+  entt::entity last_target = entt::null;
+  world.observe<TriggerEvent>(
+    [&](hierro::World&, entt::entity event_target, const TriggerEvent& event) {
+      ++triggered;
+      last_target = event_target;
+      last_value = event.value;
+    }
+  );
+
+  hierro::Commands commands(&world);
+  commands.trigger(TriggerEvent { 1 });
+  commands.trigger(target, TriggerEvent { 2 });
+  commands.trigger(despawned, TriggerEvent { 3 });
+  commands.send_event(42);
+  test::check(triggered == 0, "Commands::trigger is deferred until flush");
+  test::check(
+    !world.try_resource<hierro::Events<int>>(),
+    "Commands::send_event is deferred until flush"
+  );
+
+  commands.flush(world);
+  test::check(triggered == 2 && last_value == 2 && last_target == target,
+              "Commands::trigger dispatches to observers and skips despawned targets");
+  const auto* events = world.try_resource<hierro::Events<int>>();
+  bool saw_event = false;
+  if (events) {
+    for (const auto value : events->current()) {
+      saw_event = saw_event || value == 42;
+    }
+  }
+  test::check(saw_event, "Commands::send_event sends the deferred event");
+
+  last_target = entt::null;
+  world.entity(target).trigger(TriggerEvent { 4 });
+  test::check(
+    triggered == 3 && last_value == 4 && last_target == target,
+    "EntityMut::trigger dispatches to observers"
+  );
   return hierro::Ok();
 }
 
@@ -1371,6 +1501,8 @@ int suite_app_core() {
   EXIT_IF_ERROR(run_require_and_each());
   EXIT_IF_ERROR(run_event_cursors());
   EXIT_IF_ERROR(run_hierarchy_and_change_tracking());
+  EXIT_IF_ERROR(run_change_cursor_independence());
+  EXIT_IF_ERROR(run_deferred_events());
   EXIT_IF_ERROR(run_input_plugin());
   EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());
   EXIT_IF_ERROR(run_config_file());

@@ -141,7 +141,8 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
         const auto camera = scene_internal::find_primary_camera_entity(world);
         const auto* component =
           camera != entt::null ? world.registry().try_get<ContactShadows>(camera) : nullptr;
-        if (auto* pass = render->graph().find_pass("contact_shadows")) {
+        const auto& targets = world.ensure_resource<SceneTargets>();
+        if (auto* pass = render->graph().pass(targets.contact_shadows_pass)) {
           pass->set_enabled(component && component->enabled);
         }
         return hierro::Ok();
@@ -155,26 +156,29 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto depth = graph.find_image(this->config_.depth_input_name);
-    const auto normal = graph.find_image(this->config_.normal_input_name);
-    if (!depth || !normal) {
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto depth = targets.main_depth;
+    const auto normal = targets.g_normal;
+    if (depth == INVALID_IMAGE_ID || normal == INVALID_IMAGE_ID) {
       graph.add_diagnostic("contact shadows skipped: missing deferred depth or normal");
       return hierro::Ok();
     }
     auto* world_ptr = &world;
     const auto output = graph.add_color_target(this->config_.shadow_format);
-    graph.bind_image(this->config_.output_name, output);
+    targets.contact_shadow = output;
+    graph.set_debug_name(output, "scene.contact_shadows");
 
     auto& pass = graph.add_pass("contact_shadows");
     pass.set_phase(render_phases::kPreLighting);
-    pass.read(*depth, *normal);
+    targets.contact_shadows_pass = pass.id();
+    pass.read(depth, normal);
     pass.write_color(ColorAttachment { output, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
     pass.on_execute(
-      [world_ptr, this, depth = *depth, normal = *normal](RenderContext& ctx) -> hierro::Status {
+      [world_ptr, this, depth, normal](RenderContext& ctx) -> hierro::Status {
         const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
         const auto* settings = camera_entity != entt::null
           ? world_ptr->registry().try_get<ContactShadows>(camera_entity)
@@ -202,7 +206,7 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
     );
     pass.set_enabled(false);
 
-    if (auto* lighting = graph.find_pass("deferred_lighting"); lighting) {
+    if (auto* lighting = graph.pass(targets.deferred_lighting_pass); lighting) {
       lighting->read(output);
     } else {
       graph.add_diagnostic("contact shadows skipped: deferred_lighting pass not found");

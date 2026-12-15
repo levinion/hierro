@@ -334,6 +334,50 @@ hierro::Status run_serial_error_propagation() {
   return hierro::Ok();
 }
 
+
+hierro::Status run_change_tick_pruning() {
+  struct Tracked {
+    int value = 0;
+  };
+
+  hierro::World world;
+  auto& tracker = world.enable_change_tracking<Tracked>();
+  const auto entity = world.spawn(Tracked { 1 });
+  world.registry().remove<Tracked>(entity);
+  hierro::ChangeCursor cursor;
+  test::check(
+    tracker.any_removed_since(cursor),
+    "removed components are visible to a change cursor"
+  );
+
+  std::vector<uint64_t> observed_ticks;
+  hierro::Schedule schedule;
+  const auto observe_tick = [&observed_ticks](hierro::World& world) {
+    observed_ticks.push_back(world.change_tick());
+  };
+  schedule.add_system(hierro::Stage::Update, observe_tick);
+  schedule.add_system(hierro::Stage::Update, observe_tick);
+
+  RETURN_IF_ERROR(schedule.run_frame(world));
+  RETURN_IF_ERROR(schedule.run_frame(world));
+  test::check(
+    observed_ticks.size() == 4 && observed_ticks[0] < observed_ticks[1]
+      && observed_ticks[1] < observed_ticks[2] && observed_ticks[2] < observed_ticks[3],
+    "Schedule::run_frame advances a change tick before each system"
+  );
+  test::check(
+    tracker.any_removed_since(cursor),
+    "recent removals survive while the frame tick window is still open"
+  );
+
+  RETURN_IF_ERROR(schedule.run_frame(world));
+  test::check(
+    !tracker.any_removed_since(cursor),
+    "stale removed entries are pruned once frame ticks advance past them"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_parallel_primitives() {
   hierro::TaskPool pool(4);
   std::vector<uint32_t> values(4096, 0);
@@ -409,6 +453,7 @@ int suite_schedule() {
   EXIT_IF_ERROR(run_nested_sets());
   EXIT_IF_ERROR(run_conditions_and_states());
   EXIT_IF_ERROR(run_fixed_update());
+  EXIT_IF_ERROR(run_change_tick_pruning());
   EXIT_IF_ERROR(run_serial_error_propagation());
   EXIT_IF_ERROR(run_parallel_primitives());
   EXIT_IF_ERROR(run_async());

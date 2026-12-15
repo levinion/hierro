@@ -12,6 +12,8 @@ namespace {
   // never reach World::mark_changed().
   struct TransformSnapshotState {
     std::unordered_map<entt::entity, Transform> last_local;
+    ChangeCursor transform_cursor;
+    ChangeCursor parent_cursor;
   };
 
   bool same_transform(const Transform& a, const Transform& b) {
@@ -106,18 +108,40 @@ void update_world_transforms_incremental(World& world) {
     return;
   }
 
-  if (!transform_changes->any() && !parent_changes->any() && dirty.empty()) {
+  auto& transform_cursor = snapshots.transform_cursor;
+  auto& parent_cursor = snapshots.parent_cursor;
+  if (
+    !transform_changes->any_since(transform_cursor)
+    && !parent_changes->any_since(parent_cursor) && dirty.empty()
+  ) {
     return;
   }
-  if (!transform_changes->removed().empty() || !parent_changes->removed().empty()) {
+  if (
+    transform_changes->any_removed_since(transform_cursor)
+    || parent_changes->any_removed_since(parent_cursor)
+  ) {
     update_world_transforms(registry);
+    transform_changes->advance(transform_cursor);
+    parent_changes->advance(parent_cursor);
     return;
   }
 
-  dirty.insert(transform_changes->added().begin(), transform_changes->added().end());
-  dirty.insert(transform_changes->changed().begin(), transform_changes->changed().end());
-  dirty.insert(parent_changes->added().begin(), parent_changes->added().end());
-  dirty.insert(parent_changes->changed().begin(), parent_changes->changed().end());
+  transform_changes->for_each_added(
+    transform_cursor,
+    [&dirty](entt::entity entity) { dirty.insert(entity); }
+  );
+  transform_changes->for_each_changed(
+    transform_cursor,
+    [&dirty](entt::entity entity) { dirty.insert(entity); }
+  );
+  parent_changes->for_each_added(
+    parent_cursor,
+    [&dirty](entt::entity entity) { dirty.insert(entity); }
+  );
+  parent_changes->for_each_changed(
+    parent_cursor,
+    [&dirty](entt::entity entity) { dirty.insert(entity); }
+  );
 
   // Direct Parent emplaces predate the Children cache. Fall back to the full
   // propagation path for those legacy hierarchies.
@@ -129,6 +153,8 @@ void update_world_transforms_incremental(World& world) {
     if (parent && parent->entity != entt::null && registry.valid(parent->entity)) {
       if (!registry.all_of<Children>(parent->entity)) {
         update_world_transforms(registry);
+        transform_changes->advance(transform_cursor);
+        parent_changes->advance(parent_cursor);
         return;
       }
     }
@@ -137,6 +163,8 @@ void update_world_transforms_incremental(World& world) {
     const auto parent = registry.get<Parent>(entity).entity;
     if (dirty.contains(parent) && registry.valid(parent) && !registry.all_of<Children>(parent)) {
       update_world_transforms(registry);
+      transform_changes->advance(transform_cursor);
+      parent_changes->advance(parent_cursor);
       return;
     }
   }
@@ -192,6 +220,9 @@ void update_world_transforms_incremental(World& world) {
       update(entity);
     }
   }
+
+  transform_changes->advance(transform_cursor);
+  parent_changes->advance(parent_cursor);
 }
 
 void update_visibility(entt::registry& registry) {
@@ -291,15 +322,6 @@ hierro::Status TransformPlugin::build(App& app) {
       }
     )
     .in_set<TransformPlugin>();
-  app.add_system(Stage::Last, [](World& world) -> hierro::Status {
-    if (auto* tracker = world.try_change_tracker<Transform>(); tracker) {
-      tracker->clear();
-    }
-    if (auto* tracker = world.try_change_tracker<Parent>(); tracker) {
-      tracker->clear();
-    }
-    return hierro::Ok();
-  });
   return hierro::Ok();
 }
 

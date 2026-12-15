@@ -100,6 +100,8 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
     this->state_ = std::make_unique<State>();
     auto& graph = render->graph();
     auto& resources = render->resources();
+    auto& targets = world.ensure_resource<SceneTargets>();
+    targets.clustered_lights.clear();
     const BufferDesc light_desc {
       .size = kLightBytes,
       .usage = BufferUsage::eStorage | BufferUsage::eDeviceAddress,
@@ -113,7 +115,7 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
         return hierro::Internal("clustered light buffer creation returned a null buffer");
       }
       this->state_->light_ids[i] = graph.add_buffer(name, *this->state_->lights[i]);
-      graph.bind_buffer(name, this->state_->light_ids[i]);
+      targets.clustered_lights.push_back(this->state_->light_ids[i]);
     }
     HIERRO_ASSIGN_OR_RETURN(
       auto grid_handle,
@@ -145,8 +147,8 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
     this->state_->grid_id = graph.add_buffer("scene.cluster_grid", *this->state_->cluster_grid);
     this->state_->index_id =
       graph.add_buffer("scene.cluster_indices", *this->state_->light_indices);
-    graph.bind_buffer("scene.cluster_grid", this->state_->grid_id);
-    graph.bind_buffer("scene.cluster_indices", this->state_->index_id);
+    targets.cluster_grid = this->state_->grid_id;
+    targets.cluster_indices = this->state_->index_id;
 
     world.insert_resource<FrameClusteredLights>(FrameClusteredLights {});
 

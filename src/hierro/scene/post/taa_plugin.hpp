@@ -19,9 +19,6 @@ struct TemporalAntiAliasing {
 };
 
 struct TaaConfig {
-  std::string input_color_name = std::string(graph_slots::kHdrColor);
-  std::string depth_input_name = std::string(graph_slots::kMainDepth);
-  std::string output_color_name = std::string(graph_slots::kHdrColor);
   Format color_format = Format::eR16G16B16A16F;
   std::filesystem::path shader_path = "shaders/hierro_scene_taa.spv";
 };

@@ -2,6 +2,7 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/types.hpp"
+#include "hierro/render/resource_id.hpp"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -19,6 +20,15 @@ struct SecondaryCameraConfig {
   std::vector<SecondaryCameraTargetSpec> targets;
   std::filesystem::path mesh_shader_path = "shaders/hierro_scene_mesh.spv";
   std::filesystem::path skybox_shader_path = "shaders/hierro_scene_skybox.spv";
+};
+
+struct SecondaryCameraTarget {
+  std::string label;
+  ImageId color = INVALID_IMAGE_ID;
+};
+
+struct SecondaryCameraTargets {
+  std::vector<SecondaryCameraTarget> targets;
 };
 
 class SecondaryCameraPlugin final: public Plugin {

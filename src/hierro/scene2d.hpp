@@ -8,4 +8,5 @@
 #include "hierro/scene2d/pan_camera_plugin.hpp"
 #include "hierro/scene2d/particle_2d_plugin.hpp"
 #include "hierro/scene2d/post_process_2d_plugin.hpp"
+#include "hierro/scene2d/render_targets_2d.hpp"
 #include "hierro/scene2d/sprite_2d_plugin.hpp"

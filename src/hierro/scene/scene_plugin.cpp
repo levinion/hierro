@@ -408,6 +408,7 @@ hierro::Status ScenePlugin::build(App& app) {
     return hierro::Ok();
   });
 
+  app.world().ensure_resource<SceneTargets>();
   app.world().ensure_resource<Environment>();
   app.world().ensure_resource<FrameCamera>();
   app.world().ensure_resource<FrameLights>();

@@ -118,26 +118,27 @@ hierro::Status TaaPlugin::build(App& app) {
           : nullptr;
         auto& temporal = world.resource<FrameTemporalCamera>();
         auto& graph = render->graph();
+        auto& targets = world.ensure_resource<SceneTargets>();
         if (!settings || !settings->enabled) {
           temporal.history_valid = false;
           if (this->registered_) {
-            graph.bind_image(this->config_.output_color_name, this->input_color_);
+            targets.hdr_color = this->input_color_;
           }
-          if (auto* resolve = graph.find_pass("taa_resolve"); resolve) {
+          if (auto* resolve = graph.pass(targets.taa_resolve_pass); resolve) {
             resolve->set_enabled(false);
           }
-          if (auto* history = graph.find_pass("taa_copy_history"); history) {
+          if (auto* history = graph.pass(targets.taa_copy_history_pass); history) {
             history->set_enabled(false);
           }
           return hierro::Ok();
         }
         if (this->registered_) {
-          graph.bind_image(this->config_.output_color_name, this->output_color_);
+          targets.hdr_color = this->output_color_;
         }
-        if (auto* resolve = graph.find_pass("taa_resolve"); resolve) {
+        if (auto* resolve = graph.pass(targets.taa_resolve_pass); resolve) {
           resolve->set_enabled(true);
         }
-        if (auto* history = graph.find_pass("taa_copy_history"); history) {
+        if (auto* history = graph.pass(targets.taa_copy_history_pass); history) {
           history->set_enabled(true);
         }
         if (temporal.frame_index == 0) {
@@ -168,23 +169,24 @@ hierro::Status TaaPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto input_color = graph.find_image(this->config_.input_color_name);
-    const auto depth = graph.find_image(this->config_.depth_input_name);
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto input_color = targets.hdr_color;
+    const auto depth = targets.main_depth;
     if (
-      !input_color || !depth || *input_color == SWAPCHAIN_ID
-      || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()
+      input_color == INVALID_IMAGE_ID || depth == INVALID_IMAGE_ID
+      || input_color == SWAPCHAIN_ID || targets.msaa_color != INVALID_IMAGE_ID
     ) {
       std::string reason = "taa skipped:";
-      if (!input_color) {
-        reason += " missing " + this->config_.input_color_name;
+      if (input_color == INVALID_IMAGE_ID) {
+        reason += " missing scene color";
       }
-      if (!depth) {
-        reason += " missing " + this->config_.depth_input_name;
+      if (depth == INVALID_IMAGE_ID) {
+        reason += " missing scene depth";
       }
-      if (input_color && *input_color == SWAPCHAIN_ID) {
+      if (input_color == SWAPCHAIN_ID) {
         reason += " color target is the swapchain";
       }
-      if (graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()) {
+      if (targets.msaa_color != INVALID_IMAGE_ID) {
         reason += " MSAA is enabled";
       }
       graph.add_diagnostic(std::move(reason));
@@ -194,11 +196,12 @@ hierro::Status TaaPlugin::build(App& app) {
     const auto taa_output = graph.add_color_target(this->config_.color_format);
     const auto taa_history = graph.add_color_target(this->config_.color_format);
     graph.export_image(taa_history);
-    graph.bind_image(this->config_.output_color_name, taa_output);
+    targets.hdr_color = taa_output;
 
     auto& resolve = graph.add_pass("taa_resolve");
     resolve.set_phase(render_phases::kPostLighting);
-    resolve.read(*input_color, *depth, taa_history);
+    targets.taa_resolve_pass = resolve.id();
+    resolve.read(input_color, depth, taa_history);
     resolve.write_color(ColorAttachment { taa_output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(resolve.attach_pipeline(
       this->config_.shader_path,
@@ -220,8 +223,8 @@ hierro::Status TaaPlugin::build(App& app) {
         const bool history_valid = state.valid && state.extent == extent && temporal.history_valid;
         state.extent = extent;
         state.valid = true;
-        HIERRO_ASSIGN_OR_RETURN(auto current, ctx.sampled(*input_color));
-        HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(*depth));
+        HIERRO_ASSIGN_OR_RETURN(auto current, ctx.sampled(input_color));
+        HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         HIERRO_ASSIGN_OR_RETURN(auto history, ctx.sampled(taa_history));
         TaaUbo ubo;
         ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
@@ -261,9 +264,10 @@ hierro::Status TaaPlugin::build(App& app) {
 
     auto& history = graph.add_copy_pass("taa_copy_history", taa_output, taa_history);
     history.set_phase(render_phases::kPostLighting);
+    targets.taa_copy_history_pass = history.id();
     history.set_enabled(false);
 
-    this->input_color_ = *input_color;
+    this->input_color_ = input_color;
     this->output_color_ = taa_output;
     this->registered_ = true;
     world.resource<TaaState>().active = true;

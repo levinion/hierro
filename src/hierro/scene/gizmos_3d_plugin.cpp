@@ -118,23 +118,24 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto color_target = graph.find_image(this->config_.color_target_name);
-    const auto depth_target = graph.find_image(this->config_.depth_target_name);
-    if (!color_target || !depth_target) {
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto color_target = targets.hdr_color;
+    const auto depth_target = targets.main_depth;
+    if (color_target == INVALID_IMAGE_ID || depth_target == INVALID_IMAGE_ID) {
       graph.add_diagnostic("gizmos_3d skipped: missing scene targets");
       return hierro::Ok();
     }
-    const auto msaa_color = graph.find_image(std::string(graph_slots::kMsaaColor));
+    const auto msaa_color = targets.msaa_color;
     auto& pass = graph.add_pass("gizmos_3d");
     pass.set_phase(render_phases::kTransparent);
-    if (msaa_color) {
-      pass.write_color(ColorAttachment { *msaa_color, LoadOp::eLoad, {}, *color_target });
-    } else if (*color_target == SWAPCHAIN_ID) {
+    if (msaa_color != INVALID_IMAGE_ID) {
+      pass.write_color(ColorAttachment { msaa_color, LoadOp::eLoad, {}, color_target });
+    } else if (color_target == SWAPCHAIN_ID) {
       pass.write_color(ColorAttachment { SWAPCHAIN_ID, LoadOp::eLoad, {} });
     } else {
-      pass.write_color(ColorAttachment { *color_target, LoadOp::eLoad, {} });
+      pass.write_color(ColorAttachment { color_target, LoadOp::eLoad, {} });
     }
-    pass.write_depth(DepthAttachment { *depth_target, LoadOp::eLoad, 1.f, 0 });
+    pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
     HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
@@ -144,7 +145,7 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
         .depth_test = true,
         .depth_write = false,
         .blend = BlendMode::eAlpha,
-        .samples = msaa_color ? graph.image_samples(*msaa_color) : SampleCount::e1,
+        .samples = msaa_color != INVALID_IMAGE_ID ? graph.image_samples(msaa_color) : SampleCount::e1,
       }
     ));
     auto* world_ptr = &world;

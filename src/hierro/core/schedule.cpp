@@ -285,6 +285,7 @@ hierro::Status Schedule::run_compiled(ScheduleId id, World& world) {
     if (!this->condition_passes(id, node_index, world)) {
       continue;
     }
+    world.advance_change_tick();
     Commands local(&world);
     const auto status = nodes[node_index].call(world, local);
     local.flush(world);
@@ -309,6 +310,7 @@ hierro::Status Schedule::run_schedule(ScheduleId id, World& world) {
 
 hierro::Status Schedule::run_frame(World& world) {
   HIERRO_RETURN_IF_ERROR(this->compile());
+  world.begin_frame_change_tracking();
   for (const ScheduleId id : this->main_order_.schedules()) {
     if (id == stage_schedule_id(Stage::FixedUpdate)) {
       if (auto* time = world.try_resource<Time>()) {

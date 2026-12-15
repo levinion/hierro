@@ -150,10 +150,11 @@ hierro::Status GtaoPlugin::build(App& app) {
           camera != entt::null ? world.registry().try_get<AmbientOcclusion>(camera) : nullptr;
         const bool enabled = component && component->enabled;
         auto& graph = render->graph();
-        if (auto* pass = graph.find_pass("gtao")) {
+        const auto& targets = world.ensure_resource<SceneTargets>();
+        if (auto* pass = graph.pass(targets.gtao_pass)) {
           pass->set_enabled(enabled);
         }
-        if (auto* blur = graph.find_pass("gtao_blur")) {
+        if (auto* blur = graph.pass(targets.gtao_blur_pass)) {
           blur->set_enabled(enabled);
         }
         return hierro::Ok();
@@ -167,28 +168,32 @@ hierro::Status GtaoPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto depth = graph.find_image(this->config_.depth_input_name);
-    const auto normal = graph.find_image(this->config_.normal_input_name);
-    if (!depth || !normal) {
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto depth = targets.main_depth;
+    const auto normal = targets.g_normal;
+    if (depth == INVALID_IMAGE_ID || normal == INVALID_IMAGE_ID) {
       graph.add_diagnostic("gtao skipped: missing deferred depth or normal G-Buffer");
       return hierro::Ok();
     }
     auto* world_ptr = &world;
     const auto raw = graph.add_color_target(this->config_.ao_format);
     const auto filtered = graph.add_color_target(this->config_.ao_format);
-    graph.bind_image(this->config_.raw_output_name, raw);
-    graph.bind_image(this->config_.filtered_output_name, filtered);
+    targets.ao_raw = raw;
+    targets.ao_filtered = filtered;
+    graph.set_debug_name(raw, "scene.ao.raw");
+    graph.set_debug_name(filtered, "scene.ao.filtered");
 
     auto& ao = graph.add_pass("gtao");
     ao.set_phase(render_phases::kPreLighting);
-    ao.read(*depth, *normal);
+    targets.gtao_pass = ao.id();
+    ao.read(depth, normal);
     ao.write_color(ColorAttachment { raw, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(ao.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
     ao.on_execute(
-      [world_ptr, this, depth = *depth, normal = *normal](RenderContext& ctx) -> hierro::Status {
+      [world_ptr, this, depth, normal](RenderContext& ctx) -> hierro::Status {
         const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
         const auto* settings = camera_entity != entt::null
           ? world_ptr->registry().try_get<AmbientOcclusion>(camera_entity)
@@ -217,15 +222,16 @@ hierro::Status GtaoPlugin::build(App& app) {
 
     auto& blur = graph.add_pass("gtao_blur");
     blur.set_phase(render_phases::kPreLighting);
+    targets.gtao_blur_pass = blur.id();
     blur.after(ao);
-    blur.read(raw, *depth, *normal);
+    blur.read(raw, depth, normal);
     blur.write_color(ColorAttachment { filtered, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(blur.attach_pipeline(
       this->config_.blur_shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
     blur.on_execute(
-      [world_ptr, this, raw, depth = *depth, normal = *normal](
+      [world_ptr, this, raw, depth, normal](
         RenderContext& ctx
       ) -> hierro::Status {
         const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
@@ -260,7 +266,7 @@ hierro::Status GtaoPlugin::build(App& app) {
     ao.set_enabled(false);
     blur.set_enabled(false);
 
-    if (auto* lighting = graph.find_pass("deferred_lighting"); lighting) {
+    if (auto* lighting = graph.pass(targets.deferred_lighting_pass); lighting) {
       lighting->read(filtered);
     } else {
       graph.add_diagnostic("gtao skipped: deferred_lighting pass not found");

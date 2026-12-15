@@ -19,9 +19,6 @@ struct ForwardPbrConfig {
   bool hdr_target = true;
   Format hdr_format = Format::eR16G16B16A16F;
   SampleCount samples = SampleCount::e1;
-  std::string shadow_input_prefix = "scene.shadow_map";
-  std::string color_output_name = std::string(graph_slots::kHdrColor);
-  std::string depth_output_name = std::string(graph_slots::kMainDepth);
 };
 
 class ForwardPbrPlugin final: public Plugin {

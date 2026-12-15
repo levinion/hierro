@@ -518,19 +518,26 @@ hierro::Status run_configured_plugins() {
   if (!render) {
     return hierro::FailedPrecondition("camera-first test requires RenderDevice");
   }
-  const auto pass_enabled = [&](std::string_view name) {
-    auto* pass = render->graph().find_pass(name);
+  const auto pass_enabled = [&](hierro::PassId id) {
+    auto* pass = render->graph().pass(id);
     return pass && pass->enabled();
   };
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
-  test::check(pass_enabled("gtao"), "camera component enables GTAO pass");
-  test::check(pass_enabled("gtao_blur"), "camera component enables GTAO blur pass");
-  test::check(pass_enabled("contact_shadows"), "camera component enables contact shadows pass");
-  test::check(pass_enabled("bloom_prefilter"), "camera component enables bloom pass");
+  const auto& targets = app.world().resource<hierro::SceneTargets>();
+  test::check(pass_enabled(targets.gtao_pass), "camera component enables GTAO pass");
+  test::check(pass_enabled(targets.gtao_blur_pass), "camera component enables GTAO blur pass");
   test::check(
-    !pass_enabled("ssr_trace") && !pass_enabled("ssgi_trace") && !pass_enabled("taa_resolve")
-      && !pass_enabled("mesh_skybox"),
+    pass_enabled(targets.contact_shadows_pass),
+    "camera component enables contact shadows pass"
+  );
+  test::check(
+    pass_enabled(targets.bloom_prefilter_pass),
+    "camera component enables bloom pass"
+  );
+  test::check(
+    !pass_enabled(targets.ssr_trace_pass) && !pass_enabled(targets.ssgi_trace_pass)
+      && !pass_enabled(targets.taa_resolve_pass) && !pass_enabled(targets.skybox_pass),
     "disabled camera components keep their passes disabled"
   );
   const auto& post = app.world().registry().get<hierro::PostProcess>(camera);
@@ -549,14 +556,15 @@ hierro::Status run_configured_plugins() {
   registry.get<hierro::Skybox>(camera).enabled = true;
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
   test::check(
-    !pass_enabled("gtao") && !pass_enabled("gtao_blur") && !pass_enabled("contact_shadows")
-      && !pass_enabled("bloom_prefilter"),
+    !pass_enabled(targets.gtao_pass) && !pass_enabled(targets.gtao_blur_pass)
+      && !pass_enabled(targets.contact_shadows_pass)
+      && !pass_enabled(targets.bloom_prefilter_pass),
     "disabling camera components disables their passes without stale settings"
   );
-  test::check(pass_enabled("ssr_trace"), "enabled SSR component enables trace pass");
-  test::check(pass_enabled("ssgi_trace"), "enabled SSGI component enables trace pass");
-  test::check(pass_enabled("taa_resolve"), "enabled TAA component enables resolve pass");
-  test::check(pass_enabled("mesh_skybox"), "enabled Skybox component enables sky pass");
+  test::check(pass_enabled(targets.ssr_trace_pass), "enabled SSR component enables trace pass");
+  test::check(pass_enabled(targets.ssgi_trace_pass), "enabled SSGI component enables trace pass");
+  test::check(pass_enabled(targets.taa_resolve_pass), "enabled TAA component enables resolve pass");
+  test::check(pass_enabled(targets.skybox_pass), "enabled Skybox component enables sky pass");
 
   const auto pbr_children = hierro::PbrPlugin::build_group(
     hierro::PbrConfig { .renderer = hierro::MainRendererMode::Deferred }
@@ -859,12 +867,20 @@ hierro::Status run_secondary_camera_and_graph_ui() {
     if (!render) {
       return;
     }
-    const auto pip = render->graph().find_image("camera.pip");
-    if (!pip) {
+    const auto& secondary_targets = world.resource<hierro::SecondaryCameraTargets>();
+    if (
+      secondary_targets.targets.empty()
+      || secondary_targets.targets.front().color == hierro::INVALID_IMAGE_ID
+    ) {
       return;
     }
     hierro::UiBuilder builder(hierro::ui_layer::kOverlay);
-    builder.add_graph_image(hierro::UiRect { 16, 16, 32, 32 }, *pip, glm::vec4(4.f), 0xffffffffu);
+    builder.add_graph_image(
+      hierro::UiRect { 16, 16, 32, 32 },
+      secondary_targets.targets.front().color,
+      glm::vec4(4.f),
+      0xffffffffu
+    );
     if (auto* queue = world.try_resource<hierro::UiDrawQueue>(); queue) {
       builder.submit(*queue);
     }
@@ -872,9 +888,14 @@ hierro::Status run_secondary_camera_and_graph_ui() {
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   ASSIGN_OR_RETURN(auto main_snapshot, render->get_renderer().snapshot(color));
-  const auto pip_image = render->graph().find_image("camera.pip");
-  test::check(pip_image.has_value(), "secondary camera publishes its RenderGraph image");
-  ASSIGN_OR_RETURN(auto pip_snapshot, render->get_renderer().snapshot(*pip_image));
+  const auto& secondary_targets = app.world().resource<hierro::SecondaryCameraTargets>();
+  test::check(
+    !secondary_targets.targets.empty()
+      && secondary_targets.targets.front().color != hierro::INVALID_IMAGE_ID,
+    "secondary camera publishes its typed render target"
+  );
+  const auto pip_image = secondary_targets.targets.front().color;
+  ASSIGN_OR_RETURN(auto pip_snapshot, render->get_renderer().snapshot(pip_image));
   uint32_t pip_red = 0;
   for (size_t i = 0; i + 3 < pip_snapshot.pixels.size(); i += 4) {
     if (pip_snapshot.pixels[i] > 20 && pip_snapshot.pixels[i] > pip_snapshot.pixels[i + 2] + 10) {
@@ -1463,7 +1484,6 @@ hierro::Status run_screen_space_headless(bool ssr, bool ssgi) {
     app.add_plugin<hierro::SsgiPlugin>();
   }
   hierro::PostProcessConfig post;
-  post.input_color_name = "scene.main_color";
   post.output_target = hierro::ImageId { 1 };
   post.enable_bloom = false;
   app.add_plugin<hierro::PostProcessPlugin>(post);
@@ -1560,8 +1580,7 @@ hierro::Status run_rt_fallback_combinations() {
       deferred.hdr_target = false;
       app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
       hierro::PostProcessConfig post;
-      post.input_color_name = "scene.main_color";
-      post.output_target = hierro::ImageId { 1 };
+          post.output_target = hierro::ImageId { 1 };
       post.enable_bloom = false;
       app.add_plugin<hierro::PostProcessPlugin>(post);
       app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
@@ -1773,7 +1792,6 @@ hierro::Status run_transparent_headless() {
   app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
   app.add_plugin<hierro::TransparentPbrPlugin>();
   hierro::PostProcessConfig post;
-  post.input_color_name = "scene.main_color";
   post.output_target = hierro::ImageId { 2 };
   post.enable_bloom = false;
   app.add_plugin<hierro::PostProcessPlugin>(post);

@@ -13,6 +13,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "hierro/scene2d/render_targets_2d.hpp"
 
 namespace hierro {
 namespace detail {
@@ -219,6 +220,7 @@ hierro::Status Sprite2dPlugin::build(App& app) {
   app.world().register_required<Shape2d, Transform>();
   app.world().register_required<Camera2d, Transform>();
 
+  app.world().ensure_resource<Scene2dTargets>();
   app.world().ensure_resource<SpriteBatchStats>();
   app.world().ensure_resource<Sprite2dParticleQueue>();
   app.world().ensure_resource<Shape2dQueue>();
@@ -264,7 +266,8 @@ hierro::Status Sprite2dPlugin::build(App& app) {
           glm::vec2(float(std::max(extent.width, 1u)), float(std::max(extent.height, 1u)));
         state.view_proj = view_proj_2d(camera, camera_transform, extent);
         state.has_camera = true;
-        if (auto* pass = render->graph().find_pass("sprite_2d"); pass) {
+        const auto& targets = world.ensure_resource<Scene2dTargets>();
+        if (auto* pass = render->graph().pass(targets.sprite_pass); pass) {
           pass->clear_color(
             camera.clear_color.r,
             camera.clear_color.g,
@@ -353,13 +356,21 @@ hierro::Status Sprite2dPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
+    auto& targets = world.ensure_resource<Scene2dTargets>();
     ImageId render_target = this->config_.target;
     if (this->config_.hdr_target) {
       render_target = graph.add_color_target(Format::eR16G16B16A16F);
-      graph.bind_image(this->config_.hdr_image_name, render_target);
+      graph.set_debug_name(render_target, "scene2d.hdr");
     }
+    targets.hdr_color = render_target;
+    targets.final_color = render_target;
+    targets.hdr_writers.clear();
     world.ensure_resource<Sprite2dRenderTarget>().target = render_target;
     auto& pass = graph.add_pass("sprite_2d");
+    targets.sprite_pass = pass.id();
+    targets.hdr_writers.push_back(pass.id());
+    auto& outputs = world.ensure_resource<RenderOutputs>();
+    outputs.scene_color = render_target;
     if (render_target == SWAPCHAIN_ID) {
       pass.write_swapchain();
     } else {

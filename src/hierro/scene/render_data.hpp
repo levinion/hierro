@@ -1,11 +1,12 @@
 #pragma once
 
 #include "hierro/core/types.hpp"
-#include "hierro/render/resource_id.hpp"
+#include "hierro/render/render_targets.hpp"
 #include "hierro/render/texture.hpp"
 #include <array>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 #include <glm/glm.hpp>
 
 namespace hierro {
@@ -58,36 +59,55 @@ struct FrameEnvironmentMap {
   bool valid = false;
 };
 
-namespace render_phases {
-  inline constexpr int32_t kPrepare = 100; // Cluster cull, HiZ cull reset/phase1
-  inline constexpr int32_t kShadow = 200; // Cascaded shadow maps
-  inline constexpr int32_t kGBuffer = 300; // Deferred G-Buffer / HiZ build / phase2
-  inline constexpr int32_t kPreLighting = 400; // GTAO, ContactShadows
-  inline constexpr int32_t kMainOpaque = 500; // Forward PBR / Deferred Lighting / RayTrace
-  inline constexpr int32_t kSkybox = 600; // Skybox
-  // Transparent PBR, Effects3d, Gizmos3d, and custom materials.
-  inline constexpr int32_t kTransparent = 700;
-  inline constexpr int32_t kPostLighting = 800; // SSR, SSGI, TAA
-  inline constexpr int32_t kPostProcess = 900; // Bloom, Tonemap
-  inline constexpr int32_t kUiOverlay = 1000; // UI & Debug Overlay
-} // namespace render_phases
+struct SceneTargets {
+  ImageId hdr_color = INVALID_IMAGE_ID;
+  ImageId main_depth = INVALID_IMAGE_ID;
+  ImageId msaa_color = INVALID_IMAGE_ID;
+  ImageId g_albedo = INVALID_IMAGE_ID;
+  ImageId g_normal = INVALID_IMAGE_ID;
+  ImageId g_material = INVALID_IMAGE_ID;
+  ImageId ao_raw = INVALID_IMAGE_ID;
+  ImageId ao_filtered = INVALID_IMAGE_ID;
+  ImageId contact_shadow = INVALID_IMAGE_ID;
+  ImageId ssr_raw = INVALID_IMAGE_ID;
+  ImageId ssgi_raw = INVALID_IMAGE_ID;
+  ImageId final_color = INVALID_IMAGE_ID;
 
-namespace graph_slots {
-  inline constexpr std::string_view kHdrColor = "scene.main_color";
-  inline constexpr std::string_view kMainDepth = "scene.main_depth";
-  inline constexpr std::string_view kMsaaColor = "scene.msaa_color";
-  inline constexpr std::string_view kGBufferAlbedo = "scene.g_albedo";
-  inline constexpr std::string_view kGBufferNormal = "scene.g_normal";
-  inline constexpr std::string_view kGBufferMaterial = "scene.g_material";
-  inline constexpr std::string_view kAoRaw = "scene.ao.raw";
-  inline constexpr std::string_view kAoFiltered = "scene.ao.filtered";
-  inline constexpr std::string_view kContactShadow = "scene.contact_shadows";
-  inline constexpr std::string_view kHiZPrefix = "scene.hiz.";
-  inline constexpr std::string_view kHiZ0 = "scene.hiz.0";
-  inline constexpr std::string_view kHiZ1 = "scene.hiz.1";
-  inline constexpr std::string_view kSsrRaw = "scene.ssr.raw";
-  inline constexpr std::string_view kSsgiRaw = "scene.ssgi.raw";
-  inline constexpr std::string_view kPostOutput = "scene.final_color";
-} // namespace graph_slots
+  std::vector<ImageId> shadow_maps;
+  std::vector<ImageId> hiz;
+  std::vector<ImageId> hiz_prev;
+
+  std::vector<BufferId> clustered_lights;
+  BufferId cluster_grid = INVALID_BUFFER_ID;
+  BufferId cluster_indices = INVALID_BUFFER_ID;
+  std::vector<BufferId> hiz_cull_buffers;
+
+  PassId main_pass = INVALID_PASS_ID;
+  PassId main_phase2_pass = INVALID_PASS_ID;
+  PassId deferred_lighting_pass = INVALID_PASS_ID;
+  PassId skybox_pass = INVALID_PASS_ID;
+  PassId transparent_pass = INVALID_PASS_ID;
+  PassId hiz_cull_phase1_pass = INVALID_PASS_ID;
+  PassId hiz_cull_phase2_pass = INVALID_PASS_ID;
+
+  std::vector<PassId> hiz_passes;
+  std::vector<PassId> shadow_passes;
+
+  PassId effects_3d_pass = INVALID_PASS_ID;
+  PassId contact_shadows_pass = INVALID_PASS_ID;
+  PassId gtao_pass = INVALID_PASS_ID;
+  PassId gtao_blur_pass = INVALID_PASS_ID;
+  PassId taa_resolve_pass = INVALID_PASS_ID;
+  PassId taa_copy_history_pass = INVALID_PASS_ID;
+  PassId ssr_rt_fallback_pass = INVALID_PASS_ID;
+  PassId ssgi_rt_fallback_pass = INVALID_PASS_ID;
+  PassId ssr_trace_pass = INVALID_PASS_ID;
+  PassId ssr_denoise_pass = INVALID_PASS_ID;
+  PassId ssr_composite_pass = INVALID_PASS_ID;
+  PassId ssgi_trace_pass = INVALID_PASS_ID;
+  PassId ssgi_denoise_pass = INVALID_PASS_ID;
+  PassId ssgi_composite_pass = INVALID_PASS_ID;
+  PassId bloom_prefilter_pass = INVALID_PASS_ID;
+};
 
 } // namespace hierro

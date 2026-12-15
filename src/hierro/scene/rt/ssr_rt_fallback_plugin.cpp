@@ -74,28 +74,24 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
           return hierro::Ok();
         }
         auto& graph = render->graph();
-        const auto raw = graph.find_image(std::string(graph_slots::kSsrRaw));
-        const auto hiz = graph.find_image(std::string(graph_slots::kHiZ0));
-        if (!raw || !hiz) {
-          std::string reason = "ssr_rt_fallback skipped:";
-          if (!raw) {
-            reason += std::string(" missing ") + std::string(graph_slots::kSsrRaw);
-          }
-          if (!hiz) {
-            reason += std::string(" missing ") + std::string(graph_slots::kHiZ0);
-          }
+        auto& targets = world.ensure_resource<SceneTargets>();
+        const auto raw = targets.ssr_raw;
+        const auto hiz = targets.hiz.empty() ? INVALID_IMAGE_ID : targets.hiz[0];
+        if (raw == INVALID_IMAGE_ID || hiz == INVALID_IMAGE_ID) {
+          std::string reason = "ssr_rt_fallback skipped: missing SSR trace or Hi-Z target";
           graph.add_diagnostic(std::move(reason));
           return hierro::Ok();
         }
-        const auto normal = graph.find_image(std::string(graph_slots::kGBufferNormal));
+        const auto normal = targets.g_normal;
         const auto merged = graph.add_storage_target_scaled(Format::eR16G16B16A16F, 2);
-        graph.bind_image(std::string(graph_slots::kSsrRaw), merged);
+        targets.ssr_raw = merged;
 
         auto& pass = graph.add_pass("ssr_rt_fallback");
         pass.set_phase(render_phases::kPostLighting);
-        pass.read(*raw, *hiz);
-        if (normal) {
-          pass.read(*normal);
+        targets.ssr_rt_fallback_pass = pass.id();
+        pass.read(raw, hiz);
+        if (normal != INVALID_IMAGE_ID) {
+          pass.read(normal);
         }
         pass.write(merged);
         HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.sw_shader_path));
@@ -113,7 +109,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
 
         auto* world_ptr = &world;
         pass.on_execute(
-          [this, world_ptr, raw = *raw, hiz = *hiz, normal, merged, hardware_pipeline](
+          [this, world_ptr, raw, hiz, normal, merged, hardware_pipeline](
             RenderContext& ctx
           ) -> hierro::Status {
             auto* data = world_ptr->try_resource<SceneRayTracingData>();
@@ -151,7 +147,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
               ),
               glm::vec4(
                 settings->trace_shadows ? 1.f : 0.f,
-                normal ? 1.f : 0.f,
+                normal != INVALID_IMAGE_ID ? 1.f : 0.f,
                 ssr_settings ? ssr_settings->max_roughness : 0.65f,
                 0.f
               ),

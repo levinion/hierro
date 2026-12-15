@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <string>
 #include <utility>
+#include "hierro/scene2d/render_targets_2d.hpp"
 
 namespace hierro {
 namespace {
@@ -90,16 +91,14 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
     const auto* settings = active_post_process(world);
     const bool enabled = settings && settings->enabled;
     const bool bloom = enabled && settings->enable_bloom;
-    for (const std::string_view name : {
-           "post2d_bloom_prefilter",
-           "post2d_bloom_x",
-           "post2d_bloom_y",
-         }) {
-      if (auto* pass = render->graph().find_pass(name); pass) {
+    auto& graph = render->graph();
+    const auto& targets = world.ensure_resource<Scene2dTargets>();
+    for (const auto id : targets.bloom_passes) {
+      if (auto* pass = graph.pass(id); pass) {
         pass->set_enabled(bloom);
       }
     }
-    if (auto* composite = render->graph().find_pass("post2d_composite"); composite) {
+    if (auto* composite = graph.pass(targets.post_composite_pass); composite) {
       composite->set_enabled(enabled);
     }
   });
@@ -109,19 +108,25 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto hdr = graph.find_image(this->config_.hdr_image_name);
-    if (!hdr) {
-      graph.add_diagnostic("post_process_2d skipped: missing " + this->config_.hdr_image_name);
+    auto& targets = world.ensure_resource<Scene2dTargets>();
+    const auto hdr = targets.hdr_color;
+    if (hdr == INVALID_IMAGE_ID) {
+      graph.add_diagnostic("post_process_2d skipped: missing scene2d color target");
       return hierro::Ok();
     }
-    if (this->config_.target != SWAPCHAIN_ID && *hdr == this->config_.target) {
+    if (this->config_.target != SWAPCHAIN_ID && hdr == this->config_.target) {
       graph.add_diagnostic("post_process_2d skipped: input and output targets are the same");
       return hierro::Ok();
     }
     if (this->config_.target != SWAPCHAIN_ID) {
       graph.export_image(this->config_.target);
-      graph.bind_image(this->config_.output_color_name, this->config_.target);
     }
+    targets.final_color = this->config_.target;
+    targets.bloom_passes.clear();
+    auto& outputs = world.ensure_resource<RenderOutputs>();
+    outputs.scene_color = this->config_.target != SWAPCHAIN_ID
+      ? this->config_.target
+      : targets.hdr_color;
 
     const auto bloom_a = graph.add_color_target_scaled(Format::eR16G16B16A16F, 2);
     const auto bloom_b = graph.add_color_target_scaled(Format::eR16G16B16A16F, 2);
@@ -131,7 +136,11 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
     const auto add_bloom_pass =
       [&](std::string name, ImageId source, ImageId destination, uint32_t mode, uint32_t divisor)
       -> hierro::Status {
-      auto& pass = graph.add_pass(std::move(name));
+      auto& pass = graph.add_pass(name);
+      targets.bloom_passes.push_back(pass.id());
+      if (name == "post2d_bloom_prefilter") {
+        targets.bloom_prefilter_pass = pass.id();
+      }
       pass.read(source);
       pass.write_color(ColorAttachment { destination, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
       HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
@@ -161,12 +170,13 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
       return hierro::Ok();
     };
 
-    HIERRO_RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_prefilter", *hdr, bloom_a, 0, 1));
+    HIERRO_RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_prefilter", hdr, bloom_a, 0, 1));
     HIERRO_RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_x", bloom_a, bloom_b, 1, 2));
     HIERRO_RETURN_IF_ERROR(add_bloom_pass("post2d_bloom_y", bloom_b, bloom_c, 2, 2));
 
     auto& composite = graph.add_pass("post2d_composite");
-    composite.read(*hdr);
+    targets.post_composite_pass = composite.id();
+    composite.read(hdr);
     composite.read(bloom_c);
     if (this->config_.target == SWAPCHAIN_ID) {
       composite.write_color(
@@ -182,25 +192,20 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
     const auto wire_hdr_writers = [&](Pass& dependent) {
-      for (const auto& info : graph.pass_infos()) {
-        if (
-          info.name == "sprite_2d" || info.name == "gizmos_2d"
-          || info.name.starts_with("material_2d_")
-        ) {
-          if (auto* writer = graph.find_pass(info.name); writer) {
-            dependent.after(*writer);
-          }
+      for (const auto id : targets.hdr_writers) {
+        if (auto* writer = graph.pass(id); writer) {
+          dependent.after(*writer);
         }
       }
     };
-    if (auto* prefilter = graph.find_pass("post2d_bloom_prefilter"); prefilter) {
+    if (auto* prefilter = graph.pass(targets.bloom_prefilter_pass); prefilter) {
       wire_hdr_writers(*prefilter);
     }
     wire_hdr_writers(composite);
 
     composite.set_enabled(false);
     composite.on_execute(
-      [world_ptr, hdr = *hdr, bloom = bloom_c](RenderContext& ctx) -> hierro::Status {
+      [world_ptr, hdr, bloom = bloom_c](RenderContext& ctx) -> hierro::Status {
         const auto* settings = active_post_process(*world_ptr);
         if (!settings) {
           return hierro::Ok();

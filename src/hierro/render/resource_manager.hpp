@@ -83,7 +83,7 @@ public:
   uint32_t ref_count(MeshHandle handle) const;
 
   hierro::StatusOr<BufferHandle> create_buffer(std::string_view name, BufferDesc desc);
-  BufferHandle find_buffer(std::string_view name) const;
+  BufferHandle lookup_buffer(std::string_view name) const;
   Buffer* get(BufferHandle handle) const;
   hierro::Status destroy(BufferHandle handle);
   void retain(BufferHandle handle);

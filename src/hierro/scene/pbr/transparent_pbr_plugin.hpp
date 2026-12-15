@@ -14,10 +14,6 @@ struct TransparentPbrSettings {
 
 struct TransparentPbrConfig {
   std::filesystem::path shader_path = "shaders/hierro_scene_mesh.spv";
-  std::string color_input_name = std::string(graph_slots::kHdrColor);
-  std::string depth_input_name = std::string(graph_slots::kMainDepth);
-  std::string msaa_color_name = std::string(graph_slots::kMsaaColor);
-  std::string shadow_input_prefix = "scene.shadow_map";
 };
 
 class TransparentPbrPlugin final: public Plugin {

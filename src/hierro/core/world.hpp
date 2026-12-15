@@ -203,13 +203,30 @@ public:
     }
   }
 
+  uint64_t change_tick() const {
+    return this->change_tick_;
+  }
+
+  uint64_t advance_change_tick() {
+    ++this->change_tick_;
+    return this->change_tick_;
+  }
+
+  void begin_frame_change_tracking() {
+    this->prev_frame_tick_ = this->current_frame_tick_;
+    this->current_frame_tick_ = this->change_tick_;
+    for (auto* tracker : this->change_trackers_) {
+      tracker->prune_removed(this->prev_frame_tick_);
+    }
+  }
+
   template<typename T>
   ChangeTracker<T>& enable_change_tracking() {
     using TrackerPtr = std::unique_ptr<ChangeTracker<T>>;
     if (auto* existing = this->try_resource<TrackerPtr>(); existing && *existing) {
       return **existing;
     }
-    auto tracker = std::make_unique<ChangeTracker<T>>(this->registry_);
+    auto tracker = std::make_unique<ChangeTracker<T>>(this->registry_, &this->change_tick_);
     tracker->on_dispose = [this](ChangeTrackerBase* value) {
       std::erase(this->change_trackers_, value);
     };
@@ -375,6 +392,9 @@ private:
 
   std::vector<ChangeTrackerBase*> change_trackers_;
   entt::registry registry_;
+  uint64_t change_tick_ = 1;
+  uint64_t current_frame_tick_ = 1;
+  uint64_t prev_frame_tick_ = 0;
 };
 
 // Lightweight, non-owning entity view. It only stores a World pointer and an
@@ -422,6 +442,14 @@ public:
   bool modify(Fn&& fn) {
     return this->valid()
       && this->world_->modify<T>(this->entity_, std::forward<Fn>(fn));
+  }
+
+  template<typename E>
+  EntityMut& trigger(const E& event) {
+    if (this->valid()) {
+      this->world_->trigger(this->entity_, event);
+    }
+    return *this;
   }
 
   template<typename... Components>

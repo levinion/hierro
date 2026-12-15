@@ -41,6 +41,10 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
+    auto& targets = world.ensure_resource<SceneTargets>();
+    auto& secondary_targets = world.ensure_resource<SecondaryCameraTargets>();
+    secondary_targets.targets.clear();
+    auto& outputs = world.ensure_resource<RenderOutputs>();
     auto* world_ptr = &world;
     for (const auto& spec : this->config_.targets) {
       if (spec.image_name.empty()) {
@@ -48,19 +52,21 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       }
       const auto color = graph.add_color_target(spec.format, spec.extent);
       const auto depth = graph.add_depth_target(Format::eD32Sfloat, spec.extent);
-      graph.bind_image(spec.image_name, color);
+      graph.set_debug_name(color, spec.image_name);
       graph.export_image(color);
+      secondary_targets.targets.push_back(SecondaryCameraTarget { spec.image_name, color });
+      outputs.ui_readable_images.push_back(color);
 
       std::array<ImageId, 4> shadow_maps {};
       std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
       uint32_t shadow_count = 0;
-      for (uint32_t i = 0; i < shadow_maps.size(); ++i) {
-        const auto shadow = graph.find_image("scene.shadow_map." + std::to_string(i));
-        if (!shadow) {
+      for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
+        const auto shadow = targets.shadow_maps[i];
+        if (shadow == INVALID_IMAGE_ID) {
           continue;
         }
-        shadow_maps[shadow_count++] = *shadow;
-        if (const auto extent = graph.image_extent(*shadow); extent && extent->width > 0) {
+        shadow_maps[shadow_count++] = shadow;
+        if (const auto extent = graph.image_extent(shadow); extent && extent->width > 0) {
           shadow_resolutions[i] = extent->width;
         }
       }

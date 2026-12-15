@@ -430,37 +430,41 @@ hierro::Status run_world_facade() {
 
   hierro::World tracked_world;
   auto& tracker = tracked_world.enable_change_tracking<FacadeTracked>();
+  hierro::ChangeCursor cursor;
   const auto tracked_entity = tracked_world.spawn();
-  tracker.clear();
+  tracked_world.advance_change_tick();
   tracked_world.emplace<FacadeTracked>(tracked_entity, 1);
   test::check(
-    tracker.added().contains(tracked_entity),
+    tracker.is_added(tracked_entity, cursor),
     "ChangeTracker observes World::emplace construction"
   );
   test::check(
-    tracker.changed().contains(tracked_entity),
+    tracker.is_changed(tracked_entity, cursor),
     "ChangeTracker observes World::emplace changes"
   );
-  tracker.clear();
+  tracker.advance(cursor);
+  tracked_world.advance_change_tick();
   tracked_world.emplace_or_replace<FacadeTracked>(tracked_entity, 2);
   test::check(
-    !tracker.added().contains(tracked_entity),
+    !tracker.is_added(tracked_entity, cursor),
     "World::emplace_or_replace does not re-add existing components"
   );
   test::check(
-    tracker.changed().contains(tracked_entity),
+    tracker.is_changed(tracked_entity, cursor),
     "ChangeTracker observes World::emplace_or_replace updates"
   );
-  tracker.clear();
+  tracker.advance(cursor);
+  tracked_world.advance_change_tick();
   tracked_world.remove<FacadeTracked>(tracked_entity);
   test::check(
-    tracker.removed().contains(tracked_entity),
+    tracker.any_removed_since(cursor),
     "ChangeTracker observes World::remove destruction"
   );
-  tracker.clear();
+  tracker.advance(cursor);
+  tracked_world.advance_change_tick();
   tracked_world.emplace_or_replace<FacadeTracked>(tracked_entity, 3);
   test::check(
-    tracker.added().contains(tracked_entity),
+    tracker.is_added(tracked_entity, cursor),
     "ChangeTracker observes World::emplace_or_replace construction"
   );
   return hierro::Ok();

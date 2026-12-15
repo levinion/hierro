@@ -141,27 +141,25 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     this->state_ = std::make_unique<State>();
     auto& graph = render->graph();
     auto& renderer = render->get_renderer();
-    const auto depth = graph.find_image(this->config_.depth_input_name);
-    if (!depth || graph.find_image(std::string(graph_slots::kMsaaColor)).has_value()) {
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto depth = targets.main_depth;
+    if (depth == INVALID_IMAGE_ID || targets.msaa_color != INVALID_IMAGE_ID) {
       graph.add_diagnostic(
-        !depth ? "hiz_culling skipped: missing " + std::string(graph_slots::kMainDepth)
-               : "hiz_culling skipped: MSAA is enabled"
+        depth == INVALID_IMAGE_ID ? "hiz_culling skipped: missing scene depth"
+                                  : "hiz_culling skipped: MSAA is enabled"
       );
       this->state_->available = false;
       world.ensure_resource<GpuIndirectDraws>().active = false;
       return hierro::Ok();
     }
+    if (targets.hiz.size() < kHiZLevels) {
+      graph.add_diagnostic("hiz_culling skipped: missing Hi-Z levels");
+      this->state_->available = false;
+      world.ensure_resource<GpuIndirectDraws>().active = false;
+      return hierro::Ok();
+    }
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
-      const auto hiz = graph.find_image(std::string(graph_slots::kHiZPrefix) + std::to_string(i));
-      if (!hiz) {
-        graph.add_diagnostic(
-          "hiz_culling skipped: missing " + std::string(graph_slots::kHiZPrefix) + std::to_string(i)
-        );
-        this->state_->available = false;
-        world.ensure_resource<GpuIndirectDraws>().active = false;
-        return hierro::Ok();
-      }
-      this->state_->hiz[i] = *hiz;
+      this->state_->hiz[i] = targets.hiz[i];
     }
 
     this->state_->max_draws = std::max(this->config_.max_draws, 1u);
@@ -226,9 +224,10 @@ hierro::Status HiZCullingPlugin::build(App& app) {
       )
     );
 
+    targets.hiz_cull_buffers.clear();
     const auto register_buffer = [&](std::string_view name, Buffer& buffer) {
       const auto id = graph.add_buffer(name, buffer);
-      graph.bind_buffer(name, id);
+      targets.hiz_cull_buffers.push_back(id);
       return id;
     };
     this->state_->objects_id = register_buffer("scene.hiz.objects", *this->state_->objects);
@@ -240,9 +239,14 @@ hierro::Status HiZCullingPlugin::build(App& app) {
       register_buffer("scene.hiz.phase1_visible", *this->state_->phase1_visible);
     this->state_->stats_id = register_buffer("scene.hiz.stats", *this->state_->stats);
 
+    targets.hiz_prev.clear();
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
       this->state_->hiz_prev[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, 2u << i);
-      graph.bind_image("scene.hiz.prev." + std::to_string(i), this->state_->hiz_prev[i]);
+      graph.set_debug_name(
+        this->state_->hiz_prev[i],
+        "scene.hiz.prev." + std::to_string(i)
+      );
+      targets.hiz_prev.push_back(this->state_->hiz_prev[i]);
       graph.export_image(this->state_->hiz_prev[i]);
     }
     graph.export_buffer(this->state_->stats_id);
@@ -273,6 +277,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
 
     auto& phase1 = graph.add_pass("hiz_cull_phase1");
     phase1.set_phase(render_phases::kPrepare);
+    targets.hiz_cull_phase1_pass = phase1.id();
     phase1.read_buffer(this->state_->objects_id, this->state_->stats_id);
     phase1.write_buffer(this->state_->phase1_id, this->state_->visible_id, this->state_->stats_id);
     for (const auto image : this->state_->hiz_prev) {
@@ -285,6 +290,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
 
     auto& phase2 = graph.add_pass("hiz_cull_phase2");
     phase2.set_phase(render_phases::kGBuffer);
+    targets.hiz_cull_phase2_pass = phase2.id();
     phase2.read_buffer(this->state_->objects_id, this->state_->visible_id);
     for (const auto image : this->state_->hiz) {
       phase2.read(image);
@@ -304,7 +310,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
       copy.set_phase(render_phases::kGBuffer);
     }
 
-    this->wire_main_renderer(graph);
+    this->wire_main_renderer(graph, targets);
     this->state_->available = true;
     return hierro::Ok();
   })
@@ -325,15 +331,11 @@ hierro::Status HiZCullingPlugin::build(App& app) {
   return hierro::Ok();
 }
 
-void HiZCullingPlugin::wire_main_renderer(RenderGraph& graph) {
-  auto* main_renderer = graph.find_pass("deferred_gbuffer");
-  auto* main_phase2 = graph.find_pass("deferred_gbuffer_phase2");
-  if (!main_renderer) {
-    main_renderer = graph.find_pass("mesh_render");
-    main_phase2 = graph.find_pass("mesh_render_phase2");
-  }
-  auto* phase1 = graph.find_pass("hiz_cull_phase1");
-  auto* hiz0 = graph.find_pass("hiz_0");
+void HiZCullingPlugin::wire_main_renderer(RenderGraph& graph, SceneTargets& targets) {
+  auto* main_renderer = graph.pass(targets.main_pass);
+  auto* main_phase2 = graph.pass(targets.main_phase2_pass);
+  auto* phase1 = graph.pass(targets.hiz_cull_phase1_pass);
+  auto* hiz0 = targets.hiz_passes.empty() ? nullptr : graph.pass(targets.hiz_passes[0]);
   if (main_renderer && phase1) {
     main_renderer->read_buffer(this->state_->phase1_id);
     main_renderer->after(*phase1);
@@ -341,35 +343,29 @@ void HiZCullingPlugin::wire_main_renderer(RenderGraph& graph) {
   if (!main_phase2) {
     return;
   }
-  if (
-    auto color = graph.find_image(std::string(graph_slots::kHdrColor));
-    color && *color != SWAPCHAIN_ID
-  ) {
-    graph.export_image(*color);
+  if (targets.hdr_color != INVALID_IMAGE_ID && targets.hdr_color != SWAPCHAIN_ID) {
+    graph.export_image(targets.hdr_color);
   }
   main_phase2->set_enabled(true);
   main_phase2->read_buffer(this->state_->phase2_id);
-  if (auto* phase2_compute = graph.find_pass("hiz_cull_phase2")) {
+  if (auto* phase2_compute = graph.pass(targets.hiz_cull_phase2_pass); phase2_compute) {
     main_phase2->after(*phase2_compute);
   }
-  for (const auto image : this->state_->hiz) {
+  for (const auto image : targets.hiz) {
     main_phase2->read(image);
   }
-  for (uint32_t i = 0; i < kHiZLevels; ++i) {
-    if (auto* level = graph.find_pass("hiz_" + std::to_string(i))) {
+  for (const auto id : targets.hiz_passes) {
+    if (auto* level = graph.pass(id); level) {
       main_phase2->after(*level);
     }
   }
-  if (auto* skybox = graph.find_pass("mesh_skybox")) {
+  if (auto* skybox = graph.pass(targets.skybox_pass); skybox) {
     if (hiz0) {
       skybox->after(*hiz0);
     }
   }
-  if (auto* lighting = graph.find_pass("deferred_lighting")) {
+  if (auto* lighting = graph.pass(targets.deferred_lighting_pass); lighting) {
     lighting->after(*main_phase2);
-  }
-  if (auto* transparent = graph.find_pass("transparent_pbr")) {
-    transparent->after(*main_phase2);
   }
 }
 

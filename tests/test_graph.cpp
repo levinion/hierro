@@ -1,5 +1,6 @@
 #include "hierro/hierro.hpp"
 #include "check.hpp"
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -103,19 +104,38 @@ hierro::Status run() {
   return hierro::Ok();
 }
 
-hierro::Status run_named_images() {
+hierro::Status run_debug_images() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   const auto zeta = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   const auto alpha = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  graph.bind_image("zeta", zeta);
-  graph.bind_image("alpha", alpha);
-  const auto images = graph.named_images();
+  graph.set_debug_name(zeta, "zeta");
+  graph.set_debug_name(alpha, "alpha");
+  const auto images = graph.debug_images();
   test::check(
     images.size() == 2 && images[0].name == "alpha" && images[0].id == alpha
       && images[1].name == "zeta" && images[1].id == zeta,
     "RenderGraph exposes named images in lexicographic order"
   );
+
+  auto& pass = graph.add_pass("debug_pass").write(alpha).on_execute(
+    [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); }
+  );
+  const auto id = pass.id();
+  test::check(id != hierro::INVALID_PASS_ID, "RenderGraph assigns PassId values");
+  test::check(graph.pass(id) == &pass, "RenderGraph resolves a PassId to its pass");
+  test::check(
+    graph.pass(hierro::INVALID_PASS_ID) == nullptr,
+    "invalid PassId has no pass"
+  );
+  const hierro::RenderGraph& const_graph = graph;
+  test::check(const_graph.pass(id) == &pass, "const RenderGraph resolves a PassId");
+  RETURN_IF_ERROR(renderer->render_frame());
+  const auto infos = graph.pass_infos();
+  const auto found = std::find_if(infos.begin(), infos.end(), [id](const auto& info) {
+    return info.id == id;
+  });
+  test::check(found != infos.end(), "PassInfo carries the stable PassId");
   return hierro::Ok();
 }
 
@@ -397,12 +417,22 @@ hierro::Status run_named_blackboard() {
   auto& graph = renderer->graph();
   auto fixed = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 24, 16 });
   auto dynamic = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  graph.bind_image("scene.color", fixed);
-  test::check(graph.find_image("scene.color") == fixed, "named image bindings resolve");
-  graph.bind_image("scene.color", dynamic);
-  test::check(graph.find_image("scene.color") == dynamic, "named image bindings can be replaced");
-  graph.bind_image("scene.color", hierro::INVALID_IMAGE_ID);
-  test::check(!graph.find_image("scene.color").has_value(), "invalid image binding unbinds");
+  graph.set_debug_name(fixed, "scene.color");
+  auto images = graph.debug_images();
+  test::check(
+    std::any_of(images.begin(), images.end(), [fixed](const auto& entry) {
+      return entry.id == fixed && entry.name == "scene.color";
+    }),
+    "set_debug_name assigns an inspector name"
+  );
+  graph.set_debug_name(fixed, "scene.color.renamed");
+  images = graph.debug_images();
+  test::check(
+    std::any_of(images.begin(), images.end(), [fixed](const auto& entry) {
+      return entry.id == fixed && entry.name == "scene.color.renamed";
+    }),
+    "set_debug_name replaces an inspector name"
+  );
   test::check(
     graph.image_extent(fixed) == hierro::Extent2D { 24, 16 },
     "fixed image extent is exposed"
@@ -418,10 +448,8 @@ hierro::Status run_named_blackboard() {
   );
 
   const hierro::BufferId buffer { 42 };
-  graph.bind_buffer("scene.buffer", buffer);
-  test::check(graph.find_buffer("scene.buffer") == buffer, "named buffer bindings resolve");
-  graph.bind_buffer("scene.buffer", hierro::INVALID_BUFFER_ID);
-  test::check(!graph.find_buffer("scene.buffer").has_value(), "invalid buffer binding unbinds");
+  graph.set_debug_name(buffer, "scene.buffer");
+  graph.set_debug_name(hierro::INVALID_BUFFER_ID, "ignored");
   return hierro::Ok();
 }
 
@@ -560,9 +588,9 @@ hierro::Status run_resource_cycle_diagnostics() {
   const auto ab = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   const auto ac = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   const auto bc = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
-  graph.bind_image("cycle.image_ab", ab);
-  graph.bind_image("cycle.image_ac", ac);
-  graph.bind_image("cycle.image_bc", bc);
+  graph.set_debug_name(ab, "cycle.image_ab");
+  graph.set_debug_name(ac, "cycle.image_ac");
+  graph.set_debug_name(bc, "cycle.image_bc");
 
   auto& a = graph.add_pass("cycle_a").write(ab).write(ac);
   graph.add_pass("cycle_c").read(ac).write(bc);
@@ -652,7 +680,7 @@ hierro::Status run_phase_explicit_ordering() {
 int suite_graph() {
   EXIT_IF_ERROR(run_auxiliary_pipeline());
   EXIT_IF_ERROR(run());
-  EXIT_IF_ERROR(run_named_images());
+  EXIT_IF_ERROR(run_debug_images());
   EXIT_IF_ERROR(run_storage_target_scaled());
   EXIT_IF_ERROR(run_copy_pass());
   EXIT_IF_ERROR(run_named_blackboard());

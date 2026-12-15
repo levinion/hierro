@@ -12,14 +12,7 @@ namespace {
   scene_internal::ScreenSpaceEffectConfig make_config(const SsgiConfig& source) {
     return {
       .pass_prefix = "ssgi",
-      .raw_image_name = std::string(graph_slots::kSsgiRaw),
-      .input_color_name = source.input_color_name,
-      .depth_input_name = source.depth_input_name,
-      .normal_input_name = source.normal_input_name,
-      .albedo_input_name = source.albedo_input_name,
-      .hiz_input_name = source.hiz_input_name,
-      .hiz_fallback_name = std::string(graph_slots::kHiZ0),
-      .output_color_name = source.output_color_name,
+      .ssgi = true,
       .color_format = source.color_format,
       .raw_divisor = 4,
       .trace_shader_path = source.trace_shader_path,

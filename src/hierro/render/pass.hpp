@@ -44,6 +44,10 @@ public:
 
   std::string name;
 
+  PassId id() const {
+    return this->id_;
+  }
+
   template<typename... T>
     requires(... && std::is_same_v<T, ImageId>)
   Pass& read(T... id) {
@@ -127,6 +131,8 @@ public:
 
 private:
   friend struct PassInternal;
+  friend class RenderGraph;
+  PassId id_ = INVALID_PASS_ID;
   void add_read(ImageId id);
   void add_write(ImageId id);
   void add_read_buffer(BufferId id);

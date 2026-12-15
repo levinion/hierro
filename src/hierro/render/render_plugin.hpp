@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/render/render_targets.hpp"
 #include "hierro/render/renderer.hpp"
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/render/texture_asset.hpp"

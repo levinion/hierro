@@ -82,8 +82,14 @@ namespace {
       if (!render) {
         return;
       }
-      if (const auto image = render->graph().find_image(name); image) {
-        this->ui_.graph_image(*image, width, height);
+      const auto images = render->graph().debug_images();
+      const auto found = std::find_if(
+        images.begin(),
+        images.end(),
+        [name](const RenderGraph::DebugImageEntry& entry) { return entry.name == name; }
+      );
+      if (found != images.end()) {
+        this->ui_.graph_image(found->id, width, height);
       }
     }
 
@@ -229,8 +235,8 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           active_writes.insert(pass.writes.begin(), pass.writes.end());
         }
       }
-      const auto images = graph.named_images();
-      std::vector<RenderGraph::NamedImageEntry> usable;
+      const auto images = graph.debug_images();
+      std::vector<RenderGraph::DebugImageEntry> usable;
       std::vector<std::string_view> items;
       usable.reserve(images.size());
       items.reserve(images.size());
@@ -257,11 +263,12 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         this->selected_image_ = usable[static_cast<size_t>(selected)].name;
       }
       ui.checkbox("Preview", this->preview_enabled_);
-      auto* preview_pass = graph.find_pass("ui_overlay");
+      const auto& outputs = world.ensure_resource<RenderOutputs>();
+      auto* preview_pass = graph.pass(outputs.ui_overlay_pass);
       const auto found = std::find_if(
         usable.begin(),
         usable.end(),
-        [this](const RenderGraph::NamedImageEntry& entry) {
+        [this](const RenderGraph::DebugImageEntry& entry) {
           return entry.name == this->selected_image_;
         }
       );

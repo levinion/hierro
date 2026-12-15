@@ -66,7 +66,6 @@ struct CascadedShadowConfig {
   bool debug_cascades = false;
   bool downscale_far_cascades = true;
   std::filesystem::path shader_path = "shaders/hierro_scene_shadow.spv";
-  std::string output_prefix = "scene.shadow_map";
 };
 
 FrameShadowCascades compute_shadow_cascades(

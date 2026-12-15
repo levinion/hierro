@@ -65,7 +65,8 @@ hierro::Status SkyboxPlugin::build(App& app) {
         const auto camera = scene_internal::find_primary_camera_entity(world);
         const auto* skybox =
           camera != entt::null ? world.registry().try_get<Skybox>(camera) : nullptr;
-        if (auto* pass = render->graph().find_pass("mesh_skybox"); pass) {
+        const auto& targets = world.ensure_resource<SceneTargets>();
+        if (auto* pass = render->graph().pass(targets.skybox_pass); pass) {
           pass->set_enabled(skybox && skybox->enabled);
         }
         return hierro::Ok();
@@ -78,31 +79,33 @@ hierro::Status SkyboxPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto color_target = graph.find_image(this->config_.color_target_name);
-    if (!color_target) {
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto color_target = targets.hdr_color;
+    if (color_target == INVALID_IMAGE_ID) {
       return hierro::Ok();
     }
-    const auto depth_target = graph.find_image(this->config_.depth_target_name);
-    const bool apply_tonemap = *color_target == SWAPCHAIN_ID;
+    const auto depth_target = targets.main_depth;
+    const bool apply_tonemap = color_target == SWAPCHAIN_ID;
     auto* world_ptr = &world;
 
-    const auto msaa_color = graph.find_image(std::string(graph_slots::kMsaaColor));
+    const auto msaa_color = targets.msaa_color;
     auto& skybox = graph.add_pass("mesh_skybox");
     skybox.set_phase(render_phases::kSkybox);
-    if (msaa_color) {
-      skybox.write_color(ColorAttachment { *msaa_color, LoadOp::eLoad, {}, *color_target });
+    targets.skybox_pass = skybox.id();
+    if (msaa_color != INVALID_IMAGE_ID) {
+      skybox.write_color(ColorAttachment { msaa_color, LoadOp::eLoad, {}, color_target });
     } else {
-      skybox.write_color(ColorAttachment { *color_target, LoadOp::eLoad, {} });
+      skybox.write_color(ColorAttachment { color_target, LoadOp::eLoad, {} });
     }
-    if (depth_target) {
-      skybox.write_depth(DepthAttachment { *depth_target, LoadOp::eLoad, 1.f, 0 });
+    if (depth_target != INVALID_IMAGE_ID) {
+      skybox.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
     }
     GraphicsPipelineState state {
       .cull_mode = CullMode::eNone,
       .depth_compare = CompareOp::eLessOrEqual,
-      .depth_test = depth_target.has_value(),
+      .depth_test = depth_target != INVALID_IMAGE_ID,
       .depth_write = false,
-      .samples = msaa_color ? graph.image_samples(*msaa_color) : SampleCount::e1,
+      .samples = msaa_color != INVALID_IMAGE_ID ? graph.image_samples(msaa_color) : SampleCount::e1,
     };
     HIERRO_RETURN_IF_ERROR(skybox.attach_pipeline(this->config_.shader_path, state));
     skybox.on_execute([world_ptr, apply_tonemap](RenderContext& ctx) -> hierro::Status {

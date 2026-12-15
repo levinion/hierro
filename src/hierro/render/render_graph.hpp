@@ -30,8 +30,9 @@ public:
   // RAW/WAR/WAW hazards retain declaration order unless after() overrides it;
   // an unpaired first read refers to initial or previous-frame contents.
   Pass& add_pass(std::string name);
-  // Finds a pass by name; returns nullptr when absent.
-  Pass* find_pass(std::string_view name);
+  // Looks up a pass by stable graph-assigned id.
+  Pass* pass(PassId id);
+  const Pass* pass(PassId id) const;
   // Hardware vkCmdCopyImage pass. Source and destination must have matching
   // format and extent; both must support transfer usage.
   Pass& add_copy_pass(std::string name, ImageId src, ImageId dst);
@@ -57,25 +58,22 @@ public:
   ImageId add_texture(std::string_view name, Texture& texture);
   hierro::StatusOr<ImageId> add_texture(std::string_view name, TextureHandle handle);
   // Imports an existing GPU texture into the graph as a read-only image.
-  ImageId import_texture(const Texture& texture, std::string_view name = {});
-  // Reuses an already registered image id, optionally exposing it through a
-  // named slot for cross-plugin consumers.
-  ImageId import_texture(ImageId id, std::string_view name = {});
+  ImageId import_texture(const Texture& texture, std::string_view debug_name = {});
+  // Reuses an already registered image id, optionally assigning a debug name.
+  ImageId import_texture(ImageId id, std::string_view debug_name = {});
   // Borrows a buffer for graph dependency/barrier tracking.
   BufferId add_buffer(std::string_view name, Buffer& buffer);
 
-  // Named blackboard bindings for cross-plugin dependencies.
-  void bind_image(std::string_view name, ImageId id);
-  std::optional<ImageId> find_image(std::string_view name) const;
+  void set_debug_name(ImageId id, std::string_view name);
+  void set_debug_name(BufferId id, std::string_view name);
 
-  struct NamedImageEntry {
+  struct DebugImageEntry {
     std::string name;
     ImageId id = INVALID_IMAGE_ID;
   };
 
-  std::vector<NamedImageEntry> named_images() const;
-  void bind_buffer(std::string_view name, BufferId id);
-  std::optional<BufferId> find_buffer(std::string_view name) const;
+  // Read-only inspector view of named graph images sorted deterministically.
+  std::vector<DebugImageEntry> debug_images() const;
   // Fixed-size targets expose their extent; dynamic/swapchain ids return nullopt.
   std::optional<hierro::Extent2D> image_extent(ImageId id) const;
   Format image_format(ImageId id) const;
@@ -94,6 +92,7 @@ public:
     bool enabled = true;
     bool culled = false;
     std::vector<ImageId> writes;
+    PassId id = INVALID_PASS_ID;
   };
 
   void add_diagnostic(std::string message);

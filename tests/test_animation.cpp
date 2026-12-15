@@ -484,9 +484,14 @@ hierro::Status run_secondary_camera_skinning() {
   RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  const auto pip_image = render->graph().find_image("camera.pip");
-  test::check(pip_image.has_value(), "secondary camera skinning publishes its RenderGraph image");
-  ASSIGN_OR_RETURN(auto opaque_pose, render->get_renderer().snapshot(*pip_image));
+  const auto& secondary_targets = app.world().resource<hierro::SecondaryCameraTargets>();
+  test::check(
+    !secondary_targets.targets.empty()
+      && secondary_targets.targets.front().color != hierro::INVALID_IMAGE_ID,
+    "secondary camera skinning publishes its typed render target"
+  );
+  const auto pip_image = secondary_targets.targets.front().color;
+  ASSIGN_OR_RETURN(auto opaque_pose, render->get_renderer().snapshot(pip_image));
 
   auto& player = app.world().registry().get<hierro::AnimationPlayer>(
     *app.world().registry().view<hierro::AnimationPlayer>().begin()
@@ -494,7 +499,7 @@ hierro::Status run_secondary_camera_skinning() {
   player.time = 0.f;
   player.playing = false;
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().snapshot(*pip_image));
+  ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().snapshot(pip_image));
   size_t changed_pixels = 0;
   for (size_t i = 0; i + 3 < opaque_pose.pixels.size(); i += 4) {
     if (
@@ -521,7 +526,7 @@ hierro::Status run_secondary_camera_skinning() {
     }
   }
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto blend_pose, render->get_renderer().snapshot(*pip_image));
+  ASSIGN_OR_RETURN(auto blend_pose, render->get_renderer().snapshot(pip_image));
   bool blend_non_black = false;
   for (size_t i = 0; i + 2 < blend_pose.pixels.size(); i += 4) {
     if (

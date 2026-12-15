@@ -23,7 +23,6 @@ class RenderContext;
 
 struct HiZCullingConfig {
   uint32_t max_draws = 8192;
-  std::string depth_input_name = std::string(graph_slots::kMainDepth);
   std::filesystem::path shader_path = "shaders/hierro_scene_hiz_cull.spv";
 };
 
@@ -38,7 +37,7 @@ public:
   hierro::Status build(App& app) override;
 
 private:
-  void wire_main_renderer(RenderGraph& graph);
+  void wire_main_renderer(RenderGraph& graph, SceneTargets& targets);
   hierro::Status update_objects(World& world);
   hierro::Status execute_cull(RenderContext& ctx, World& world, bool phase1);
   hierro::Status publish_stats(World& world);

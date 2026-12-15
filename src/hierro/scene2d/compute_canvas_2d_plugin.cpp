@@ -6,6 +6,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include <algorithm>
 #include <utility>
+#include "hierro/scene2d/render_targets_2d.hpp"
 
 namespace hierro {
 
@@ -46,7 +47,7 @@ hierro::Status ComputeCanvas2dPlugin::build(App& app) {
     }
     const uint32_t parity = static_cast<uint32_t>(state.frame_index & 1u);
     const ImageId output = state.images[parity];
-    render->graph().bind_image(this->config_.image_name, output);
+    world.ensure_resource<ComputeCanvas2dTargets>().current_output = output;
     if (state.passes[0]) {
       state.passes[0]->set_enabled(parity == 0u);
     }
@@ -82,12 +83,17 @@ hierro::Status ComputeCanvas2dPlugin::build(App& app) {
     state.images[1] = graph.add_storage_target(this->config_.format, extent);
     graph.export_image(state.images[0]);
     graph.export_image(state.images[1]);
-    graph.bind_image(this->config_.image_name, state.images[0]);
+    graph.set_debug_name(state.images[0], "scene2d.compute.a");
+    graph.set_debug_name(state.images[1], "scene2d.compute.b");
+    world.ensure_resource<ComputeCanvas2dTargets>().current_output = state.images[0];
+    auto& outputs = world.ensure_resource<RenderOutputs>();
+    outputs.ui_readable_images.push_back(state.images[0]);
+    outputs.ui_readable_images.push_back(state.images[1]);
 
     const auto add_pass = [&](uint32_t write_index) -> hierro::Status {
       const ImageId read_image = state.images[1u - write_index];
       const ImageId write_image = state.images[write_index];
-      auto& pass = graph.add_pass(this->config_.image_name + (write_index == 0u ? ".a" : ".b"));
+      auto& pass = graph.add_pass("scene2d.compute" + std::string(write_index == 0u ? ".a" : ".b"));
       pass.read(read_image);
       pass.write(write_image);
       HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.shader_path, this->config_.entry));

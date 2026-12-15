@@ -31,8 +31,6 @@ struct Gizmos3d {
 };
 
 struct Gizmos3dConfig {
-  std::string color_target_name = std::string(graph_slots::kHdrColor);
-  std::string depth_target_name = std::string(graph_slots::kMainDepth);
   std::filesystem::path shader_path = "shaders/hierro_gizmo_3d.spv";
 };
 

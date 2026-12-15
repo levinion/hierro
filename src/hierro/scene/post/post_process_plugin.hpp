@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <string>
+#include <vector>
 
 namespace hierro {
 
@@ -32,9 +33,7 @@ struct PostProcess {
 
 struct PostProcessConfig {
   bool enable_bloom = true;
-  std::string input_color_name = std::string(graph_slots::kHdrColor);
   ImageId output_target = SWAPCHAIN_ID;
-  std::string output_color_name = std::string(graph_slots::kPostOutput);
   std::filesystem::path bloom_shader_path = "shaders/hierro_scene_bloom.spv";
   std::filesystem::path tonemap_shader_path = "shaders/hierro_scene_tonemap.spv";
 };
@@ -49,6 +48,9 @@ public:
 
 private:
   PostProcessConfig config_;
+  std::vector<PassId> bloom_passes_;
+  PassId bloom_prefilter_pass_ = INVALID_PASS_ID;
+  PassId tonemap_pass_ = INVALID_PASS_ID;
 };
 
 } // namespace hierro

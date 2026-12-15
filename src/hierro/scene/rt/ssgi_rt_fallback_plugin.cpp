@@ -75,31 +75,28 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
           return hierro::Ok();
         }
         auto& graph = render->graph();
-        const auto raw = graph.find_image(std::string(graph_slots::kSsgiRaw));
-        const auto hiz = graph.find_image(std::string(graph_slots::kHiZ1));
-        const auto hiz_fallback = graph.find_image(std::string(graph_slots::kHiZ0));
-        if (!raw || (!hiz && !hiz_fallback)) {
-          std::string reason = "ssgi_rt_fallback skipped:";
-          if (!raw) {
-            reason += std::string(" missing ") + std::string(graph_slots::kSsgiRaw);
-          }
-          if (!hiz && !hiz_fallback) {
-            reason += std::string(" missing ") + std::string(graph_slots::kHiZ1) + " and "
-              + std::string(graph_slots::kHiZ0);
-          }
+        auto& targets = world.ensure_resource<SceneTargets>();
+        const auto raw = targets.ssgi_raw;
+        const ImageId hiz =
+          targets.hiz.size() > 1 ? targets.hiz[1] : INVALID_IMAGE_ID;
+        const ImageId hiz_fallback =
+          targets.hiz.empty() ? INVALID_IMAGE_ID : targets.hiz[0];
+        if (raw == INVALID_IMAGE_ID || (hiz == INVALID_IMAGE_ID && hiz_fallback == INVALID_IMAGE_ID)) {
+          std::string reason = "ssgi_rt_fallback skipped: missing SSGI trace or Hi-Z target";
           graph.add_diagnostic(std::move(reason));
           return hierro::Ok();
         }
-        const ImageId hiz_input = hiz ? *hiz : *hiz_fallback;
-        const auto normal = graph.find_image(std::string(graph_slots::kGBufferNormal));
+        const ImageId hiz_input = hiz != INVALID_IMAGE_ID ? hiz : hiz_fallback;
+        const auto normal = targets.g_normal;
         const auto merged = graph.add_storage_target_scaled(Format::eR16G16B16A16F, 4);
-        graph.bind_image(std::string(graph_slots::kSsgiRaw), merged);
+        targets.ssgi_raw = merged;
 
         auto& pass = graph.add_pass("ssgi_rt_fallback");
         pass.set_phase(render_phases::kPostLighting);
-        pass.read(*raw, hiz_input);
-        if (normal) {
-          pass.read(*normal);
+        targets.ssgi_rt_fallback_pass = pass.id();
+        pass.read(raw, hiz_input);
+        if (normal != INVALID_IMAGE_ID) {
+          pass.read(normal);
         }
         pass.write(merged);
         HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.sw_shader_path));
@@ -117,7 +114,7 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
 
         auto* world_ptr = &world;
         pass.on_execute(
-          [this, world_ptr, raw = *raw, hiz = hiz_input, normal, merged, hardware_pipeline](
+          [this, world_ptr, raw, hiz = hiz_input, normal, merged, hardware_pipeline](
             RenderContext& ctx
           ) -> hierro::Status {
             auto* data = world_ptr->try_resource<SceneRayTracingData>();
@@ -150,7 +147,7 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
                 settings->enabled ? 1.f : 0.f,
                 settings->debug_mask ? 1.f : 0.f
               ),
-              glm::vec4(settings->trace_shadows ? 1.f : 0.f, normal ? 1.f : 0.f, 0.f, 1.f),
+              glm::vec4(settings->trace_shadows ? 1.f : 0.f, normal != INVALID_IMAGE_ID ? 1.f : 0.f, 0.f, 1.f),
               settings->max_steps
             );
             return scene_internal::dispatch_rt_fallback(ctx, ubo, *data, raw, hiz, normal, merged);

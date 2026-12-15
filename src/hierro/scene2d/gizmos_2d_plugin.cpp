@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include "hierro/scene2d/render_targets_2d.hpp"
 
 namespace hierro {
 namespace {
@@ -85,13 +86,15 @@ hierro::Status Gizmos2dPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
+    auto& targets = world.ensure_resource<Scene2dTargets>();
     ImageId target = this->config_.target;
-    if (const auto hdr = graph.find_image("scene2d.hdr"); hdr) {
-      target = *hdr;
+    if (targets.hdr_color != INVALID_IMAGE_ID) {
+      target = targets.hdr_color;
     }
     auto& pass = graph.add_pass("gizmos_2d");
+    targets.hdr_writers.push_back(pass.id());
     pass.write_color(ColorAttachment { target, LoadOp::eLoad, {} });
-    if (auto* sprite_pass = graph.find_pass("sprite_2d"); sprite_pass) {
+    if (auto* sprite_pass = graph.pass(targets.sprite_pass); sprite_pass) {
       pass.after(*sprite_pass);
     }
     HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(

@@ -50,48 +50,57 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto color_target = graph.find_image(this->config_.color_input_name);
-    if (!color_target) {
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto color_target = targets.hdr_color;
+    if (color_target == INVALID_IMAGE_ID) {
       return hierro::Ok();
     }
-    const auto depth_target = graph.find_image(this->config_.depth_input_name);
-    const auto msaa_target = graph.find_image(this->config_.msaa_color_name);
-    const ImageId color_attachment = msaa_target ? *msaa_target : *color_target;
-    const ImageId resolve_target = msaa_target ? *color_target : INVALID_IMAGE_ID;
-    const SampleCount samples = msaa_target ? graph.image_samples(*msaa_target) : SampleCount::e1;
-    const bool apply_tonemap = *color_target == SWAPCHAIN_ID;
+    const auto depth_target = targets.main_depth;
+    const auto msaa_target = targets.msaa_color;
+    const ImageId color_attachment =
+      msaa_target != INVALID_IMAGE_ID ? msaa_target : color_target;
+    const ImageId resolve_target =
+      msaa_target != INVALID_IMAGE_ID ? color_target : INVALID_IMAGE_ID;
+    const SampleCount samples =
+      msaa_target != INVALID_IMAGE_ID ? graph.image_samples(msaa_target) : SampleCount::e1;
+    const bool apply_tonemap = color_target == SWAPCHAIN_ID;
 
     std::array<ImageId, 4> shadow_maps {};
     std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
     uint32_t shadow_count = 0;
-    for (uint32_t i = 0; i < shadow_maps.size(); ++i) {
-      const auto shadow =
-        graph.find_image(this->config_.shadow_input_prefix + "." + std::to_string(i));
-      if (!shadow) {
+    for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
+      const auto shadow = targets.shadow_maps[i];
+      if (shadow == INVALID_IMAGE_ID) {
         continue;
       }
-      shadow_maps[shadow_count++] = *shadow;
-      if (const auto extent = graph.image_extent(*shadow); extent && extent->width > 0) {
+      shadow_maps[shadow_count++] = shadow;
+      if (const auto extent = graph.image_extent(shadow); extent && extent->width > 0) {
         shadow_resolutions[i] = extent->width;
       }
     }
 
     auto& pass = graph.add_pass("transparent_pbr");
     pass.set_phase(render_phases::kTransparent);
+    targets.transparent_pass = pass.id();
+    if (auto* hiz_phase2 = graph.pass(targets.hiz_cull_phase2_pass); hiz_phase2) {
+      pass.after(*hiz_phase2);
+    }
     pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
-    if (depth_target) {
-      pass.write_depth(DepthAttachment { *depth_target, LoadOp::eLoad, 1.f, 0 });
+    if (depth_target != INVALID_IMAGE_ID) {
+      pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
     }
     for (uint32_t i = 0; i < shadow_count; ++i) {
       pass.read(shadow_maps[i]);
     }
-    const std::array<std::string_view, 5> cluster_buffer_names {
-      "scene.cluster_grid",     "scene.cluster_indices",  "scene.cluster_lights.0",
-      "scene.cluster_lights.1", "scene.cluster_lights.2",
-    };
-    for (const auto name : cluster_buffer_names) {
-      if (const auto buffer = graph.find_buffer(name)) {
-        pass.read_buffer(*buffer);
+    if (targets.cluster_grid != INVALID_BUFFER_ID) {
+      pass.read_buffer(targets.cluster_grid);
+    }
+    if (targets.cluster_indices != INVALID_BUFFER_ID) {
+      pass.read_buffer(targets.cluster_indices);
+    }
+    for (const auto buffer : targets.clustered_lights) {
+      if (buffer != INVALID_BUFFER_ID) {
+        pass.read_buffer(buffer);
       }
     }
 
@@ -100,7 +109,7 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
         .depth_compare = CompareOp::eLessOrEqual,
-        .depth_test = depth_target.has_value(),
+        .depth_test = depth_target != INVALID_IMAGE_ID,
         .depth_write = false,
         .blend = BlendMode::eAlpha,
         .samples = samples,

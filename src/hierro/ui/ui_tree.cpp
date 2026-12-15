@@ -150,15 +150,12 @@ namespace {
     }
     if (
       const auto* graph_image = registry.try_get<UiGraphImage>(entity);
-      graph_image && !graph_image->image_name.empty()
+      graph_image && graph_image->image != INVALID_IMAGE_ID
     ) {
       auto* render = world.try_resource<RenderDevice>();
       if (render) {
-        const auto image = render->graph().find_image(graph_image->image_name);
-        if (image) {
-          if (const auto extent = render->graph().image_extent(*image); extent) {
-            result = glm::max(result, glm::vec2(float(extent->width), float(extent->height)));
-          }
+        if (const auto extent = render->graph().image_extent(graph_image->image); extent) {
+          result = glm::max(result, glm::vec2(float(extent->width), float(extent->height)));
         }
       }
     }
@@ -503,14 +500,9 @@ namespace {
     }
     if (
       const auto* graph_image = context.registry.try_get<UiGraphImage>(entity);
-      graph_image && !graph_image->image_name.empty()
+      graph_image && graph_image->image != INVALID_IMAGE_ID
     ) {
-      auto* render = context.world.try_resource<RenderDevice>();
-      if (render) {
-        if (const auto image = render->graph().find_image(graph_image->image_name); image) {
-          builder.add_graph_image(rect, *image, radii, graph_image->tint);
-        }
-      }
+      builder.add_graph_image(rect, graph_image->image, radii, graph_image->tint);
     }
     if (const auto* text = context.registry.try_get<UiText>(entity); text) {
       const auto* font = resolve_font(context.world, *text);

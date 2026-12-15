@@ -447,7 +447,8 @@ hierro::Status Effects3dPlugin::build(App& app) {
         if (!camera || !camera->valid) {
           ribbons.clear_transient();
           if (auto* render = world.try_resource<RenderDevice>(); render) {
-            if (auto* pass = render->graph().find_pass("effects_3d"); pass) {
+            const auto& targets = world.ensure_resource<SceneTargets>();
+            if (auto* pass = render->graph().pass(targets.effects_3d_pass); pass) {
               pass->set_enabled(false);
             }
           }
@@ -491,7 +492,8 @@ hierro::Status Effects3dPlugin::build(App& app) {
         stats.ribbon_draws =
           (state.alpha_ribbons.empty() ? 0u : 1u) + (state.additive_ribbons.empty() ? 0u : 1u);
         if (auto* render = world.try_resource<RenderDevice>(); render) {
-          if (auto* pass = render->graph().find_pass("effects_3d"); pass) {
+          const auto& targets = world.ensure_resource<SceneTargets>();
+          if (auto* pass = render->graph().pass(targets.effects_3d_pass); pass) {
             pass->set_enabled(
               !state.alpha_particles.empty() || !state.additive_particles.empty()
               || !state.alpha_ribbons.empty() || !state.additive_ribbons.empty()
@@ -509,27 +511,32 @@ hierro::Status Effects3dPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    const auto color_target = graph.find_image(graph_slots::kHdrColor);
-    if (!color_target) {
-      graph.add_diagnostic("effects_3d skipped: missing " + std::string(graph_slots::kHdrColor));
+    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto color_target = targets.hdr_color;
+    if (color_target == INVALID_IMAGE_ID) {
+      graph.add_diagnostic("effects_3d skipped: missing scene color target");
       return hierro::Ok();
     }
-    const auto depth_target = graph.find_image(graph_slots::kMainDepth);
-    const auto msaa_target = graph.find_image(graph_slots::kMsaaColor);
-    const ImageId color_attachment = msaa_target ? *msaa_target : *color_target;
-    const ImageId resolve_target = msaa_target ? *color_target : INVALID_IMAGE_ID;
-    const SampleCount samples = msaa_target ? graph.image_samples(*msaa_target) : SampleCount::e1;
+    const auto depth_target = targets.main_depth;
+    const auto msaa_target = targets.msaa_color;
+    const ImageId color_attachment =
+      msaa_target != INVALID_IMAGE_ID ? msaa_target : color_target;
+    const ImageId resolve_target =
+      msaa_target != INVALID_IMAGE_ID ? color_target : INVALID_IMAGE_ID;
+    const SampleCount samples =
+      msaa_target != INVALID_IMAGE_ID ? graph.image_samples(msaa_target) : SampleCount::e1;
 
     auto& pass = graph.add_pass("effects_3d");
     pass.set_phase(render_phases::kTransparent);
+    targets.effects_3d_pass = pass.id();
     pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
-    if (depth_target) {
-      pass.write_depth(DepthAttachment { *depth_target, LoadOp::eLoad, 1.f, 0 });
+    if (depth_target != INVALID_IMAGE_ID) {
+      pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
     }
     const GraphicsPipelineState base_state {
       .cull_mode = CullMode::eNone,
       .depth_compare = CompareOp::eLessOrEqual,
-      .depth_test = depth_target.has_value(),
+      .depth_test = depth_target != INVALID_IMAGE_ID,
       .depth_write = false,
       .blend = BlendMode::eAlpha,
       .samples = samples,
@@ -544,7 +551,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
         GraphicsPipelineState {
           .cull_mode = CullMode::eNone,
           .depth_compare = CompareOp::eLessOrEqual,
-          .depth_test = depth_target.has_value(),
+          .depth_test = depth_target != INVALID_IMAGE_ID,
           .depth_write = false,
           .blend = BlendMode::eAdditive,
           .samples = samples,
@@ -561,7 +568,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
         GraphicsPipelineState {
           .cull_mode = CullMode::eNone,
           .depth_compare = CompareOp::eLessOrEqual,
-          .depth_test = depth_target.has_value(),
+          .depth_test = depth_target != INVALID_IMAGE_ID,
           .depth_write = false,
           .blend = BlendMode::eAdditive,
           .samples = samples,

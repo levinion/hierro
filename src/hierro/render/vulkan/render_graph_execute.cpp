@@ -352,20 +352,26 @@ const RenderGraph::Impl& RenderGraphInternal::get(const RenderGraph& graph) {
   return *graph.impl_;
 }
 
-std::vector<RenderGraph::NamedImageEntry> RenderGraph::named_images() const {
-  return this->impl_->named_images();
+std::vector<RenderGraph::DebugImageEntry> RenderGraph::debug_images() const {
+  return this->impl_->debug_images();
 }
 
-Pass* RenderGraph::find_pass(std::string_view name) {
-  return this->impl_->find_pass(name);
+Pass* RenderGraph::pass(PassId id) {
+  return this->impl_->pass(id);
+}
+
+const Pass* RenderGraph::pass(PassId id) const {
+  return this->impl_->pass(id);
 }
 
 Pass& RenderGraph::add_pass(std::string name) {
-  return this->impl_->add_pass(std::move(name));
+  auto& pass = this->impl_->add_pass(std::move(name));
+  pass.id_ = PassId { static_cast<uint32_t>(this->impl_->passes_.size()) };
+  return pass;
 }
 
 Pass& RenderGraph::add_copy_pass(std::string name, ImageId src, ImageId dst) {
-  auto& pass = this->impl_->add_pass(std::move(name));
+  auto& pass = this->add_pass(std::move(name));
   auto& impl = PassInternal::get(pass);
   impl.is_copy = true;
   impl.copy_src = src;
@@ -432,9 +438,9 @@ ImageId RenderGraph::import_texture(const Texture& texture, std::string_view nam
   return this->impl_->add_texture(name, const_cast<Texture&>(texture));
 }
 
-ImageId RenderGraph::import_texture(ImageId id, std::string_view name) {
-  if (!name.empty()) {
-    this->bind_image(name, id);
+ImageId RenderGraph::import_texture(ImageId id, std::string_view debug_name) {
+  if (!debug_name.empty()) {
+    this->set_debug_name(id, debug_name);
   }
   return id;
 }
@@ -443,20 +449,12 @@ BufferId RenderGraph::add_buffer(std::string_view name, Buffer& buffer) {
   return this->impl_->add_buffer(name, buffer);
 }
 
-void RenderGraph::bind_image(std::string_view name, ImageId id) {
-  this->impl_->bind_image(name, id);
+void RenderGraph::set_debug_name(ImageId id, std::string_view name) {
+  this->impl_->set_debug_name(id, name);
 }
 
-std::optional<ImageId> RenderGraph::find_image(std::string_view name) const {
-  return this->impl_->find_image(name);
-}
-
-void RenderGraph::bind_buffer(std::string_view name, BufferId id) {
-  this->impl_->bind_buffer(name, id);
-}
-
-std::optional<BufferId> RenderGraph::find_buffer(std::string_view name) const {
-  return this->impl_->find_buffer(name);
+void RenderGraph::set_debug_name(BufferId id, std::string_view name) {
+  this->impl_->set_debug_name(id, name);
 }
 
 std::optional<hierro::Extent2D> RenderGraph::image_extent(ImageId id) const {

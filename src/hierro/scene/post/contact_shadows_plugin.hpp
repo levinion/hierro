@@ -23,9 +23,6 @@ struct ContactShadows {
 };
 
 struct ContactShadowsConfig {
-  std::string depth_input_name = std::string(graph_slots::kMainDepth);
-  std::string normal_input_name = std::string(graph_slots::kGBufferNormal);
-  std::string output_name = std::string(graph_slots::kContactShadow);
   Format shadow_format = Format::eR8Unorm;
   std::filesystem::path shader_path = "shaders/hierro_scene_contact_shadows.spv";
 };

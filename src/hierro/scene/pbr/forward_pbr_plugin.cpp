@@ -36,18 +36,18 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
+    auto& targets = world.ensure_resource<SceneTargets>();
     auto* world_ptr = &world;
     std::array<ImageId, 4> shadow_maps {};
     std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
     uint32_t shadow_cascade_count = 0;
-    for (uint32_t i = 0; i < shadow_maps.size(); ++i) {
-      const auto shadow =
-        graph.find_image(this->config_.shadow_input_prefix + "." + std::to_string(i));
-      if (!shadow) {
+    for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
+      const auto shadow = targets.shadow_maps[i];
+      if (shadow == INVALID_IMAGE_ID) {
         continue;
       }
-      shadow_maps[shadow_cascade_count++] = *shadow;
-      if (const auto extent = graph.image_extent(*shadow); extent && extent->width > 0) {
+      shadow_maps[shadow_cascade_count++] = shadow;
+      if (const auto extent = graph.image_extent(shadow); extent && extent->width > 0) {
         shadow_resolutions[i] = extent->width;
       }
     }
@@ -81,14 +81,15 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
 
     auto& pass = graph.add_pass("mesh_render");
     pass.set_phase(render_phases::kMainOpaque);
-    const std::array<std::string_view, 5> cluster_buffer_names { "scene.cluster_grid",
-                                                                 "scene.cluster_indices",
-                                                                 "scene.cluster_lights.0",
-                                                                 "scene.cluster_lights.1",
-                                                                 "scene.cluster_lights.2" };
-    for (const auto name : cluster_buffer_names) {
-      if (const auto buffer = graph.find_buffer(name)) {
-        pass.read_buffer(*buffer);
+    if (targets.cluster_grid != INVALID_BUFFER_ID) {
+      pass.read_buffer(targets.cluster_grid);
+    }
+    if (targets.cluster_indices != INVALID_BUFFER_ID) {
+      pass.read_buffer(targets.cluster_indices);
+    }
+    for (const auto buffer : targets.clustered_lights) {
+      if (buffer != INVALID_BUFFER_ID) {
+        pass.read_buffer(buffer);
       }
     }
     const ImageId pass_color = actual_samples != SampleCount::e1 ? msaa_color : color_target;
@@ -106,13 +107,12 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
       pass.read(shadow_maps[i]);
     }
-    graph.bind_image(this->config_.color_output_name, color_target);
-    if (depth != INVALID_IMAGE_ID) {
-      graph.bind_image(this->config_.depth_output_name, depth);
-    }
-    if (msaa_color != INVALID_IMAGE_ID) {
-      graph.bind_image(std::string(graph_slots::kMsaaColor), msaa_color);
-    }
+    targets.hdr_color = color_target;
+    targets.main_depth = depth;
+    targets.msaa_color = msaa_color;
+    targets.main_pass = pass.id();
+    auto& outputs = world.ensure_resource<RenderOutputs>();
+    outputs.scene_color = color_target;
     HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
@@ -135,6 +135,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
 
     auto& phase2 = graph.add_pass("mesh_render_phase2");
     phase2.set_phase(render_phases::kMainOpaque);
+    targets.main_phase2_pass = phase2.id();
     phase2.write_color(
       ColorAttachment {
         pass_color,

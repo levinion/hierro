@@ -11,7 +11,6 @@
 namespace hierro {
 
 struct ComputeCanvas2dConfig {
-  std::string image_name = "scene2d.compute";
   Extent2D extent { 256, 256 };
   Format format = Format::eR16G16B16A16F;
   std::filesystem::path shader_path;
