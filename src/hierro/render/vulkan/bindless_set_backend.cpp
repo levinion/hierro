@@ -72,8 +72,8 @@ namespace {
     uint32_t resource_descriptor_limit_ = 2048;
     uint32_t sampler_descriptor_limit_ = 16;
     uint32_t sampler_index_ = 0;
-    SlotPool resource_slots_;
-    SlotPool tlas_slots_;
+    DescriptorSlotPool resource_slots_;
+    DescriptorSlotPool tlas_slots_;
   };
 
   hierro::Status BindlessSetBackend::init() {

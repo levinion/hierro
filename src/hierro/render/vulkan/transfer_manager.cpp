@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
@@ -101,6 +102,163 @@ namespace {
       return out;
     }
   };
+
+  // ---- shared barrier / copy builders -------------------------------------
+  inline vk::ImageSubresourceRange single_mip_color_range() {
+    return vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
+  }
+
+  vk::ImageMemoryBarrier2 make_image_barrier(
+    vk::Image image,
+    vk::ImageSubresourceRange range,
+    vk::ImageLayout old_layout,
+    vk::ImageLayout new_layout,
+    vk::PipelineStageFlags2 src_stage,
+    vk::AccessFlags2 src_access,
+    vk::PipelineStageFlags2 dst_stage,
+    vk::AccessFlags2 dst_access
+  ) {
+    return vk::ImageMemoryBarrier2()
+      .setImage(image)
+      .setSubresourceRange(range)
+      .setOldLayout(old_layout)
+      .setNewLayout(new_layout)
+      .setSrcStageMask(src_stage)
+      .setSrcAccessMask(src_access)
+      .setDstStageMask(dst_stage)
+      .setDstAccessMask(dst_access);
+  }
+
+  void emit_image_barrier(
+    vk::raii::CommandBuffer& command_buffer,
+    const vk::ImageMemoryBarrier2& barrier
+  ) {
+    command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+  }
+
+  void emit_image_barriers(
+    vk::raii::CommandBuffer& command_buffer,
+    std::span<const vk::ImageMemoryBarrier2> barriers
+  ) {
+    if (!barriers.empty()) {
+      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barriers));
+    }
+  }
+
+  void emit_buffer_barrier(
+    vk::raii::CommandBuffer& command_buffer,
+    const vk::BufferMemoryBarrier2& barrier
+  ) {
+    command_buffer.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(barrier));
+  }
+
+  vk::BufferImageCopy make_buffer_image_copy(
+    vk::DeviceSize buffer_offset,
+    uint32_t mip_level,
+    uint32_t base_array_layer,
+    vk::Offset3D image_offset,
+    vk::Extent3D image_extent
+  ) {
+    return vk::BufferImageCopy()
+      .setBufferOffset(buffer_offset)
+      .setBufferRowLength(0)
+      .setBufferImageHeight(0)
+      .setImageSubresource(
+        vk::ImageSubresourceLayers()
+          .setAspectMask(vk::ImageAspectFlagBits::eColor)
+          .setMipLevel(mip_level)
+          .setBaseArrayLayer(base_array_layer)
+          .setLayerCount(1)
+      )
+      .setImageOffset(image_offset)
+      .setImageExtent(image_extent);
+  }
+
+  vk::BufferMemoryBarrier2 make_host_read_barrier(
+    vk::Buffer buffer,
+    vk::DeviceSize offset,
+    vk::DeviceSize size
+  ) {
+    return vk::BufferMemoryBarrier2()
+      .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+      .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+      .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
+      .setBuffer(buffer)
+      .setOffset(offset)
+      .setSize(size);
+  }
+
+  vk::ImageMemoryBarrier2 make_acquire_transfer_dst(
+    vk::Image image,
+    vk::ImageSubresourceRange range
+  ) {
+    return make_image_barrier(
+      image,
+      range,
+      vk::ImageLayout::eShaderReadOnlyOptimal,
+      vk::ImageLayout::eTransferDstOptimal,
+      vk::PipelineStageFlagBits2::eAllCommands,
+      vk::AccessFlagBits2::eShaderRead,
+      vk::PipelineStageFlagBits2::eTransfer,
+      vk::AccessFlagBits2::eTransferWrite
+    );
+  }
+
+  vk::ImageMemoryBarrier2 make_release_transfer_dst(
+    vk::Image image,
+    vk::ImageSubresourceRange range
+  ) {
+    return make_image_barrier(
+      image,
+      range,
+      vk::ImageLayout::eTransferDstOptimal,
+      vk::ImageLayout::eShaderReadOnlyOptimal,
+      vk::PipelineStageFlagBits2::eTransfer,
+      vk::AccessFlagBits2::eTransferWrite,
+      vk::PipelineStageFlagBits2::eAllCommands,
+      vk::AccessFlagBits2::eShaderRead
+    );
+  }
+
+  // Shared validation for single-mip texture updates.
+  hierro::Status validate_texture_region_update(const Texture& texture, const char* what) {
+    const auto& impl = TextureInternal::get(texture);
+    if (!impl.image || impl.image->image == nullptr) {
+      return hierro::InvalidArgument(std::string(what) + ": texture has no image");
+    }
+    if (impl.image->image_view_info.subresourceRange.levelCount != 1) {
+      return hierro::InvalidArgument(
+        std::string(what) + ": only single-mip textures can be updated"
+      );
+    }
+    const auto& info = texture.info();
+    if (info.width == 0 || info.height == 0) {
+      return hierro::InvalidArgument(std::string(what) + ": texture has no recorded shape");
+    }
+    return hierro::Ok();
+  }
+
+  // Shared single-mip region upload: acquire (shader-read -> transfer-dst),
+  // copy every region from the staging buffer, then release back to
+  // shader-read.
+  hierro::Status record_texture_region_upload(
+    vk::raii::CommandBuffer& command_buffer,
+    vk::Buffer staging_buffer,
+    vk::Image image,
+    std::span<const vk::BufferImageCopy> copies
+  ) {
+    const auto range = single_mip_color_range();
+    emit_image_barrier(command_buffer, make_acquire_transfer_dst(image, range));
+    command_buffer.copyBufferToImage(
+      staging_buffer,
+      image,
+      vk::ImageLayout::eTransferDstOptimal,
+      copies
+    );
+    emit_image_barrier(command_buffer, make_release_transfer_dst(image, range));
+    return hierro::Ok();
+  }
 } // namespace
 
 hierro::StatusOr<TransferManager::StagingBuffer>
@@ -166,31 +324,25 @@ hierro::Status TransferManager::upload_buffer_to_image(
 
   return this->gpu_->submit_immediate(
     [&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
-      auto initialize =
-        vk::ImageMemoryBarrier2()
-          .setImage(image)
-          .setOldLayout(vk::ImageLayout::eUndefined)
-          .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
-          .setSrcAccessMask({})
-          .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
-          .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
-          .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-          .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 1 });
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(initialize));
+      const auto initialize = make_image_barrier(
+        image,
+        vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 1),
+        vk::ImageLayout::eUndefined,
+        vk::ImageLayout::eTransferDstOptimal,
+        vk::PipelineStageFlagBits2::eTopOfPipe,
+        {},
+        vk::PipelineStageFlagBits2::eTransfer,
+        vk::AccessFlagBits2::eTransferWrite
+      );
+      emit_image_barrier(command_buffer, initialize);
 
-      auto region = vk::BufferImageCopy()
-                      .setBufferOffset(0)
-                      .setBufferRowLength(0)
-                      .setBufferImageHeight(0)
-                      .setImageSubresource(
-                        vk::ImageSubresourceLayers()
-                          .setAspectMask(vk::ImageAspectFlagBits::eColor)
-                          .setMipLevel(0)
-                          .setBaseArrayLayer(0)
-                          .setLayerCount(1)
-                      )
-                      .setImageOffset({ 0, 0, 0 })
-                      .setImageExtent({ width, height, 1 });
+      const auto region = make_buffer_image_copy(
+        0,
+        0,
+        0,
+        vk::Offset3D(0, 0, 0),
+        vk::Extent3D(width, height, 1)
+      );
       command_buffer
         .copyBufferToImage(staging_buffer, image, vk::ImageLayout::eTransferDstOptimal, region);
 
@@ -201,21 +353,23 @@ hierro::Status TransferManager::upload_buffer_to_image(
                           vk::AccessFlags2 src_access,
                           vk::AccessFlags2 dst_access
                         ) {
-        const auto barrier =
-          vk::ImageMemoryBarrier2()
-            .setImage(image)
-            .setOldLayout(old_layout)
-            .setNewLayout(new_layout)
-            .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-            .setDstStageMask(
-              new_layout == vk::ImageLayout::eShaderReadOnlyOptimal
-                ? vk::PipelineStageFlagBits2::eAllCommands
-                : vk::PipelineStageFlagBits2::eTransfer
-            )
-            .setSrcAccessMask(src_access)
-            .setDstAccessMask(dst_access)
-            .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, level, 1, 0, 1 });
-        command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+        const vk::PipelineStageFlags2 dst_stage =
+          new_layout == vk::ImageLayout::eShaderReadOnlyOptimal
+          ? vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eAllCommands)
+          : vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eTransfer);
+        emit_image_barrier(
+          command_buffer,
+          make_image_barrier(
+            image,
+            vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, level, 1, 0, 1),
+            old_layout,
+            new_layout,
+            vk::PipelineStageFlagBits2::eTransfer,
+            src_access,
+            dst_stage,
+            dst_access
+          )
+        );
       };
 
       uint32_t mip_width = width;
@@ -369,16 +523,17 @@ hierro::Status TransferManager::upload_cubemap_image(
     [&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
       const auto full_range =
         vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 6);
-      const auto initialize = vk::ImageMemoryBarrier2()
-                                .setImage(image)
-                                .setOldLayout(vk::ImageLayout::eUndefined)
-                                .setNewLayout(vk::ImageLayout::eGeneral)
-                                .setSrcStageMask(vk::PipelineStageFlagBits2::eTopOfPipe)
-                                .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                                .setSrcAccessMask({})
-                                .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                                .setSubresourceRange(full_range);
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(initialize));
+      const auto initialize = make_image_barrier(
+        image,
+        full_range,
+        vk::ImageLayout::eUndefined,
+        vk::ImageLayout::eGeneral,
+        vk::PipelineStageFlagBits2::eTopOfPipe,
+        {},
+        vk::PipelineStageFlagBits2::eTransfer,
+        vk::AccessFlagBits2::eTransferWrite
+      );
+      emit_image_barrier(command_buffer, initialize);
 
       const vk::ClearColorValue clear {};
       const std::array<vk::ImageSubresourceRange, 1> full_ranges { full_range };
@@ -392,21 +547,13 @@ hierro::Status TransferManager::upload_cubemap_image(
       std::vector<vk::BufferImageCopy> regions;
       regions.reserve(copies.size());
       for (const auto& copy : copies) {
-        regions.push_back(
-          vk::BufferImageCopy()
-            .setBufferOffset(copy.offset)
-            .setBufferRowLength(0)
-            .setBufferImageHeight(0)
-            .setImageSubresource(
-              vk::ImageSubresourceLayers()
-                .setAspectMask(vk::ImageAspectFlagBits::eColor)
-                .setMipLevel(copy.level)
-                .setBaseArrayLayer(copy.face)
-                .setLayerCount(1)
-            )
-            .setImageOffset({ 0, 0, 0 })
-            .setImageExtent({ copy.extent, copy.extent, 1 })
-        );
+        regions.push_back(make_buffer_image_copy(
+          copy.offset,
+          copy.level,
+          copy.face,
+          vk::Offset3D(0, 0, 0),
+          vk::Extent3D(copy.extent, copy.extent, 1)
+        ));
       }
       if (!regions.empty()) {
         command_buffer.copyBufferToImage(
@@ -418,19 +565,19 @@ hierro::Status TransferManager::upload_cubemap_image(
       }
 
       const auto generation_barrier = [&]() {
-        const auto barrier = vk::ImageMemoryBarrier2()
-                               .setImage(image)
-                               .setOldLayout(vk::ImageLayout::eGeneral)
-                               .setNewLayout(vk::ImageLayout::eGeneral)
-                               .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                               .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                               .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                               .setDstAccessMask(
-                                 vk::AccessFlagBits2::eTransferRead
-                                 | vk::AccessFlagBits2::eTransferWrite
-                               )
-                               .setSubresourceRange(full_range);
-        command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+        emit_image_barrier(
+          command_buffer,
+          make_image_barrier(
+            image,
+            full_range,
+            vk::ImageLayout::eGeneral,
+            vk::ImageLayout::eGeneral,
+            vk::PipelineStageFlagBits2::eTransfer,
+            vk::AccessFlagBits2::eTransferWrite,
+            vk::PipelineStageFlagBits2::eTransfer,
+            vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eTransferWrite
+          )
+        );
       };
 
       if (!copies.empty()) {
@@ -482,76 +629,39 @@ hierro::Status TransferManager::upload_cubemap_image(
         }
       }
 
-      const auto release = vk::ImageMemoryBarrier2()
-                             .setImage(image)
-                             .setOldLayout(vk::ImageLayout::eGeneral)
-                             .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-                             .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                             .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-                             .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                             .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
-                             .setSubresourceRange(full_range);
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(release));
+      const auto release = make_image_barrier(
+        image,
+        full_range,
+        vk::ImageLayout::eGeneral,
+        vk::ImageLayout::eShaderReadOnlyOptimal,
+        vk::PipelineStageFlagBits2::eTransfer,
+        vk::AccessFlagBits2::eTransferWrite,
+        vk::PipelineStageFlagBits2::eAllCommands,
+        vk::AccessFlagBits2::eShaderRead
+      );
+      emit_image_barrier(command_buffer, release);
       return hierro::Ok();
     }
   );
 }
 
 hierro::Status TransferManager::update_texture(Texture& texture, vk::Buffer staging_buffer) {
+  HIERRO_RETURN_IF_ERROR(validate_texture_region_update(texture, "update_texture"));
   auto& impl = TextureInternal::get(texture);
-  if (!impl.image || impl.image->image == nullptr) {
-    return hierro::InvalidArgument("update_texture: texture has no image");
-  }
-  if (impl.image->image_view_info.subresourceRange.levelCount != 1) {
-    return hierro::InvalidArgument("update_texture: only single-mip textures can be updated");
-  }
   const auto& info = texture.info();
-  if (info.width == 0 || info.height == 0) {
-    return hierro::InvalidArgument("update_texture: texture has no recorded shape");
-  }
+  const std::array<vk::BufferImageCopy, 1> copies {
+    make_buffer_image_copy(
+      0,
+      0,
+      0,
+      vk::Offset3D(0, 0, 0),
+      vk::Extent3D(info.width, info.height, 1)
+    ),
+  };
+  const vk::Image image = impl.image->image;
   return this->gpu_->submit_immediate(
     [&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
-      const auto range = vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
-      const auto acquire = vk::ImageMemoryBarrier2()
-                             .setImage(impl.image->image)
-                             .setOldLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-                             .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
-                             .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-                             .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                             .setSrcAccessMask(vk::AccessFlagBits2::eShaderRead)
-                             .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                             .setSubresourceRange(range);
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(acquire));
-      const auto region = vk::BufferImageCopy()
-                            .setBufferOffset(0)
-                            .setBufferRowLength(0)
-                            .setBufferImageHeight(0)
-                            .setImageSubresource(
-                              vk::ImageSubresourceLayers()
-                                .setAspectMask(vk::ImageAspectFlagBits::eColor)
-                                .setMipLevel(0)
-                                .setBaseArrayLayer(0)
-                                .setLayerCount(1)
-                            )
-                            .setImageOffset({ 0, 0, 0 })
-                            .setImageExtent({ info.width, info.height, 1 });
-      command_buffer.copyBufferToImage(
-        staging_buffer,
-        impl.image->image,
-        vk::ImageLayout::eTransferDstOptimal,
-        region
-      );
-      const auto release = vk::ImageMemoryBarrier2()
-                             .setImage(impl.image->image)
-                             .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
-                             .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-                             .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                             .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-                             .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                             .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
-                             .setSubresourceRange(range);
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(release));
-      return hierro::Ok();
+      return record_texture_region_upload(command_buffer, staging_buffer, image, copies);
     }
   );
 }
@@ -560,12 +670,10 @@ hierro::Status TransferManager::update_texture_regions(
   Texture& texture,
   std::span<const TextureRegionUpload> regions
 ) {
+  HIERRO_RETURN_IF_ERROR(validate_texture_region_update(texture, "update_texture_regions"));
   auto& impl = TextureInternal::get(texture);
-  if (!impl.image || impl.image->image == nullptr) {
-    return hierro::InvalidArgument("update_texture_regions: texture has no image");
-  }
   const auto& info = texture.info();
-  if (info.width == 0 || info.height == 0 || info.texel_bytes == 0) {
+  if (info.texel_bytes == 0) {
     return hierro::InvalidArgument("update_texture_regions: texture has no recorded shape");
   }
   HIERRO_RETURN_IF_ERROR(texture_data::validate_region_uploads(
@@ -634,57 +742,20 @@ hierro::Status TransferManager::update_texture_regions(
   copies.reserve(packed.size());
   for (const auto& entry : packed) {
     const auto& region = *entry.region;
-    copies.push_back(
-      vk::BufferImageCopy()
-        .setBufferOffset(entry.offset)
-        .setBufferRowLength(0)
-        .setBufferImageHeight(0)
-        .setImageSubresource(
-          vk::ImageSubresourceLayers()
-            .setAspectMask(vk::ImageAspectFlagBits::eColor)
-            .setMipLevel(0)
-            .setBaseArrayLayer(0)
-            .setLayerCount(1)
-        )
-        .setImageOffset({
-          static_cast<int32_t>(region.x),
-          static_cast<int32_t>(region.y),
-          0,
-        })
-        .setImageExtent({ region.width, region.height, 1 })
-    );
+    copies.push_back(make_buffer_image_copy(
+      entry.offset,
+      0,
+      0,
+      vk::Offset3D(static_cast<int32_t>(region.x), static_cast<int32_t>(region.y), 0),
+      vk::Extent3D(region.width, region.height, 1)
+    ));
   }
 
+  const vk::Image image = impl.image->image;
+  const vk::Buffer staging_buffer = staging.buffer->buffer;
   return this->gpu_->submit_immediate(
     [&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
-      const auto range = vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
-      const auto acquire = vk::ImageMemoryBarrier2()
-                             .setImage(impl.image->image)
-                             .setOldLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-                             .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
-                             .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-                             .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                             .setSrcAccessMask(vk::AccessFlagBits2::eShaderRead)
-                             .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                             .setSubresourceRange(range);
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(acquire));
-      command_buffer.copyBufferToImage(
-        staging.buffer->buffer,
-        impl.image->image,
-        vk::ImageLayout::eTransferDstOptimal,
-        copies
-      );
-      const auto release = vk::ImageMemoryBarrier2()
-                             .setImage(impl.image->image)
-                             .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
-                             .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-                             .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                             .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-                             .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                             .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
-                             .setSubresourceRange(range);
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(release));
-      return hierro::Ok();
+      return record_texture_region_upload(command_buffer, staging_buffer, image, copies);
     }
   );
 }
@@ -746,37 +817,24 @@ TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderG
   std::vector<vk::ImageMemoryBarrier2> acquire;
   acquire.reserve(copies.size());
   for (auto& copy : copies) {
-    acquire.push_back(
-      vk::ImageMemoryBarrier2()
-        .setImage(TextureInternal::get(*copy.texture).image->image)
-        .setOldLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-        .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
-        .setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-        .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
-        .setSrcAccessMask(vk::AccessFlagBits2::eShaderRead)
-        .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
-        .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 })
-    );
+    acquire.push_back(make_acquire_transfer_dst(
+      TextureInternal::get(*copy.texture).image->image,
+      single_mip_color_range()
+    ));
   }
 
   HIERRO_RETURN_IF_ERROR(
     this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(acquire));
+      emit_image_barriers(command_buffer, acquire);
       for (auto& copy : copies) {
         const TextureInfo& info = copy.texture->info();
-        auto region = vk::BufferImageCopy()
-                        .setBufferOffset(copy.offset)
-                        .setBufferRowLength(0)
-                        .setBufferImageHeight(0)
-                        .setImageSubresource(
-                          vk::ImageSubresourceLayers()
-                            .setAspectMask(vk::ImageAspectFlagBits::eColor)
-                            .setMipLevel(0)
-                            .setBaseArrayLayer(0)
-                            .setLayerCount(1)
-                        )
-                        .setImageOffset({ 0, 0, 0 })
-                        .setImageExtent({ info.width, info.height, 1 });
+        const auto region = make_buffer_image_copy(
+          copy.offset,
+          0,
+          0,
+          vk::Offset3D(0, 0, 0),
+          vk::Extent3D(info.width, info.height, 1)
+        );
         command_buffer.copyBufferToImage(
           staging.buffer->buffer,
           TextureInternal::get(*copy.texture).image->image,
@@ -787,19 +845,12 @@ TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderG
       std::vector<vk::ImageMemoryBarrier2> release;
       release.reserve(copies.size());
       for (auto& copy : copies) {
-        release.push_back(
-          vk::ImageMemoryBarrier2()
-            .setImage(TextureInternal::get(*copy.texture).image->image)
-            .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
-            .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-            .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-            .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-            .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-            .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
-            .setSubresourceRange({ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 })
-        );
+        release.push_back(make_release_transfer_dst(
+          TextureInternal::get(*copy.texture).image->image,
+          single_mip_color_range()
+        ));
       }
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(release));
+      emit_image_barriers(command_buffer, release);
       return hierro::Ok();
     })
   );
@@ -1053,40 +1104,29 @@ hierro::Status TransferManager::readback_region(
           current,
           transfer_read,
           image->image,
-          vk::ImageSubresourceRange { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 },
+          single_mip_color_range(),
           vk::PipelineStageFlagBits2::eTopOfPipe
         )
       ) {
-        command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(*barrier));
+        emit_image_barrier(command_buffer, *barrier);
       }
-      const auto copy_region = vk::BufferImageCopy()
-                                 .setBufferOffset(0)
-                                 .setBufferRowLength(0)
-                                 .setBufferImageHeight(0)
-                                 .setImageSubresource(
-                                   vk::ImageSubresourceLayers()
-                                     .setAspectMask(vk::ImageAspectFlagBits::eColor)
-                                     .setMipLevel(0)
-                                     .setBaseArrayLayer(0)
-                                     .setLayerCount(1)
-                                 )
-                                 .setImageOffset({ region.x, region.y, 0 })
-                                 .setImageExtent({ region.width, region.height, 1 });
+      const auto copy_region = make_buffer_image_copy(
+        0,
+        0,
+        0,
+        vk::Offset3D(region.x, region.y, 0),
+        vk::Extent3D(region.width, region.height, 1)
+      );
       command_buffer.copyImageToBuffer(
         image->image,
         vk::ImageLayout::eTransferSrcOptimal,
         staging.buffer->buffer,
         copy_region
       );
-      const auto host_read = vk::BufferMemoryBarrier2()
-                               .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                               .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                               .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
-                               .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
-                               .setBuffer(staging.buffer->buffer)
-                               .setOffset(0)
-                               .setSize(staging_size);
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(host_read));
+      emit_buffer_barrier(
+        command_buffer,
+        make_host_read_barrier(staging.buffer->buffer, 0, staging_size)
+      );
       return hierro::Ok();
     })
   );
@@ -1193,30 +1233,22 @@ TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& grap
             current,
             transfer_read,
             copy.image->image,
-            vk::ImageSubresourceRange { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 },
+            single_mip_color_range(),
             vk::PipelineStageFlagBits2::eTopOfPipe
           )
         ) {
           barriers.push_back(*barrier);
         }
       }
-      if (!barriers.empty()) {
-        command_buffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barriers));
-      }
+      emit_image_barriers(command_buffer, barriers);
       for (auto& copy : copies) {
-        auto region = vk::BufferImageCopy()
-                        .setBufferOffset(copy.offset)
-                        .setBufferRowLength(0)
-                        .setBufferImageHeight(0)
-                        .setImageSubresource(
-                          vk::ImageSubresourceLayers()
-                            .setAspectMask(vk::ImageAspectFlagBits::eColor)
-                            .setMipLevel(0)
-                            .setBaseArrayLayer(0)
-                            .setLayerCount(1)
-                        )
-                        .setImageOffset({ 0, 0, 0 })
-                        .setImageExtent({ copy.width, copy.height, 1 });
+        const auto region = make_buffer_image_copy(
+          copy.offset,
+          0,
+          0,
+          vk::Offset3D(0, 0, 0),
+          vk::Extent3D(copy.width, copy.height, 1)
+        );
         command_buffer.copyImageToBuffer(
           copy.image->image,
           vk::ImageLayout::eTransferSrcOptimal,
@@ -1224,15 +1256,10 @@ TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& grap
           region
         );
       }
-      const auto host_read = vk::BufferMemoryBarrier2()
-                               .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                               .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                               .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
-                               .setDstAccessMask(vk::AccessFlagBits2::eHostRead)
-                               .setBuffer(staging.buffer->buffer)
-                               .setOffset(0)
-                               .setSize(total);
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(host_read));
+      emit_buffer_barrier(
+        command_buffer,
+        make_host_read_barrier(staging.buffer->buffer, 0, total)
+      );
       return hierro::Ok();
     })
   );

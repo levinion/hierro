@@ -1466,7 +1466,7 @@ hierro::Status run_ui_temporary_combo_items() {
 
 } // namespace
 
-int main() {
+int suite_ui() {
   EXIT_IF_ERROR(run_queue_order());
   EXIT_IF_ERROR(run_sdf_builder());
   EXIT_IF_ERROR(run_utf8_and_font());
@@ -1488,5 +1488,5 @@ int main() {
   EXIT_IF_ERROR(run_ui_scope_text_input());
   EXIT_IF_ERROR(run_ui_guide_extent());
   EXIT_IF_ERROR(run_ui_temporary_combo_items());
-  return test::report();
+  return 0;
 }

@@ -656,7 +656,7 @@ hierro::Status run_easing_curve() {
 
 } // namespace
 
-int main() {
+int suite_core_qol() {
   EXIT_IF_ERROR(run_required_components());
   EXIT_IF_ERROR(run_time_and_timer());
   EXIT_IF_ERROR(run_state_scoped());
@@ -665,5 +665,5 @@ int main() {
   EXIT_IF_ERROR(run_world_facade());
   EXIT_IF_ERROR(run_entity_mut_facade());
   EXIT_IF_ERROR(run_easing_curve());
-  return test::report();
+  return 0;
 }

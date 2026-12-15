@@ -380,7 +380,7 @@ hierro::Status run_async() {
 
 } // namespace
 
-int main() {
+int suite_schedule() {
   EXIT_IF_ERROR(run_world_access());
   EXIT_IF_ERROR(run_commands_structural());
   EXIT_IF_ERROR(run_set_topology_and_cycle());
@@ -389,5 +389,5 @@ int main() {
   EXIT_IF_ERROR(run_parallel_execution());
   EXIT_IF_ERROR(run_parallel_primitives());
   EXIT_IF_ERROR(run_async());
-  return test::report();
+  return 0;
 }

@@ -1,11 +1,10 @@
+#include "check.hpp"
 #include "hierro/hierro.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <span>
 #include <vector>
-
-#include "check.hpp"
 
 namespace {
 
@@ -34,7 +33,7 @@ std::array<uint8_t, 4> get_pixel(std::span<const uint8_t> pixels, uint32_t width
 // (shaders/mip_read.spv), so texture contents reach readback unmodified.
 hierro::Status add_copy_pass(hierro::Renderer& renderer, hierro::ImageId src,
                              hierro::ImageId dst, uint32_t width, uint32_t height) {
-  auto& pass = renderer.graph().add_pass("phase76_copy").read(src).write(dst);
+  auto& pass = renderer.graph().add_pass("region_copy").read(src).write(dst);
   RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/mip_read.spv"));
   pass.on_execute([src, dst, width, height](hierro::RenderContext& ctx) -> hierro::Status {
     ASSIGN_OR_RETURN(auto sampled, ctx.sampled(src));
@@ -398,12 +397,242 @@ hierro::Status run_readback_region() {
   return hierro::Ok();
 }
 
+struct SamplePush {
+  uint32_t src_image = UINT32_MAX;
+  uint32_t src_sampler = UINT32_MAX;
+};
+
+hierro::Status run_packed_region_update() {
+  constexpr uint32_t W = 8;
+  constexpr uint32_t H = 8;
+  const std::array<uint8_t, 4> background { 12, 34, 56, 255 };
+
+  ASSIGN_OR_RETURN(
+    auto renderer,
+    hierro::Renderer::init_headless({ W, H }, hierro::Format::eB8G8R8A8Unorm)
+  );
+  std::vector<uint8_t> pixels(size_t(W) * H * 4);
+  for (uint32_t y = 0; y < H; ++y) {
+    for (uint32_t x = 0; x < W; ++x) {
+      const size_t index = (size_t(y) * W + x) * 4;
+      for (size_t channel = 0; channel < 4; ++channel) {
+        pixels[index + channel] = background[channel];
+      }
+    }
+  }
+  hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
+  ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*renderer, desc));
+  ASSIGN_OR_RETURN(
+    auto handle,
+    renderer->resources().add_texture("packed", std::move(texture))
+  );
+
+  // Region A: tightly packed (row_stride == 0), 3x3 at (1, 2), each row a
+  // distinct color so a row-packing mistake shows up.
+  const std::array<std::array<uint8_t, 4>, 3> region_a_colors {{
+    { 200, 10, 10, 255 },
+    { 10, 200, 10, 255 },
+    { 10, 10, 200, 255 },
+  }};
+  std::vector<uint8_t> region_a(size_t(3) * 3 * 4);
+  for (uint32_t row = 0; row < 3; ++row) {
+    for (uint32_t col = 0; col < 3; ++col) {
+      const size_t index = (size_t(row) * 3 + col) * 4;
+      for (size_t channel = 0; channel < 4; ++channel) {
+        region_a[index + channel] = region_a_colors[row][channel];
+      }
+    }
+  }
+  // Region B: explicit row_stride == width * texel_bytes, 2x2 at (5, 4).
+  const std::array<uint8_t, 4> region_b_color { 0, 180, 180, 255 };
+  std::vector<uint8_t> region_b(size_t(2) * 8);
+  for (uint32_t row = 0; row < 2; ++row) {
+    for (uint32_t col = 0; col < 2; ++col) {
+      const size_t index = size_t(row) * 8 + col * 4;
+      for (size_t channel = 0; channel < 4; ++channel) {
+        region_b[index + channel] = region_b_color[channel];
+      }
+    }
+  }
+
+  const std::array<hierro::TextureRegionUpload, 2> regions {{
+    hierro::TextureRegionUpload {
+      .x = 1,
+      .y = 2,
+      .width = 3,
+      .height = 3,
+      .row_stride = 0,
+      .pixels = region_a,
+    },
+    hierro::TextureRegionUpload {
+      .x = 5,
+      .y = 4,
+      .width = 2,
+      .height = 2,
+      .row_stride = 8,
+      .pixels = region_b,
+    },
+  }};
+  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, regions));
+
+  ASSIGN_OR_RETURN(auto imported, renderer->graph().add_texture("packed", handle));
+  const auto target =
+    renderer->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+  bool callback_ran = false;
+  hierro::Format captured_format = hierro::Format::eUndefined;
+  hierro::Rect2D captured_area {};
+  auto& pass = renderer->graph().add_pass("sample_packed").read(imported).write(target);
+  RETURN_IF_ERROR(pass.attach_pipeline("shaders/sample_to_target.spv"));
+  pass.on_execute(
+    [imported, &callback_ran, &captured_format, &captured_area](
+      hierro::RenderContext& ctx
+    ) -> hierro::Status {
+      ASSIGN_OR_RETURN(auto sampled, ctx.sampled(imported));
+      ctx.push_data(SamplePush { sampled.image, sampled.sampler });
+      callback_ran = true;
+      captured_format = ctx.target_format();
+      captured_area = ctx.render_area();
+      ctx.draw(3);
+      return hierro::Ok();
+    }
+  );
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto readback, renderer->readback<uint8_t>(target));
+  bool matches = readback.size() == size_t(W) * H * 4;
+  for (uint32_t y = 0; y < H && matches; ++y) {
+    for (uint32_t x = 0; x < W; ++x) {
+      std::array<uint8_t, 4> expected = background;
+      if (x >= 1 && x < 4 && y >= 2 && y < 5) {
+        expected = region_a_colors[y - 2];
+      } else if (x >= 5 && x < 7 && y >= 4 && y < 6) {
+        expected = region_b_color;
+      }
+      const size_t index = (size_t(y) * W + x) * 4;
+      for (size_t channel = 0; channel < 4; ++channel) {
+        if (readback[index + channel] != expected[channel]) {
+          matches = false;
+        }
+      }
+    }
+  }
+  test::check(
+    matches,
+    "tightly packed and equal-stride region uploads write every row correctly"
+  );
+  test::check(
+    callback_ran && captured_format == hierro::Format::eR8G8B8A8Unorm,
+    "RenderContext::target_format reports the pass primary color attachment format"
+  );
+  test::check(
+    captured_area == hierro::Rect2D { 0, 0, W, H },
+    "RenderContext::render_area defaults to the full pass extent"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_render_plugin_external_driver() {
+  ASSIGN_OR_RETURN(
+    auto renderer,
+    hierro::Renderer::init_headless({ 8, 8 }, hierro::Format::eR8G8B8A8Unorm)
+  );
+  auto* renderer_ptr = renderer.get();
+  hierro::App app;
+  app.insert_resource<hierro::RenderDevice>(
+    hierro::RenderDevice { std::move(renderer) }
+  );
+  hierro::RenderConfig config;
+  config.width = 8;
+  config.height = 8;
+  config.headless_format = hierro::Format::eR8G8B8A8Unorm;
+  config.external_frame_driver = true;
+  app.add_plugin<hierro::RenderPlugin>(config);
+  RETURN_IF_ERROR(app.finish());
+
+  auto* render_device = app.world().try_resource<hierro::RenderDevice>();
+  test::check(
+    render_device != nullptr && render_device->renderer.get() == renderer_ptr,
+    "RenderPlugin adopts a pre-inserted RenderDevice"
+  );
+  test::check(
+    app.world().has_resource<hierro::Assets<hierro::TextureAsset>>()
+      && app.world().has_resource<hierro::Assets<hierro::MeshAsset>>(),
+    "RenderPlugin ensures texture and mesh asset storages in host mode"
+  );
+
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Render, app.world()));
+  test::check(
+    renderer_ptr->last_submitted_serial() == 0,
+    "external_frame_driver does not auto-submit in Stage::Render"
+  );
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    renderer_ptr->last_submitted_serial() == 0,
+    "external_frame_driver does not auto-submit during App::update"
+  );
+  RETURN_IF_ERROR(renderer_ptr->render_frame());
+  test::check(
+    renderer_ptr->last_submitted_serial() > 0,
+    "adopted renderer remains usable for host-driven frames"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_render_plugin_auto_driver() {
+  ASSIGN_OR_RETURN(
+    auto renderer,
+    hierro::Renderer::init_headless({ 8, 8 }, hierro::Format::eR8G8B8A8Unorm)
+  );
+  auto* renderer_ptr = renderer.get();
+  hierro::App app;
+  app.insert_resource<hierro::RenderDevice>(
+    hierro::RenderDevice { std::move(renderer) }
+  );
+  hierro::RenderConfig config;
+  config.width = 8;
+  config.height = 8;
+  config.headless_format = hierro::Format::eR8G8B8A8Unorm;
+  app.add_plugin<hierro::RenderPlugin>(config);
+  RETURN_IF_ERROR(app.finish());
+
+  auto* render_device = app.world().try_resource<hierro::RenderDevice>();
+  test::check(
+    render_device != nullptr && render_device->renderer.get() == renderer_ptr,
+    "default RenderPlugin adopts a pre-inserted RenderDevice"
+  );
+  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Render, app.world()));
+  test::check(
+    renderer_ptr->last_submitted_serial() > 0,
+    "default RenderPlugin still auto-submits in Stage::Render"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
-int main() {
+int suite_texture_regions() {
   EXIT_IF_ERROR(run_texture_regions());
+  return 0;
+}
+
+int suite_deferred_release() {
   EXIT_IF_ERROR(run_deferred_release());
   EXIT_IF_ERROR(run_deferred_release_drain_on_destruction());
+  return 0;
+}
+
+int suite_region_readback() {
   EXIT_IF_ERROR(run_readback_region());
-  return test::report();
+  return 0;
+}
+
+int suite_packed_region_update() {
+  EXIT_IF_ERROR(run_packed_region_update());
+  return 0;
+}
+
+int suite_render_plugin_modes() {
+  EXIT_IF_ERROR(run_render_plugin_external_driver());
+  EXIT_IF_ERROR(run_render_plugin_auto_driver());
+  return 0;
 }

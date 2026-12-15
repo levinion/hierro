@@ -167,7 +167,7 @@ hierro::Status run() {
 
 } // namespace
 
-int main() {
+int suite_graphics() {
   EXIT_IF_ERROR(run());
-  return test::report();
+  return 0;
 }

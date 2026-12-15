@@ -288,10 +288,10 @@ hierro::Status run_soup() {
 
 } // namespace
 
-int main() {
+int suite_life() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_imported_texture());
   EXIT_IF_ERROR(run_procedural_checker_texture());
   EXIT_IF_ERROR(run_soup());
-  return test::report();
+  return 0;
 }

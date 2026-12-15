@@ -558,7 +558,7 @@ hierro::Status run_native_interop() {
 
 } // namespace
 
-int main() {
+int suite_native_interop() {
   EXIT_IF_ERROR(run_native_interop());
-  return test::report();
+  return 0;
 }

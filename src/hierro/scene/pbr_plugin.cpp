@@ -7,8 +7,8 @@
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
 #include "hierro/scene/effects/effects_3d.hpp"
 #include "hierro/scene/gizmos_3d_plugin.hpp"
-#include "hierro/scene/pbr/cascaded_shadow_plugin.hpp"
-#include "hierro/scene/pbr/clustered_light_plugin.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
+#include "hierro/scene/pbr/cluster_light.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/pbr/forward_pbr_plugin.hpp"
 #include "hierro/scene/pbr/skybox_plugin.hpp"
@@ -26,7 +26,7 @@
 #include "hierro/scene/rt/ssgi_rt_fallback_plugin.hpp"
 #include "hierro/scene/rt/ssr_rt_fallback_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/transform_plugin.hpp"
+#include "hierro/core/transform_plugin.hpp"
 #include <algorithm>
 
 namespace hierro {

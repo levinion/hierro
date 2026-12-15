@@ -158,7 +158,7 @@ tidy: init
 # ---- clean ---------------------------------------------------------------
 .PHONY: clean
 clean:
-	rm -rf build dist examples/build
+	rm -rf build dist
 
 # ---- help ----------------------------------------------------------------
 .PHONY: help
@@ -179,7 +179,7 @@ help:
 	@echo "  tidy             clang-tidy the engine sources"
 	@echo "  reconfigure      force a CMake configure for the current build tree"
 	@echo "  rebuild          clean all build trees, then rebuild the current build tree"
-	@echo "  clean            remove build/, dist/, and legacy examples/build/"
+	@echo "  clean            remove build/ and dist/"
 	@echo "  help             this message"
 	@echo
 	@echo "Override a variable: make BUILD_TYPE=Debug BUILD_DIR=build/custom build"

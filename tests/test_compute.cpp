@@ -229,11 +229,11 @@ hierro::Status run_failed_frame() {
 
 } // namespace
 
-int main() {
+int suite_compute() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_buffer_dependencies());
   EXIT_IF_ERROR(run_storage_image());
   EXIT_IF_ERROR(run_usage_validation());
   EXIT_IF_ERROR(run_failed_frame());
-  return test::report();
+  return 0;
 }

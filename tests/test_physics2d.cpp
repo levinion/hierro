@@ -86,7 +86,7 @@ hierro::Status run_physics2d() {
 
 } // namespace
 
-int main() {
+int suite_physics2d() {
   EXIT_IF_ERROR(run_physics2d());
-  return test::report();
+  return 0;
 }

@@ -328,7 +328,7 @@ hierro::Status run_font_asset(hierro::AssetServer& server, hierro::World& world)
 
 } // namespace
 
-int main() {
+int suite_asset_loaders() {
   hierro::App app;
   app.add_plugin<hierro::AssetPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
@@ -341,5 +341,5 @@ int main() {
   EXIT_IF_ERROR(run_texture_assets(server, app.world()));
   EXIT_IF_ERROR(run_programmatic_texture_assets(app.world()));
   EXIT_IF_ERROR(run_font_asset(server, app.world()));
-  return test::report();
+  return 0;
 }

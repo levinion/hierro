@@ -92,7 +92,7 @@ hierro::Status run() {
 
 } // namespace
 
-int main() {
+int suite_preserve() {
   EXIT_IF_ERROR(run());
-  return test::report();
+  return 0;
 }

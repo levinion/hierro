@@ -412,9 +412,9 @@ hierro::Status run_full_deferred_hiz_effects() {
 
 } // namespace
 
-int main() {
+int suite_deferred_effects() {
   EXIT_IF_ERROR(run_external_gbuffer_effects());
   EXIT_IF_ERROR(run_full_deferred_hiz_effects());
   EXIT_IF_ERROR(run_camera_effect_opt_in());
-  return test::report();
+  return 0;
 }

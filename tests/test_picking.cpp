@@ -189,11 +189,11 @@ hierro::Status run_raycast_scene() {
 
 } // namespace
 
-int main() {
+int suite_picking() {
   EXIT_IF_ERROR(run_screen_ray());
   EXIT_IF_ERROR(run_raycast_scene());
   EXIT_IF_ERROR(run_orthographic_ray());
   EXIT_IF_ERROR(run_gizmos3d_render());
   EXIT_IF_ERROR(run_picking_gizmo_highlight());
-  return test::report();
+  return 0;
 }

@@ -105,7 +105,7 @@ namespace {
     std::unique_ptr<BufferInternal> resource_heap_buffer_;
     std::unique_ptr<BufferInternal> sampler_heap_buffer_;
     uint32_t sampler_index_ = 0;
-    SlotPool resource_slots_;
+    DescriptorSlotPool resource_slots_;
   };
 
   hierro::Status DescriptorHeapBackend::init() {

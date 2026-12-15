@@ -190,12 +190,12 @@ hierro::Status run_standalone_schedule_labels() {
 
 } // namespace
 
-int main() {
+int suite_schedule_labels() {
   HIERRO_EXIT_IF_ERROR(run_custom_schedule_order());
   HIERRO_EXIT_IF_ERROR(run_manual_schedule_and_sets());
   HIERRO_EXIT_IF_ERROR(run_custom_runner_and_shutdown());
   HIERRO_EXIT_IF_ERROR(run_failing_runner_still_shuts_down());
   HIERRO_EXIT_IF_ERROR(run_default_loop_shutdown());
   HIERRO_EXIT_IF_ERROR(run_standalone_schedule_labels());
-  return test::report();
+  return 0;
 }

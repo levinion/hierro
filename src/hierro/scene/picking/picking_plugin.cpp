@@ -7,7 +7,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/gizmos_3d_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/transform_plugin.hpp"
+#include "hierro/core/transform_plugin.hpp"
 #include <algorithm>
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>

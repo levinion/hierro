@@ -241,11 +241,11 @@ hierro::Status run_effects_plugin_smoke() {
 
 } // namespace
 
-int main() {
+int suite_effects3d() {
   EXIT_IF_ERROR(run_material_tint_extract());
   EXIT_IF_ERROR(run_particle_queue());
   EXIT_IF_ERROR(run_ribbon_queue());
   EXIT_IF_ERROR(run_post_process_defaults());
   EXIT_IF_ERROR(run_effects_plugin_smoke());
-  return test::report();
+  return 0;
 }

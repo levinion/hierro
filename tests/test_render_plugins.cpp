@@ -2344,7 +2344,7 @@ hierro::Status run_environment_cubemap_seams() {
 
 } // namespace
 
-int main() {
+int suite_render_plugins() {
   EXIT_IF_ERROR(run_debug_registration_and_presets());
   EXIT_IF_ERROR(run_configured_plugins());
   EXIT_IF_ERROR(run_pbr_materials());
@@ -2387,5 +2387,5 @@ int main() {
   EXIT_IF_ERROR(run_resource_ref_counts());
   EXIT_IF_ERROR(run_mesh_asset_lifecycle());
   EXIT_IF_ERROR(run_scene_resource_gc());
-  return test::report();
+  return 0;
 }

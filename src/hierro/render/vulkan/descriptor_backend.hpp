@@ -66,7 +66,7 @@ public:
 protected:
   // Shared free-list allocator for descriptor-table slots. Backends provide
   // the actual descriptor write and call release() when it fails.
-  class SlotPool {
+  class DescriptorSlotPool {
   public:
     uint32_t allocate(uint32_t limit) {
       uint32_t index = 0;

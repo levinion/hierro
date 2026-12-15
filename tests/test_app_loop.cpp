@@ -71,8 +71,8 @@ hierro::Status run() {
 
 } // namespace
 
-int main() {
+int suite_app_loop() {
   EXIT_IF_ERROR(run_spec_validation());
   EXIT_IF_ERROR(run());
-  return test::report();
+  return 0;
 }

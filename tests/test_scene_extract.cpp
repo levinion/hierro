@@ -1881,7 +1881,7 @@ hierro::Status run_alpha_cutoff_extract() {
 
 } // namespace
 
-int main() {
+int suite_scene_extract() {
   EXIT_IF_ERROR(run_assets());
   EXIT_IF_ERROR(run_hierarchy_and_cycle());
   EXIT_IF_ERROR(run_free_camera());
@@ -1904,5 +1904,5 @@ int main() {
   EXIT_IF_ERROR(run_local_lights_and_alpha_modes());
   EXIT_IF_ERROR(run_alpha_cutoff_extract());
   EXIT_IF_ERROR(run_secondary_cameras());
-  return test::report();
+  return 0;
 }

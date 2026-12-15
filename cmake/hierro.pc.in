@@ -7,5 +7,6 @@ Name: @HIERRO_PC_NAME@
 Description: @HIERRO_PC_DESCRIPTION@
 Version: @PROJECT_VERSION@
 Requires: @HIERRO_PC_REQUIRES@
+Requires.private: @HIERRO_PC_REQUIRES_PRIVATE@
 Libs: -L${libdir} @HIERRO_PC_LIBS@
 Cflags: -I${includedir} @HIERRO_PC_CFLAGS@

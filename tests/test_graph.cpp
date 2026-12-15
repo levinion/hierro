@@ -640,7 +640,7 @@ hierro::Status run_phase_explicit_ordering() {
 
 } // namespace
 
-int main() {
+int suite_graph() {
   EXIT_IF_ERROR(run_auxiliary_pipeline());
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_named_images());
@@ -660,5 +660,5 @@ int main() {
   EXIT_IF_ERROR(run_resource_cycle_diagnostics());
   EXIT_IF_ERROR(run_phase_ordering());
   EXIT_IF_ERROR(run_phase_explicit_ordering());
-  return test::report();
+  return 0;
 }

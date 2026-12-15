@@ -69,8 +69,8 @@ hierro::Status run_depth_reject() {
 
 } // namespace
 
-int main() {
+int suite_snapshot() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_depth_reject());
-  return test::report();
+  return 0;
 }

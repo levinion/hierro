@@ -1457,7 +1457,7 @@ hierro::Status run_time_and_exit() {
 
 } // namespace
 
-int main() {
+int suite_app_core() {
   EXIT_IF_ERROR(run_stage_order());
   EXIT_IF_ERROR(run_resources_and_events());
   EXIT_IF_ERROR(run_asset_server());
@@ -1477,5 +1477,5 @@ int main() {
   EXIT_IF_ERROR(run_debug_panels());
   EXIT_IF_ERROR(run_logging());
   EXIT_IF_ERROR(run_time_and_exit());
-  return test::report();
+  return 0;
 }

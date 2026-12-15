@@ -527,7 +527,7 @@ hierro::Status run_wall_self_occlusion() {
 
 } // namespace
 
-int main() {
+int suite_culling() {
   EXIT_IF_ERROR(run_frustum_culling());
   EXIT_IF_ERROR(run_occlusion_culling());
   EXIT_IF_ERROR(run_stale_occlusion_cleanup());
@@ -535,5 +535,5 @@ int main() {
   EXIT_IF_ERROR(run_hiz_culling_two_phase());
   EXIT_IF_ERROR(run_hiz_large_projection_culling());
   EXIT_IF_ERROR(run_wall_self_occlusion());
-  return test::report();
+  return 0;
 }

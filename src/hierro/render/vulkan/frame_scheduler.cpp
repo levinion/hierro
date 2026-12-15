@@ -116,6 +116,51 @@ FrameScheduler::timeline_signal_info(uint64_t serial) const {
     .setStageMask(vk::PipelineStageFlagBits2::eBottomOfPipe);
 }
 
+hierro::StatusOr<uint64_t> FrameScheduler::submit_frame_commands(
+  std::string_view failure_message,
+  std::span<const vk::SemaphoreSubmitInfo> wait_semaphores,
+  std::span<const vk::SemaphoreSubmitInfo> signal_semaphores
+) {
+  const uint32_t slot = this->frame_index_;
+  const uint64_t serial = this->next_submit_serial_;
+  const auto command_info =
+    vk::CommandBufferSubmitInfo().setCommandBuffer(*this->command_buffers_[slot]);
+  std::vector<vk::SemaphoreSubmitInfo> signal_infos(
+    signal_semaphores.begin(),
+    signal_semaphores.end()
+  );
+  if (auto timeline_signal = this->timeline_signal_info(serial)) {
+    signal_infos.push_back(*timeline_signal);
+  }
+  auto submit_info =
+    vk::SubmitInfo2()
+      .setCommandBufferInfoCount(1)
+      .setPCommandBufferInfos(&command_info)
+      .setWaitSemaphoreInfoCount(static_cast<uint32_t>(wait_semaphores.size()))
+      .setPWaitSemaphoreInfos(wait_semaphores.data())
+      .setSignalSemaphoreInfoCount(static_cast<uint32_t>(signal_infos.size()))
+      .setPSignalSemaphoreInfos(signal_infos.data());
+  const auto submit_result =
+    this->gpu_->device->queue.submit2(submit_info, *this->in_flight_fences_[slot]);
+  if (submit_result != vk::Result::eSuccess) {
+    this->mark_unusable(
+      std::string(failure_message) + ": " + vk::to_string(submit_result)
+    );
+    return hierro::DeviceError(this->unusable_reason_);
+  }
+  if (!this->has_timeline_semaphore()) {
+    // begin_frame() already waited this slot's fence, so its previous serial
+    // is complete; advance the fence-based fallback before recording the new
+    // serial in submitted_serials_[slot].
+    this->fallback_completed_serial_ = std::max(
+      this->fallback_completed_serial_,
+      this->submitted_serials_[slot]
+    );
+  }
+  this->note_submitted_serial(serial, slot);
+  return serial;
+}
+
 void FrameScheduler::defer_release_at(uint64_t serial, MoveOnlyFunction<void()> action) {
   if (!action) {
     return;
@@ -716,34 +761,22 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
     return hierro::DeviceError(this->unusable_reason_);
   }
 
-  const uint64_t serial = this->next_submit_serial_;
-  const auto command_info =
-    vk::CommandBufferSubmitInfo().setCommandBuffer(*this->command_buffers_[this->frame_index_]);
   const auto wait_info = vk::SemaphoreSubmitInfo()
                            .setSemaphore(*this->present_complete_semaphores_[this->frame_index_])
                            .setStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput);
-  std::array<vk::SemaphoreSubmitInfo, 2> signal_infos {};
-  uint32_t signal_count = 0;
-  signal_infos[signal_count++] = vk::SemaphoreSubmitInfo()
-                                   .setSemaphore(*this->render_finished_semaphores_[image_index])
-                                   .setStageMask(vk::PipelineStageFlagBits2::eBottomOfPipe);
-  if (auto timeline_signal = this->timeline_signal_info(serial)) {
-    signal_infos[signal_count++] = *timeline_signal;
-  }
-  auto submit_info = vk::SubmitInfo2()
-                       .setWaitSemaphoreInfoCount(1)
-                       .setPWaitSemaphoreInfos(&wait_info)
-                       .setCommandBufferInfoCount(1)
-                       .setPCommandBufferInfos(&command_info)
-                       .setSignalSemaphoreInfoCount(signal_count)
-                       .setPSignalSemaphoreInfos(signal_infos.data());
-  auto submit_result =
-    this->gpu_->device->queue.submit2(submit_info, *this->in_flight_fences_[this->frame_index_]);
-  if (submit_result != vk::Result::eSuccess) {
-    this->mark_unusable("failed to submit frame: " + vk::to_string(submit_result));
-    return hierro::DeviceError(this->unusable_reason_);
-  }
-  this->note_submitted_serial(serial, this->frame_index_);
+  const auto render_finished_info =
+    vk::SemaphoreSubmitInfo()
+      .setSemaphore(*this->render_finished_semaphores_[image_index])
+      .setStageMask(vk::PipelineStageFlagBits2::eBottomOfPipe);
+  HIERRO_ASSIGN_OR_RETURN(
+    auto serial,
+    this->submit_frame_commands(
+      "failed to submit frame",
+      std::span<const vk::SemaphoreSubmitInfo>(&wait_info, 1),
+      std::span<const vk::SemaphoreSubmitInfo>(&render_finished_info, 1)
+    )
+  );
+  (void)serial;
   this->recording_ = false;
   this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
   this->images_in_flight_[image_index] = *this->in_flight_fences_[this->frame_index_];
@@ -797,26 +830,14 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
     this->mark_unusable("failed to reset frame fence: " + vk::to_string(reset_result));
     return hierro::DeviceError(this->unusable_reason_);
   }
-  const uint64_t serial = this->next_submit_serial_;
-  const auto command_info =
-    vk::CommandBufferSubmitInfo().setCommandBuffer(*this->command_buffers_[this->frame_index_]);
-  std::array<vk::SemaphoreSubmitInfo, 1> signal_infos {};
-  uint32_t signal_count = 0;
-  if (auto timeline_signal = this->timeline_signal_info(serial)) {
-    signal_infos[signal_count++] = *timeline_signal;
-  }
-  auto submit_info = vk::SubmitInfo2()
-                       .setCommandBufferInfoCount(1)
-                       .setPCommandBufferInfos(&command_info)
-                       .setSignalSemaphoreInfoCount(signal_count)
-                       .setPSignalSemaphoreInfos(signal_infos.data());
-  auto submit_result =
-    this->gpu_->device->queue.submit2(submit_info, *this->in_flight_fences_[this->frame_index_]);
-  if (submit_result != vk::Result::eSuccess) {
-    this->mark_unusable("failed to submit frame: " + vk::to_string(submit_result));
-    return hierro::DeviceError(this->unusable_reason_);
-  }
-  this->note_submitted_serial(serial, this->frame_index_);
+  HIERRO_ASSIGN_OR_RETURN(
+    auto serial,
+    this->submit_frame_commands(
+      "failed to submit frame",
+      std::span<const vk::SemaphoreSubmitInfo> {},
+      std::span<const vk::SemaphoreSubmitInfo> {}
+    )
+  );
   this->recording_ = false;
   this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
   auto wait_status =
@@ -912,31 +933,14 @@ hierro::Status FrameScheduler::render_frame_to_external(
     this->mark_unusable("failed to reset frame fence: " + vk::to_string(reset_result));
     return hierro::DeviceError(this->unusable_reason_);
   }
-  const uint64_t serial = this->next_submit_serial_;
-  const auto command_info =
-    vk::CommandBufferSubmitInfo().setCommandBuffer(*command_buffer);
-  std::vector<vk::SemaphoreSubmitInfo> signal_infos(
-    sync.signal_semaphores.begin(),
-    sync.signal_semaphores.end()
+  HIERRO_ASSIGN_OR_RETURN(
+    auto serial,
+    this->submit_frame_commands(
+      "failed to submit external frame",
+      sync.wait_semaphores,
+      sync.signal_semaphores
+    )
   );
-  if (auto timeline_signal = this->timeline_signal_info(serial)) {
-    signal_infos.push_back(*timeline_signal);
-  }
-  auto submit_info =
-    vk::SubmitInfo2()
-      .setCommandBufferInfoCount(1)
-      .setPCommandBufferInfos(&command_info)
-      .setWaitSemaphoreInfoCount(static_cast<uint32_t>(sync.wait_semaphores.size()))
-      .setPWaitSemaphoreInfos(sync.wait_semaphores.data())
-      .setSignalSemaphoreInfoCount(static_cast<uint32_t>(signal_infos.size()))
-      .setPSignalSemaphoreInfos(signal_infos.data());
-  const auto submit_result =
-    this->gpu_->device->queue.submit2(submit_info, *this->in_flight_fences_[this->frame_index_]);
-  if (submit_result != vk::Result::eSuccess) {
-    this->mark_unusable("failed to submit external frame: " + vk::to_string(submit_result));
-    return hierro::DeviceError(this->unusable_reason_);
-  }
-  this->note_submitted_serial(serial, this->frame_index_);
   if (sync.out_submit_serial != nullptr) {
     *sync.out_submit_serial = serial;
   }

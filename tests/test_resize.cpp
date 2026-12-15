@@ -104,8 +104,8 @@ hierro::Status run() {
 
 } // namespace
 
-int main() {
+int suite_resize() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_resize_before_first_frame());
-  return test::report();
+  return 0;
 }

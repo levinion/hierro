@@ -131,9 +131,9 @@ hierro::Status run_default_plugins_raytrace() {
 
 } // namespace
 
-int main() {
+int suite_raytrace() {
   EXIT_IF_ERROR(run_raytrace_software());
   EXIT_IF_ERROR(run_raytrace_slot_conflict());
   EXIT_IF_ERROR(run_default_plugins_raytrace());
-  return test::report();
+  return 0;
 }

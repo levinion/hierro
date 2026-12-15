@@ -175,6 +175,15 @@ private:
   uint64_t completed_serial() const;
   void note_submitted_serial(uint64_t serial, uint32_t slot);
   std::optional<vk::SemaphoreSubmitInfo> timeline_signal_info(uint64_t serial) const;
+  // Assembles and submits the current frame's command buffer with optional
+  // wait/signal semaphores plus the timeline signal for the next serial.
+  // Records the serial (including fence-based fallback tracking) and marks the
+  // scheduler unusable on submit failure.
+  hierro::StatusOr<uint64_t> submit_frame_commands(
+    std::string_view failure_message,
+    std::span<const vk::SemaphoreSubmitInfo> wait_semaphores,
+    std::span<const vk::SemaphoreSubmitInfo> signal_semaphores
+  );
   void drain_timeline_releases();
   hierro::Status begin_frame(std::string_view what);
   hierro::Status present_frame(RenderGraph& graph);

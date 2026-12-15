@@ -915,7 +915,7 @@ hierro::Status run_compute_canvas2d() {
 
 } // namespace
 
-int main() {
+int suite_scene2d() {
   EXIT_IF_ERROR(run_embedded_shaders());
   EXIT_IF_ERROR(run_hdr_post_process());
   EXIT_IF_ERROR(run_post_process2d_camera_first());
@@ -932,5 +932,5 @@ int main() {
   EXIT_IF_ERROR(run_shape2d_batching());
   EXIT_IF_ERROR(run_hdr_ordering_with_ui());
   EXIT_IF_ERROR(run_compute_canvas2d());
-  return test::report();
+  return 0;
 }

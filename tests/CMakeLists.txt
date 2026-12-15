@@ -1,26 +1,42 @@
 # Headless Vulkan tests; lavapipe works without a display.
 
-function(hierro_add_test name)
-  add_executable(hierro_test_${name} ${ARGN})
-  target_link_libraries(hierro_test_${name} PRIVATE hierro)
-  target_compile_options(hierro_test_${name} PRIVATE ${HIERRO_WARNINGS})
-  add_test(NAME hierro_test_${name} COMMAND hierro_test_${name})
+function(hierro_register_test target)
+  target_compile_options(${target} PRIVATE ${HIERRO_WARNINGS})
+  add_test(NAME ${target} COMMAND ${target})
   # A successful exit code does not imply valid Vulkan usage: the debug
   # callback logs errors and allows execution to continue.
-  set_tests_properties(hierro_test_${name} PROPERTIES
+  set_tests_properties(${target} PROPERTIES
     FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
 endfunction()
 
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/HierroSlang.cmake)
 
-# Shaders are compiled for both binding models:
-# heap (<name>.spv) and bindless (<name>.bindless.spv).
+set(HIERRO_TEST_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+
+# Stages shader outputs produced by module subdirectories (which compile into
+# their own binary directories and mirror into ${CMAKE_BINARY_DIR}/shaders)
+# into the tests working directory. Shared by every test target that needs
+# module-provided shaders.
+function(hierro_stage_test_shaders target_name)
+  cmake_parse_arguments(ARG "" "" "TARGETS;FILES" ${ARGN})
+  add_custom_target(${target_name}
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${HIERRO_TEST_SHADER_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ARG_FILES} "${HIERRO_TEST_SHADER_DIR}/"
+  )
+  if(ARG_TARGETS)
+    add_dependencies(${target_name} ${ARG_TARGETS})
+  endif()
+endfunction()
+
+# ---- shader compilation ---------------------------------------------------
+# Base shaders compiled in this directory automatically land in
+# ${HIERRO_TEST_SHADER_DIR}; only module-provided shaders need staging.
 foreach(s fill fill_image buffer_copy life_test mip_read)
   hierro_compile_slang(${s}
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
     ENTRIES compMain)
 endforeach()
-foreach(s geometry depth_preserve)
+foreach(s geometry depth_preserve sample_to_target)
   hierro_compile_slang(${s}
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
     ENTRIES vertMain fragMain)
@@ -35,176 +51,144 @@ hierro_compile_slang(ray_query
   NO_DESCRIPTOR_HEAP
   EXTRA_FLAGS -capability spvRayQueryKHR)
 
-hierro_compile_slang(test_material_2d
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_material_2d.slang
-  ENTRIES vertMain fragMain)
-hierro_compile_slang(sample_to_target
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sample_to_target.slang
-  ENTRIES vertMain fragMain)
-hierro_compile_slang(compute_canvas_2d
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/compute_canvas_2d.slang
-  ENTRIES compMain
-  NO_EMBED)
 hierro_compile_slang(cubemap_test
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/cubemap_test.slang
   ENTRIES compMain
   NO_EMBED)
-hierro_compile_slang(cubemap_seam_test
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/cubemap_seam_test.slang
-  ENTRIES compMain
-  NO_EMBED)
 
-add_executable(hierro_test_scene2d test_scene2d.cpp)
-target_link_libraries(hierro_test_scene2d PRIVATE hierro::scene2d hierro::ui)
-target_compile_options(hierro_test_scene2d PRIVATE ${HIERRO_WARNINGS})
-add_test(NAME hierro_test_scene2d COMMAND hierro_test_scene2d)
-set_tests_properties(hierro_test_scene2d PROPERTIES
-  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
-add_dependencies(hierro_test_scene2d
-  hierro_shader_hierro_sprite_2d
-  hierro_shader_hierro_gizmo_2d
-  hierro_shader_hierro_post_2d
-  hierro_shader_test_material_2d
-  hierro_shader_compute_canvas_2d)
-add_custom_command(TARGET hierro_test_scene2d POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.bindless.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.bindless.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.bindless.spv
-    ${CMAKE_BINARY_DIR}/shaders/test_material_2d.spv
-    ${CMAKE_BINARY_DIR}/shaders/test_material_2d.bindless.spv
-    ${CMAKE_BINARY_DIR}/shaders/compute_canvas_2d.spv
-    ${CMAKE_BINARY_DIR}/shaders/compute_canvas_2d.bindless.spv
-    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
-
-add_executable(hierro_test_ui test_ui.cpp)
-target_link_libraries(hierro_test_ui PRIVATE hierro::ui)
-target_compile_options(hierro_test_ui PRIVATE ${HIERRO_WARNINGS})
-add_test(NAME hierro_test_ui COMMAND hierro_test_ui)
-set_tests_properties(hierro_test_ui PROPERTIES
-  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
-add_dependencies(hierro_test_ui hierro_shader_hierro_ui hierro_shader_hierro_ui_blur)
-add_custom_command(TARGET hierro_test_ui POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_BINARY_DIR}/shaders/hierro_ui.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_ui.bindless.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.bindless.spv
-    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
-
-hierro_add_test(staging test_staging.cpp)
-hierro_add_test(resources test_resources.cpp)
-target_link_libraries(hierro_test_resources PRIVATE hierro::vulkan_native)
-target_include_directories(hierro_test_resources PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
-add_dependencies(hierro_test_resources hierro_shader_cubemap_test)
-add_custom_command(TARGET hierro_test_resources POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_BINARY_DIR}/shaders/cubemap_test.spv
-    ${CMAKE_BINARY_DIR}/shaders/cubemap_test.bindless.spv
-    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
-hierro_add_test(snapshot test_snapshot.cpp)
-hierro_add_test(compute test_compute.cpp)
-add_dependencies(hierro_test_compute hierro_shader_fill hierro_shader_fill_image hierro_shader_buffer_copy)
-hierro_add_test(ray_query test_ray_query.cpp)
-target_link_libraries(hierro_test_ray_query PRIVATE hierro::vulkan_native)
-add_dependencies(hierro_test_ray_query hierro_shader_ray_query)
-hierro_add_test(life test_life.cpp)
-add_dependencies(hierro_test_life hierro_shader_life_test hierro_shader_mip_read)
-hierro_add_test(resize test_resize.cpp)
-add_dependencies(hierro_test_resize hierro_shader_fill_image)
-hierro_add_test(preserve test_preserve.cpp)
-add_dependencies(hierro_test_preserve hierro_shader_depth_preserve)
-hierro_add_test(graphics test_graphics.cpp)
-add_dependencies(hierro_test_graphics hierro_shader_geometry)
-hierro_add_test(graph test_graph.cpp)
-add_dependencies(hierro_test_graph hierro_shader_geometry hierro_shader_fill_image)
-add_custom_command(TARGET hierro_test_graph POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_BINARY_DIR}/shaders/fill_image.spv
-    ${CMAKE_BINARY_DIR}/shaders/fill_image.bindless.spv
-    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
-hierro_add_test(phase76 test_phase76.cpp)
-add_dependencies(hierro_test_phase76 hierro_shader_mip_read)
-add_custom_command(TARGET hierro_test_phase76 POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_BINARY_DIR}/shaders/mip_read.spv
-    ${CMAKE_BINARY_DIR}/shaders/mip_read.bindless.spv
-    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
-hierro_add_test(phase77 test_phase77.cpp)
-target_link_libraries(hierro_test_phase77 PRIVATE hierro::vulkan_native)
-add_dependencies(hierro_test_phase77 hierro_shader_sample_to_target)
-add_custom_command(TARGET hierro_test_phase77 POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_BINARY_DIR}/shaders/sample_to_target.spv
-    ${CMAKE_BINARY_DIR}/shaders/sample_to_target.bindless.spv
-    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
-hierro_add_test(app_loop test_app_loop.cpp)
-target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
-
-hierro_add_test(schedule test_schedule.cpp)
-
-# hierro::ui already exposes hierro and hierro::core publicly; linking the
-# aggregate target as well duplicates libhierro.a on the link line.
-add_executable(hierro_test_asset_loaders test_asset_loaders.cpp)
-target_link_libraries(hierro_test_asset_loaders PRIVATE hierro::ui)
-target_compile_options(hierro_test_asset_loaders PRIVATE ${HIERRO_WARNINGS})
-add_test(NAME hierro_test_asset_loaders COMMAND hierro_test_asset_loaders)
-set_tests_properties(hierro_test_asset_loaders PROPERTIES
-  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
-hierro_add_test(native_interop test_native_interop.cpp)
-target_link_libraries(hierro_test_native_interop PRIVATE hierro::vulkan_native)
-
-# Core-only tests for open schedule labels, lifecycle, and prefixed macros.
-add_executable(hierro_test_schedule_labels test_schedule_labels.cpp)
-target_link_libraries(hierro_test_schedule_labels PRIVATE hierro::core)
-target_compile_options(hierro_test_schedule_labels PRIVATE ${HIERRO_WARNINGS})
-add_test(NAME hierro_test_schedule_labels COMMAND hierro_test_schedule_labels)
-set_tests_properties(hierro_test_schedule_labels PROPERTIES
-  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
-
-add_executable(hierro_test_status_macros test_status_macros.cpp)
-target_link_libraries(hierro_test_status_macros PRIVATE hierro::core)
-target_compile_definitions(hierro_test_status_macros PRIVATE HIERRO_NO_SHORT_MACROS)
-target_compile_options(hierro_test_status_macros PRIVATE ${HIERRO_WARNINGS})
-add_test(NAME hierro_test_status_macros COMMAND hierro_test_status_macros)
-set_tests_properties(hierro_test_status_macros PROPERTIES
-  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
-
-# Pure core test: no rendering backend.
-add_executable(hierro_test_core_qol test_core_qol.cpp)
-target_link_libraries(hierro_test_core_qol PRIVATE hierro::core)
-target_compile_options(hierro_test_core_qol PRIVATE ${HIERRO_WARNINGS})
-add_test(NAME hierro_test_core_qol COMMAND hierro_test_core_qol)
-set_tests_properties(hierro_test_core_qol PROPERTIES
-  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
-
-# Core-only test: no rendering backend; links the optional audio module when present.
-add_executable(hierro_test_app_core test_app_core.cpp)
-if(TARGET hierro::audio)
-  target_link_libraries(hierro_test_app_core PRIVATE hierro::audio)
-  target_compile_definitions(hierro_test_app_core PRIVATE HIERRO_AUDIO=1)
-else()
-  target_link_libraries(hierro_test_app_core PRIVATE hierro::core)
+if(HIERRO_BUILD_SCENE2D)
+  hierro_compile_slang(test_material_2d
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_material_2d.slang
+    ENTRIES vertMain fragMain)
+  hierro_compile_slang(compute_canvas_2d
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/compute_canvas_2d.slang
+    ENTRIES compMain
+    NO_EMBED)
 endif()
-target_compile_options(hierro_test_app_core PRIVATE ${HIERRO_WARNINGS})
-add_test(NAME hierro_test_app_core COMMAND hierro_test_app_core)
-set_tests_properties(hierro_test_app_core PROPERTIES
-  FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
 
-if(HIERRO_BUILD_SCENE)
+if(TARGET hierro::app)
   hierro_compile_slang(scene_mesh
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene_mesh.slang
     ENTRIES vertMain fragMain)
+  hierro_compile_slang(cubemap_seam_test
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/cubemap_seam_test.slang
+    ENTRIES compMain
+    NO_EMBED)
+endif()
 
+# ---- core (always built, no rendering backend) -----------------------------
+add_executable(hierro_test_core
+  test_core_main.cpp
+  test_app_core.cpp
+  test_core_qol.cpp
+  test_schedule.cpp
+  test_schedule_labels.cpp)
+if(TARGET hierro::audio)
+  target_link_libraries(hierro_test_core PRIVATE hierro::audio)
+  target_compile_definitions(hierro_test_core PRIVATE HIERRO_AUDIO=1)
+else()
+  target_link_libraries(hierro_test_core PRIVATE hierro::core)
+endif()
+hierro_register_test(hierro_test_core)
+
+# Macro-suppression verification stays isolated in its own executable.
+add_executable(hierro_test_status_macros test_status_macros.cpp)
+target_link_libraries(hierro_test_status_macros PRIVATE hierro::core)
+target_compile_definitions(hierro_test_status_macros PRIVATE HIERRO_NO_SHORT_MACROS)
+hierro_register_test(hierro_test_status_macros)
+
+# ---- render (public API only; links ONLY hierro) ---------------------------
+# Must not link hierro::vulkan_native or include VMA: this is the compile-time
+# gate for public API Vulkan isolation.
+add_executable(hierro_test_render
+  test_render_main.cpp
+  test_staging.cpp
+  test_snapshot.cpp
+  test_compute.cpp
+  test_graphics.cpp
+  test_graph.cpp
+  test_preserve.cpp
+  test_resize.cpp
+  test_life.cpp
+  test_resources.cpp
+  test_render_primitives.cpp)
+target_link_libraries(hierro_test_render PRIVATE hierro)
+hierro_register_test(hierro_test_render)
+add_dependencies(hierro_test_render
+  hierro_shader_fill
+  hierro_shader_fill_image
+  hierro_shader_buffer_copy
+  hierro_shader_life_test
+  hierro_shader_mip_read
+  hierro_shader_geometry
+  hierro_shader_depth_preserve
+  hierro_shader_sample_to_target)
+
+# ---- native Vulkan interop (always built) ----------------------------------
+add_executable(hierro_test_native_interop
+  test_native_interop_main.cpp
+  test_native_interop.cpp
+  test_ray_query.cpp
+  test_resources_native.cpp
+  test_external_interop.cpp)
+target_link_libraries(hierro_test_native_interop PRIVATE hierro::vulkan_native hierro)
+target_include_directories(hierro_test_native_interop PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
+hierro_register_test(hierro_test_native_interop)
+add_dependencies(hierro_test_native_interop
+  hierro_shader_ray_query
+  hierro_shader_cubemap_test
+  hierro_shader_sample_to_target)
+
+# ---- optional module test targets -----------------------------------------
+if(HIERRO_BUILD_WINDOW)
+  add_executable(hierro_test_window test_window_main.cpp test_app_loop.cpp)
+  target_link_libraries(hierro_test_window PRIVATE hierro::window hierro)
+  hierro_register_test(hierro_test_window)
+endif()
+
+if(HIERRO_BUILD_UI)
+  add_executable(hierro_test_ui test_ui_main.cpp test_ui.cpp test_asset_loaders.cpp)
+  target_link_libraries(hierro_test_ui PRIVATE hierro::ui)
+  hierro_register_test(hierro_test_ui)
+  hierro_stage_test_shaders(hierro_stage_ui_test_shaders
+    TARGETS hierro_shader_hierro_ui hierro_shader_hierro_ui_blur
+    FILES
+      ${CMAKE_BINARY_DIR}/shaders/hierro_ui.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_ui.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.bindless.spv)
+  add_dependencies(hierro_test_ui hierro_stage_ui_test_shaders)
+endif()
+
+if(HIERRO_BUILD_SCENE2D)
+  add_executable(hierro_test_scene2d test_scene2d_main.cpp test_scene2d.cpp)
+  target_link_libraries(hierro_test_scene2d PRIVATE hierro::scene2d hierro::ui)
+  hierro_register_test(hierro_test_scene2d)
+  add_dependencies(hierro_test_scene2d
+    hierro_shader_test_material_2d
+    hierro_shader_compute_canvas_2d)
+  hierro_stage_test_shaders(hierro_stage_scene2d_test_shaders
+    TARGETS
+      hierro_shader_hierro_sprite_2d
+      hierro_shader_hierro_gizmo_2d
+      hierro_shader_hierro_post_2d
+    FILES
+      ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.bindless.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.spv
+      ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.bindless.spv)
+  add_dependencies(hierro_test_scene2d hierro_stage_scene2d_test_shaders)
+endif()
+
+if(TARGET hierro::physics2d)
+  add_executable(hierro_test_physics2d test_physics2d_main.cpp test_physics2d.cpp)
+  target_link_libraries(hierro_test_physics2d PRIVATE hierro::physics2d)
+  hierro_register_test(hierro_test_physics2d)
+endif()
+
+if(TARGET hierro::app)
   set(HIERRO_SCENE_TEST_SHADERS
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
@@ -264,113 +248,75 @@ if(HIERRO_BUILD_SCENE)
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_particle3d.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ribbon3d.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ribbon3d.bindless.spv
+    ${CMAKE_BINARY_DIR}/shaders/cubemap_seam_test.spv
+    ${CMAKE_BINARY_DIR}/shaders/cubemap_seam_test.bindless.spv
   )
 
-  function(hierro_add_scene_test name source)
-    add_executable(hierro_test_${name} ${source})
-    target_link_libraries(hierro_test_${name} PRIVATE hierro::app)
-    target_compile_options(hierro_test_${name} PRIVATE ${HIERRO_WARNINGS})
-    add_test(NAME hierro_test_${name} COMMAND hierro_test_${name})
-    set_tests_properties(hierro_test_${name} PROPERTIES
-      FAIL_REGULAR_EXPRESSION [=[\[error\].*\[validation\];Validation Error]=])
-    add_dependencies(hierro_test_${name}
-      hierro_shader_scene_mesh
-      hierro_shader_hierro_scene_unlit
-      hierro_shader_hierro_scene_occlusion
-      hierro_shader_hierro_gizmo_3d
-      hierro_shader_hierro_scene_hiz
-      hierro_shader_hierro_scene_hiz_cull
-      hierro_shader_hierro_scene_ssr_trace
-      hierro_shader_hierro_scene_ssr_denoise
-      hierro_shader_hierro_scene_ssr_composite
-      hierro_shader_hierro_scene_ssgi_trace
-      hierro_shader_hierro_scene_ssgi_denoise
-      hierro_shader_hierro_scene_ssgi_composite
-      hierro_shader_hierro_scene_raytrace_sw
-      hierro_shader_hierro_scene_raytrace_copy
-      hierro_shader_hierro_scene_skybox
-      hierro_shader_hierro_scene_bloom
-      hierro_shader_hierro_scene_tonemap
-      hierro_shader_hierro_scene_gbuffer
-      hierro_shader_hierro_scene_gtao
-      hierro_shader_hierro_scene_gtao_blur
-      hierro_shader_hierro_scene_contact_shadows
-      hierro_shader_hierro_scene_deferred_lighting
-      hierro_shader_hierro_scene_taa
-      hierro_shader_hierro_scene_cluster_cull
-      hierro_shader_hierro_scene_ssr_rt_fallback_sw
-      hierro_shader_hierro_scene_ssgi_rt_fallback_sw
-      hierro_shader_hierro_scene_particle3d
-      hierro_shader_hierro_scene_ribbon3d)
-    add_custom_command(TARGET hierro_test_${name} POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${HIERRO_SCENE_TEST_SHADERS}
-        ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
-  endfunction()
+  set(HIERRO_SCENE_TEST_SHADER_TARGETS
+    hierro_shader_scene_mesh
+    hierro_shader_cubemap_seam_test
+    hierro_shader_hierro_scene_unlit
+    hierro_shader_hierro_scene_shadow
+    hierro_shader_hierro_scene_occlusion
+    hierro_shader_hierro_gizmo_3d
+    hierro_shader_hierro_scene_hiz
+    hierro_shader_hierro_scene_hiz_cull
+    hierro_shader_hierro_scene_ssr_trace
+    hierro_shader_hierro_scene_ssr_denoise
+    hierro_shader_hierro_scene_ssr_composite
+    hierro_shader_hierro_scene_ssgi_trace
+    hierro_shader_hierro_scene_ssgi_denoise
+    hierro_shader_hierro_scene_ssgi_composite
+    hierro_shader_hierro_scene_raytrace_sw
+    hierro_shader_hierro_scene_raytrace_copy
+    hierro_shader_hierro_scene_skybox
+    hierro_shader_hierro_scene_bloom
+    hierro_shader_hierro_scene_tonemap
+    hierro_shader_hierro_scene_gbuffer
+    hierro_shader_hierro_scene_gtao
+    hierro_shader_hierro_scene_gtao_blur
+    hierro_shader_hierro_scene_contact_shadows
+    hierro_shader_hierro_scene_deferred_lighting
+    hierro_shader_hierro_scene_taa
+    hierro_shader_hierro_scene_cluster_cull
+    hierro_shader_hierro_scene_ssr_rt_fallback_sw
+    hierro_shader_hierro_scene_ssgi_rt_fallback_sw
+    hierro_shader_hierro_scene_particle3d
+    hierro_shader_hierro_scene_ribbon3d)
 
-  hierro_add_scene_test(scene_extract test_scene_extract.cpp)
-  hierro_add_scene_test(animation test_animation.cpp)
-  hierro_add_scene_test(culling test_culling.cpp)
-  hierro_add_scene_test(render_plugins test_render_plugins.cpp)
-  add_dependencies(hierro_test_render_plugins hierro_shader_cubemap_seam_test)
-  add_custom_command(TARGET hierro_test_render_plugins POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_BINARY_DIR}/shaders/cubemap_seam_test.spv
-      ${CMAKE_BINARY_DIR}/shaders/cubemap_seam_test.bindless.spv
-      ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
-  hierro_add_scene_test(picking test_picking.cpp)
-    hierro_add_scene_test(raytrace test_raytrace.cpp)
-  hierro_add_scene_test(effects3d test_effects3d.cpp)
-  hierro_add_scene_test(deferred_effects test_deferred_effects.cpp)
-endif()
+  # Single shared staging target replacing the previous per-test 8x54 copies.
+  hierro_stage_test_shaders(hierro_stage_scene_test_shaders
+    TARGETS ${HIERRO_SCENE_TEST_SHADER_TARGETS}
+    FILES ${HIERRO_SCENE_TEST_SHADERS})
 
-if(TARGET hierro::physics2d)
-  add_executable(hierro_test_physics2d test_physics2d.cpp)
-  target_link_libraries(hierro_test_physics2d PRIVATE hierro::physics2d)
-  target_compile_options(hierro_test_physics2d PRIVATE ${HIERRO_WARNINGS})
-  add_test(NAME hierro_test_physics2d COMMAND hierro_test_physics2d)
+  add_executable(hierro_test_scene
+    test_scene_main.cpp
+    test_scene_extract.cpp
+    test_animation.cpp
+    test_culling.cpp
+    test_render_plugins.cpp
+    test_picking.cpp
+    test_raytrace.cpp
+    test_effects3d.cpp
+    test_deferred_effects.cpp)
+  target_link_libraries(hierro_test_scene PRIVATE hierro::app)
+  hierro_register_test(hierro_test_scene)
+  add_dependencies(hierro_test_scene hierro_stage_scene_test_shaders)
 endif()
 
 add_custom_target(hierro_tests)
-foreach(test_target
-  hierro_test_ui
-  hierro_test_staging
-  hierro_test_resources
-  hierro_test_snapshot
-  hierro_test_compute
-  hierro_test_ray_query
-  hierro_test_life
-  hierro_test_resize
-  hierro_test_preserve
-  hierro_test_graphics
-  hierro_test_graph
-  hierro_test_phase76
-  hierro_test_phase77
-  hierro_test_app_loop
-  hierro_test_core_qol
-  hierro_test_app_core
-  hierro_test_schedule
-  hierro_test_schedule_labels
+add_dependencies(hierro_tests
+  hierro_test_core
   hierro_test_status_macros
-  hierro_test_asset_loaders
-  hierro_test_native_interop
+  hierro_test_render
+  hierro_test_native_interop)
+foreach(_test_target
+  hierro_test_window
+  hierro_test_ui
   hierro_test_scene2d
-)
-  add_dependencies(hierro_tests ${test_target})
+  hierro_test_physics2d
+  hierro_test_scene)
+  if(TARGET ${_test_target})
+    add_dependencies(hierro_tests ${_test_target})
+  endif()
 endforeach()
-if(HIERRO_BUILD_SCENE)
-  add_dependencies(hierro_tests
-    hierro_test_scene_extract
-    hierro_test_animation
-    hierro_test_culling
-    hierro_test_render_plugins
-    hierro_test_picking
-    hierro_test_raytrace
-    hierro_test_effects3d
-    hierro_test_deferred_effects)
-endif()
-if(TARGET hierro_test_physics2d)
-  add_dependencies(hierro_tests hierro_test_physics2d)
-endif()

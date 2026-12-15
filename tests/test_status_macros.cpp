@@ -1,6 +1,7 @@
 #include "hierro/core.hpp"
 
 #include "check.hpp"
+#include "test_runner.hpp"
 
 #ifdef RETURN_IF_ERROR
 #error "HIERRO_NO_SHORT_MACROS must suppress the short status macros"
@@ -68,7 +69,7 @@ hierro::Status run_return_failure_propagates() {
 
 } // namespace
 
-int main() {
+int suite_status_macros() {
   HIERRO_EXIT_IF_ERROR(run_assign_and_return());
 
   const auto failure = run_assign_failure_propagates();
@@ -83,5 +84,12 @@ int main() {
     "HIERRO_RETURN_IF_ERROR returns the underlying error"
   );
 
-  return test::report();
+  return 0;
+}
+
+int main(int argc, char** argv) {
+  const std::array<test::Suite, 1> suites {{
+    { "status_macros", suite_status_macros },
+  }};
+  return test::run_suites(suites, argc, argv);
 }

@@ -4,7 +4,7 @@
 #include "hierro/core/parallel.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/core/world.hpp"
-#include "hierro/scene/transform_plugin.hpp"
+#include "hierro/core/transform_plugin.hpp"
 #include <algorithm>
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>

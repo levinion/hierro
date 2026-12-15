@@ -537,11 +537,11 @@ hierro::Status run_secondary_camera_skinning() {
 
 } // namespace
 
-int main() {
+int suite_animation() {
   EXIT_IF_ERROR(run_parse());
   EXIT_IF_ERROR(run_skin_lifecycle_and_crossfade());
   EXIT_IF_ERROR(run_headless_skinning(false));
   EXIT_IF_ERROR(run_headless_skinning(true));
   EXIT_IF_ERROR(run_secondary_camera_skinning());
-  return test::report();
+  return 0;
 }
