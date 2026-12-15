@@ -19,8 +19,8 @@ class Buffer;
 struct GpuIndirectDraws {
   const Buffer* phase1_commands = nullptr;
   const Buffer* phase2_commands = nullptr;
-  BufferId phase1_buffer_id = INVALID_BUFFER_ID;
-  BufferId phase2_buffer_id = INVALID_BUFFER_ID;
+  BufferId phase1_buffer_id = BufferId{};
+  BufferId phase2_buffer_id = BufferId{};
   uint32_t max_draws = 0;
   bool active = false;
 };
@@ -60,54 +60,54 @@ struct FrameEnvironmentMap {
 };
 
 struct SceneTargets {
-  ImageId hdr_color = INVALID_IMAGE_ID;
-  ImageId main_depth = INVALID_IMAGE_ID;
-  ImageId msaa_color = INVALID_IMAGE_ID;
-  ImageId g_albedo = INVALID_IMAGE_ID;
-  ImageId g_normal = INVALID_IMAGE_ID;
-  ImageId g_material = INVALID_IMAGE_ID;
-  ImageId ao_raw = INVALID_IMAGE_ID;
-  ImageId ao_filtered = INVALID_IMAGE_ID;
-  ImageId contact_shadow = INVALID_IMAGE_ID;
-  ImageId ssr_raw = INVALID_IMAGE_ID;
-  ImageId ssgi_raw = INVALID_IMAGE_ID;
-  ImageId final_color = INVALID_IMAGE_ID;
+  ImageId hdr_color = ImageId{};
+  ImageId main_depth = ImageId{};
+  ImageId msaa_color = ImageId{};
+  ImageId g_albedo = ImageId{};
+  ImageId g_normal = ImageId{};
+  ImageId g_material = ImageId{};
+  ImageId ao_raw = ImageId{};
+  ImageId ao_filtered = ImageId{};
+  ImageId contact_shadow = ImageId{};
+  ImageId ssr_raw = ImageId{};
+  ImageId ssgi_raw = ImageId{};
+  ImageId final_color = ImageId{};
 
   std::vector<ImageId> shadow_maps;
   std::vector<ImageId> hiz;
   std::vector<ImageId> hiz_prev;
 
   std::vector<BufferId> clustered_lights;
-  BufferId cluster_grid = INVALID_BUFFER_ID;
-  BufferId cluster_indices = INVALID_BUFFER_ID;
+  BufferId cluster_grid = BufferId{};
+  BufferId cluster_indices = BufferId{};
   std::vector<BufferId> hiz_cull_buffers;
 
-  PassId main_pass = INVALID_PASS_ID;
-  PassId main_phase2_pass = INVALID_PASS_ID;
-  PassId deferred_lighting_pass = INVALID_PASS_ID;
-  PassId skybox_pass = INVALID_PASS_ID;
-  PassId transparent_pass = INVALID_PASS_ID;
-  PassId hiz_cull_phase1_pass = INVALID_PASS_ID;
-  PassId hiz_cull_phase2_pass = INVALID_PASS_ID;
+  PassId main_pass = PassId{};
+  PassId main_phase2_pass = PassId{};
+  PassId deferred_lighting_pass = PassId{};
+  PassId skybox_pass = PassId{};
+  PassId transparent_pass = PassId{};
+  PassId hiz_cull_phase1_pass = PassId{};
+  PassId hiz_cull_phase2_pass = PassId{};
 
   std::vector<PassId> hiz_passes;
   std::vector<PassId> shadow_passes;
 
-  PassId effects_3d_pass = INVALID_PASS_ID;
-  PassId contact_shadows_pass = INVALID_PASS_ID;
-  PassId gtao_pass = INVALID_PASS_ID;
-  PassId gtao_blur_pass = INVALID_PASS_ID;
-  PassId taa_resolve_pass = INVALID_PASS_ID;
-  PassId taa_copy_history_pass = INVALID_PASS_ID;
-  PassId ssr_rt_fallback_pass = INVALID_PASS_ID;
-  PassId ssgi_rt_fallback_pass = INVALID_PASS_ID;
-  PassId ssr_trace_pass = INVALID_PASS_ID;
-  PassId ssr_denoise_pass = INVALID_PASS_ID;
-  PassId ssr_composite_pass = INVALID_PASS_ID;
-  PassId ssgi_trace_pass = INVALID_PASS_ID;
-  PassId ssgi_denoise_pass = INVALID_PASS_ID;
-  PassId ssgi_composite_pass = INVALID_PASS_ID;
-  PassId bloom_prefilter_pass = INVALID_PASS_ID;
+  PassId effects_3d_pass = PassId{};
+  PassId contact_shadows_pass = PassId{};
+  PassId gtao_pass = PassId{};
+  PassId gtao_blur_pass = PassId{};
+  PassId taa_resolve_pass = PassId{};
+  PassId taa_copy_history_pass = PassId{};
+  PassId ssr_rt_fallback_pass = PassId{};
+  PassId ssgi_rt_fallback_pass = PassId{};
+  PassId ssr_trace_pass = PassId{};
+  PassId ssr_denoise_pass = PassId{};
+  PassId ssr_composite_pass = PassId{};
+  PassId ssgi_trace_pass = PassId{};
+  PassId ssgi_denoise_pass = PassId{};
+  PassId ssgi_composite_pass = PassId{};
+  PassId bloom_prefilter_pass = PassId{};
 };
 
 } // namespace hierro

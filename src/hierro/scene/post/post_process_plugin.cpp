@@ -148,7 +148,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
           }
         }
         const auto& targets = world.ensure_resource<SceneTargets>();
-        if (targets.hdr_color != INVALID_IMAGE_ID) {
+        if (targets.hdr_color != ImageId{}) {
           if (auto* pass = graph.pass(this->bloom_prefilter_pass_); pass) {
             pass->set_dynamic_read(targets.hdr_color);
           }
@@ -168,20 +168,20 @@ hierro::Status PostProcessPlugin::build(App& app) {
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
     const auto input_color = targets.hdr_color;
-    if (input_color == INVALID_IMAGE_ID || input_color == this->config_.output_target) {
+    if (input_color == ImageId{} || input_color == this->config_.output_target) {
       graph.add_diagnostic(
-        input_color == INVALID_IMAGE_ID
+        input_color == ImageId{}
           ? "post_process skipped: missing scene color target"
           : "post_process skipped: input and output targets are the same"
       );
       return hierro::Ok();
     }
-    if (this->config_.output_target != SWAPCHAIN_ID) {
+    if (this->config_.output_target != ImageId::swapchain()) {
       graph.export_image(this->config_.output_target);
     }
     targets.final_color = this->config_.output_target;
     auto& outputs = world.ensure_resource<RenderOutputs>();
-    outputs.scene_color = this->config_.output_target != SWAPCHAIN_ID
+    outputs.scene_color = this->config_.output_target != ImageId::swapchain()
       ? this->config_.output_target
       : targets.hdr_color;
     this->bloom_passes_.clear();
@@ -217,7 +217,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
         } else {
           pass.read(src);
         }
-        if (aux != INVALID_IMAGE_ID) {
+        if (aux != ImageId{}) {
           pass.read(aux);
         }
         pass.write_color(ColorAttachment { dst, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
@@ -239,13 +239,13 @@ hierro::Status PostProcessPlugin::build(App& app) {
             ImageId source_id = src;
             if (scene_input) {
               source_id = world_ptr->ensure_resource<SceneTargets>().hdr_color;
-              if (source_id == INVALID_IMAGE_ID) {
+              if (source_id == ImageId{}) {
                 return hierro::NotFound("post_process: missing scene color target");
               }
             }
             HIERRO_ASSIGN_OR_RETURN(auto source, ctx.sampled(source_id));
             SampledImage secondary {};
-            if (aux != INVALID_IMAGE_ID) {
+            if (aux != ImageId{}) {
               HIERRO_ASSIGN_OR_RETURN(secondary, ctx.sampled(aux));
             }
             const auto extent = ctx.extent();
@@ -268,13 +268,13 @@ hierro::Status PostProcessPlugin::build(App& app) {
       };
 
       HIERRO_RETURN_IF_ERROR(
-        add_bloom_pass("bloom_prefilter", input_color, INVALID_IMAGE_ID, down[0], 0, true)
+        add_bloom_pass("bloom_prefilter", input_color, ImageId{}, down[0], 0, true)
       );
       for (uint32_t i = 1; i < down.size(); ++i) {
         HIERRO_RETURN_IF_ERROR(add_bloom_pass(
           "bloom_down_" + std::to_string(i),
           down[i - 1],
-          INVALID_IMAGE_ID,
+          ImageId{},
           down[i],
           1
         ));
@@ -307,13 +307,13 @@ hierro::Status PostProcessPlugin::build(App& app) {
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
     tonemap.on_execute(
-      [has_bloom, bloom_texture = has_bloom ? up[0] : INVALID_IMAGE_ID, world_ptr](
+      [has_bloom, bloom_texture = has_bloom ? up[0] : ImageId{}, world_ptr](
         RenderContext& ctx
       ) -> hierro::Status {
         const auto* bloom_settings = active_bloom(*world_ptr);
         const auto* post_settings = active_post_process(*world_ptr);
         const auto current = world_ptr->ensure_resource<SceneTargets>().hdr_color;
-        if (current == INVALID_IMAGE_ID) {
+        if (current == ImageId{}) {
           return hierro::NotFound("post_process: missing scene color target");
         }
         HIERRO_ASSIGN_OR_RETURN(auto scene, ctx.sampled(current));

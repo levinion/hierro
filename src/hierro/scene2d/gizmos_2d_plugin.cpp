@@ -88,7 +88,7 @@ hierro::Status Gizmos2dPlugin::build(App& app) {
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<Scene2dTargets>();
     ImageId target = this->config_.target;
-    if (targets.hdr_color != INVALID_IMAGE_ID) {
+    if (targets.hdr_color != ImageId{}) {
       target = targets.hdr_color;
     }
     auto& pass = graph.add_pass("gizmos_2d");

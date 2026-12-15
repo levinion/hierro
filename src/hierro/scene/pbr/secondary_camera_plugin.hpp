@@ -24,7 +24,7 @@ struct SecondaryCameraConfig {
 
 struct SecondaryCameraTarget {
   std::string label;
-  ImageId color = INVALID_IMAGE_ID;
+  ImageId color = ImageId{};
 };
 
 struct SecondaryCameraTargets {

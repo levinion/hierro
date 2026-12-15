@@ -44,7 +44,7 @@ namespace {
     if (auto it = impl.color_attachments.find(id); it != impl.color_attachments.end()) {
       return it->second.load_op == LoadOp::eLoad;
     }
-    return id != SWAPCHAIN_ID && impl.preserve;
+    return id != ImageId::swapchain() && impl.preserve;
   }
 
   // A transient target is only aliasable when its first frame access fully
@@ -496,7 +496,7 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     auto& impl = PassInternal::get(*this->passes_[i]);
     for (auto id : impl.image_writes) {
       if (
-        id == SWAPCHAIN_ID
+        id == ImageId::swapchain()
         || (id.id < this->exported_images_.size() && this->exported_images_[id.id] != 0)
       ) {
         roots.insert(i);
@@ -648,7 +648,7 @@ void RenderGraph::Impl::retire_alias_plan() {
     slot->alias_first_pass = -1;
     slot->alias_last_pass = -1;
     slot->alias_slot = UINT32_MAX;
-    slot->alias_predecessor = INVALID_IMAGE_ID;
+    slot->alias_predecessor = ImageId{};
     if (index < this->current_image_states_.size()) {
       this->current_image_states_[index] = {};
     }
@@ -673,6 +673,7 @@ void RenderGraph::Impl::retire_alias_plan() {
 }
 
 hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
+  this->clear_frame_plan_cache();
   if (!this->has_external_roots_) {
     // Offscreen graphs without exported roots have no way to tell which
     // intermediate targets the caller will inspect via readback, so keep
@@ -694,7 +695,7 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
     std::vector<ImageId> touched;
     touched.reserve(impl.image_reads.size() + impl.image_writes.size());
     const auto add_touched = [&](ImageId id) {
-      if (id != SWAPCHAIN_ID && id != INVALID_IMAGE_ID) {
+      if (id != ImageId::swapchain() && id != ImageId{}) {
         touched.push_back(id);
       }
     };
@@ -729,7 +730,7 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
     int32_t last_pass = 0;
     VkMemoryRequirements memory_requirements {};
     uint32_t slot = UINT32_MAX;
-    ImageId predecessor = INVALID_IMAGE_ID;
+    ImageId predecessor = ImageId{};
   };
   std::vector<Candidate> candidates;
   auto& gpu = RendererInternal::gpu(*this->renderer_);
@@ -805,7 +806,7 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
     VkDeviceSize size = 0;
     VkDeviceSize alignment = 1;
     uint32_t memory_type_bits = 0;
-    ImageId last_image = INVALID_IMAGE_ID;
+    ImageId last_image = ImageId{};
   };
   std::vector<Slot> slots;
   for (auto& candidate : candidates) {
@@ -828,7 +829,7 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
       slot.last_image = candidate.id;
       slots.push_back(slot);
       candidate.slot = static_cast<uint32_t>(slots.size() - 1);
-      candidate.predecessor = INVALID_IMAGE_ID;
+      candidate.predecessor = ImageId{};
     } else {
       auto& slot = slots[chosen];
       candidate.predecessor = slot.last_image;
@@ -901,7 +902,7 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
       slot->alias_first_pass = -1;
       slot->alias_last_pass = -1;
       slot->alias_slot = UINT32_MAX;
-      slot->alias_predecessor = INVALID_IMAGE_ID;
+      slot->alias_predecessor = ImageId{};
       if (index < this->current_image_states_.size()) {
         this->current_image_states_[index] = {};
       }
@@ -1069,14 +1070,14 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
       );
     }
 
-    if (std::ranges::contains(PassInternal::get(*pass).image_reads, SWAPCHAIN_ID)) {
-      return hierro::Unsupported("pass '" + pass->name + "' reads SWAPCHAIN_ID (unsupported)");
+    if (std::ranges::contains(PassInternal::get(*pass).image_reads, ImageId::swapchain())) {
+      return hierro::Unsupported("pass '" + pass->name + "' reads the swapchain target (unsupported)");
     }
     if (
       PassInternal::get(*pass).is_compute
-      && std::ranges::contains(PassInternal::get(*pass).image_writes, SWAPCHAIN_ID)
+      && std::ranges::contains(PassInternal::get(*pass).image_writes, ImageId::swapchain())
     ) {
-      return hierro::InvalidArgument("compute pass '" + pass->name + "' writes SWAPCHAIN_ID");
+      return hierro::InvalidArgument("compute pass '" + pass->name + "' writes the swapchain target");
     }
     vk::PipelineStageFlags2 read_stage = PassInternal::get(*pass).is_compute
       ? vk::PipelineStageFlagBits2::eComputeShader
@@ -1102,9 +1103,9 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
 
     if (pass_impl.is_copy) {
       if (
-        pass_impl.copy_src == INVALID_IMAGE_ID || pass_impl.copy_dst == INVALID_IMAGE_ID
-        || pass_impl.copy_src == pass_impl.copy_dst || pass_impl.copy_src == SWAPCHAIN_ID
-        || pass_impl.copy_dst == SWAPCHAIN_ID
+        pass_impl.copy_src == ImageId{} || pass_impl.copy_dst == ImageId{}
+        || pass_impl.copy_src == pass_impl.copy_dst || pass_impl.copy_src == ImageId::swapchain()
+        || pass_impl.copy_dst == ImageId::swapchain()
       ) {
         return hierro::InvalidArgument(
           "copy pass '" + pass->name + "' has invalid source/destination"
@@ -1182,9 +1183,9 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
 
       uint32_t depth_targets = 0;
       for (auto id : PassInternal::get(*pass).image_writes) {
-        if (id == SWAPCHAIN_ID) {
+        if (id == ImageId::swapchain()) {
           vk::AccessFlags2 swapchain_access = vk::AccessFlagBits2::eColorAttachmentWrite;
-          auto color_it = pass_impl.color_attachments.find(SWAPCHAIN_ID);
+          auto color_it = pass_impl.color_attachments.find(ImageId::swapchain());
           if (
             color_it != pass_impl.color_attachments.end()
             && color_it->second.load_op == LoadOp::eLoad
@@ -1263,11 +1264,11 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
     }
 
     for (auto& [id, exp] : expected) {
-      if (id == SWAPCHAIN_ID) {
+      if (id == ImageId::swapchain()) {
         if (!swapchain_image) {
           return hierro::FailedPrecondition(
             "pass '" + pass->name
-            + "' writes SWAPCHAIN_ID but renderer is headless "
+            + "' writes the swapchain target but renderer is headless "
               "(no swapchain image). Render to a normal ImageId instead."
           );
         }
@@ -1308,7 +1309,7 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
         cur.access = vk::AccessFlagBits2::eMemoryWrite;
         vk::PipelineStageFlags2 predecessor_stage = vk::PipelineStageFlagBits2::eAllCommands;
         if (
-          entry->alias_predecessor != INVALID_IMAGE_ID
+          entry->alias_predecessor != ImageId{}
           && entry->alias_predecessor.id < plan.next_image_states.size()
         ) {
           const auto& predecessor_state = plan.next_image_states[entry->alias_predecessor.id];
@@ -1404,7 +1405,7 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
     }
 
     for (auto id : pass_impl.image_writes) {
-      if (id != SWAPCHAIN_ID && id != INVALID_IMAGE_ID) {
+      if (id != ImageId::swapchain() && id != ImageId{}) {
         if (id.id >= plan.next_initialized_images.size()) {
           plan.next_initialized_images.resize(id.id + 1, 0);
         }
@@ -1457,7 +1458,7 @@ hierro::StatusOr<hierro::Extent2D> RenderGraph::Impl::resolve_pass_extent(
   std::optional<hierro::Extent2D> extent;
   for (auto id : PassInternal::get(pass).image_writes) {
     hierro::Extent2D current = fallback;
-    if (id != SWAPCHAIN_ID) {
+    if (id != ImageId::swapchain()) {
       if (id.id >= table.size() || table[id.id] == nullptr) {
         return hierro::Internal("missing image for pass extent: " + this->describe(id));
       }

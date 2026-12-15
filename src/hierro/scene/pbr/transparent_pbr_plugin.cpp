@@ -52,25 +52,25 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
     const auto color_target = targets.hdr_color;
-    if (color_target == INVALID_IMAGE_ID) {
+    if (color_target == ImageId{}) {
       return hierro::Ok();
     }
     const auto depth_target = targets.main_depth;
     const auto msaa_target = targets.msaa_color;
     const ImageId color_attachment =
-      msaa_target != INVALID_IMAGE_ID ? msaa_target : color_target;
+      msaa_target != ImageId{} ? msaa_target : color_target;
     const ImageId resolve_target =
-      msaa_target != INVALID_IMAGE_ID ? color_target : INVALID_IMAGE_ID;
+      msaa_target != ImageId{} ? color_target : ImageId{};
     const SampleCount samples =
-      msaa_target != INVALID_IMAGE_ID ? graph.image_samples(msaa_target) : SampleCount::e1;
-    const bool apply_tonemap = color_target == SWAPCHAIN_ID;
+      msaa_target != ImageId{} ? graph.image_samples(msaa_target) : SampleCount::e1;
+    const bool apply_tonemap = color_target == ImageId::swapchain();
 
     std::array<ImageId, 4> shadow_maps {};
     std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
     uint32_t shadow_count = 0;
     for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
       const auto shadow = targets.shadow_maps[i];
-      if (shadow == INVALID_IMAGE_ID) {
+      if (shadow == ImageId{}) {
         continue;
       }
       shadow_maps[shadow_count++] = shadow;
@@ -86,20 +86,20 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
       pass.after(*hiz_phase2);
     }
     pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
-    if (depth_target != INVALID_IMAGE_ID) {
+    if (depth_target != ImageId{}) {
       pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
     }
     for (uint32_t i = 0; i < shadow_count; ++i) {
       pass.read(shadow_maps[i]);
     }
-    if (targets.cluster_grid != INVALID_BUFFER_ID) {
+    if (targets.cluster_grid != BufferId{}) {
       pass.read_buffer(targets.cluster_grid);
     }
-    if (targets.cluster_indices != INVALID_BUFFER_ID) {
+    if (targets.cluster_indices != BufferId{}) {
       pass.read_buffer(targets.cluster_indices);
     }
     for (const auto buffer : targets.clustered_lights) {
-      if (buffer != INVALID_BUFFER_ID) {
+      if (buffer != BufferId{}) {
         pass.read_buffer(buffer);
       }
     }
@@ -109,7 +109,7 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
         .depth_compare = CompareOp::eLessOrEqual,
-        .depth_test = depth_target != INVALID_IMAGE_ID,
+        .depth_test = depth_target != ImageId{},
         .depth_write = false,
         .blend = BlendMode::eAlpha,
         .samples = samples,

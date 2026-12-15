@@ -74,6 +74,23 @@ struct RenderGraph::Impl {
     std::vector<uint8_t> next_initialized_images;
   };
 
+  struct FramePlanCacheEntry {
+    // Frame-input key.
+    vk::Image swapchain_image = nullptr;
+    hierro::Extent2D extent {};
+    bool external = false;
+    vk::ImageLayout external_initial_layout = vk::ImageLayout::eUndefined;
+    vk::ImageLayout external_final_layout = vk::ImageLayout::eGeneral;
+    uint32_t foreign_queue_family = VK_QUEUE_FAMILY_IGNORED;
+    // Entry states the plan was compiled from.
+    std::vector<ImageTracingState> entry_image_states;
+    std::vector<BufferTracingState> entry_buffer_states;
+    ImageTracingState entry_swapchain_state {};
+    std::vector<uint8_t> entry_initialized_images;
+    // Compiled plan.
+    FramePlan plan;
+  };
+
   struct RegisteredImage {
     std::string name;
     vk::ImageCreateInfo info;
@@ -88,7 +105,7 @@ struct RenderGraph::Impl {
     int32_t alias_first_pass = -1;
     int32_t alias_last_pass = -1;
     uint32_t alias_slot = UINT32_MAX;
-    ImageId alias_predecessor = INVALID_IMAGE_ID;
+    ImageId alias_predecessor = ImageId{};
   };
 
   struct RegisteredBuffer {
@@ -106,6 +123,11 @@ struct RenderGraph::Impl {
   void invalidate_schedule() {
     this->schedule_dirty_ = true;
     this->alias_plan_dirty_ = true;
+    this->clear_frame_plan_cache();
+  }
+
+  void clear_frame_plan_cache() {
+    this->frame_plan_cache_.clear();
   }
 
   // Rebuilds shared-memory alias blocks for transient graph images. All
@@ -115,6 +137,7 @@ struct RenderGraph::Impl {
 
   void reset_swapchain_states() {
     this->swapchain_states_.clear();
+    this->clear_frame_plan_cache();
   }
 
   Pass& add_pass(std::string name);
@@ -201,6 +224,10 @@ struct RenderGraph::Impl {
   std::vector<std::pair<ImageId, ImageTracingState>> expected_images_scratch_;
   std::vector<std::pair<BufferId, BufferTracingState>> expected_buffers_scratch_;
   FramePlan frame_plan_;
+  std::vector<FramePlanCacheEntry> frame_plan_cache_;
+  uint64_t plan_compile_count_ = 0;
+  bool last_frame_used_cached_plan_ = false;
+  std::optional<hierro::Extent2D> last_frame_extent_;
   std::vector<Image*> image_table_;
   std::vector<std::string> diagnostics_;
   std::vector<RenderGraph::PassInfo> pass_infos_;

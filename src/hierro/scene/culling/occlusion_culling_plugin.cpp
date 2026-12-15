@@ -165,7 +165,7 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
     const auto depth = targets.main_depth;
-    if (depth == INVALID_IMAGE_ID) {
+    if (depth == ImageId{}) {
       return hierro::Ok();
     }
     graph.export_image(depth);

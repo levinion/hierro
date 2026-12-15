@@ -43,7 +43,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     uint32_t shadow_cascade_count = 0;
     for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
       const auto shadow = targets.shadow_maps[i];
-      if (shadow == INVALID_IMAGE_ID) {
+      if (shadow == ImageId{}) {
         continue;
       }
       shadow_maps[shadow_cascade_count++] = shadow;
@@ -55,11 +55,11 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     const SampleCount actual_samples =
       render->get_renderer().clamp_sample_count(this->config_.samples);
     ImageId color_target = this->config_.target;
-    ImageId msaa_color = INVALID_IMAGE_ID;
-    ImageId depth = INVALID_IMAGE_ID;
+    ImageId msaa_color = ImageId{};
+    ImageId depth = ImageId{};
     bool apply_tonemap = false;
     if (actual_samples != SampleCount::e1) {
-      if (this->config_.hdr_target && color_target == SWAPCHAIN_ID) {
+      if (this->config_.hdr_target && color_target == ImageId::swapchain()) {
         color_target = graph.add_color_target(this->config_.hdr_format);
         msaa_color = graph.add_color_target(this->config_.hdr_format, actual_samples);
       } else {
@@ -67,12 +67,12 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         msaa_color = graph.add_color_target(msaa_format, actual_samples);
       }
       depth = graph.add_depth_target(Format::eD32Sfloat, actual_samples);
-      apply_tonemap = color_target == SWAPCHAIN_ID;
+      apply_tonemap = color_target == ImageId::swapchain();
     } else {
-      if (this->config_.hdr_target && color_target == SWAPCHAIN_ID) {
+      if (this->config_.hdr_target && color_target == ImageId::swapchain()) {
         color_target = graph.add_color_target(this->config_.hdr_format);
       } else {
-        apply_tonemap = color_target == SWAPCHAIN_ID;
+        apply_tonemap = color_target == ImageId::swapchain();
       }
       if (this->config_.create_depth) {
         depth = graph.add_depth_target(Format::eD32Sfloat);
@@ -81,14 +81,14 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
 
     auto& pass = graph.add_pass("mesh_render");
     pass.set_phase(render_phases::kMainOpaque);
-    if (targets.cluster_grid != INVALID_BUFFER_ID) {
+    if (targets.cluster_grid != BufferId{}) {
       pass.read_buffer(targets.cluster_grid);
     }
-    if (targets.cluster_indices != INVALID_BUFFER_ID) {
+    if (targets.cluster_indices != BufferId{}) {
       pass.read_buffer(targets.cluster_indices);
     }
     for (const auto buffer : targets.clustered_lights) {
-      if (buffer != INVALID_BUFFER_ID) {
+      if (buffer != BufferId{}) {
         pass.read_buffer(buffer);
       }
     }
@@ -98,10 +98,10 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         pass_color,
         LoadOp::eClear,
         this->config_.clear_color,
-        actual_samples != SampleCount::e1 ? color_target : INVALID_IMAGE_ID,
+        actual_samples != SampleCount::e1 ? color_target : ImageId{},
       }
     );
-    if (depth != INVALID_IMAGE_ID) {
+    if (depth != ImageId{}) {
       pass.write(depth);
     }
     for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
@@ -141,10 +141,10 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         pass_color,
         LoadOp::eLoad,
         this->config_.clear_color,
-        actual_samples != SampleCount::e1 ? color_target : INVALID_IMAGE_ID,
+        actual_samples != SampleCount::e1 ? color_target : ImageId{},
       }
     );
-    if (depth != INVALID_IMAGE_ID) {
+    if (depth != ImageId{}) {
       phase2.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
     }
     HIERRO_RETURN_IF_ERROR(phase2.attach_pipeline(

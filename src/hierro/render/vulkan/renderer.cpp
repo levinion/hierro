@@ -581,7 +581,7 @@ hierro::StatusOr<Pipeline*> RendererInternal::create_pipeline_for_pass(
   std::unordered_set<ImageId> resolve_targets;
   for (const auto& [target, attachment] : pass_impl.color_attachments) {
     (void)target;
-    if (attachment.resolve_target != INVALID_IMAGE_ID) {
+    if (attachment.resolve_target != ImageId{}) {
       resolve_targets.insert(attachment.resolve_target);
     }
   }
@@ -591,7 +591,7 @@ hierro::StatusOr<Pipeline*> RendererInternal::create_pipeline_for_pass(
     if (resolve_targets.contains(id)) {
       continue;
     }
-    if (id == SWAPCHAIN_ID) {
+    if (id == ImageId::swapchain()) {
       colors.push_back(from_vk(RendererInternal::color_format(renderer)));
       continue;
     }

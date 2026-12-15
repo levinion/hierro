@@ -196,7 +196,8 @@ hierro::Status run_buffer_and_mesh_lifetime() {
   test::check(resources.get(mesh_handle) == nullptr, "stale mesh handles remain invalid");
   RETURN_IF_ERROR(resources.destroy(mesh_handle2));
 
-  for (int i = 0; i < hierro::MAX_FRAMES_IN_FLIGHT; ++i) {
+  constexpr int kFrames = 3;
+  for (int i = 0; i < kFrames; ++i) {
     RETURN_IF_ERROR(renderer->render_frame());
   }
   return hierro::Ok();

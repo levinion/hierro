@@ -21,6 +21,8 @@
 
 namespace hierro {
 
+inline constexpr uint32_t kMaxFramesInFlight = 3;
+
 class RenderGraph;
 class TransferManager;
 
@@ -217,7 +219,7 @@ private:
   // device has no timeline semaphore (completed_serial() otherwise queries
   // the semaphore directly).
   uint64_t fallback_completed_serial_ = 0;
-  std::array<uint64_t, MAX_FRAMES_IN_FLIGHT> submitted_serials_ {};
+  std::array<uint64_t, kMaxFramesInFlight> submitted_serials_ {};
   std::vector<TimelineRelease> timeline_releases_;
 
   uint32_t frame_index_ = 0;
@@ -228,20 +230,20 @@ private:
 
   std::vector<std::unique_ptr<BufferInternal>> transient_buffers_;
   std::vector<size_t> transient_offsets_;
-  std::array<std::vector<DeferredAction>, MAX_FRAMES_IN_FLIGHT> deferred_deletions_;
+  std::array<std::vector<DeferredAction>, kMaxFramesInFlight> deferred_deletions_;
 
   uint32_t occlusion_capacity_ = 0;
   std::vector<vk::raii::QueryPool> occlusion_pools_;
-  std::array<uint32_t, MAX_FRAMES_IN_FLIGHT> submitted_count_ {};
-  std::array<uint64_t, MAX_FRAMES_IN_FLIGHT> submitted_generation_ {};
+  std::array<uint32_t, kMaxFramesInFlight> submitted_count_ {};
+  std::array<uint64_t, kMaxFramesInFlight> submitted_generation_ {};
   std::vector<uint8_t> query_active_;
   uint64_t current_generation_ = 0;
   OcclusionQueryResults occlusion_results_;
 
   static constexpr uint32_t kTimestampCapacity = 128;
   std::vector<vk::raii::QueryPool> timestamp_pools_;
-  std::array<uint32_t, MAX_FRAMES_IN_FLIGHT> submitted_timestamp_count_ {};
-  std::array<std::vector<std::string>, MAX_FRAMES_IN_FLIGHT> submitted_pass_names_;
+  std::array<uint32_t, kMaxFramesInFlight> submitted_timestamp_count_ {};
+  std::array<std::vector<std::string>, kMaxFramesInFlight> submitted_pass_names_;
   std::vector<std::string> current_pass_names_;
   uint32_t current_pass_count_ = 0;
   std::vector<PassTiming> pass_timings_;

@@ -69,7 +69,7 @@ public:
 
   struct DebugImageEntry {
     std::string name;
-    ImageId id = INVALID_IMAGE_ID;
+    ImageId id = ImageId{};
   };
 
   // Read-only inspector view of named graph images sorted deterministically.
@@ -90,6 +90,11 @@ public:
   size_t aliased_image_count() const;
   size_t transient_memory_bytes() const;
 
+  // Number of times a FramePlan has been compiled (vs. replayed from the
+  // steady-state cache) and whether the last executed frame used a cached plan.
+  uint64_t plan_compile_count() const;
+  bool last_frame_used_cached_plan() const;
+
   std::string describe(ImageId id) const;
 
   struct PassInfo {
@@ -97,7 +102,7 @@ public:
     bool enabled = true;
     bool culled = false;
     std::vector<ImageId> writes;
-    PassId id = INVALID_PASS_ID;
+    PassId id = PassId{};
   };
 
   void add_diagnostic(std::string message);

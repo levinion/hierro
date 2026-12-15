@@ -66,18 +66,18 @@ struct HiZCullingPlugin::State {
   std::unique_ptr<Buffer> phase2_commands;
   std::unique_ptr<Buffer> phase1_visible;
   std::unique_ptr<Buffer> stats;
-  BufferId objects_id = INVALID_BUFFER_ID;
-  BufferId phase1_id = INVALID_BUFFER_ID;
-  BufferId phase2_id = INVALID_BUFFER_ID;
-  BufferId visible_id = INVALID_BUFFER_ID;
-  BufferId stats_id = INVALID_BUFFER_ID;
+  BufferId objects_id = BufferId{};
+  BufferId phase1_id = BufferId{};
+  BufferId phase2_id = BufferId{};
+  BufferId visible_id = BufferId{};
+  BufferId stats_id = BufferId{};
   std::array<ImageId, kHiZLevels> hiz {
-    INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID,
-    INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID,
+    ImageId{}, ImageId{}, ImageId{},
+    ImageId{}, ImageId{}, ImageId{},
   };
   std::array<ImageId, kHiZLevels> hiz_prev {
-    INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID,
-    INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID,
+    ImageId{}, ImageId{}, ImageId{},
+    ImageId{}, ImageId{}, ImageId{},
   };
   std::vector<HiZObjectGpu> packed_objects;
   std::vector<uint8_t> visible_mask;
@@ -143,9 +143,9 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     auto& renderer = render->get_renderer();
     auto& targets = world.ensure_resource<SceneTargets>();
     const auto depth = targets.main_depth;
-    if (depth == INVALID_IMAGE_ID || targets.msaa_color != INVALID_IMAGE_ID) {
+    if (depth == ImageId{} || targets.msaa_color != ImageId{}) {
       graph.add_diagnostic(
-        depth == INVALID_IMAGE_ID ? "hiz_culling skipped: missing scene depth"
+        depth == ImageId{} ? "hiz_culling skipped: missing scene depth"
                                   : "hiz_culling skipped: MSAA is enabled"
       );
       this->state_->available = false;
@@ -343,7 +343,7 @@ void HiZCullingPlugin::wire_main_renderer(RenderGraph& graph, SceneTargets& targ
   if (!main_phase2) {
     return;
   }
-  if (targets.hdr_color != INVALID_IMAGE_ID && targets.hdr_color != SWAPCHAIN_ID) {
+  if (targets.hdr_color != ImageId{} && targets.hdr_color != ImageId::swapchain()) {
     graph.export_image(targets.hdr_color);
   }
   main_phase2->set_enabled(true);

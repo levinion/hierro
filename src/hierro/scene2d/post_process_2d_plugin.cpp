@@ -110,21 +110,21 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<Scene2dTargets>();
     const auto hdr = targets.hdr_color;
-    if (hdr == INVALID_IMAGE_ID) {
+    if (hdr == ImageId{}) {
       graph.add_diagnostic("post_process_2d skipped: missing scene2d color target");
       return hierro::Ok();
     }
-    if (this->config_.target != SWAPCHAIN_ID && hdr == this->config_.target) {
+    if (this->config_.target != ImageId::swapchain() && hdr == this->config_.target) {
       graph.add_diagnostic("post_process_2d skipped: input and output targets are the same");
       return hierro::Ok();
     }
-    if (this->config_.target != SWAPCHAIN_ID) {
+    if (this->config_.target != ImageId::swapchain()) {
       graph.export_image(this->config_.target);
     }
     targets.final_color = this->config_.target;
     targets.bloom_passes.clear();
     auto& outputs = world.ensure_resource<RenderOutputs>();
-    outputs.scene_color = this->config_.target != SWAPCHAIN_ID
+    outputs.scene_color = this->config_.target != ImageId::swapchain()
       ? this->config_.target
       : targets.hdr_color;
 
@@ -178,9 +178,9 @@ hierro::Status PostProcess2dPlugin::build(App& app) {
     targets.post_composite_pass = composite.id();
     composite.read(hdr);
     composite.read(bloom_c);
-    if (this->config_.target == SWAPCHAIN_ID) {
+    if (this->config_.target == ImageId::swapchain()) {
       composite.write_color(
-        ColorAttachment { SWAPCHAIN_ID, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
+        ColorAttachment { ImageId::swapchain(), LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
       );
     } else {
       composite.write_color(

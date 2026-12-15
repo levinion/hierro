@@ -15,7 +15,7 @@ struct DeferredPbrConfig {
   std::filesystem::path gbuffer_shader_path = "shaders/hierro_scene_gbuffer.spv";
   std::filesystem::path lighting_shader_path = "shaders/hierro_scene_deferred_lighting.spv";
   std::array<float, 4> clear_color { 0.04f, 0.05f, 0.08f, 1.f };
-  ImageId target = SWAPCHAIN_ID;
+  ImageId target = ImageId::swapchain();
   bool hdr_target = true;
   Format hdr_format = Format::eR16G16B16A16F;
 };

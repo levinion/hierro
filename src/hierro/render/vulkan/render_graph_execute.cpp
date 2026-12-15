@@ -25,6 +25,14 @@ hierro::Status RenderGraph::Impl::execute(
   const std::function<hierro::Status(vk::CommandBuffer)>& post_record
 ) {
   hierro::Extent2D ext = external ? external->extent : this->renderer_->get_extent();
+  this->last_frame_used_cached_plan_ = false;
+  if (
+    !this->last_frame_extent_ || this->last_frame_extent_->width != ext.width
+    || this->last_frame_extent_->height != ext.height
+  ) {
+    this->last_frame_extent_ = ext;
+    this->clear_frame_plan_cache();
+  }
   HIERRO_RETURN_IF_ERROR(this->ensure_schedule());
   bool alias_rebuild = this->alias_plan_dirty_;
   for (size_t index = 1; index < this->registered_.size(); ++index) {
@@ -83,6 +91,7 @@ hierro::Status RenderGraph::Impl::execute(
           .defer_release([image = std::move(retired)]() mutable { image.reset(); });
         this->current_image_states_[id.id] = {};
         this->initialized_images_[id.id] = 0;
+        this->clear_frame_plan_cache();
       }
     }
     if (!entry.owned) {
@@ -120,6 +129,7 @@ hierro::Status RenderGraph::Impl::execute(
     if (!entry.fixed_extent) {
       info.setExtent(cur_ext);
     }
+    this->clear_frame_plan_cache();
     hierro::log::debug("render", "allocating {} format {}", this->describe(id), (int)info.format);
     HIERRO_ASSIGN_OR_RETURN(entry.owned, Image::init(RendererInternal::gpu(*this->renderer_), info));
     RendererInternal::gpu(*this->renderer_)
@@ -131,7 +141,7 @@ hierro::Status RenderGraph::Impl::execute(
 
   this->image_table_.assign(std::max<size_t>(this->registered_.size(), 1), nullptr);
   if (swapchain_image) {
-    this->image_table_[SWAPCHAIN_ID.id] = swapchain_image;
+    this->image_table_[ImageId::swapchain().id] = swapchain_image;
   }
   for (size_t index = 1; index < this->registered_.size(); ++index) {
     auto& slot = this->registered_[index];
@@ -142,8 +152,103 @@ hierro::Status RenderGraph::Impl::execute(
     this->image_table_[index] = entry.borrowed ? entry.borrowed : entry.owned.get();
   }
 
-  HIERRO_RETURN_IF_ERROR(this->build_frame_plan(swapchain_image, external));
-  auto& plan = this->frame_plan_;
+  const vk::Image swapchain_handle = swapchain_image ? swapchain_image->image : vk::Image {};
+  const bool has_external = external != nullptr;
+  const vk::ImageLayout external_initial_layout =
+    external ? external->initial_layout : vk::ImageLayout::eUndefined;
+  const vk::ImageLayout external_final_layout =
+    external ? external->final_layout : vk::ImageLayout::eGeneral;
+  const uint32_t foreign_queue_family =
+    external ? external->foreign_queue_family : VK_QUEUE_FAMILY_IGNORED;
+  ImageTracingState active_swapchain_state {};
+  if (external && swapchain_image) {
+    active_swapchain_state = ImageTracingState {
+      vk::PipelineStageFlagBits2::eTopOfPipe,
+      vk::AccessFlagBits2::eNone,
+      external->initial_layout,
+    };
+  } else if (swapchain_image) {
+    for (const auto& [image, state] : this->swapchain_states_) {
+      if (image == swapchain_image->image) {
+        active_swapchain_state = state;
+        break;
+      }
+    }
+  }
+  const auto same_image_state = [](const ImageTracingState& a, const ImageTracingState& b) {
+    return a.stage == b.stage && a.access == b.access && a.layout == b.layout;
+  };
+  const auto same_buffer_state = [](const BufferTracingState& a, const BufferTracingState& b) {
+    return a.stage == b.stage && a.access == b.access;
+  };
+  const auto same_key = [&](const FramePlanCacheEntry& entry) {
+    return entry.swapchain_image == swapchain_handle
+      && entry.extent.width == ext.width && entry.extent.height == ext.height
+      && entry.external == has_external
+      && entry.external_initial_layout == external_initial_layout
+      && entry.external_final_layout == external_final_layout
+      && entry.foreign_queue_family == foreign_queue_family;
+  };
+  FramePlanCacheEntry* cached_entry = nullptr;
+  for (auto& entry : this->frame_plan_cache_) {
+    if (!same_key(entry)) {
+      continue;
+    }
+    if (
+      entry.entry_image_states.size() != this->current_image_states_.size()
+      || entry.entry_buffer_states.size() != this->current_buffer_states_.size()
+      || entry.entry_initialized_images.size() != this->initialized_images_.size()
+      || !same_image_state(entry.entry_swapchain_state, active_swapchain_state)
+    ) {
+      continue;
+    }
+    bool matches = true;
+    for (size_t i = 0; matches && i < entry.entry_image_states.size(); ++i) {
+      matches = same_image_state(entry.entry_image_states[i], this->current_image_states_[i]);
+    }
+    for (size_t i = 0; matches && i < entry.entry_buffer_states.size(); ++i) {
+      matches = same_buffer_state(entry.entry_buffer_states[i], this->current_buffer_states_[i]);
+    }
+    for (size_t i = 0; matches && i < entry.entry_initialized_images.size(); ++i) {
+      matches = entry.entry_initialized_images[i] == this->initialized_images_[i];
+    }
+    if (matches) {
+      cached_entry = &entry;
+      break;
+    }
+  }
+
+  if (cached_entry) {
+    this->last_frame_used_cached_plan_ = true;
+    this->frame_plan_ = cached_entry->plan;
+  } else {
+    HIERRO_RETURN_IF_ERROR(this->build_frame_plan(swapchain_image, external));
+    ++this->plan_compile_count_;
+    FramePlanCacheEntry new_entry;
+    new_entry.swapchain_image = swapchain_handle;
+    new_entry.extent = ext;
+    new_entry.external = has_external;
+    new_entry.external_initial_layout = external_initial_layout;
+    new_entry.external_final_layout = external_final_layout;
+    new_entry.foreign_queue_family = foreign_queue_family;
+    new_entry.entry_image_states = this->current_image_states_;
+    new_entry.entry_buffer_states = this->current_buffer_states_;
+    new_entry.entry_swapchain_state = active_swapchain_state;
+    new_entry.entry_initialized_images = this->initialized_images_;
+    new_entry.plan = this->frame_plan_;
+    bool replaced = false;
+    for (auto& entry : this->frame_plan_cache_) {
+      if (same_key(entry)) {
+        entry = std::move(new_entry);
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      this->frame_plan_cache_.push_back(std::move(new_entry));
+    }
+  }
+  const auto& plan = this->frame_plan_;
 
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
@@ -179,7 +284,7 @@ hierro::Status RenderGraph::Impl::execute(
       resolve_targets.clear();
       for (const auto& [target, attachment] : impl.color_attachments) {
         (void)target;
-        if (attachment.resolve_target != INVALID_IMAGE_ID) {
+        if (attachment.resolve_target != ImageId{}) {
           resolve_targets.push_back(attachment.resolve_target);
         }
       }
@@ -191,7 +296,7 @@ hierro::Status RenderGraph::Impl::execute(
           continue;
         }
         const vk::Format vk_format = this->image_table_[id.id]->image_view_info.format;
-        if (id != SWAPCHAIN_ID && is_depth_vk_format(vk_format)) {
+        if (id != ImageId::swapchain() && is_depth_vk_format(vk_format)) {
           continue;
         }
         return from_vk(vk_format);
@@ -210,7 +315,7 @@ hierro::Status RenderGraph::Impl::execute(
       resolve_targets.clear();
       for (const auto& [target, attachment] : impl.color_attachments) {
         (void)target;
-        if (attachment.resolve_target != INVALID_IMAGE_ID) {
+        if (attachment.resolve_target != ImageId{}) {
           resolve_targets.push_back(attachment.resolve_target);
         }
       }
@@ -222,7 +327,7 @@ hierro::Status RenderGraph::Impl::execute(
           continue;
         }
         const vk::Format vk_format = this->image_table_[id.id]->image_view_info.format;
-        if (id != SWAPCHAIN_ID && is_depth_vk_format(vk_format)) {
+        if (id != ImageId::swapchain() && is_depth_vk_format(vk_format)) {
           continue;
         }
         if (id.id < this->registered_.size() && this->registered_[id.id]) {
@@ -280,7 +385,7 @@ hierro::Status RenderGraph::Impl::execute(
       );
     } else {
       // Active render area defaults to the full pass extent; passes writing
-      // SWAPCHAIN_ID in an external frame clamp to the target's sub-rect.
+      // the swapchain target in an external frame clamp to the target's sub-rect.
       hierro::Rect2D active_render_area {
         0,
         0,
@@ -292,7 +397,7 @@ hierro::Status RenderGraph::Impl::execute(
         std::find(
           pass_impl.image_writes.begin(),
           pass_impl.image_writes.end(),
-          SWAPCHAIN_ID
+          ImageId::swapchain()
         ) != pass_impl.image_writes.end();
       if (!pass_impl.is_compute && external && external->render_area && writes_swapchain) {
         const auto& area = *external->render_area;
@@ -371,7 +476,7 @@ hierro::Status RenderGraph::Impl::execute(
     for (auto id : PassInternal::get(*pass).image_writes) {
       // Swapchain content is initialized for later passes in this frame, but
       // must not leak into the cross-frame initialized_images_ set.
-      if (id != INVALID_IMAGE_ID && id.id < active_initialized.size()) {
+      if (id != ImageId{} && id.id < active_initialized.size()) {
         active_initialized[id.id] = 1;
       }
     }
@@ -391,10 +496,31 @@ hierro::Status RenderGraph::Impl::execute(
   }
   VK_RETURN_IF_ERROR(cb.end());
 
-  std::swap(this->current_image_states_, plan.next_image_states);
-  std::swap(this->current_buffer_states_, plan.next_buffer_states);
-  std::swap(this->swapchain_states_, plan.next_swapchain_states);
-  std::swap(this->initialized_images_, plan.next_initialized_images);
+  this->current_image_states_ = plan.next_image_states;
+  this->current_buffer_states_ = plan.next_buffer_states;
+  if (swapchain_image) {
+    std::optional<ImageTracingState> final_swapchain_state;
+    for (const auto& [image, state] : plan.next_swapchain_states) {
+      if (image == swapchain_image->image) {
+        final_swapchain_state = state;
+        break;
+      }
+    }
+    if (final_swapchain_state) {
+      bool updated = false;
+      for (auto& [image, state] : this->swapchain_states_) {
+        if (image == swapchain_image->image) {
+          state = *final_swapchain_state;
+          updated = true;
+          break;
+        }
+      }
+      if (!updated) {
+        this->swapchain_states_.emplace_back(swapchain_image->image, *final_swapchain_state);
+      }
+    }
+  }
+  this->initialized_images_ = plan.next_initialized_images;
   return hierro::Ok();
 }
 
@@ -545,6 +671,14 @@ size_t RenderGraph::aliased_image_count() const {
 
 size_t RenderGraph::transient_memory_bytes() const {
   return this->impl_->transient_memory_bytes_;
+}
+
+uint64_t RenderGraph::plan_compile_count() const {
+  return this->impl_->plan_compile_count_;
+}
+
+bool RenderGraph::last_frame_used_cached_plan() const {
+  return this->impl_->last_frame_used_cached_plan_;
 }
 
 std::string RenderGraph::describe(ImageId id) const {

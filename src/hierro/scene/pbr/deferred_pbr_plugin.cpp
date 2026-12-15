@@ -133,7 +133,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     uint32_t shadow_cascade_count = 0;
     for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
       const auto shadow = targets.shadow_maps[i];
-      if (shadow == INVALID_IMAGE_ID) {
+      if (shadow == ImageId{}) {
         continue;
       }
       shadow_maps[shadow_cascade_count++] = shadow;
@@ -144,15 +144,15 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
 
     ImageId color_target = this->config_.target;
     bool apply_tonemap = false;
-    if (this->config_.hdr_target && color_target == SWAPCHAIN_ID) {
+    if (this->config_.hdr_target && color_target == ImageId::swapchain()) {
       color_target = graph.add_color_target(this->config_.hdr_format);
     } else {
-      apply_tonemap = color_target == SWAPCHAIN_ID;
+      apply_tonemap = color_target == ImageId::swapchain();
     }
 
     const bool external_gbuffer =
-      targets.g_albedo != INVALID_IMAGE_ID && targets.g_normal != INVALID_IMAGE_ID
-      && targets.g_material != INVALID_IMAGE_ID && targets.main_depth != INVALID_IMAGE_ID;
+      targets.g_albedo != ImageId{} && targets.g_normal != ImageId{}
+      && targets.g_material != ImageId{} && targets.main_depth != ImageId{};
 
     ImageId g_albedo =
       external_gbuffer ? targets.g_albedo : graph.add_color_target(Format::eR8G8B8A8Unorm);
@@ -326,14 +326,14 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     auto& lighting = graph.add_pass("deferred_lighting");
     lighting.set_phase(render_phases::kMainOpaque);
     targets.deferred_lighting_pass = lighting.id();
-    if (targets.cluster_grid != INVALID_BUFFER_ID) {
+    if (targets.cluster_grid != BufferId{}) {
       lighting.read_buffer(targets.cluster_grid);
     }
-    if (targets.cluster_indices != INVALID_BUFFER_ID) {
+    if (targets.cluster_indices != BufferId{}) {
       lighting.read_buffer(targets.cluster_indices);
     }
     for (const auto buffer : targets.clustered_lights) {
-      if (buffer != INVALID_BUFFER_ID) {
+      if (buffer != BufferId{}) {
         lighting.read_buffer(buffer);
       }
     }
@@ -372,7 +372,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         uint32_t ao_flags = 0;
         const auto* scene_targets = world_ptr->try_resource<SceneTargets>();
         if (
-          scene_targets && scene_targets->ao_filtered != INVALID_IMAGE_ID
+          scene_targets && scene_targets->ao_filtered != ImageId{}
         ) {
           HIERRO_ASSIGN_OR_RETURN(ao_image, ctx.sampled(scene_targets->ao_filtered));
           const auto* settings = camera.entity != entt::null
@@ -391,7 +391,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         SampledImage contact_shadow_image {};
         uint32_t contact_shadow_flags = 0;
         if (
-          scene_targets && scene_targets->contact_shadow != INVALID_IMAGE_ID
+          scene_targets && scene_targets->contact_shadow != ImageId{}
         ) {
           HIERRO_ASSIGN_OR_RETURN(
             contact_shadow_image,

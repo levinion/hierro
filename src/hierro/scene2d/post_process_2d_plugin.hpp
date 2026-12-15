@@ -17,7 +17,7 @@ struct PostProcess2d {
 };
 
 struct PostProcess2dConfig {
-  ImageId target = SWAPCHAIN_ID;
+  ImageId target = ImageId::swapchain();
   std::filesystem::path shader_path = "shaders/hierro_post_2d.spv";
 };
 

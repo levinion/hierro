@@ -38,6 +38,8 @@ template<typename E>
 struct ObserverList {
   using Callback = std::function<void(World&, entt::entity, const E&)>;
   std::vector<Callback> callbacks;
+  std::vector<Callback> pending_add;
+  uint32_t dispatch_depth = 0;
 };
 
 // Thin ECS facade plus type-erased global resources in registry ctx().
@@ -173,15 +175,21 @@ public:
       "observer must be callable as (World&, const E&) or (World&, entt::entity, const E&)"
     );
     auto& observers = this->ensure_resource<ObserverList<E>>();
-    observers.callbacks.emplace_back(
-      [fn = std::forward<Fn>(fn)](World& world, entt::entity target, const E& event) mutable {
-        if constexpr (std::is_invocable_v<FnType&, World&, entt::entity, const E&>) {
-          std::invoke(fn, world, target, event);
-        } else {
-          std::invoke(fn, world, event);
+    auto callback =
+      typename ObserverList<E>::Callback(
+        [fn = std::forward<Fn>(fn)](World& world, entt::entity target, const E& event) mutable {
+          if constexpr (std::is_invocable_v<FnType&, World&, entt::entity, const E&>) {
+            std::invoke(fn, world, target, event);
+          } else {
+            std::invoke(fn, world, event);
+          }
         }
-      }
-    );
+      );
+    if (observers.dispatch_depth > 0) {
+      observers.pending_add.push_back(std::move(callback));
+    } else {
+      observers.callbacks.push_back(std::move(callback));
+    }
   }
 
   template<typename E>
@@ -195,11 +203,31 @@ public:
     if (!observers) {
       return;
     }
-    // ReadbackImage so callbacks may register observers, remove resources, or
-    // trigger nested events without invalidating this dispatch.
-    const auto callbacks = observers->callbacks;
-    for (const auto& callback : callbacks) {
-      callback(*this, target, event);
+    struct DispatchScope {
+      uint32_t& depth;
+      explicit DispatchScope(uint32_t& value) : depth(value) {
+        ++this->depth;
+      }
+      ~DispatchScope() {
+        --this->depth;
+      }
+      DispatchScope(const DispatchScope&) = delete;
+      DispatchScope& operator=(const DispatchScope&) = delete;
+    };
+    {
+      DispatchScope scope(observers->dispatch_depth);
+      for (size_t index = 0; index < observers->callbacks.size(); ++index) {
+        observers->callbacks[index](*this, target, event);
+      }
+    }
+    if (observers->dispatch_depth == 0 && !observers->pending_add.empty()) {
+      observers->callbacks.reserve(
+        observers->callbacks.size() + observers->pending_add.size()
+      );
+      for (auto& callback : observers->pending_add) {
+        observers->callbacks.push_back(std::move(callback));
+      }
+      observers->pending_add.clear();
     }
   }
 

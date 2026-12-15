@@ -39,15 +39,15 @@ inline entt::entity find_primary_camera_entity(World& world) {
 struct ScreenSpaceEffectState {
   bool active = false;
   bool registered = false;
-  ImageId input_color = INVALID_IMAGE_ID;
-  ImageId output_color = INVALID_IMAGE_ID;
+  ImageId input_color = ImageId{};
+  ImageId output_color = ImageId{};
   Extent2D extent {};
   glm::mat4 prev_view_proj { 1.f };
   uint64_t frame_index = 0;
-  PassId trace_pass = INVALID_PASS_ID;
-  PassId denoise_pass = INVALID_PASS_ID;
-  PassId composite_pass = INVALID_PASS_ID;
-  PassId copy_history_pass = INVALID_PASS_ID;
+  PassId trace_pass = PassId{};
+  PassId denoise_pass = PassId{};
+  PassId composite_pass = PassId{};
+  PassId copy_history_pass = PassId{};
 };
 
 struct ScreenSpaceUboPair {
@@ -158,7 +158,7 @@ namespace detail {
 
   inline ImageId resolve_hiz(const SceneTargets& targets, bool ssgi) {
     if (targets.hiz.empty()) {
-      return INVALID_IMAGE_ID;
+      return ImageId{};
     }
     if (ssgi && targets.hiz.size() > 1) {
       return targets.hiz[1];
@@ -180,9 +180,9 @@ namespace detail {
     ImageId depth,
     ImageId hiz
   ) {
-    return input != INVALID_IMAGE_ID && depth != INVALID_IMAGE_ID
-      && hiz != INVALID_IMAGE_ID && input != SWAPCHAIN_ID
-      && targets.msaa_color == INVALID_IMAGE_ID;
+    return input != ImageId{} && depth != ImageId{}
+      && hiz != ImageId{} && input != ImageId::swapchain()
+      && targets.msaa_color == ImageId{};
   }
 
   inline std::string unsupported_reason(
@@ -192,19 +192,19 @@ namespace detail {
     ImageId depth,
     ImageId hiz
   ) {
-    if (input == INVALID_IMAGE_ID) {
+    if (input == ImageId{}) {
       return config.pass_prefix + " skipped: missing scene color target";
     }
-    if (depth == INVALID_IMAGE_ID) {
+    if (depth == ImageId{}) {
       return config.pass_prefix + " skipped: missing scene depth target";
     }
-    if (hiz == INVALID_IMAGE_ID) {
+    if (hiz == ImageId{}) {
       return config.pass_prefix + " skipped: missing scene Hi-Z target";
     }
-    if (input == SWAPCHAIN_ID) {
+    if (input == ImageId::swapchain()) {
       return config.pass_prefix + " skipped: color target is the swapchain";
     }
-    if (targets.msaa_color != INVALID_IMAGE_ID) {
+    if (targets.msaa_color != ImageId{}) {
       return config.pass_prefix + " skipped: MSAA is enabled";
     }
     return config.pass_prefix + " skipped";
@@ -279,7 +279,7 @@ inline SystemBuilder build_screen_space_trace(
         targets.ssr_trace_pass = trace.id();
       }
       trace.read(input, depth, hiz);
-      if (normal != INVALID_IMAGE_ID) {
+      if (normal != ImageId{}) {
         trace.read(normal);
       }
       trace.write_color(ColorAttachment { raw, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
@@ -296,11 +296,11 @@ inline SystemBuilder build_screen_space_trace(
           HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
           HIERRO_ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(hiz));
           SampledImage normal_image {};
-          if (normal != INVALID_IMAGE_ID) {
+          if (normal != ImageId{}) {
             HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(normal));
           }
           const ScreenSpaceFrameInfo info {
-            normal != INVALID_IMAGE_ID, false, false, state_ptr->frame_index, {},
+            normal != ImageId{}, false, false, state_ptr->frame_index, {},
           };
           const auto params_ubo = params.trace(*world_ptr, info);
           detail::TraceUbo ubo;
@@ -366,7 +366,7 @@ inline SystemBuilder build_screen_space_resolve(
         graph.add_diagnostic(detail::unsupported_reason(config, targets, input, depth, hiz));
         return hierro::Ok();
       }
-      if (raw_found == INVALID_IMAGE_ID) {
+      if (raw_found == ImageId{}) {
         graph.add_diagnostic(config.pass_prefix + " skipped: missing raw trace target");
         return hierro::Ok();
       }
@@ -394,7 +394,7 @@ inline SystemBuilder build_screen_space_resolve(
         targets.ssr_denoise_pass = denoise.id();
       }
       denoise.read(raw, hiz_input, history);
-      if (normal != INVALID_IMAGE_ID) {
+      if (normal != ImageId{}) {
         denoise.read(normal);
       }
       denoise.write_color(ColorAttachment { denoised, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
@@ -414,11 +414,11 @@ inline SystemBuilder build_screen_space_resolve(
           HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(hiz_input));
           HIERRO_ASSIGN_OR_RETURN(auto history_image, ctx.sampled(history));
           SampledImage normal_image {};
-          if (normal != INVALID_IMAGE_ID) {
+          if (normal != ImageId{}) {
             HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(normal));
           }
           const ScreenSpaceFrameInfo info {
-            normal != INVALID_IMAGE_ID, false, history_valid, state_ptr->frame_index, half_extent,
+            normal != ImageId{}, false, history_valid, state_ptr->frame_index, half_extent,
           };
           const auto params_ubo = params.denoise(*world_ptr, info);
           detail::DenoiseUbo ubo;
@@ -462,10 +462,10 @@ inline SystemBuilder build_screen_space_resolve(
         targets.ssr_composite_pass = composite.id();
       }
       composite.read(input, denoised, depth);
-      if (normal != INVALID_IMAGE_ID) {
+      if (normal != ImageId{}) {
         composite.read(normal);
       }
-      if (albedo != INVALID_IMAGE_ID) {
+      if (albedo != ImageId{}) {
         composite.read(albedo);
       }
       composite.write_color(ColorAttachment { output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
@@ -484,14 +484,14 @@ inline SystemBuilder build_screen_space_resolve(
           HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
           SampledImage albedo_image {};
           SampledImage normal_image {};
-          if (albedo != INVALID_IMAGE_ID) {
+          if (albedo != ImageId{}) {
             HIERRO_ASSIGN_OR_RETURN(albedo_image, ctx.sampled(albedo));
           }
-          if (normal != INVALID_IMAGE_ID) {
+          if (normal != ImageId{}) {
             HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(normal));
           }
           const ScreenSpaceFrameInfo info {
-            normal != INVALID_IMAGE_ID, albedo != INVALID_IMAGE_ID, false, 0, {},
+            normal != ImageId{}, albedo != ImageId{}, false, 0, {},
           };
           const auto params_ubo = params.composite(*world_ptr, info);
           detail::CompositeUbo ubo;

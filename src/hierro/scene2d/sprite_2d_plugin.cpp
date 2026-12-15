@@ -371,7 +371,7 @@ hierro::Status Sprite2dPlugin::build(App& app) {
     targets.hdr_writers.push_back(pass.id());
     auto& outputs = world.ensure_resource<RenderOutputs>();
     outputs.scene_color = render_target;
-    if (render_target == SWAPCHAIN_ID) {
+    if (render_target == ImageId::swapchain()) {
       pass.write_swapchain();
     } else {
       pass.write(render_target);

@@ -17,19 +17,19 @@
 namespace hierro {
 
 bool RenderGraph::Impl::is_initialized(ImageId id) const {
-  return id != INVALID_IMAGE_ID && id.id < this->initialized_images_.size()
+  return id != ImageId{} && id.id < this->initialized_images_.size()
     && this->initialized_images_[id.id] != 0;
 }
 
 Pass* RenderGraph::Impl::pass(PassId id) {
-  if (id == INVALID_PASS_ID || id.id == 0 || id.id > this->passes_.size()) {
+  if (id == PassId{} || id.id == 0 || id.id > this->passes_.size()) {
     return nullptr;
   }
   return this->passes_[id.id - 1].get();
 }
 
 const Pass* RenderGraph::Impl::pass(PassId id) const {
-  if (id == INVALID_PASS_ID || id.id == 0 || id.id > this->passes_.size()) {
+  if (id == PassId{} || id.id == 0 || id.id > this->passes_.size()) {
     return nullptr;
   }
   return this->passes_[id.id - 1].get();
@@ -44,21 +44,21 @@ Pass& RenderGraph::Impl::add_pass(std::string name) {
 }
 
 RenderGraph::Impl::RegisteredImage* RenderGraph::Impl::find(ImageId id) {
-  if (id == INVALID_IMAGE_ID || id.id >= this->registered_.size() || !this->registered_[id.id]) {
+  if (id == ImageId{} || id.id >= this->registered_.size() || !this->registered_[id.id]) {
     return nullptr;
   }
   return &*this->registered_[id.id];
 }
 
 const RenderGraph::Impl::RegisteredImage* RenderGraph::Impl::find(ImageId id) const {
-  if (id == INVALID_IMAGE_ID || id.id >= this->registered_.size() || !this->registered_[id.id]) {
+  if (id == ImageId{} || id.id >= this->registered_.size() || !this->registered_[id.id]) {
     return nullptr;
   }
   return &*this->registered_[id.id];
 }
 
 RenderGraph::Impl::RegisteredBuffer* RenderGraph::Impl::buffer_entry(BufferId id) {
-  if (id == INVALID_BUFFER_ID || id.id >= this->registered_buffers_.size()
+  if (id == BufferId{} || id.id >= this->registered_buffers_.size()
       || !this->registered_buffers_[id.id]) {
     return nullptr;
   }
@@ -67,7 +67,7 @@ RenderGraph::Impl::RegisteredBuffer* RenderGraph::Impl::buffer_entry(BufferId id
 
 const RenderGraph::Impl::RegisteredBuffer*
 RenderGraph::Impl::buffer_entry(BufferId id) const {
-  if (id == INVALID_BUFFER_ID || id.id >= this->registered_buffers_.size()
+  if (id == BufferId{} || id.id >= this->registered_buffers_.size()
       || !this->registered_buffers_[id.id]) {
     return nullptr;
   }
@@ -83,7 +83,7 @@ Image* RenderGraph::Impl::image_of(ImageId id) {
 }
 
 std::string RenderGraph::Impl::describe(ImageId id) const {
-  if (id == SWAPCHAIN_ID) {
+  if (id == ImageId::swapchain()) {
     return "swapchain";
   }
   const auto* entry = this->find(id);
@@ -118,6 +118,7 @@ ImageId RenderGraph::Impl::register_owned(vk::ImageCreateInfo info) {
   this->exported_images_.resize(id.id + 1, 0);
   this->registered_[id.id] = std::move(entry);
   this->alias_plan_dirty_ = true;
+  this->clear_frame_plan_cache();
   return id;
 }
 
@@ -188,6 +189,7 @@ ImageId RenderGraph::Impl::add_texture(std::string_view name, Texture& texture) 
   this->exported_images_.resize(id.id + 1, 0);
   this->registered_[id.id] = std::move(entry);
   this->alias_plan_dirty_ = true;
+  this->clear_frame_plan_cache();
   return id;
 }
 
@@ -330,11 +332,12 @@ BufferId RenderGraph::Impl::add_buffer(std::string_view name, Buffer& buffer) {
   this->exported_buffers_.resize(id.id + 1, 0);
   this->registered_buffers_[id.id] = std::move(entry);
   this->invalidate_schedule();
+  this->clear_frame_plan_cache();
   return id;
 }
 
 Format RenderGraph::Impl::image_format(ImageId id) const {
-  if (id == SWAPCHAIN_ID) {
+  if (id == ImageId::swapchain()) {
     return from_vk(RendererInternal::color_format(*this->renderer_));
   }
   const auto* entry = this->find(id);
@@ -342,7 +345,7 @@ Format RenderGraph::Impl::image_format(ImageId id) const {
 }
 
 SampleCount RenderGraph::Impl::image_samples(ImageId id) const {
-  if (id == INVALID_IMAGE_ID || id == SWAPCHAIN_ID) {
+  if (id == ImageId{} || id == ImageId::swapchain()) {
     return SampleCount::e1;
   }
   const auto* entry = this->find(id);
@@ -350,7 +353,7 @@ SampleCount RenderGraph::Impl::image_samples(ImageId id) const {
 }
 
 std::optional<hierro::Extent2D> RenderGraph::Impl::image_extent(ImageId id) const {
-  if (id == INVALID_IMAGE_ID || id == SWAPCHAIN_ID) {
+  if (id == ImageId{} || id == ImageId::swapchain()) {
     return std::nullopt;
   }
   const auto* entry = this->find(id);
@@ -361,14 +364,14 @@ std::optional<hierro::Extent2D> RenderGraph::Impl::image_extent(ImageId id) cons
 }
 
 void RenderGraph::Impl::export_image(ImageId id) {
-  if (id != INVALID_IMAGE_ID && id.id < this->exported_images_.size()) {
+  if (id != ImageId{} && id.id < this->exported_images_.size()) {
     this->exported_images_[id.id] = 1;
   }
   this->invalidate_schedule();
 }
 
 void RenderGraph::Impl::export_buffer(BufferId id) {
-  if (id != INVALID_BUFFER_ID && id.id < this->exported_buffers_.size()) {
+  if (id != BufferId{} && id.id < this->exported_buffers_.size()) {
     this->exported_buffers_[id.id] = 1;
   }
   this->invalidate_schedule();

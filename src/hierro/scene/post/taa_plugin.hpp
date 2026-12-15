@@ -40,8 +40,8 @@ public:
 
 private:
   TaaConfig config_;
-  ImageId input_color_ = INVALID_IMAGE_ID;
-  ImageId output_color_ = INVALID_IMAGE_ID;
+  ImageId input_color_ = ImageId{};
+  ImageId output_color_ = ImageId{};
   bool registered_ = false;
 };
 

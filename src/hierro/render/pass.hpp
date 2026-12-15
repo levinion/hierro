@@ -20,14 +20,14 @@ class Renderer;
 enum class LoadOp : uint8_t { eClear, eLoad, eDontCare };
 
 struct ColorAttachment {
-  ImageId target = INVALID_IMAGE_ID;
+  ImageId target = ImageId{};
   LoadOp load_op = LoadOp::eClear;
   std::array<float, 4> clear_color { 0.f, 0.f, 0.f, 1.f };
-  ImageId resolve_target = INVALID_IMAGE_ID;
+  ImageId resolve_target = ImageId{};
 };
 
 struct DepthAttachment {
-  ImageId target = INVALID_IMAGE_ID;
+  ImageId target = ImageId{};
   LoadOp load_op = LoadOp::eClear;
   float clear_depth = 1.f;
   uint32_t clear_stencil = 0;
@@ -132,7 +132,7 @@ public:
 private:
   friend struct PassInternal;
   friend class RenderGraph;
-  PassId id_ = INVALID_PASS_ID;
+  PassId id_ = PassId{};
   void add_read(ImageId id);
   void add_write(ImageId id);
   void add_read_buffer(BufferId id);

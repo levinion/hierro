@@ -69,7 +69,7 @@ struct UiDrawCmd {
   int32_t vertex_offset = 0;
   UiRect scissor {};
   SampledImage texture {}; // { UINT32_MAX, UINT32_MAX } denotes solid color.
-  ImageId graph_image = INVALID_IMAGE_ID; // resolved by UiRenderPlugin at execution.
+  ImageId graph_image = ImageId{}; // resolved by UiRenderPlugin at execution.
   uint32_t flags = 0;
   // Pixel-space SDF parameters. Kept zero for legacy textured/UI commands.
   glm::vec4 rect_bounds { 0.f }; // x, y, width, height

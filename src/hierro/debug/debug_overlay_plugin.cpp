@@ -242,7 +242,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
       items.reserve(images.size());
       for (const auto& image : images) {
         if (
-          image.id == SWAPCHAIN_ID || graph.image_samples(image.id) != SampleCount::e1
+          image.id == ImageId::swapchain() || graph.image_samples(image.id) != SampleCount::e1
           || !graph.image_extent(image.id).has_value()
           || (!this->show_inactive_passes_ && !active_writes.contains(image.id))
         ) {
@@ -296,7 +296,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
           );
         }
       } else if (preview_pass) {
-        preview_pass->set_dynamic_read(INVALID_IMAGE_ID);
+        preview_pass->set_dynamic_read(ImageId{});
       }
 
       ui.push_id("passes");

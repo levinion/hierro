@@ -159,7 +159,7 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
     auto& targets = world.ensure_resource<SceneTargets>();
     const auto depth = targets.main_depth;
     const auto normal = targets.g_normal;
-    if (depth == INVALID_IMAGE_ID || normal == INVALID_IMAGE_ID) {
+    if (depth == ImageId{} || normal == ImageId{}) {
       graph.add_diagnostic("contact shadows skipped: missing deferred depth or normal");
       return hierro::Ok();
     }

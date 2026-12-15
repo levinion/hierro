@@ -18,6 +18,10 @@ struct RequiredB {
   int value = 0;
 };
 
+struct RequiredC {
+  int value = 0;
+};
+
 struct EntityTag {
   int value = 0;
 };
@@ -79,6 +83,39 @@ hierro::Status run_required_components() {
   test::check(
     world.registry().get<RequiredB>(a_first).value == 42,
     "World::spawn preserves an explicit required component passed after its dependent"
+  );
+
+  world.register_required<RequiredB, RequiredC>();
+  const auto transitive = world.spawn(RequiredA { 5 });
+  test::check(
+    world.registry().all_of<RequiredB, RequiredC>(transitive),
+    "register_required resolves transitive requirements during spawn"
+  );
+  const auto explicit_transitive = world.spawn(RequiredC { 77 }, RequiredA { 6 });
+  test::check(
+    world.registry().get<RequiredC>(explicit_transitive).value == 77,
+    "transitive requirements never overwrite explicit component values"
+  );
+
+  hierro::App app;
+  app.add_plugin<hierro::TransformPlugin>();
+  RETURN_IF_ERROR(app.finish());
+  auto& app_world = app.world();
+  const auto transform_entity =
+    app_world.spawn(hierro::Transform::from_xyz(1.f, 2.f, 3.f));
+  test::check(
+    app_world.registry().all_of<hierro::GlobalTransform>(transform_entity),
+    "TransformPlugin attaches GlobalTransform on Transform spawn"
+  );
+  test::check(
+    app_world.registry().get<hierro::Transform>(transform_entity).position
+      == glm::vec3(1.f, 2.f, 3.f),
+    "Transform -> GlobalTransform requirement preserves explicit Transform values"
+  );
+  const auto visible_entity = app_world.spawn(hierro::Visibility::Hidden);
+  test::check(
+    app_world.registry().all_of<hierro::InheritedVisibility>(visible_entity),
+    "TransformPlugin attaches InheritedVisibility on Visibility spawn"
   );
   return hierro::Ok();
 }
@@ -324,6 +361,36 @@ hierro::Status run_observers() {
   test::check(
     dynamic_hits == 1,
     "an observer registered during dispatch participates in the next dispatch"
+  );
+
+  int nested_registration_hits = 0;
+  bool nested_registration_done = false;
+  world.observe<NestedEvent>([&](hierro::World& w, const NestedEvent&) {
+    if (nested_registration_done) {
+      return;
+    }
+    nested_registration_done = true;
+    w.observe<NestedEvent>([&](hierro::World&, const NestedEvent&) {
+      ++nested_registration_hits;
+    });
+  });
+  world.observe<NestedEvent>([&](hierro::World& w, const NestedEvent& event) {
+    if (event.value == 2) {
+      w.observe<NestedEvent>([&](hierro::World&, const NestedEvent&) {
+        ++nested_registration_hits;
+      });
+    }
+  });
+  world.trigger(NestedEvent { 1 });
+  world.trigger(NestedEvent { 0 });
+  test::check(
+    nested_registration_hits == 1,
+    "nested observers registered during dispatch fire only after unwinding"
+  );
+  world.trigger(NestedEvent { 2 });
+  test::check(
+    nested_registration_hits == 2,
+    "observers registered by nested triggers participate in later dispatches"
   );
   return hierro::Ok();
 }

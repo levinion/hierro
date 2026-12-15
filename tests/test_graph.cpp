@@ -122,10 +122,10 @@ hierro::Status run_debug_images() {
     [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); }
   );
   const auto id = pass.id();
-  test::check(id != hierro::INVALID_PASS_ID, "RenderGraph assigns PassId values");
+  test::check(id != hierro::PassId{}, "RenderGraph assigns PassId values");
   test::check(graph.pass(id) == &pass, "RenderGraph resolves a PassId to its pass");
   test::check(
-    graph.pass(hierro::INVALID_PASS_ID) == nullptr,
+    graph.pass(hierro::PassId{}) == nullptr,
     "invalid PassId has no pass"
   );
   const hierro::RenderGraph& const_graph = graph;
@@ -439,17 +439,17 @@ hierro::Status run_named_blackboard() {
   );
   test::check(!graph.image_extent(dynamic).has_value(), "dynamic image extent is not exposed");
   test::check(
-    !graph.image_extent(hierro::SWAPCHAIN_ID).has_value(),
+    !graph.image_extent(hierro::ImageId::swapchain()).has_value(),
     "swapchain extent is not exposed"
   );
   test::check(
-    !graph.image_extent(hierro::INVALID_IMAGE_ID).has_value(),
+    !graph.image_extent(hierro::ImageId{}).has_value(),
     "invalid image extent is null"
   );
 
   const hierro::BufferId buffer { 42 };
   graph.set_debug_name(buffer, "scene.buffer");
-  graph.set_debug_name(hierro::INVALID_BUFFER_ID, "ignored");
+  graph.set_debug_name(hierro::BufferId{}, "ignored");
   return hierro::Ok();
 }
 
@@ -573,7 +573,7 @@ hierro::Status run_dynamic_read() {
   );
 
   order.clear();
-  reader.set_dynamic_read(hierro::INVALID_IMAGE_ID);
+  reader.set_dynamic_read(hierro::ImageId{});
   RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "reader" }),
@@ -751,6 +751,84 @@ hierro::Status run_preserve_not_aliased() {
   return hierro::Ok();
 }
 
+hierro::Status run_frame_plan_cache() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  const auto source = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
+  const auto preview = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
+  const auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
+  graph.export_image(output);
+  const auto noop = [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); };
+
+  graph.add_pass("cache_writer")
+    .write_color(
+      hierro::ColorAttachment { source, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } }
+    )
+    .on_execute(noop);
+  graph.add_pass("cache_preview_writer")
+    .write_color(
+      hierro::ColorAttachment { preview, hierro::LoadOp::eClear, { 0.f, 1.f, 0.f, 1.f } }
+    )
+    .on_execute(noop);
+  auto& reader = graph.add_pass("cache_reader")
+                   .read(source)
+                   .write_color(
+                     hierro::ColorAttachment {
+                       output, hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f },
+                     }
+                   );
+  reader.on_execute(noop);
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    graph.plan_compile_count() == 1 && !graph.last_frame_used_cached_plan(),
+    "first frame compiles the startup FramePlan"
+  );
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    graph.plan_compile_count() == 2 && !graph.last_frame_used_cached_plan(),
+    "layout-settled warm-up frame recompiles the FramePlan"
+  );
+  const uint64_t steady_compiles = graph.plan_compile_count();
+  bool steady_hits = true;
+  for (int frame = 0; frame < 3; ++frame) {
+    RETURN_IF_ERROR(renderer->render_frame());
+    steady_hits = steady_hits && graph.last_frame_used_cached_plan()
+      && graph.plan_compile_count() == steady_compiles;
+  }
+  test::check(steady_hits, "steady-state frames replay the cached FramePlan");
+
+  const uint64_t before_dynamic = graph.plan_compile_count();
+  reader.set_dynamic_read(preview);
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    !graph.last_frame_used_cached_plan() && graph.plan_compile_count() == before_dynamic + 1,
+    "set_dynamic_read invalidates the FramePlan cache"
+  );
+
+  const uint64_t before_resize = graph.plan_compile_count();
+  RETURN_IF_ERROR(renderer->resize_headless({ 16, 16 }));
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    !graph.last_frame_used_cached_plan() && graph.plan_compile_count() == before_resize + 1,
+    "headless resize invalidates the FramePlan cache"
+  );
+
+  const uint64_t before_add = graph.plan_compile_count();
+  const auto added = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  graph.add_pass("cache_added")
+    .write_color(
+      hierro::ColorAttachment { added, hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
+    )
+    .on_execute(noop);
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    !graph.last_frame_used_cached_plan() && graph.plan_compile_count() == before_add + 1,
+    "adding a target and pass invalidates the FramePlan cache"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_graph() {
@@ -775,5 +853,6 @@ int suite_graph() {
   EXIT_IF_ERROR(run_phase_explicit_ordering());
   EXIT_IF_ERROR(run_transient_aliasing());
   EXIT_IF_ERROR(run_preserve_not_aliased());
+  EXIT_IF_ERROR(run_frame_plan_cache());
   return 0;
 }

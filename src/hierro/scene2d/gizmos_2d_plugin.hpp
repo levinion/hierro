@@ -33,7 +33,7 @@ struct Gizmos2d {
 };
 
 struct Gizmos2dConfig {
-  ImageId target = SWAPCHAIN_ID;
+  ImageId target = ImageId::swapchain();
   std::filesystem::path shader_path = "shaders/hierro_gizmo_2d.spv";
 };
 

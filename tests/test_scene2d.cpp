@@ -136,7 +136,7 @@ hierro::Status run_hdr_post_process() {
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   const auto* targets = app.world().try_resource<hierro::Scene2dTargets>();
   test::check(
-    render && targets && targets->hdr_color != hierro::INVALID_IMAGE_ID,
+    render && targets && targets->hdr_color != hierro::ImageId{},
     "Sprite2dConfig hdr_target publishes Scene2dTargets::hdr_color"
   );
   if (render) {
@@ -746,7 +746,7 @@ hierro::Status run_material2d_hdr() {
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   const auto* targets = app.world().try_resource<hierro::Scene2dTargets>();
   test::check(
-    render && targets && targets->hdr_color != hierro::INVALID_IMAGE_ID,
+    render && targets && targets->hdr_color != hierro::ImageId{},
     "Material2dPlugin can target Scene2dTargets::hdr_color"
   );
   if (render) {
@@ -879,8 +879,8 @@ hierro::Status run_hdr_ordering_with_ui() {
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   const auto* targets = app.world().try_resource<hierro::Scene2dTargets>();
   test::check(
-    render && targets && targets->hdr_color != hierro::INVALID_IMAGE_ID
-      && targets->final_color != hierro::INVALID_IMAGE_ID,
+    render && targets && targets->hdr_color != hierro::ImageId{}
+      && targets->final_color != hierro::ImageId{},
     "HDR background/foreground materials and UI blur passes compile without a cycle"
   );
   return hierro::Ok();
@@ -899,7 +899,7 @@ hierro::Status run_compute_canvas2d() {
     RETURN_IF_ERROR(app.update());
     const auto* targets = app.world().try_resource<hierro::ComputeCanvas2dTargets>();
     test::check(
-      targets && targets->current_output != hierro::INVALID_IMAGE_ID,
+      targets && targets->current_output != hierro::ImageId{},
       "ComputeCanvas2dPlugin repeatedly publishes its ping-pong image"
     );
   }
@@ -907,7 +907,7 @@ hierro::Status run_compute_canvas2d() {
   const auto* targets = app.world().try_resource<hierro::ComputeCanvas2dTargets>();
   if (render && targets) {
     test::check(
-      targets->current_output != hierro::INVALID_IMAGE_ID
+      targets->current_output != hierro::ImageId{}
         && render->graph().is_initialized(targets->current_output),
       "ComputeCanvas2dPlugin runs the alternate compute canvas frames headlessly"
     );

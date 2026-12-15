@@ -78,15 +78,15 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
         auto& targets = world.ensure_resource<SceneTargets>();
         const auto raw = targets.ssgi_raw;
         const ImageId hiz =
-          targets.hiz.size() > 1 ? targets.hiz[1] : INVALID_IMAGE_ID;
+          targets.hiz.size() > 1 ? targets.hiz[1] : ImageId{};
         const ImageId hiz_fallback =
-          targets.hiz.empty() ? INVALID_IMAGE_ID : targets.hiz[0];
-        if (raw == INVALID_IMAGE_ID || (hiz == INVALID_IMAGE_ID && hiz_fallback == INVALID_IMAGE_ID)) {
+          targets.hiz.empty() ? ImageId{} : targets.hiz[0];
+        if (raw == ImageId{} || (hiz == ImageId{} && hiz_fallback == ImageId{})) {
           std::string reason = "ssgi_rt_fallback skipped: missing SSGI trace or Hi-Z target";
           graph.add_diagnostic(std::move(reason));
           return hierro::Ok();
         }
-        const ImageId hiz_input = hiz != INVALID_IMAGE_ID ? hiz : hiz_fallback;
+        const ImageId hiz_input = hiz != ImageId{} ? hiz : hiz_fallback;
         const auto normal = targets.g_normal;
         const auto merged = graph.add_storage_target_scaled(Format::eR16G16B16A16F, 4);
         targets.ssgi_raw = merged;
@@ -95,7 +95,7 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
         pass.set_phase(render_phases::kPostLighting);
         targets.ssgi_rt_fallback_pass = pass.id();
         pass.read(raw, hiz_input);
-        if (normal != INVALID_IMAGE_ID) {
+        if (normal != ImageId{}) {
           pass.read(normal);
         }
         pass.write(merged);
@@ -147,7 +147,7 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
                 settings->enabled ? 1.f : 0.f,
                 settings->debug_mask ? 1.f : 0.f
               ),
-              glm::vec4(settings->trace_shadows ? 1.f : 0.f, normal != INVALID_IMAGE_ID ? 1.f : 0.f, 0.f, 1.f),
+              glm::vec4(settings->trace_shadows ? 1.f : 0.f, normal != ImageId{} ? 1.f : 0.f, 0.f, 1.f),
               settings->max_steps
             );
             return scene_internal::dispatch_rt_fallback(ctx, ubo, *data, raw, hiz, normal, merged);

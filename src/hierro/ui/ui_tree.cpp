@@ -150,7 +150,7 @@ namespace {
     }
     if (
       const auto* graph_image = registry.try_get<UiGraphImage>(entity);
-      graph_image && graph_image->image != INVALID_IMAGE_ID
+      graph_image && graph_image->image != ImageId{}
     ) {
       auto* render = world.try_resource<RenderDevice>();
       if (render) {
@@ -500,7 +500,7 @@ namespace {
     }
     if (
       const auto* graph_image = context.registry.try_get<UiGraphImage>(entity);
-      graph_image && graph_image->image != INVALID_IMAGE_ID
+      graph_image && graph_image->image != ImageId{}
     ) {
       builder.add_graph_image(rect, graph_image->image, radii, graph_image->tint);
     }

@@ -204,7 +204,7 @@ hierro::Status run_native_interop() {
   external_clear_pass
     .write_color(
       hierro::ColorAttachment {
-        hierro::SWAPCHAIN_ID,
+        hierro::ImageId::swapchain(),
         hierro::LoadOp::eClear,
         { 1.f, 0.f, 0.f, 1.f },
       }
@@ -373,7 +373,7 @@ hierro::Status run_native_interop() {
   test::check(matches, "pre_render runs before the graph clears the external target");
 
   // Seed the target with magenta, then exercise an explicit eLoad on
-  // SWAPCHAIN_ID with a sub-rect render_area: the load must be honoured
+  // the swapchain target with a sub-rect render_area: the load must be honoured
   // (not downgraded to a clear to the zero clear colour) inside the area,
   // and pixels outside it must be left untouched.
   RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
@@ -477,7 +477,7 @@ hierro::Status run_native_interop() {
   target.render_area = vk::Rect2D { { 1, 1 }, { 2, 2 } };
 
   external_pass->write_color(
-    hierro::ColorAttachment { hierro::SWAPCHAIN_ID, hierro::LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } }
+    hierro::ColorAttachment { hierro::ImageId::swapchain(), hierro::LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } }
   );
   RETURN_IF_ERROR(
     hierro::native::vulkan::render_frame_to_external(*renderer, target, subrect_sync)
@@ -491,11 +491,11 @@ hierro::Status run_native_interop() {
   }
   test::check(
     load_preserved,
-    "eLoad on SWAPCHAIN_ID is honoured under a sub-rect render_area (pixels are not cleared to 0)"
+    "eLoad on the swapchain target is honoured under a sub-rect render_area (pixels are not cleared to 0)"
   );
 
   external_pass->write_color(
-    hierro::ColorAttachment { hierro::SWAPCHAIN_ID, hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } }
+    hierro::ColorAttachment { hierro::ImageId::swapchain(), hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } }
   );
   RETURN_IF_ERROR(
     hierro::native::vulkan::render_frame_to_external(*renderer, target, subrect_sync)

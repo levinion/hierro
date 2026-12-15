@@ -33,7 +33,7 @@ struct PostProcess {
 
 struct PostProcessConfig {
   bool enable_bloom = true;
-  ImageId output_target = SWAPCHAIN_ID;
+  ImageId output_target = ImageId::swapchain();
   std::filesystem::path bloom_shader_path = "shaders/hierro_scene_bloom.spv";
   std::filesystem::path tonemap_shader_path = "shaders/hierro_scene_tonemap.spv";
 };
@@ -49,8 +49,8 @@ public:
 private:
   PostProcessConfig config_;
   std::vector<PassId> bloom_passes_;
-  PassId bloom_prefilter_pass_ = INVALID_PASS_ID;
-  PassId tonemap_pass_ = INVALID_PASS_ID;
+  PassId bloom_prefilter_pass_ = PassId{};
+  PassId tonemap_pass_ = PassId{};
 };
 
 } // namespace hierro

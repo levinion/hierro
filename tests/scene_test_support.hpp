@@ -111,7 +111,7 @@ struct ScenePush {
 }
 
 struct IntegrationState {
-  hierro::ImageId color = hierro::INVALID_IMAGE_ID;
+  hierro::ImageId color = hierro::ImageId{};
 };
 
 [[maybe_unused]] hierro::Status setup_plugin_scene(hierro::World& world) {

@@ -62,7 +62,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       uint32_t shadow_count = 0;
       for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
         const auto shadow = targets.shadow_maps[i];
-        if (shadow == INVALID_IMAGE_ID) {
+        if (shadow == ImageId{}) {
           continue;
         }
         shadow_maps[shadow_count++] = shadow;

@@ -11,7 +11,7 @@
 namespace hierro {
 
 struct ComputeCanvas2dPlugin::State {
-  ImageId images[2] { INVALID_IMAGE_ID, INVALID_IMAGE_ID };
+  ImageId images[2] { ImageId{}, ImageId{} };
   Pass* passes[2] { nullptr, nullptr };
   uint32_t width = 1;
   uint32_t height = 1;
@@ -42,7 +42,7 @@ hierro::Status ComputeCanvas2dPlugin::build(App& app) {
       return;
     }
     auto& state = *this->state_;
-    if (state.images[0] == INVALID_IMAGE_ID || state.images[1] == INVALID_IMAGE_ID) {
+    if (state.images[0] == ImageId{} || state.images[1] == ImageId{}) {
       return;
     }
     const uint32_t parity = static_cast<uint32_t>(state.frame_index & 1u);

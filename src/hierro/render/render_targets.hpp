@@ -24,10 +24,10 @@ namespace render_phases {
 // without depending on scene or scene2d.
 struct RenderOutputs {
   // Final rendered scene color before UI overlays and backdrop blur.
-  ImageId scene_color = INVALID_IMAGE_ID;
+  ImageId scene_color = ImageId{};
   // UiRenderPlugin publishes its overlay pass so debug inspectors can attach a
   // dynamic preview read without looking passes up by name.
-  PassId ui_overlay_pass = INVALID_PASS_ID;
+  PassId ui_overlay_pass = PassId{};
   // Passes the UI overlay/blur must run after.
   std::vector<PassId> ui_dependencies;
   // Images produced by scene/camera/compute plugins that UI may sample.

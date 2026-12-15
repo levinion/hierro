@@ -203,7 +203,7 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       }
       for (uint32_t i = 0; i < count && i < targets.shadow_maps.size(); ++i) {
         const auto shadow_map = targets.shadow_maps[i];
-        if (shadow_map == INVALID_IMAGE_ID) {
+        if (shadow_map == ImageId{}) {
           continue;
         }
         if (

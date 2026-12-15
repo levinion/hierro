@@ -189,6 +189,7 @@ hierro::Status ScenePlugin::build(App& app) {
   world.register_required<MeshRenderer, Transform>();
   world.register_required<MeshRenderer, Visibility>();
   world.register_required<Camera, Transform>();
+  world.register_required<DirectionalLight, Transform>();
   world.register_required<PointLight, Transform>();
   world.register_required<SpotLight, Transform>();
   world.register_required<SceneRoot, Transform>();

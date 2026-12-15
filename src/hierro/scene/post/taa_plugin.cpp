@@ -173,20 +173,20 @@ hierro::Status TaaPlugin::build(App& app) {
     const auto input_color = targets.hdr_color;
     const auto depth = targets.main_depth;
     if (
-      input_color == INVALID_IMAGE_ID || depth == INVALID_IMAGE_ID
-      || input_color == SWAPCHAIN_ID || targets.msaa_color != INVALID_IMAGE_ID
+      input_color == ImageId{} || depth == ImageId{}
+      || input_color == ImageId::swapchain() || targets.msaa_color != ImageId{}
     ) {
       std::string reason = "taa skipped:";
-      if (input_color == INVALID_IMAGE_ID) {
+      if (input_color == ImageId{}) {
         reason += " missing scene color";
       }
-      if (depth == INVALID_IMAGE_ID) {
+      if (depth == ImageId{}) {
         reason += " missing scene depth";
       }
-      if (input_color == SWAPCHAIN_ID) {
+      if (input_color == ImageId::swapchain()) {
         reason += " color target is the swapchain";
       }
-      if (targets.msaa_color != INVALID_IMAGE_ID) {
+      if (targets.msaa_color != ImageId{}) {
         reason += " MSAA is enabled";
       }
       graph.add_diagnostic(std::move(reason));

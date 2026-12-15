@@ -76,8 +76,8 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
         auto& graph = render->graph();
         auto& targets = world.ensure_resource<SceneTargets>();
         const auto raw = targets.ssr_raw;
-        const auto hiz = targets.hiz.empty() ? INVALID_IMAGE_ID : targets.hiz[0];
-        if (raw == INVALID_IMAGE_ID || hiz == INVALID_IMAGE_ID) {
+        const auto hiz = targets.hiz.empty() ? ImageId{} : targets.hiz[0];
+        if (raw == ImageId{} || hiz == ImageId{}) {
           std::string reason = "ssr_rt_fallback skipped: missing SSR trace or Hi-Z target";
           graph.add_diagnostic(std::move(reason));
           return hierro::Ok();
@@ -90,7 +90,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
         pass.set_phase(render_phases::kPostLighting);
         targets.ssr_rt_fallback_pass = pass.id();
         pass.read(raw, hiz);
-        if (normal != INVALID_IMAGE_ID) {
+        if (normal != ImageId{}) {
           pass.read(normal);
         }
         pass.write(merged);
@@ -147,7 +147,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
               ),
               glm::vec4(
                 settings->trace_shadows ? 1.f : 0.f,
-                normal != INVALID_IMAGE_ID ? 1.f : 0.f,
+                normal != ImageId{} ? 1.f : 0.f,
                 ssr_settings ? ssr_settings->max_roughness : 0.65f,
                 0.f
               ),

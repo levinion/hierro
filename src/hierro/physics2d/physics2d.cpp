@@ -387,6 +387,7 @@ std::vector<PluginId> Physics2dPlugin::requires_plugins() const {
 hierro::Status Physics2dPlugin::build(App& app) {
   auto& world = app.world();
   world.register_required<RigidBody2d, Transform>();
+  world.register_required<Collider2d, Transform>();
   auto& config = world.ensure_resource<Physics2dConfig>(this->config_);
   world.ensure_resource<Physics2dWorld>(config);
   world.ensure_resource<Events<CollisionEvent2d>>();

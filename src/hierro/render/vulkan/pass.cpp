@@ -53,7 +53,7 @@ Pass& Pass::set_dynamic_read(ImageId id) {
   if (this->impl_->dynamic_read == id) {
     return *this;
   }
-  if (this->impl_->dynamic_read != INVALID_IMAGE_ID) {
+  if (this->impl_->dynamic_read != ImageId{}) {
     auto& reads = this->impl_->image_reads;
     if (
       auto found = std::find(reads.begin(), reads.end(), this->impl_->dynamic_read);
@@ -63,7 +63,7 @@ Pass& Pass::set_dynamic_read(ImageId id) {
     }
   }
   this->impl_->dynamic_read = id;
-  if (id != INVALID_IMAGE_ID) {
+  if (id != ImageId{}) {
     this->impl_->image_reads.push_back(id);
   }
   this->invalidate_graph();
@@ -86,7 +86,7 @@ void Pass::add_write_buffer(BufferId id) {
 }
 
 Pass& Pass::write_swapchain() {
-  this->add_write(SWAPCHAIN_ID);
+  this->add_write(ImageId::swapchain());
   return *this;
 }
 
@@ -98,7 +98,7 @@ Pass& Pass::write_color(ColorAttachment attachment) {
     this->invalidate_graph();
   }
   if (
-    attachment.resolve_target != INVALID_IMAGE_ID
+    attachment.resolve_target != ImageId{}
     && !std::ranges::contains(this->impl_->image_writes, attachment.resolve_target)
   ) {
     this->add_write(attachment.resolve_target);
@@ -162,7 +162,10 @@ Pass::attach_compute_pipeline(const std::filesystem::path& shader, std::string e
     RendererInternal::create_pipeline(*this->impl_->renderer, std::move(desc))
   );
   this->pipeline = pipe;
-  this->impl_->is_compute = true;
+  if (!this->impl_->is_compute) {
+    this->impl_->is_compute = true;
+    this->invalidate_graph();
+  }
   return hierro::Ok();
 }
 
@@ -196,17 +199,22 @@ Pass& Pass::clear_depth(float depth, uint32_t stencil) {
 }
 
 Pass& Pass::preserve() {
-  this->impl_->preserve = true;
-  return *this;
+  return this->set_preserve(true);
 }
 
 Pass& Pass::set_preserve(bool enabled) {
-  this->impl_->preserve = enabled;
+  if (this->impl_->preserve != enabled) {
+    this->impl_->preserve = enabled;
+    this->invalidate_graph();
+  }
   return *this;
 }
 
 Pass& Pass::compute() {
-  this->impl_->is_compute = true;
+  if (!this->impl_->is_compute) {
+    this->impl_->is_compute = true;
+    this->invalidate_graph();
+  }
   return *this;
 }
 
@@ -248,12 +256,12 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
 ) {
   this->color_infos.clear();
   this->depth_info.reset();
-  ImageId depth_id = INVALID_IMAGE_ID;
+  ImageId depth_id = ImageId{};
   bool depth_has_stencil = false;
   std::unordered_set<ImageId> resolve_targets;
   for (const auto& [target, attachment] : this->color_attachments) {
     (void)target;
-    if (attachment.resolve_target != INVALID_IMAGE_ID) {
+    if (attachment.resolve_target != ImageId{}) {
       resolve_targets.insert(attachment.resolve_target);
     }
   }
@@ -262,8 +270,8 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       continue;
     }
     HIERRO_ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, id));
-    if (id != SWAPCHAIN_ID && is_depth_vk_format(img->image_view_info.format)) {
-      if (depth_id != INVALID_IMAGE_ID) {
+    if (id != ImageId::swapchain() && is_depth_vk_format(img->image_view_info.format)) {
+      if (depth_id != ImageId{}) {
         return hierro::InvalidArgument("pass writes multiple depth targets");
       }
       depth_id = id;
@@ -279,7 +287,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       cv.setColor(vk::ClearColorValue(attachment.clear_color));
       load_op = to_vk_load_op(attachment.load_op);
       if (
-        load_op == vk::AttachmentLoadOp::eLoad && id != SWAPCHAIN_ID
+        load_op == vk::AttachmentLoadOp::eLoad && id != ImageId::swapchain()
         && (id.id >= initialized.size() || initialized[id.id] == 0)
       ) {
         load_op = vk::AttachmentLoadOp::eClear;
@@ -288,7 +296,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       if (this->clear_color_value) {
         cv.setColor(*this->clear_color_value);
       }
-      const bool load = this->preserve && id != SWAPCHAIN_ID && id.id < initialized.size()
+      const bool load = this->preserve && id != ImageId::swapchain() && id.id < initialized.size()
         && initialized[id.id] != 0;
       load_op = load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear;
     }
@@ -301,7 +309,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
         .setClearValue(cv);
     if (
       color_it != this->color_attachments.end()
-      && color_it->second.resolve_target != INVALID_IMAGE_ID
+      && color_it->second.resolve_target != ImageId{}
     ) {
       HIERRO_ASSIGN_OR_RETURN(
         auto resolve_img,
@@ -313,7 +321,7 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
     }
     this->color_infos.push_back(color_info);
   }
-  if (depth_id != INVALID_IMAGE_ID) {
+  if (depth_id != ImageId{}) {
     HIERRO_ASSIGN_OR_RETURN(auto img, RenderContextInternal::get_image(ctx, depth_id));
     vk::ClearValue cv;
     vk::AttachmentLoadOp load_op = vk::AttachmentLoadOp::eClear;

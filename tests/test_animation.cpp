@@ -487,7 +487,7 @@ hierro::Status run_secondary_camera_skinning() {
   const auto& secondary_targets = app.world().resource<hierro::SecondaryCameraTargets>();
   test::check(
     !secondary_targets.targets.empty()
-      && secondary_targets.targets.front().color != hierro::INVALID_IMAGE_ID,
+      && secondary_targets.targets.front().color != hierro::ImageId{},
     "secondary camera skinning publishes its typed render target"
   );
   const auto pip_image = secondary_targets.targets.front().color;

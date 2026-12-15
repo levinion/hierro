@@ -275,7 +275,7 @@ hierro::Status FrameScheduler::init() {
   if (this->gpu_->has_surface() && surface && !surface->is_minimized()) {
     HIERRO_ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_));
   }
-  for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+  for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
     HIERRO_ASSIGN_OR_RETURN(
       auto buffer,
       BufferInternal::init(
@@ -300,7 +300,7 @@ hierro::Status FrameScheduler::init() {
   HIERRO_RETURN_IF_ERROR(this->create_sync_objects());
   HIERRO_RETURN_IF_ERROR(this->create_timeline_semaphore());
   if (this->gpu_->gpu_timings_supported()) {
-    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+    for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
       VK_ASSIGN_OR_RETURN(
         auto pool,
         this->gpu_->device->device.createQueryPool(
@@ -342,7 +342,7 @@ hierro::Status FrameScheduler::enable_occlusion_queries(uint32_t capacity) {
   this->query_active_.assign(capacity, 0);
   this->current_generation_ = 0;
   this->occlusion_results_ = {};
-  for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+  for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
     VK_ASSIGN_OR_RETURN(
       auto pool,
       this->gpu_->device->device.createQueryPool(
@@ -458,7 +458,7 @@ void FrameScheduler::collect_occlusion_results(uint32_t slot) {
 
 bool FrameScheduler::gpu_timings_supported() const {
   return this->gpu_ != nullptr && this->gpu_->gpu_timings_supported()
-    && this->timestamp_pools_.size() == MAX_FRAMES_IN_FLIGHT;
+    && this->timestamp_pools_.size() == kMaxFramesInFlight;
 }
 
 const std::vector<PassTiming>& FrameScheduler::pass_timings() const {
@@ -622,7 +622,7 @@ hierro::Status FrameScheduler::create_command_buffers() {
   auto alloc_info = vk::CommandBufferAllocateInfo()
                       .setCommandPool(this->command_pool_)
                       .setLevel(vk::CommandBufferLevel::ePrimary)
-                      .setCommandBufferCount(MAX_FRAMES_IN_FLIGHT);
+                      .setCommandBufferCount(kMaxFramesInFlight);
   VK_ASSIGN_OR_RETURN(auto commands, this->gpu_->device->device.allocateCommandBuffers(alloc_info));
   this->command_buffers_ = std::move(commands);
   for (size_t i = 0; i < this->command_buffers_.size(); i++) {
@@ -635,7 +635,7 @@ hierro::Status FrameScheduler::create_sync_objects() {
   this->present_complete_semaphores_.clear();
   this->render_finished_semaphores_.clear();
   this->in_flight_fences_.clear();
-  for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+  for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
     if (this->swapchain_) {
       VK_ASSIGN_OR_RETURN(auto acquired, this->gpu_->device->device.createSemaphore({}));
       this->present_complete_semaphores_.emplace_back(std::move(acquired));
@@ -820,7 +820,7 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
     return hierro::DeviceError(this->unusable_reason_);
   }
 
-  this->frame_index_ = (this->frame_index_ + 1) % MAX_FRAMES_IN_FLIGHT;
+  this->frame_index_ = (this->frame_index_ + 1) % kMaxFramesInFlight;
   return hierro::Ok();
 }
 
@@ -886,7 +886,7 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
   if (this->gpu_timings_supported()) {
     this->collect_gpu_timings(this->frame_index_);
   }
-  this->frame_index_ = (this->frame_index_ + 1) % MAX_FRAMES_IN_FLIGHT;
+  this->frame_index_ = (this->frame_index_ + 1) % kMaxFramesInFlight;
   return hierro::Ok();
 }
 
@@ -1004,7 +1004,7 @@ hierro::Status FrameScheduler::render_frame_to_external(
       this->collect_gpu_timings(this->frame_index_);
     }
   }
-  this->frame_index_ = (this->frame_index_ + 1) % MAX_FRAMES_IN_FLIGHT;
+  this->frame_index_ = (this->frame_index_ + 1) % kMaxFramesInFlight;
   return hierro::Ok();
 }
 

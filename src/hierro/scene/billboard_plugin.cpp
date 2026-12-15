@@ -95,6 +95,7 @@ std::vector<PluginId> BillboardPlugin::requires_plugins() const {
 }
 
 hierro::Status BillboardPlugin::build(App& app) {
+  app.world().register_required<Billboard, Transform>();
   app
     .add_system(
       Stage::TransformPropagate,

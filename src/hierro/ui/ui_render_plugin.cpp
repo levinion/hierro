@@ -86,14 +86,14 @@ namespace {
 } // namespace
 
 struct UiRenderPlugin::State {
-  PassId blur_down = INVALID_PASS_ID;
-  PassId blur_mid = INVALID_PASS_ID;
-  PassId blur_up = INVALID_PASS_ID;
-  PassId overlay_pass = INVALID_PASS_ID;
-  ImageId blur_source = INVALID_IMAGE_ID;
-  ImageId blur_src = INVALID_IMAGE_ID;
-  ImageId blur_mid_image = INVALID_IMAGE_ID;
-  ImageId blur_out = INVALID_IMAGE_ID;
+  PassId blur_down = PassId{};
+  PassId blur_mid = PassId{};
+  PassId blur_up = PassId{};
+  PassId overlay_pass = PassId{};
+  ImageId blur_source = ImageId{};
+  ImageId blur_src = ImageId{};
+  ImageId blur_mid_image = ImageId{};
+  ImageId blur_out = ImageId{};
   std::unique_ptr<Canvas2D> canvas;
 };
 
@@ -243,7 +243,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
     }
     const auto* queue = world.try_resource<UiDrawQueue>();
     const bool enabled =
-      this->state_->blur_out != INVALID_IMAGE_ID && queue && !queue->blur_regions.empty();
+      this->state_->blur_out != ImageId{} && queue && !queue->blur_regions.empty();
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
       return;
@@ -272,7 +272,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
 
     const auto& outputs = world.ensure_resource<RenderOutputs>();
     const auto valid_blur_source = [&](ImageId image) -> bool {
-      return image != INVALID_IMAGE_ID && image != SWAPCHAIN_ID
+      return image != ImageId{} && image != ImageId::swapchain()
         && image != this->config_.target && graph.image_samples(image) == SampleCount::e1;
     };
     ImageId blur_source = this->config_.blur_input;
@@ -355,12 +355,12 @@ hierro::Status UiRenderPlugin::build(App& app) {
         pass.after(*dependency);
       }
     }
-    if (this->state_->blur_out != INVALID_IMAGE_ID) {
+    if (this->state_->blur_out != ImageId{}) {
       pass.read(this->state_->blur_out);
     }
     for (const auto image : outputs.ui_readable_images) {
       if (
-        image != INVALID_IMAGE_ID && image != SWAPCHAIN_ID
+        image != ImageId{} && image != ImageId::swapchain()
         && image != this->config_.target && graph.image_samples(image) == SampleCount::e1
       ) {
         pass.read(image);
@@ -381,7 +381,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
 
         const auto draw_blur_region = [&](const UiBlurRegion& region) -> hierro::Status {
           if (
-            this->state_->blur_out == INVALID_IMAGE_ID || region.bounds.width == 0
+            this->state_->blur_out == ImageId{} || region.bounds.width == 0
             || region.bounds.height == 0
           ) {
             return hierro::Ok();
@@ -494,7 +494,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
             }
 
             SampledImage command_texture = command.texture;
-            if (command.graph_image != INVALID_IMAGE_ID) {
+            if (command.graph_image != ImageId{}) {
               HIERRO_ASSIGN_OR_RETURN(command_texture, ctx.sampled(command.graph_image));
             }
             const uint32_t flags = command.flags;

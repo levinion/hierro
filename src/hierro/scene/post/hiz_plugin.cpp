@@ -48,7 +48,7 @@ hierro::Status HiZPlugin::build(App& app) {
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
     const auto depth = targets.main_depth;
-    if (depth == INVALID_IMAGE_ID || targets.msaa_color != INVALID_IMAGE_ID) {
+    if (depth == ImageId{} || targets.msaa_color != ImageId{}) {
       return hierro::Ok();
     }
     targets.hiz.clear();

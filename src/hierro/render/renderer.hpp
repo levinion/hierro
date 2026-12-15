@@ -23,8 +23,6 @@
 
 namespace hierro {
 
-constexpr int MAX_FRAMES_IN_FLIGHT = 3;
-
 // Latest completed GPU-frame occlusion query results. Backend-free.
 struct OcclusionQueryResults {
   uint64_t generation = 0;

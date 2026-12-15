@@ -241,13 +241,13 @@ public:
       auto& graph = render->graph();
       auto& targets = world.ensure_resource<SceneTargets>();
       const auto hdr = targets.hdr_color;
-      if (hdr == INVALID_IMAGE_ID) {
+      if (hdr == ImageId{}) {
         graph.add_diagnostic("custom_material skipped: missing scene color target");
         return hierro::Ok();
       }
       const auto depth = targets.main_depth;
       const auto msaa = targets.msaa_color;
-      const bool use_msaa = msaa != INVALID_IMAGE_ID && graph.image_samples(msaa) != SampleCount::e1;
+      const bool use_msaa = msaa != ImageId{} && graph.image_samples(msaa) != SampleCount::e1;
       const SampleCount samples =
         use_msaa ? graph.image_samples(msaa) : SampleCount::e1;
 
@@ -258,10 +258,10 @@ public:
       } else {
         pass.write_color(ColorAttachment { hdr, LoadOp::eLoad, {} });
       }
-      if (depth != INVALID_IMAGE_ID) {
+      if (depth != ImageId{}) {
         pass.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
       }
-      const bool has_depth = depth != INVALID_IMAGE_ID;
+      const bool has_depth = depth != ImageId{};
       auto* pass_ptr = &pass;
       auto* world_ptr = &world;
       auto state = this->state_;

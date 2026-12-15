@@ -304,7 +304,7 @@ hierro::Status run_external_interop() {
   Introspection introspection;
   auto& pass = graph.add_pass("external_sample");
   pass.write_color(
-    hierro::ColorAttachment { hierro::SWAPCHAIN_ID, hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
+    hierro::ColorAttachment { hierro::ImageId::swapchain(), hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
   );
   RETURN_IF_ERROR(pass.attach_pipeline("shaders/sample_to_target.spv"));
   pass.on_execute(
@@ -445,7 +445,7 @@ hierro::Status run_external_interop() {
   target.initial_layout = vk::ImageLayout::eGeneral;
   target.render_area = vk::Rect2D { { 1, 1 }, { 2, 2 } };
   pass.write_color(
-    hierro::ColorAttachment { hierro::SWAPCHAIN_ID, hierro::LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } }
+    hierro::ColorAttachment { hierro::ImageId::swapchain(), hierro::LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } }
   );
   hierro::native::vulkan::ExternalSyncDesc subrect_sync;
   subrect_sync.external_read_textures =
@@ -506,7 +506,7 @@ hierro::Status run_external_interop() {
   target.initial_layout = vk::ImageLayout::eTransferSrcOptimal;
   target.render_area.reset();
   pass.write_color(
-    hierro::ColorAttachment { hierro::SWAPCHAIN_ID, hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
+    hierro::ColorAttachment { hierro::ImageId::swapchain(), hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
   );
   hierro::native::vulkan::ExternalSyncDesc remark_sync;
   remark_sync.external_read_textures =

@@ -7,41 +7,62 @@ namespace hierro {
 // Opaque handle to a render-graph image. 0 is the swapchain, so graph-owned
 // targets start at 1 (see RenderGraph::next_image_id_).
 struct ImageId {
-  uint32_t id = 0;
+  static constexpr uint32_t kInvalid = 0xFFFFFFFFu;
+  static constexpr uint32_t kSwapchain = 0u;
 
-  bool operator==(const ImageId& o) const noexcept {
-    return id == o.id;
+  uint32_t id = kInvalid;
+
+  [[nodiscard]] constexpr bool valid() const noexcept {
+    return id != kInvalid;
   }
 
-  bool operator!=(const ImageId& o) const noexcept {
-    return id != o.id;
+  [[nodiscard]] constexpr explicit operator bool() const noexcept {
+    return valid();
   }
+
+  [[nodiscard]] constexpr bool is_swapchain() const noexcept {
+    return id == kSwapchain;
+  }
+
+  [[nodiscard]] static constexpr ImageId swapchain() noexcept {
+    return ImageId { kSwapchain };
+  }
+
+  constexpr bool operator==(const ImageId&) const noexcept = default;
 };
 
 // Opaque handle to a render-graph buffer. Graph-owned ids start at 1.
 struct BufferId {
-  uint32_t id = 0;
+  static constexpr uint32_t kInvalid = 0xFFFFFFFFu;
 
-  bool operator==(const BufferId& o) const noexcept {
-    return id == o.id;
+  uint32_t id = kInvalid;
+
+  [[nodiscard]] constexpr bool valid() const noexcept {
+    return id != kInvalid;
   }
 
-  bool operator!=(const BufferId& o) const noexcept {
-    return id != o.id;
+  [[nodiscard]] constexpr explicit operator bool() const noexcept {
+    return valid();
   }
+
+  constexpr bool operator==(const BufferId&) const noexcept = default;
 };
 
 // Opaque handle to a render-graph pass. Graph-owned ids start at 1.
 struct PassId {
-  uint32_t id = 0;
+  static constexpr uint32_t kInvalid = 0xFFFFFFFFu;
 
-  bool operator==(const PassId& o) const noexcept {
-    return id == o.id;
+  uint32_t id = kInvalid;
+
+  [[nodiscard]] constexpr bool valid() const noexcept {
+    return id != kInvalid;
   }
 
-  bool operator!=(const PassId& o) const noexcept {
-    return id != o.id;
+  [[nodiscard]] constexpr explicit operator bool() const noexcept {
+    return valid();
   }
+
+  constexpr bool operator==(const PassId&) const noexcept = default;
 };
 
 } // namespace hierro
@@ -66,10 +87,3 @@ struct std::hash<hierro::PassId> {
     return std::hash<uint32_t> {}(x.id);
   }
 };
-
-namespace hierro {
-inline constexpr ImageId SWAPCHAIN_ID { 0 }; // reserved
-inline constexpr ImageId INVALID_IMAGE_ID { 0xFFFFFFFFu };
-inline constexpr BufferId INVALID_BUFFER_ID { 0xFFFFFFFFu };
-inline constexpr PassId INVALID_PASS_ID { 0xFFFFFFFFu };
-} // namespace hierro

@@ -35,7 +35,7 @@ struct alignas(16) SpriteInstanceGpu {
 static_assert(sizeof(SpriteInstanceGpu) == 128);
 
 struct Sprite2dRenderTarget {
-  ImageId target = INVALID_IMAGE_ID;
+  ImageId target = ImageId{};
 };
 
 struct Scene2dBackgroundLayer {
@@ -55,7 +55,7 @@ struct Sprite2dParticleQueue {
 };
 
 struct Sprite2dConfig {
-  ImageId target = SWAPCHAIN_ID;
+  ImageId target = ImageId::swapchain();
   std::filesystem::path shader_path = "shaders/hierro_sprite_2d.spv";
   glm::vec4 clear_color { 0.05f, 0.06f, 0.09f, 1.f };
   bool hdr_target = false;

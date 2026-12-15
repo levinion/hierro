@@ -160,7 +160,7 @@ struct UiImage {
 };
 
 struct UiGraphImage {
-  ImageId image = INVALID_IMAGE_ID;
+  ImageId image = ImageId{};
   uint32_t tint = 0xffffffffu;
 };
 

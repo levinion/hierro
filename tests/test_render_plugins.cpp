@@ -654,6 +654,18 @@ hierro::Status run_forward_pbr_plugin() {
     app.world().registry().all_of<hierro::GlobalTransform>(state.entity),
     "world.spawn(Transform, MeshRenderer) auto-completes GlobalTransform"
   );
+  const auto explicit_transform =
+    app.world().spawn(hierro::Transform::from_xyz(4.f, 5.f, 6.f), hierro::MeshRenderer {});
+  test::check(
+    app.world().registry().all_of<hierro::GlobalTransform, hierro::Visibility,
+                                  hierro::InheritedVisibility>(explicit_transform),
+    "MeshRenderer transitively requires Transform -> GlobalTransform and Visibility"
+  );
+  test::check(
+    app.world().registry().get<hierro::Transform>(explicit_transform).position
+      == glm::vec3(4.f, 5.f, 6.f),
+    "transitive requirements preserve explicitly supplied Transform values"
+  );
   ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   const auto pixel = [&readback](uint32_t x, uint32_t y, uint32_t channel) {
     return readback.pixels[(size_t(y) * readback.width + x) * 4 + channel];
@@ -870,7 +882,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
     const auto& secondary_targets = world.resource<hierro::SecondaryCameraTargets>();
     if (
       secondary_targets.targets.empty()
-      || secondary_targets.targets.front().color == hierro::INVALID_IMAGE_ID
+      || secondary_targets.targets.front().color == hierro::ImageId{}
     ) {
       return;
     }
@@ -891,7 +903,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
   const auto& secondary_targets = app.world().resource<hierro::SecondaryCameraTargets>();
   test::check(
     !secondary_targets.targets.empty()
-      && secondary_targets.targets.front().color != hierro::INVALID_IMAGE_ID,
+      && secondary_targets.targets.front().color != hierro::ImageId{},
     "secondary camera publishes its typed render target"
   );
   const auto pip_image = secondary_targets.targets.front().color;

@@ -80,7 +80,7 @@ template<CustomMaterial2d M>
 class Material2dPlugin final: public Plugin {
 public:
   explicit Material2dPlugin(
-    ImageId target = SWAPCHAIN_ID,
+    ImageId target = ImageId::swapchain(),
     glm::vec4 clear_color = { 0.f, 0.f, 0.f, 1.f },
     Material2dLayer layer = Material2dLayer::Foreground
   ) :
@@ -117,7 +117,7 @@ public:
       }
       auto& targets = world.ensure_resource<Scene2dTargets>();
       ImageId pass_target = this->target_;
-      if (targets.hdr_color != INVALID_IMAGE_ID) {
+      if (targets.hdr_color != ImageId{}) {
         pass_target = targets.hdr_color;
       }
       auto* sprite_pass = graph.pass(targets.sprite_pass);
@@ -135,8 +135,8 @@ public:
         background.has_writer = true;
         if (shares_sprite_target && sprite_pass) {
           sprite_pass->after(pass);
-          if (pass_target == SWAPCHAIN_ID) {
-            sprite_pass->write_color(ColorAttachment { SWAPCHAIN_ID, LoadOp::eLoad, {} });
+          if (pass_target == ImageId::swapchain()) {
+            sprite_pass->write_color(ColorAttachment { ImageId::swapchain(), LoadOp::eLoad, {} });
           } else {
             sprite_pass->set_preserve(true);
           }
@@ -244,7 +244,7 @@ public:
   }
 
 private:
-  ImageId target_ = SWAPCHAIN_ID;
+  ImageId target_ = ImageId::swapchain();
   glm::vec4 clear_color_ { 0.f, 0.f, 0.f, 1.f };
   Material2dLayer layer_ = Material2dLayer::Foreground;
 };

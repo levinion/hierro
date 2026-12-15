@@ -244,6 +244,8 @@ std::string_view TransformPlugin::name() const {
 }
 
 hierro::Status TransformPlugin::build(App& app) {
+  app.world().register_required<Transform, GlobalTransform>();
+  app.world().register_required<Visibility, InheritedVisibility>();
   app.world().enable_change_tracking<Transform>();
   app.world().enable_change_tracking<Parent>();
   for (auto entity : app.world().registry().view<Transform>()) {

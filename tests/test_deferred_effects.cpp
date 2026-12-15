@@ -242,13 +242,13 @@ hierro::Status run_external_gbuffer_effects() {
   auto& graph = render->graph();
   const auto& targets = app.world().resource<hierro::SceneTargets>();
   test::check(
-    targets.g_albedo != hierro::INVALID_IMAGE_ID
-      && targets.g_normal != hierro::INVALID_IMAGE_ID
-      && targets.g_material != hierro::INVALID_IMAGE_ID
-      && targets.main_depth != hierro::INVALID_IMAGE_ID
-      && targets.ao_raw != hierro::INVALID_IMAGE_ID
-      && targets.ao_filtered != hierro::INVALID_IMAGE_ID
-      && targets.contact_shadow != hierro::INVALID_IMAGE_ID,
+    targets.g_albedo != hierro::ImageId{}
+      && targets.g_normal != hierro::ImageId{}
+      && targets.g_material != hierro::ImageId{}
+      && targets.main_depth != hierro::ImageId{}
+      && targets.ao_raw != hierro::ImageId{}
+      && targets.ao_filtered != hierro::ImageId{}
+      && targets.contact_shadow != hierro::ImageId{},
     "typed scene targets drive AO and contact shadow consumers"
   );
   test::check(
@@ -338,7 +338,7 @@ hierro::Status run_camera_effect_opt_in() {
     const auto camera_entity = *camera_view.begin();
     app.world().registry().emplace<hierro::ScreenSpaceReflections>(camera_entity);
     RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
-    auto* hiz = graph.pass(targets.hiz_passes.empty() ? hierro::INVALID_PASS_ID : targets.hiz_passes[0]);
+    auto* hiz = graph.pass(targets.hiz_passes.empty() ? hierro::PassId{} : targets.hiz_passes[0]);
     test::check(
       hiz != nullptr && hiz->enabled(),
       "HiZ stays active when the camera enables screen-space reflections"

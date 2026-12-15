@@ -6,7 +6,7 @@
 namespace {
 
 struct LoopState {
-  hierro::ImageId color = hierro::INVALID_IMAGE_ID;
+  hierro::ImageId color = hierro::ImageId{};
 };
 
 hierro::Status run_spec_validation() {

@@ -10,14 +10,14 @@
 namespace hierro {
 
 struct UiRenderConfig {
-  ImageId target = SWAPCHAIN_ID;
+  ImageId target = ImageId::swapchain();
   std::filesystem::path blur_shader_path = "shaders/hierro_ui_blur.spv";
   std::filesystem::path font_path;
   // Optional fallback chain, in search order (e.g. CJK then emoji). Loaded
   // without eagerly rasterizing their full character sets.
   std::vector<std::filesystem::path> fallback_font_paths;
   float font_size = 14.f;
-  ImageId blur_input = INVALID_IMAGE_ID;
+  ImageId blur_input = ImageId{};
 };
 
 class UiRenderPlugin final: public Plugin {

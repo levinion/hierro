@@ -121,17 +121,17 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
     auto& targets = world.ensure_resource<SceneTargets>();
     const auto color_target = targets.hdr_color;
     const auto depth_target = targets.main_depth;
-    if (color_target == INVALID_IMAGE_ID || depth_target == INVALID_IMAGE_ID) {
+    if (color_target == ImageId{} || depth_target == ImageId{}) {
       graph.add_diagnostic("gizmos_3d skipped: missing scene targets");
       return hierro::Ok();
     }
     const auto msaa_color = targets.msaa_color;
     auto& pass = graph.add_pass("gizmos_3d");
     pass.set_phase(render_phases::kTransparent);
-    if (msaa_color != INVALID_IMAGE_ID) {
+    if (msaa_color != ImageId{}) {
       pass.write_color(ColorAttachment { msaa_color, LoadOp::eLoad, {}, color_target });
-    } else if (color_target == SWAPCHAIN_ID) {
-      pass.write_color(ColorAttachment { SWAPCHAIN_ID, LoadOp::eLoad, {} });
+    } else if (color_target == ImageId::swapchain()) {
+      pass.write_color(ColorAttachment { ImageId::swapchain(), LoadOp::eLoad, {} });
     } else {
       pass.write_color(ColorAttachment { color_target, LoadOp::eLoad, {} });
     }
@@ -145,7 +145,7 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
         .depth_test = true,
         .depth_write = false,
         .blend = BlendMode::eAlpha,
-        .samples = msaa_color != INVALID_IMAGE_ID ? graph.image_samples(msaa_color) : SampleCount::e1,
+        .samples = msaa_color != ImageId{} ? graph.image_samples(msaa_color) : SampleCount::e1,
       }
     ));
     auto* world_ptr = &world;
