@@ -218,9 +218,10 @@ hierro::Status RenderGraph::Impl::execute(
     }
   }
 
+  const FramePlan* plan_ptr = nullptr;
   if (cached_entry) {
     this->last_frame_used_cached_plan_ = true;
-    this->frame_plan_ = cached_entry->plan;
+    plan_ptr = &cached_entry->plan;
   } else {
     HIERRO_RETURN_IF_ERROR(this->build_frame_plan(swapchain_image, external));
     ++this->plan_compile_count_;
@@ -247,8 +248,9 @@ hierro::Status RenderGraph::Impl::execute(
     if (!replaced) {
       this->frame_plan_cache_.push_back(std::move(new_entry));
     }
+    plan_ptr = &this->frame_plan_;
   }
-  const auto& plan = this->frame_plan_;
+  const auto& plan = *plan_ptr;
 
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
