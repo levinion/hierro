@@ -33,6 +33,11 @@ public:
   // Alias used by full-screen passes; equals extent().
   hierro::Extent2D pass_extent() const;
   float aspect_ratio() const;
+  // Format of the active pass's primary color attachment, or the swapchain /
+  // external target format when the pass has no color attachment.
+  hierro::Format target_format() const;
+  // Active render area; the full pass extent unless a sub-rect is set.
+  hierro::Rect2D render_area() const;
 
   hierro::Status bind_pipeline(Pipeline* pipeline);
 

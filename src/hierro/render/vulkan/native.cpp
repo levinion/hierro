@@ -6,6 +6,8 @@
 #include "hierro/render/vulkan/texture_data.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/render/vulkan/frame_scheduler.hpp"
+#include <algorithm>
+#include <vector>
 
 namespace hierro::native::vulkan {
 namespace {
@@ -50,6 +52,7 @@ namespace {
       texture_data::texel_size(desc.format).value_or(4),
     };
     texture_impl.sampler_info = sampler_create_info(desc.sampler);
+    texture_impl.tracked_layout = desc.current_layout;
     return texture;
   }
 } // namespace
@@ -73,6 +76,55 @@ hierro::Status render_frame_to_external(
   const ExternalRenderTargetDesc& target,
   const ExternalSyncDesc& sync
 ) {
+  auto& resources = renderer.resources();
+  std::vector<vk::ImageMemoryBarrier2> image_barriers;
+  std::vector<vk::Image> seen_images;
+  std::vector<Texture*> read_textures;
+  for (const auto handle : sync.external_read_textures) {
+    Texture* texture = resources.get(handle);
+    if (!texture) {
+      return hierro::NotFound("external_read_textures: texture handle is invalid");
+    }
+    auto& texture_impl = TextureInternal::get(*texture);
+    if (!texture_impl.image || !texture_impl.image->image) {
+      return hierro::InvalidArgument("external_read_textures: texture has no image");
+    }
+    if (std::find(read_textures.begin(), read_textures.end(), texture) == read_textures.end()) {
+      read_textures.push_back(texture);
+    }
+    const vk::Image image = texture_impl.image->image;
+    if (std::find(seen_images.begin(), seen_images.end(), image) != seen_images.end()) {
+      continue;
+    }
+    seen_images.push_back(image);
+    if (texture_impl.tracked_layout == vk::ImageLayout::eShaderReadOnlyOptimal) {
+      continue;
+    }
+    const bool from_undefined = texture_impl.tracked_layout == vk::ImageLayout::eUndefined;
+    const vk::PipelineStageFlags2 src_stage = from_undefined
+      ? vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eTopOfPipe)
+      : vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eAllCommands);
+    const vk::AccessFlags2 src_access = from_undefined
+      ? vk::AccessFlags2 {}
+      : vk::AccessFlags2(vk::AccessFlagBits2::eMemoryWrite);
+    image_barriers.push_back(
+      vk::ImageMemoryBarrier2()
+        .setSrcStageMask(src_stage)
+        .setSrcAccessMask(src_access)
+        .setDstStageMask(
+          vk::PipelineStageFlags2(
+            vk::PipelineStageFlagBits2::eVertexShader
+            | vk::PipelineStageFlagBits2::eFragmentShader
+          )
+        )
+        .setDstAccessMask(vk::AccessFlagBits2::eShaderRead)
+        .setOldLayout(texture_impl.tracked_layout)
+        .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+        .setImage(image)
+        .setSubresourceRange(texture_impl.image->image_view_info.subresourceRange)
+    );
+  }
+
   const ExternalRenderTarget scheduler_target {
     target.image,
     target.image_view,
@@ -85,16 +137,25 @@ hierro::Status render_frame_to_external(
     target.pre_render,
   };
   const ExternalRenderSync scheduler_sync {
-    sync.wait_semaphores,
-    sync.signal_semaphores,
-    sync.wait_idle,
-    sync.pre_render,
+    .wait_semaphores = sync.wait_semaphores,
+    .signal_semaphores = sync.signal_semaphores,
+    .wait_idle = sync.wait_idle,
+    .pre_render = sync.pre_render,
+    .image_barriers = image_barriers,
+    .post_render = sync.post_render,
+    .out_submit_serial = sync.out_submit_serial,
   };
-  return RendererInternal::scheduler(renderer).render_frame_to_external(
-    renderer.graph(),
-    scheduler_target,
-    scheduler_sync
+  HIERRO_RETURN_IF_ERROR(
+    RendererInternal::scheduler(renderer).render_frame_to_external(
+      renderer.graph(),
+      scheduler_target,
+      scheduler_sync
+    )
   );
+  for (Texture* texture : read_textures) {
+    TextureInternal::get(*texture).tracked_layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+  }
+  return hierro::Ok();
 }
 
 hierro::Status immediate_submit(
@@ -176,11 +237,25 @@ hierro::Status update_external_image(
   target.image = std::move(replacement_impl.image);
   target.info = replacement_impl.info;
   target.sampler_info = replacement_impl.sampler_info;
+  target.tracked_layout = replacement_impl.tracked_layout;
   return hierro::Ok();
 }
 
 hierro::Status unregister_external_image(ResourceManager& resources, TextureHandle handle) {
   return resources.destroy(handle);
+}
+
+hierro::Status set_external_image_layout(
+  ResourceManager& resources,
+  TextureHandle handle,
+  vk::ImageLayout layout
+) {
+  auto* texture = resources.get(handle);
+  if (!texture) {
+    return hierro::NotFound("external image handle is invalid");
+  }
+  TextureInternal::get(*texture).tracked_layout = layout;
+  return hierro::Ok();
 }
 
 vk::CommandBuffer command_buffer(RenderContext& context) {

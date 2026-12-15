@@ -612,6 +612,15 @@ hierro::Status TransferManager::update_texture_regions(
     const auto& region = *entry.region;
     const uint64_t row_bytes = uint64_t(region.width) * info.texel_bytes;
     const uint64_t stride = texture_data::region_row_stride(region, info.texel_bytes);
+    if (stride == row_bytes) {
+      // Tightly packed: the rows are contiguous in the source span.
+      HIERRO_RETURN_IF_ERROR(staging.buffer->write(
+        static_cast<size_t>(entry.offset),
+        region.pixels.data(),
+        size_t(region.height) * size_t(row_bytes)
+      ));
+      continue;
+    }
     for (uint32_t row = 0; row < region.height; ++row) {
       HIERRO_RETURN_IF_ERROR(staging.buffer->write(
         static_cast<size_t>(entry.offset) + size_t(row) * size_t(row_bytes),

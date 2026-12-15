@@ -55,6 +55,16 @@ namespace native::vulkan {
     // Records into the frame's command buffer after it begins and before the
     // render graph executes. Returning an error aborts the frame cleanly.
     std::function<hierro::Status(vk::CommandBuffer)> pre_render {};
+    // External textures sampled during this frame; hierro automatically emits
+    // batched ImageMemoryBarrier2 transitions to eShaderReadOnlyOptimal for any
+    // texture whose tracked layout differs, then updates its tracked layout.
+    std::span<const TextureHandle> external_read_textures {};
+    // Recorded after the render graph finishes (and target reaches final_layout),
+    // before the command buffer ends and submits.
+    std::function<hierro::Status(vk::CommandBuffer)> post_render {};
+    // Optional out-parameter receiving the monotonic timeline submit serial on
+    // success (pass directly to Renderer::defer_release / wait_serial).
+    uint64_t* out_submit_serial = nullptr;
   };
 
   hierro::StatusOr<std::unique_ptr<Renderer>> init_headless(const NativeHeadlessDesc& desc);
@@ -88,6 +98,9 @@ namespace native::vulkan {
     vk::Format format = vk::Format::eB8G8R8A8Unorm;
     Extent2D extent {};
     Sampler sampler = Sampler::eLinearClamp;
+    // Layout the host currently keeps the image in (default preserves
+    // existing callers that already leave it shader-read).
+    vk::ImageLayout current_layout = vk::ImageLayout::eShaderReadOnlyOptimal;
   };
 
   // Registers an externally owned, already SHADER_READ_ONLY_OPTIMAL view as a
@@ -107,6 +120,13 @@ namespace native::vulkan {
   // Releases only the bindless descriptor slot. The host still owns the image
   // and view and must keep them alive until this call returns.
   hierro::Status unregister_external_image(ResourceManager& resources, TextureHandle handle);
+  // Re-marks the current layout of an imported external image (for example
+  // after the host transitions it outside of external_read_textures).
+  hierro::Status set_external_image_layout(
+    ResourceManager& resources,
+    TextureHandle handle,
+    vk::ImageLayout layout
+  );
 
   vk::CommandBuffer command_buffer(RenderContext& context);
   hierro::StatusOr<vk::ImageView> image_view(RenderContext& context, ImageId id);

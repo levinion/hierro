@@ -38,6 +38,9 @@ hierro_compile_slang(ray_query
 hierro_compile_slang(test_material_2d
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_material_2d.slang
   ENTRIES vertMain fragMain)
+hierro_compile_slang(sample_to_target
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sample_to_target.slang
+  ENTRIES vertMain fragMain)
 hierro_compile_slang(compute_canvas_2d
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/compute_canvas_2d.slang
   ENTRIES compMain
@@ -134,6 +137,15 @@ add_custom_command(TARGET hierro_test_phase76 POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${CMAKE_BINARY_DIR}/shaders/mip_read.spv
     ${CMAKE_BINARY_DIR}/shaders/mip_read.bindless.spv
+    ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
+hierro_add_test(phase77 test_phase77.cpp)
+target_link_libraries(hierro_test_phase77 PRIVATE hierro::vulkan_native)
+add_dependencies(hierro_test_phase77 hierro_shader_sample_to_target)
+add_custom_command(TARGET hierro_test_phase77 POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${CMAKE_BINARY_DIR}/shaders/sample_to_target.spv
+    ${CMAKE_BINARY_DIR}/shaders/sample_to_target.bindless.spv
     ${CMAKE_CURRENT_BINARY_DIR}/shaders/)
 hierro_add_test(app_loop test_app_loop.cpp)
 target_link_libraries(hierro_test_app_loop PRIVATE hierro::window)
@@ -335,6 +347,7 @@ foreach(test_target
   hierro_test_graphics
   hierro_test_graph
   hierro_test_phase76
+  hierro_test_phase77
   hierro_test_app_loop
   hierro_test_core_qol
   hierro_test_app_core

@@ -14,6 +14,9 @@ struct RenderConfig {
   uint32_t width = 800;
   uint32_t height = 600;
   Format headless_format = Format::eR8G8B8A8Srgb;
+  // When true, the host drives frames itself (external targets/interop) and
+  // RenderPlugin does not register the automatic Stage::Render submit system.
+  bool external_frame_driver = false;
 };
 
 struct RenderDevice {

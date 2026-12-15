@@ -11,13 +11,17 @@ std::unique_ptr<RenderContext> RenderContextInternal::create(
   vk::raii::CommandBuffer& command_buffer,
   Renderer& renderer,
   hierro::Extent2D extent,
-  std::unordered_map<ImageId, Image*>& images
+  std::unordered_map<ImageId, Image*>& images,
+  hierro::Format target_format,
+  hierro::Rect2D render_area
 ) {
   auto impl = std::make_unique<RenderContext::Impl>();
   impl->cmd = &command_buffer;
   impl->renderer = &renderer;
   impl->extent = extent;
   impl->images = &images;
+  impl->target_format = target_format;
+  impl->render_area = render_area;
   return std::unique_ptr<RenderContext>(new RenderContext(std::move(impl)));
 }
 
@@ -58,6 +62,14 @@ float RenderContext::aspect_ratio() const {
   return this->impl_->extent.height == 0
     ? 1.f
     : float(this->impl_->extent.width) / float(this->impl_->extent.height);
+}
+
+hierro::Format RenderContext::target_format() const {
+  return this->impl_->target_format;
+}
+
+hierro::Rect2D RenderContext::render_area() const {
+  return this->impl_->render_area;
 }
 
 hierro::Status RenderContext::bind_pipeline(Pipeline* pipeline) {

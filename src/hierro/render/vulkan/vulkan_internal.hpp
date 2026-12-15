@@ -107,6 +107,8 @@ struct RenderContext::Impl {
   Renderer* renderer = nullptr;
   hierro::Extent2D extent;
   std::unordered_map<ImageId, Image*>* images = nullptr;
+  hierro::Format target_format = Format::eUndefined;
+  hierro::Rect2D render_area {};
 };
 
 struct RenderContextInternal {
@@ -114,7 +116,9 @@ struct RenderContextInternal {
     vk::raii::CommandBuffer& command_buffer,
     Renderer& renderer,
     hierro::Extent2D extent,
-    std::unordered_map<ImageId, Image*>& images
+    std::unordered_map<ImageId, Image*>& images,
+    hierro::Format target_format = Format::eUndefined,
+    hierro::Rect2D render_area = {}
   );
   static RenderContext::Impl& get(RenderContext& context);
   static const RenderContext::Impl& get(const RenderContext& context);
@@ -233,6 +237,9 @@ struct Texture::Impl {
   TextureInfo info;
   uint32_t cached_texture_handle = UINT32_MAX;
   uint32_t cached_sampler_handle = UINT32_MAX;
+  // Current layout of an externally owned image, tracked by the native
+  // external seam (graph state tracking does not cover those images).
+  vk::ImageLayout tracked_layout = vk::ImageLayout::eShaderReadOnlyOptimal;
 };
 
 struct TextureInternal {

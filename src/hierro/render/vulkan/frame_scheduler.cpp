@@ -881,14 +881,27 @@ hierro::Status FrameScheduler::render_frame_to_external(
   };
   auto& command_buffer = this->command_buffers_[this->frame_index_];
   const auto& pre_render = sync.pre_render ? sync.pre_render : target.pre_render;
+  const auto image_barriers = sync.image_barriers;
+  const std::function<hierro::Status(vk::CommandBuffer)> pre_record =
+    [&](vk::CommandBuffer cb) -> hierro::Status {
+    if (!image_barriers.empty()) {
+      cb.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(image_barriers));
+    }
+    if (pre_render) {
+      return pre_render(cb);
+    }
+    return hierro::Ok();
+  };
   auto execute_status = RenderGraphInternal::get(graph).execute(
     command_buffer,
     external_image.get(),
     &graph_target,
-    pre_render
+    pre_record,
+    sync.post_render
   );
   if (!execute_status) {
-    // A pre-render error aborts before submission; keep the slot reusable.
+    // A pre-render or post-render error aborts before submission; keep the
+    // slot reusable.
     this->recording_ = false;
     return std::unexpected(execute_status.error());
   }
@@ -924,6 +937,9 @@ hierro::Status FrameScheduler::render_frame_to_external(
     return hierro::DeviceError(this->unusable_reason_);
   }
   this->note_submitted_serial(serial, this->frame_index_);
+  if (sync.out_submit_serial != nullptr) {
+    *sync.out_submit_serial = serial;
+  }
   this->recording_ = false;
   this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
   if (sync.wait_idle) {

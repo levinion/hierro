@@ -40,6 +40,14 @@ struct ExternalRenderSync {
   std::span<const vk::SemaphoreSubmitInfo> signal_semaphores {};
   bool wait_idle = false;
   std::function<hierro::Status(vk::CommandBuffer)> pre_render {};
+  // Recorded before pre_render and before the render graph executes.
+  std::span<const vk::ImageMemoryBarrier2> image_barriers {};
+  // Recorded after the graph finishes and the external target reaches its
+  // final layout, before the command buffer ends. Returning an error aborts
+  // the frame without submitting.
+  std::function<hierro::Status(vk::CommandBuffer)> post_render {};
+  // Receives the monotonic submit serial once submission succeeds.
+  uint64_t* out_submit_serial = nullptr;
 };
 
 // Owns frame pacing, swapchain presentation and per-frame transient uploads.

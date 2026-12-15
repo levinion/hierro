@@ -20,7 +20,8 @@ hierro::Status RenderGraph::Impl::execute(
   vk::raii::CommandBuffer& cb,
   Image* swapchain_image,
   const RenderGraphExternalTarget* external,
-  const std::function<hierro::Status(vk::CommandBuffer)>& pre_record
+  const std::function<hierro::Status(vk::CommandBuffer)>& pre_record,
+  const std::function<hierro::Status(vk::CommandBuffer)>& post_record
 ) {
   hierro::Extent2D ext = external ? external->extent : this->renderer_->get_extent();
   for (auto& [id, entry] : this->registered_) {
@@ -117,6 +118,38 @@ hierro::Status RenderGraph::Impl::execute(
   // passes in this frame, but persistent initialized_images_ is only committed
   // once cb.end() succeeds.
   std::unordered_set<ImageId> active_initialized = this->initialized_images_;
+  // Format reported through RenderContext::target_format(): the pass's
+  // primary color attachment when present, otherwise the swapchain/external
+  // target format.
+  const auto context_target_format = [&](const Pass::Impl& impl) -> hierro::Format {
+    if (!impl.is_compute) {
+      std::unordered_set<ImageId> resolve_targets;
+      for (const auto& [target, attachment] : impl.color_attachments) {
+        (void)target;
+        if (attachment.resolve_target != INVALID_IMAGE_ID) {
+          resolve_targets.insert(attachment.resolve_target);
+        }
+      }
+      for (auto id : impl.image_writes) {
+        if (resolve_targets.contains(id)) {
+          continue;
+        }
+        const auto found = table.find(id);
+        if (found == table.end() || found->second == nullptr) {
+          continue;
+        }
+        const vk::Format vk_format = found->second->image_view_info.format;
+        if (id != SWAPCHAIN_ID && is_depth_vk_format(vk_format)) {
+          continue;
+        }
+        return from_vk(vk_format);
+      }
+    }
+    if (swapchain_image != nullptr) {
+      return from_vk(swapchain_image->image_view_info.format);
+    }
+    return from_vk(RendererInternal::color_format(*this->renderer_));
+  };
   for (auto& pass_plan : plan.passes) {
     auto* pass = pass_plan.pass;
     if (!pass_plan.image_barriers.empty() || !pass_plan.buffer_barriers.empty()) {
@@ -158,7 +191,58 @@ hierro::Status RenderGraph::Impl::execute(
         region
       );
     } else {
-      auto rctx_ptr = RenderContextInternal::create(cb, *this->renderer_, pass_extent, table);
+      // Active render area defaults to the full pass extent; passes writing
+      // SWAPCHAIN_ID in an external frame clamp to the target's sub-rect.
+      hierro::Rect2D active_render_area {
+        0,
+        0,
+        pass_extent.width,
+        pass_extent.height,
+      };
+      std::optional<vk::Rect2D> scissor_override;
+      const bool writes_swapchain =
+        std::find(
+          pass_impl.image_writes.begin(),
+          pass_impl.image_writes.end(),
+          SWAPCHAIN_ID
+        ) != pass_impl.image_writes.end();
+      if (!pass_impl.is_compute && external && external->render_area && writes_swapchain) {
+        const auto& area = *external->render_area;
+        const int64_t x0 = std::clamp<int64_t>(area.offset.x, 0, pass_extent.width);
+        const int64_t y0 = std::clamp<int64_t>(area.offset.y, 0, pass_extent.height);
+        const int64_t x1 = std::clamp<int64_t>(
+          static_cast<int64_t>(area.offset.x) + static_cast<int64_t>(area.extent.width),
+          0,
+          pass_extent.width
+        );
+        const int64_t y1 = std::clamp<int64_t>(
+          static_cast<int64_t>(area.offset.y) + static_cast<int64_t>(area.extent.height),
+          0,
+          pass_extent.height
+        );
+        if (x1 > x0 && y1 > y0) {
+          const auto area_width = static_cast<uint32_t>(x1 - x0);
+          const auto area_height = static_cast<uint32_t>(y1 - y0);
+          scissor_override = vk::Rect2D(
+            { static_cast<int32_t>(x0), static_cast<int32_t>(y0) },
+            vk::Extent2D { area_width, area_height }
+          );
+          active_render_area = hierro::Rect2D {
+            static_cast<int32_t>(x0),
+            static_cast<int32_t>(y0),
+            area_width,
+            area_height,
+          };
+        }
+      }
+      auto rctx_ptr = RenderContextInternal::create(
+        cb,
+        *this->renderer_,
+        pass_extent,
+        table,
+        context_target_format(pass_impl),
+        active_render_area
+      );
       auto& rctx = *rctx_ptr;
       if (pass_impl.is_compute) {
         if (pass->pipeline) {
@@ -174,37 +258,9 @@ hierro::Status RenderGraph::Impl::execute(
         }
         auto info = std::move(*info_res);
         vk::Rect2D scissor { { 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height } };
-        if (
-          external && external->render_area
-          && std::find(
-               pass_impl.image_writes.begin(),
-               pass_impl.image_writes.end(),
-               SWAPCHAIN_ID
-             ) != pass_impl.image_writes.end()
-        ) {
-          const auto& area = *external->render_area;
-          const int64_t x0 = std::clamp<int64_t>(area.offset.x, 0, pass_extent.width);
-          const int64_t y0 = std::clamp<int64_t>(area.offset.y, 0, pass_extent.height);
-          const int64_t x1 = std::clamp<int64_t>(
-            static_cast<int64_t>(area.offset.x) + static_cast<int64_t>(area.extent.width),
-            0,
-            pass_extent.width
-          );
-          const int64_t y1 = std::clamp<int64_t>(
-            static_cast<int64_t>(area.offset.y) + static_cast<int64_t>(area.extent.height),
-            0,
-            pass_extent.height
-          );
-          if (x1 > x0 && y1 > y0) {
-            scissor = vk::Rect2D(
-              { static_cast<int32_t>(x0), static_cast<int32_t>(y0) },
-              vk::Extent2D {
-                static_cast<uint32_t>(x1 - x0),
-                static_cast<uint32_t>(y1 - y0),
-              }
-            );
-            info.setRenderArea(scissor);
-          }
+        if (scissor_override) {
+          scissor = *scissor_override;
+          info.setRenderArea(scissor);
         }
         cb.beginRendering(info);
         cb.setViewport(
@@ -233,6 +289,14 @@ hierro::Status RenderGraph::Impl::execute(
   RendererInternal::scheduler(*this->renderer_).finish_gpu_timings();
   if (plan.present_barrier) {
     cb.pipelineBarrier2(vk::DependencyInfo {}.setImageMemoryBarriers(*plan.present_barrier));
+  }
+  if (post_record) {
+    const auto status = post_record(*cb);
+    if (!status) {
+      // Abort this recording cleanly; no frame state has been committed yet.
+      (void)cb.end();
+      return status;
+    }
   }
   VK_RETURN_IF_ERROR(cb.end());
 

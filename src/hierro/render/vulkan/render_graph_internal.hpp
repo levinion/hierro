@@ -125,7 +125,8 @@ struct RenderGraph::Impl {
     vk::raii::CommandBuffer& command_buffer,
     Image* swapchain_image,
     const RenderGraphExternalTarget* external = nullptr,
-    const std::function<hierro::Status(vk::CommandBuffer)>& pre_record = {}
+    const std::function<hierro::Status(vk::CommandBuffer)>& pre_record = {},
+    const std::function<hierro::Status(vk::CommandBuffer)>& post_record = {}
   );
   hierro::StatusOr<FramePlan>
   build_frame_plan(Image* swapchain_image, const RenderGraphExternalTarget* external = nullptr);
