@@ -16,9 +16,10 @@ int suite_deferred_release();
 int suite_region_readback();
 int suite_packed_region_update();
 int suite_render_plugin_modes();
+int suite_canvas_2d();
 
 int main(int argc, char** argv) {
-  const std::array<test::Suite, 14> suites {{
+  const std::array<test::Suite, 15> suites {{
     { "staging", suite_staging },
     { "snapshot", suite_snapshot },
     { "compute", suite_compute },
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
     { "region_readback", suite_region_readback },
     { "packed_region_update", suite_packed_region_update },
     { "render_plugin_modes", suite_render_plugin_modes },
+    { "canvas_2d", suite_canvas_2d },
   }};
   return test::run_suites(suites, argc, argv);
 }

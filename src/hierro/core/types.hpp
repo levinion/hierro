@@ -22,6 +22,14 @@ struct Rect2D {
   bool operator==(const Rect2D&) const = default;
 };
 
+// Backend-free floating-point 2D rectangle for pixel-space canvas draws.
+struct Rect2DF {
+  float x = 0.f;
+  float y = 0.f;
+  float width = 0.f;
+  float height = 0.f;
+};
+
 // Opaque buffer-device-address.
 using GpuAddress = uint64_t;
 

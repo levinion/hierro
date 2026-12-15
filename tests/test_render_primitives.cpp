@@ -737,6 +737,405 @@ hierro::Status run_render_plugin_auto_driver() {
   return hierro::Ok();
 }
 
+template<typename DrawFn>
+hierro::Status render_canvas(
+  uint32_t width,
+  uint32_t height,
+  hierro::Format format,
+  hierro::Format renderer_format,
+  DrawFn&& draw,
+  std::vector<uint8_t>& out
+) {
+  ASSIGN_OR_RETURN(
+    auto renderer,
+    hierro::Renderer::init_headless({ width, height }, renderer_format)
+  );
+  hierro::Canvas2D canvas(*renderer);
+  const auto target = renderer->graph().add_color_target(format, { width, height });
+  auto& pass = renderer->graph()
+                 .add_pass("canvas2d")
+                 .write(target)
+                 .clear_color(0.f, 0.f, 0.f, 0.f);
+  pass.on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+    canvas.begin({ width, height });
+    draw(canvas);
+    return canvas.flush(ctx);
+  });
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(out, renderer->readback<uint8_t>(target));
+  return hierro::Ok();
+}
+
+std::array<uint8_t, 4> canvas_pixel(
+  const std::vector<uint8_t>& pixels,
+  uint32_t width,
+  uint32_t x,
+  uint32_t y,
+  hierro::Format format
+) {
+  const size_t index = (size_t(y) * width + x) * 4;
+  if (format == hierro::Format::eB8G8R8A8Unorm) {
+    return {
+      pixels[index + 2],
+      pixels[index + 1],
+      pixels[index],
+      pixels[index + 3],
+    };
+  }
+  return {
+    pixels[index],
+    pixels[index + 1],
+    pixels[index + 2],
+    pixels[index + 3],
+  };
+}
+
+bool canvas_color_near(
+  const std::array<uint8_t, 4>& actual,
+  const std::array<uint8_t, 4>& expected,
+  int tolerance = 4
+) {
+  for (size_t channel = 0; channel < 4; ++channel) {
+    int diff = int(actual[channel]) - int(expected[channel]);
+    if (diff < 0) {
+      diff = -diff;
+    }
+    if (diff > tolerance) {
+      return false;
+    }
+  }
+  return true;
+}
+
+hierro::Status run_canvas2d_primitives() {
+  constexpr uint32_t W = 48;
+  constexpr uint32_t H = 48;
+  std::vector<uint8_t> pixels;
+  RETURN_IF_ERROR(render_canvas(
+    W,
+    H,
+    hierro::Format::eR8G8B8A8Unorm,
+    hierro::Format::eR8G8B8A8Unorm,
+    [](hierro::Canvas2D& canvas) {
+      canvas.draw_rect({ 2.f, 2.f, 12.f, 8.f }, { 1.f, 0.f, 0.f, 1.f });
+      canvas.draw_rect_rounded(
+        { 20.f, 2.f, 16.f, 16.f },
+        6.f,
+        { 0.f, 1.f, 0.f, 1.f }
+      );
+      canvas.draw_rect_border(
+        { 2.f, 24.f, 20.f, 20.f },
+        5.f,
+        3.f,
+        { 0.f, 0.f, 1.f, 1.f }
+      );
+    },
+    pixels
+  ));
+  const auto pixel = [&](uint32_t x, uint32_t y) {
+    return canvas_pixel(pixels, W, x, y, hierro::Format::eR8G8B8A8Unorm);
+  };
+  test::check(
+    canvas_color_near(pixel(5, 5), { 255, 0, 0, 255 }),
+    "Canvas2D draw_rect fills interior pixels"
+  );
+  test::check(
+    canvas_color_near(pixel(16, 5), { 0, 0, 0, 0 }),
+    "Canvas2D draw_rect leaves outside pixels untouched"
+  );
+  test::check(
+    canvas_color_near(pixel(28, 10), { 0, 255, 0, 255 }),
+    "Canvas2D draw_rect_rounded fills interior pixels"
+  );
+  test::check(
+    canvas_color_near(pixel(20, 2), { 0, 0, 0, 0 }),
+    "Canvas2D draw_rect_rounded leaves rounded corner untouched"
+  );
+  test::check(
+    canvas_color_near(pixel(12, 24), { 0, 0, 255, 255 }),
+    "Canvas2D draw_rect_border colors border pixels"
+  );
+  test::check(
+    canvas_color_near(pixel(12, 34), { 0, 0, 0, 0 }),
+    "Canvas2D draw_rect_border leaves center transparent"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_canvas2d_textures() {
+  constexpr uint32_t W = 64;
+  constexpr uint32_t H = 48;
+  ASSIGN_OR_RETURN(
+    auto renderer,
+    hierro::Renderer::init_headless({ W, H }, hierro::Format::eR8G8B8A8Unorm)
+  );
+  hierro::Canvas2D canvas(*renderer);
+
+  std::array<uint8_t, 4 * 4 * 4> quad_pixels {};
+  for (uint32_t y = 0; y < 4; ++y) {
+    for (uint32_t x = 0; x < 4; ++x) {
+      const std::array<uint8_t, 4> color = y < 2
+        ? (x < 2 ? std::array<uint8_t, 4> { 255, 0, 0, 255 }
+                 : std::array<uint8_t, 4> { 0, 255, 0, 255 })
+        : (x < 2 ? std::array<uint8_t, 4> { 0, 0, 255, 255 }
+                 : std::array<uint8_t, 4> { 255, 255, 0, 255 });
+      set_pixel(quad_pixels, 4, x, y, color);
+    }
+  }
+  hierro::TextureDesc quad_desc {
+    4,
+    4,
+    hierro::Format::eR8G8B8A8Unorm,
+    quad_pixels.data(),
+    hierro::TextureFilter::eNearest,
+  };
+  ASSIGN_OR_RETURN(
+    auto quad_handle,
+    renderer->resources().create_texture("canvas_quad", quad_desc)
+  );
+
+  std::array<uint8_t, 2 * 2 * 4> alpha_pixels {};
+  for (size_t i = 0; i < alpha_pixels.size(); i += 4) {
+    alpha_pixels[i + 0] = 200;
+    alpha_pixels[i + 1] = 100;
+    alpha_pixels[i + 2] = 50;
+    alpha_pixels[i + 3] = 0;
+  }
+  hierro::TextureDesc alpha_desc {
+    2,
+    2,
+    hierro::Format::eR8G8B8A8Unorm,
+    alpha_pixels.data(),
+    hierro::TextureFilter::eNearest,
+  };
+  ASSIGN_OR_RETURN(
+    auto alpha_handle,
+    renderer->resources().create_texture("canvas_alpha", alpha_desc)
+  );
+
+  std::array<uint8_t, 2 * 2 * 4> white_pixels {};
+  for (size_t i = 0; i < white_pixels.size(); i += 4) {
+    white_pixels[i + 0] = 255;
+    white_pixels[i + 1] = 255;
+    white_pixels[i + 2] = 255;
+    white_pixels[i + 3] = 255;
+  }
+  hierro::TextureDesc white_desc {
+    2,
+    2,
+    hierro::Format::eR8G8B8A8Unorm,
+    white_pixels.data(),
+    hierro::TextureFilter::eNearest,
+  };
+  ASSIGN_OR_RETURN(
+    auto white_handle,
+    renderer->resources().create_texture("canvas_white", white_desc)
+  );
+
+  const auto target =
+    renderer->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+  auto& pass = renderer->graph()
+                 .add_pass("canvas_textures")
+                 .write(target)
+                 .clear_color(0.f, 0.f, 0.f, 0.f);
+  pass.on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+    canvas.begin({ W, H });
+    canvas.draw_texture(quad_handle, { 2.f, 2.f, 4.f, 4.f });
+
+    hierro::TextureDrawOptions sub_rect;
+    sub_rect.src = hierro::Rect2DF { 2.f, 0.f, 2.f, 2.f };
+    canvas.draw_texture(quad_handle, { 10.f, 2.f, 2.f, 2.f }, sub_rect);
+
+    hierro::TextureDrawOptions rotated;
+    rotated.transform = hierro::ImageTransform::eRot90;
+    canvas.draw_texture(quad_handle, { 18.f, 2.f, 4.f, 4.f }, rotated);
+
+    hierro::TextureDrawOptions flipped;
+    flipped.transform = hierro::ImageTransform::eFlip;
+    canvas.draw_texture(quad_handle, { 26.f, 2.f, 4.f, 4.f }, flipped);
+
+    hierro::TextureDrawOptions opaque;
+    opaque.opaque_alpha = true;
+    canvas.draw_texture(alpha_handle, { 2.f, 12.f, 2.f, 2.f }, opaque);
+
+    hierro::TextureDrawOptions tinted;
+    tinted.tint = glm::vec4 { 0.5f, 0.25f, 0.75f, 1.f };
+    canvas.draw_texture(white_handle, { 6.f, 12.f, 2.f, 2.f }, tinted);
+    return canvas.flush(ctx);
+  });
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(target));
+  const auto pixel = [&](uint32_t x, uint32_t y) {
+    return canvas_pixel(pixels, W, x, y, hierro::Format::eR8G8B8A8Unorm);
+  };
+
+  test::check(
+    canvas_color_near(pixel(2, 2), { 255, 0, 0, 255 })
+      && canvas_color_near(pixel(5, 2), { 0, 255, 0, 255 })
+      && canvas_color_near(pixel(2, 5), { 0, 0, 255, 255 })
+      && canvas_color_near(pixel(5, 5), { 255, 255, 0, 255 }),
+    "Canvas2D draw_texture maps full texture quadrants"
+  );
+  test::check(
+    canvas_color_near(pixel(10, 2), { 0, 255, 0, 255 })
+      && canvas_color_near(pixel(11, 3), { 0, 255, 0, 255 }),
+    "Canvas2D draw_texture samples the src sub-rect"
+  );
+  test::check(
+    canvas_color_near(pixel(18, 2), { 0, 0, 255, 255 })
+      && canvas_color_near(pixel(21, 2), { 255, 0, 0, 255 })
+      && canvas_color_near(pixel(18, 5), { 255, 255, 0, 255 })
+      && canvas_color_near(pixel(21, 5), { 0, 255, 0, 255 }),
+    "Canvas2D draw_texture applies ImageTransform::eRot90"
+  );
+  test::check(
+    canvas_color_near(pixel(26, 2), { 0, 255, 0, 255 })
+      && canvas_color_near(pixel(29, 2), { 255, 0, 0, 255 }),
+    "Canvas2D draw_texture applies ImageTransform::eFlip"
+  );
+  test::check(
+    canvas_color_near(pixel(2, 12), { 200, 100, 50, 255 }),
+    "Canvas2D draw_texture opaque_alpha forces alpha to 1"
+  );
+  test::check(
+    canvas_color_near(pixel(6, 12), { 128, 64, 191, 255 }, 3),
+    "Canvas2D draw_texture applies premultiplied tint"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_canvas2d_scissors() {
+  constexpr uint32_t W = 32;
+  constexpr uint32_t H = 32;
+  std::vector<uint8_t> pixels;
+  RETURN_IF_ERROR(render_canvas(
+    W,
+    H,
+    hierro::Format::eR8G8B8A8Unorm,
+    hierro::Format::eR8G8B8A8Unorm,
+    [](hierro::Canvas2D& canvas) {
+      canvas.begin_scissor(hierro::Rect2D { 2, 2, 8, 8 });
+      canvas.draw_rect({ 0.f, 0.f, 16.f, 16.f }, { 1.f, 0.f, 0.f, 1.f });
+      canvas.end_scissor();
+      canvas.draw_rect({ 20.f, 2.f, 4.f, 4.f }, { 0.f, 1.f, 0.f, 1.f });
+    },
+    pixels
+  ));
+  const auto pixel = [&](uint32_t x, uint32_t y) {
+    return canvas_pixel(pixels, W, x, y, hierro::Format::eR8G8B8A8Unorm);
+  };
+  test::check(
+    canvas_color_near(pixel(5, 5), { 255, 0, 0, 255 }),
+    "Canvas2D begin_scissor keeps pixels inside the scissor"
+  );
+  test::check(
+    canvas_color_near(pixel(1, 1), { 0, 0, 0, 0 })
+      && canvas_color_near(pixel(10, 10), { 0, 0, 0, 0 }),
+    "Canvas2D begin_scissor clips pixels outside the scissor"
+  );
+  test::check(
+    canvas_color_near(pixel(21, 3), { 0, 255, 0, 255 }),
+    "Canvas2D end_scissor restores full-viewport drawing"
+  );
+
+  RETURN_IF_ERROR(render_canvas(
+    W,
+    H,
+    hierro::Format::eR8G8B8A8Unorm,
+    hierro::Format::eR8G8B8A8Unorm,
+    [](hierro::Canvas2D& canvas) {
+      const std::array<hierro::Rect2D, 4> rects {{
+        hierro::Rect2D { 2, 2, 4, 4 },
+        hierro::Rect2D { 12, 12, 4, 4 },
+        hierro::Rect2D { 0, 0, 0, 0 },
+        hierro::Rect2D { 40, 40, 4, 4 },
+      }};
+      canvas.set_scissors(rects);
+      canvas.draw_rect({ 0.f, 0.f, 32.f, 32.f }, { 0.f, 0.f, 1.f, 1.f });
+      canvas.clear_scissors();
+      canvas.draw_rect({ 20.f, 2.f, 4.f, 4.f }, { 1.f, 1.f, 0.f, 1.f });
+    },
+    pixels
+  ));
+  test::check(
+    canvas_color_near(pixel(3, 3), { 0, 0, 255, 255 })
+      && canvas_color_near(pixel(7, 3), { 0, 0, 0, 0 }),
+    "Canvas2D set_scissors clips to the first scissor rect"
+  );
+  test::check(
+    canvas_color_near(pixel(13, 13), { 0, 0, 255, 255 })
+      && canvas_color_near(pixel(17, 13), { 0, 0, 0, 0 }),
+    "Canvas2D set_scissors clips to the second scissor rect"
+  );
+  test::check(
+    canvas_color_near(pixel(31, 31), { 0, 0, 0, 0 }),
+    "Canvas2D set_scissors skips zero-area and out-of-viewport rects"
+  );
+  test::check(
+    canvas_color_near(pixel(21, 3), { 255, 255, 0, 255 }),
+    "Canvas2D clear_scissors restores full-viewport drawing"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_canvas2d_formats() {
+  constexpr uint32_t W = 16;
+  constexpr uint32_t H = 16;
+  ASSIGN_OR_RETURN(
+    auto renderer,
+    hierro::Renderer::init_headless({ W, H }, hierro::Format::eR8G8B8A8Unorm)
+  );
+  hierro::Canvas2D canvas(*renderer);
+  const auto target_rgba = renderer->graph().add_color_target(
+    hierro::Format::eR8G8B8A8Unorm,
+    { W, H }
+  );
+  const auto target_bgra = renderer->graph().add_color_target(
+    hierro::Format::eB8G8R8A8Unorm,
+    { W, H }
+  );
+  const glm::vec4 color { 0.75f, 0.25f, 1.f, 1.f };
+  auto& pass_rgba = renderer->graph()
+                      .add_pass("canvas_rgba")
+                      .write(target_rgba)
+                      .clear_color(0.f, 0.f, 0.f, 0.f);
+  pass_rgba.on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+    canvas.begin({ W, H });
+    canvas.draw_rect({ 2.f, 2.f, 8.f, 8.f }, color);
+    return canvas.flush(ctx);
+  });
+  auto& pass_bgra = renderer->graph()
+                      .add_pass("canvas_bgra")
+                      .write(target_bgra)
+                      .clear_color(0.f, 0.f, 0.f, 0.f);
+  pass_bgra.on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+    canvas.begin({ W, H });
+    canvas.draw_rect({ 2.f, 2.f, 8.f, 8.f }, color);
+    return canvas.flush(ctx);
+  });
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto rgba, renderer->readback<uint8_t>(target_rgba));
+  ASSIGN_OR_RETURN(auto bgra, renderer->readback<uint8_t>(target_bgra));
+  const std::array<uint8_t, 4> expected { 191, 64, 255, 255 };
+  test::check(
+    canvas_color_near(
+      canvas_pixel(rgba, W, 5, 5, hierro::Format::eR8G8B8A8Unorm),
+      expected,
+      2
+    ),
+    "Canvas2D renders to eR8G8B8A8Unorm via context.target_format"
+  );
+  test::check(
+    canvas_color_near(
+      canvas_pixel(bgra, W, 5, 5, hierro::Format::eB8G8R8A8Unorm),
+      expected,
+      2
+    ),
+    "Canvas2D caches a separate pipeline for eB8G8R8A8Unorm"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_texture_regions() {
@@ -764,5 +1163,13 @@ int suite_packed_region_update() {
 int suite_render_plugin_modes() {
   EXIT_IF_ERROR(run_render_plugin_external_driver());
   EXIT_IF_ERROR(run_render_plugin_auto_driver());
+  return 0;
+}
+
+int suite_canvas_2d() {
+  EXIT_IF_ERROR(run_canvas2d_primitives());
+  EXIT_IF_ERROR(run_canvas2d_textures());
+  EXIT_IF_ERROR(run_canvas2d_scissors());
+  EXIT_IF_ERROR(run_canvas2d_formats());
   return 0;
 }

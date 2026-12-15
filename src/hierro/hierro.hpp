@@ -4,6 +4,7 @@
 #include "hierro/core.hpp"
 #include "hierro/core/fs.hpp"
 #include "hierro/render/renderer.hpp"
+#include "hierro/render/canvas_2d.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/render/embedded_shaders.hpp"
