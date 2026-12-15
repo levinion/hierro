@@ -1,5 +1,6 @@
 #include "hierro/render/vulkan/frame_scheduler.hpp"
 #include "hierro/render/vulkan/render_graph_internal.hpp"
+#include "hierro/render/vulkan/transfer_manager.hpp"
 #include "hierro/render/vulkan/swapchain.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/vulkan/image.hpp"
@@ -745,9 +746,19 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
   }
 
   auto& command_buffer = this->command_buffers_[this->frame_index_];
+  std::vector<std::unique_ptr<BufferInternal>> retired_stagings;
+  const std::function<hierro::Status(vk::CommandBuffer)> pre_record =
+    [&](vk::CommandBuffer cb) -> hierro::Status {
+    if (this->transfer_) {
+      this->transfer_->record_pending_uploads(cb, retired_stagings);
+    }
+    return hierro::Ok();
+  };
   auto execute_status = RenderGraphInternal::get(graph).execute(
     command_buffer,
-    this->swapchain_->images[image_index].get()
+    this->swapchain_->images[image_index].get(),
+    nullptr,
+    pre_record
   );
   if (!execute_status) {
     this->mark_unusable(execute_status.error().message);
@@ -776,7 +787,12 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
       std::span<const vk::SemaphoreSubmitInfo>(&render_finished_info, 1)
     )
   );
-  (void)serial;
+  if (!retired_stagings.empty()) {
+    this->defer_release_at(
+      serial,
+      [stagings = std::move(retired_stagings)]() mutable { stagings.clear(); }
+    );
+  }
   this->recording_ = false;
   this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
   this->images_in_flight_[image_index] = *this->in_flight_fences_[this->frame_index_];
@@ -820,7 +836,16 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
   HIERRO_RETURN_IF_ERROR(this->begin_frame("render_once"));
 
   auto& command_buffer = this->command_buffers_[this->frame_index_];
-  auto execute_status = RenderGraphInternal::get(graph).execute(command_buffer, nullptr);
+  std::vector<std::unique_ptr<BufferInternal>> retired_stagings;
+  const std::function<hierro::Status(vk::CommandBuffer)> pre_record =
+    [&](vk::CommandBuffer cb) -> hierro::Status {
+    if (this->transfer_) {
+      this->transfer_->record_pending_uploads(cb, retired_stagings);
+    }
+    return hierro::Ok();
+  };
+  auto execute_status =
+    RenderGraphInternal::get(graph).execute(command_buffer, nullptr, nullptr, pre_record);
   if (!execute_status) {
     return std::unexpected(execute_status.error());
   }
@@ -838,6 +863,12 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
       std::span<const vk::SemaphoreSubmitInfo> {}
     )
   );
+  if (!retired_stagings.empty()) {
+    this->defer_release_at(
+      serial,
+      [stagings = std::move(retired_stagings)]() mutable { stagings.clear(); }
+    );
+  }
   this->recording_ = false;
   this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
   auto wait_status =
@@ -903,8 +934,12 @@ hierro::Status FrameScheduler::render_frame_to_external(
   auto& command_buffer = this->command_buffers_[this->frame_index_];
   const auto& pre_render = sync.pre_render ? sync.pre_render : target.pre_render;
   const auto image_barriers = sync.image_barriers;
+  std::vector<std::unique_ptr<BufferInternal>> retired_stagings;
   const std::function<hierro::Status(vk::CommandBuffer)> pre_record =
     [&](vk::CommandBuffer cb) -> hierro::Status {
+    if (this->transfer_) {
+      this->transfer_->record_pending_uploads(cb, retired_stagings);
+    }
     if (!image_barriers.empty()) {
       cb.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(image_barriers));
     }
@@ -941,6 +976,12 @@ hierro::Status FrameScheduler::render_frame_to_external(
       sync.signal_semaphores
     )
   );
+  if (!retired_stagings.empty()) {
+    this->defer_release_at(
+      serial,
+      [stagings = std::move(retired_stagings)]() mutable { stagings.clear(); }
+    );
+  }
   if (sync.out_submit_serial != nullptr) {
     *sync.out_submit_serial = serial;
   }

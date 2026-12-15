@@ -94,9 +94,10 @@ public:
   hierro::StatusOr<TextureHandles> handles();
   // Replaces mip 0 in place; the VkImage and descriptor slot stay unchanged.
   hierro::Status update_texture(std::span<const uint8_t> pixels);
-  // Updates mip-0 sub-rectangles in place in one batched submit; the image
-  // and descriptor slot stay unchanged. Empty spans and zero-area entries
-  // are clean no-ops. All regions are validated before any GPU work.
+  // Queues mip-0 sub-rectangle updates to be batched into the next frame's
+  // pre-render uploads (or flushed by a readback/update); the image and
+  // descriptor slot stay unchanged. Empty spans and zero-area entries are
+  // clean no-ops. All regions are validated before any GPU work.
   hierro::Status update_regions(std::span<const TextureRegionUpload> regions);
 
   struct Impl;

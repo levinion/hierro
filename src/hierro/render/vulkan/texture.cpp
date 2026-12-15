@@ -211,7 +211,11 @@ const Texture::Impl& TextureInternal::get(const Texture& texture) {
 
 Texture::Texture() = default;
 
-Texture::~Texture() = default;
+Texture::~Texture() {
+  if (this->impl_ && this->impl_->image && this->impl_->transfer) {
+    this->impl_->transfer->drop_pending_uploads_for(this->impl_->image->image);
+  }
+}
 
 Texture::Texture(Texture&&) noexcept = default;
 

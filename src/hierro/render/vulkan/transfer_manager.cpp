@@ -304,6 +304,45 @@ namespace {
     emit_image_barrier(command_buffer, make_release_transfer_dst(image, range));
     return hierro::Ok();
   }
+
+  vk::ImageMemoryBarrier2 make_batched_acquire_transfer_dst(vk::Image image) {
+    return make_image_barrier(
+      image,
+      single_mip_color_range(),
+      vk::ImageLayout::eShaderReadOnlyOptimal,
+      vk::ImageLayout::eTransferDstOptimal,
+      vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader,
+      vk::AccessFlagBits2::eShaderSampledRead,
+      vk::PipelineStageFlagBits2::eTransfer,
+      vk::AccessFlagBits2::eTransferWrite
+    );
+  }
+
+  vk::ImageMemoryBarrier2 make_batched_release_transfer_dst(vk::Image image) {
+    return make_image_barrier(
+      image,
+      single_mip_color_range(),
+      vk::ImageLayout::eTransferDstOptimal,
+      vk::ImageLayout::eShaderReadOnlyOptimal,
+      vk::PipelineStageFlagBits2::eTransfer,
+      vk::AccessFlagBits2::eTransferWrite,
+      vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader,
+      vk::AccessFlagBits2::eShaderSampledRead
+    );
+  }
+
+  vk::ImageMemoryBarrier2 make_upload_overwrite_barrier(vk::Image image) {
+    return make_image_barrier(
+      image,
+      single_mip_color_range(),
+      vk::ImageLayout::eTransferDstOptimal,
+      vk::ImageLayout::eTransferDstOptimal,
+      vk::PipelineStageFlagBits2::eTransfer,
+      vk::AccessFlagBits2::eTransferWrite,
+      vk::PipelineStageFlagBits2::eTransfer,
+      vk::AccessFlagBits2::eTransferWrite
+    );
+  }
 } // namespace
 
 hierro::StatusOr<TransferManager::StagingBuffer>
@@ -691,6 +730,7 @@ hierro::Status TransferManager::upload_cubemap_image(
 }
 
 hierro::Status TransferManager::update_texture(Texture& texture, vk::Buffer staging_buffer) {
+  HIERRO_RETURN_IF_ERROR(this->flush_pending_uploads());
   HIERRO_RETURN_IF_ERROR(validate_texture_region_update(texture, "update_texture"));
   auto& impl = TextureInternal::get(texture);
   const auto& info = texture.info();
@@ -760,14 +800,24 @@ hierro::Status TransferManager::update_texture_regions(
     return hierro::Ok();
   }
 
-  HIERRO_ASSIGN_OR_RETURN(auto staging, this->staging_buffer(total, StagingPurpose::eUpload));
+  // Pending uploads can outlive this call (until the next frame records them),
+  // so each queued upload owns its own staging buffer rather than reusing the
+  // synchronous upload cache.
+  HIERRO_ASSIGN_OR_RETURN(
+    auto staging,
+    BufferInternal::init(
+      *this->gpu_,
+      vk::BufferCreateInfo().setSize(total).setUsage(vk::BufferUsageFlagBits::eTransferSrc),
+      BufferInternal::HostAccess::eSequentialWrite
+    )
+  );
   for (const auto& entry : packed) {
     const auto& region = *entry.region;
     const uint64_t row_bytes = uint64_t(region.width) * info.texel_bytes;
     const uint64_t stride = texture_data::region_row_stride(region, info.texel_bytes);
     if (stride == row_bytes) {
       // Tightly packed: the rows are contiguous in the source span.
-      HIERRO_RETURN_IF_ERROR(staging.buffer->write(
+      HIERRO_RETURN_IF_ERROR(staging->write(
         static_cast<size_t>(entry.offset),
         region.pixels.data(),
         size_t(region.height) * size_t(row_bytes)
@@ -775,7 +825,7 @@ hierro::Status TransferManager::update_texture_regions(
       continue;
     }
     for (uint32_t row = 0; row < region.height; ++row) {
-      HIERRO_RETURN_IF_ERROR(staging.buffer->write(
+      HIERRO_RETURN_IF_ERROR(staging->write(
         static_cast<size_t>(entry.offset) + size_t(row) * size_t(row_bytes),
         region.pixels.data() + size_t(row) * size_t(stride),
         size_t(row_bytes)
@@ -797,16 +847,99 @@ hierro::Status TransferManager::update_texture_regions(
   }
 
   const vk::Image image = impl.image->image;
-  const vk::Buffer staging_buffer = staging.buffer->buffer;
+  this->pending_region_uploads_.push_back(
+    PendingRegionUpload { image, std::move(staging), std::move(copies) }
+  );
+  return hierro::Ok();
+}
+
+void TransferManager::record_pending_uploads(
+  vk::CommandBuffer cb,
+  std::vector<std::unique_ptr<BufferInternal>>& retired_stagings
+) {
+  if (this->pending_region_uploads_.empty()) {
+    return;
+  }
+
+  std::vector<vk::Image> unique_images;
+  unique_images.reserve(this->pending_region_uploads_.size());
+  std::unordered_set<VkImage> seen;
+  seen.reserve(this->pending_region_uploads_.size());
+  for (const auto& upload : this->pending_region_uploads_) {
+    const VkImage raw = static_cast<VkImage>(upload.image);
+    if (seen.insert(raw).second) {
+      unique_images.push_back(upload.image);
+    }
+  }
+
+  std::vector<vk::ImageMemoryBarrier2> acquire;
+  acquire.reserve(unique_images.size());
+  for (const auto image : unique_images) {
+    acquire.push_back(make_batched_acquire_transfer_dst(image));
+  }
+  if (!acquire.empty()) {
+    cb.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(acquire));
+  }
+
+  std::unordered_set<VkImage> written;
+  written.reserve(unique_images.size());
+  for (const auto& upload : this->pending_region_uploads_) {
+    if (!written.insert(static_cast<VkImage>(upload.image)).second) {
+      // The same image is updated multiple times before a frame renders;
+      // serialize the later copy so the last submission wins.
+      const auto barrier = make_upload_overwrite_barrier(upload.image);
+      cb.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+    }
+    if (upload.staging && upload.staging->buffer) {
+      cb.copyBufferToImage(
+        upload.staging->buffer,
+        upload.image,
+        vk::ImageLayout::eTransferDstOptimal,
+        upload.copies
+      );
+    }
+  }
+
+  std::vector<vk::ImageMemoryBarrier2> release;
+  release.reserve(unique_images.size());
+  for (const auto image : unique_images) {
+    release.push_back(make_batched_release_transfer_dst(image));
+  }
+  if (!release.empty()) {
+    cb.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(release));
+  }
+
+  for (auto& upload : this->pending_region_uploads_) {
+    if (upload.staging) {
+      retired_stagings.push_back(std::move(upload.staging));
+    }
+  }
+  this->pending_region_uploads_.clear();
+}
+
+hierro::Status TransferManager::flush_pending_uploads() {
+  if (this->pending_region_uploads_.empty()) {
+    return hierro::Ok();
+  }
+  std::vector<std::unique_ptr<BufferInternal>> retired_stagings;
   return this->gpu_->submit_immediate(
     [&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
-      return record_texture_region_upload(command_buffer, staging_buffer, image, copies);
+      this->record_pending_uploads(*command_buffer, retired_stagings);
+      return hierro::Ok();
     }
+  );
+}
+
+void TransferManager::drop_pending_uploads_for(vk::Image image) {
+  std::erase_if(
+    this->pending_region_uploads_,
+    [image](const PendingRegionUpload& upload) { return upload.image == image; }
   );
 }
 
 hierro::Status
 TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderGraph& graph) {
+  HIERRO_RETURN_IF_ERROR(this->flush_pending_uploads());
   if (uploads.empty()) {
     return hierro::InvalidArgument("upload_textures: no textures");
   }
@@ -1096,6 +1229,7 @@ hierro::Status TransferManager::readback_region(
   uint32_t dst_stride,
   RenderGraph& graph
 ) {
+  HIERRO_RETURN_IF_ERROR(this->flush_pending_uploads());
   if (region.width == 0 || region.height == 0) {
     return hierro::Ok();
   }
@@ -1207,6 +1341,7 @@ hierro::Status TransferManager::readback_texture(
   std::span<uint8_t> dst,
   uint32_t dst_stride
 ) {
+  HIERRO_RETURN_IF_ERROR(this->flush_pending_uploads());
   auto& impl = TextureInternal::get(texture);
   if (!impl.image || impl.image->image == nullptr) {
     return hierro::InvalidArgument("readback_texture: texture has no image");
@@ -1308,6 +1443,7 @@ hierro::Status TransferManager::readback_texture(
 template<typename T>
 hierro::StatusOr<std::vector<std::vector<T>>>
 TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& graph) {
+  HIERRO_RETURN_IF_ERROR(this->flush_pending_uploads());
   if (ids.empty()) {
     return hierro::InvalidArgument("readback: no images selected");
   }

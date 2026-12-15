@@ -19,6 +19,22 @@ class Buffer;
 class Renderer;
 class Texture;
 
+struct AliasedAllocationBlock {
+  std::shared_ptr<Allocator> allocator;
+  VmaAllocation allocation = nullptr;
+  VkDeviceSize bytes = 0;
+
+  AliasedAllocationBlock() = default;
+  AliasedAllocationBlock(const AliasedAllocationBlock&) = delete;
+  AliasedAllocationBlock& operator=(const AliasedAllocationBlock&) = delete;
+
+  ~AliasedAllocationBlock() {
+    if (this->allocation && this->allocator) {
+      vmaFreeMemory(this->allocator->allocator, this->allocation);
+    }
+  }
+};
+
 struct RenderGraphExternalTarget {
   Extent2D extent {};
   std::optional<vk::Rect2D> render_area {};
@@ -68,6 +84,11 @@ struct RenderGraph::Impl {
     bool fixed_extent = false;
     uint32_t extent_divisor = 1;
     SampleCount samples = SampleCount::e1;
+    bool aliased = false;
+    int32_t alias_first_pass = -1;
+    int32_t alias_last_pass = -1;
+    uint32_t alias_slot = UINT32_MAX;
+    ImageId alias_predecessor = INVALID_IMAGE_ID;
   };
 
   struct RegisteredBuffer {
@@ -84,7 +105,13 @@ struct RenderGraph::Impl {
 
   void invalidate_schedule() {
     this->schedule_dirty_ = true;
+    this->alias_plan_dirty_ = true;
   }
+
+  // Rebuilds shared-memory alias blocks for transient graph images. All
+  // previously aliased images/blocks must already have been retired.
+  hierro::Status rebuild_alias_plan();
+  void retire_alias_plan();
 
   void reset_swapchain_states() {
     this->swapchain_states_.clear();
@@ -152,6 +179,13 @@ struct RenderGraph::Impl {
   std::vector<std::unique_ptr<Pass>> passes_;
   std::vector<Pass*> scheduled_passes_;
   bool schedule_dirty_ = true;
+  bool alias_plan_dirty_ = true;
+  bool has_external_roots_ = false;
+  size_t aliased_image_count_ = 0;
+  size_t transient_memory_bytes_ = 0;
+  // Declared before registered_ so images are destroyed before their shared
+  // memory blocks during RenderGraph teardown.
+  std::vector<std::unique_ptr<AliasedAllocationBlock>> aliased_blocks_;
   std::vector<std::optional<RegisteredImage>> registered_;
   uint32_t next_image_id_ = 1;
   std::vector<ImageTracingState> current_image_states_;

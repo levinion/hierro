@@ -117,6 +117,7 @@ ImageId RenderGraph::Impl::register_owned(vk::ImageCreateInfo info) {
   this->initialized_images_.resize(id.id + 1, 0);
   this->exported_images_.resize(id.id + 1, 0);
   this->registered_[id.id] = std::move(entry);
+  this->alias_plan_dirty_ = true;
   return id;
 }
 
@@ -186,6 +187,7 @@ ImageId RenderGraph::Impl::add_texture(std::string_view name, Texture& texture) 
   this->initialized_images_.resize(id.id + 1, 0);
   this->exported_images_.resize(id.id + 1, 0);
   this->registered_[id.id] = std::move(entry);
+  this->alias_plan_dirty_ = true;
   return id;
 }
 

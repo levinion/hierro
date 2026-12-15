@@ -57,11 +57,36 @@ public:
   // Replaces mip 0 of an already sampled image without recreating it.
   hierro::Status update_texture(Texture& texture, vk::Buffer staging_buffer);
   // Packs every region tightly into one staging buffer (source strides are
-  // honoured) and records a single multi-region copy into mip 0.
+  // honoured) and queues a multi-region copy for the next frame's pre-record
+  // (or an explicit flush).
   hierro::Status update_texture_regions(
     Texture& texture,
     std::span<const TextureRegionUpload> regions
   );
+
+  struct PendingRegionUpload {
+    vk::Image image = VK_NULL_HANDLE;
+    std::unique_ptr<BufferInternal> staging;
+    std::vector<vk::BufferImageCopy> copies;
+  };
+
+  bool has_pending_uploads() const {
+    return !this->pending_region_uploads_.empty();
+  }
+
+  // Records all queued region uploads into `cb` with batched per-image
+  // layout transitions and moves the staging buffers into `retired_stagings`
+  // so the caller can keep them alive until the frame submission completes.
+  void record_pending_uploads(
+    vk::CommandBuffer cb,
+    std::vector<std::unique_ptr<BufferInternal>>& retired_stagings
+  );
+
+  // Synchronously records and waits for any queued region uploads.
+  hierro::Status flush_pending_uploads();
+
+  // Drops queued uploads targeting `image` (called before destroying a texture).
+  void drop_pending_uploads_for(vk::Image image);
 
   hierro::Status upload_textures(std::span<const TextureUpload> uploads, RenderGraph& graph);
 
@@ -96,6 +121,7 @@ private:
   GpuContext* gpu_ = nullptr;
   std::unique_ptr<BufferInternal> upload_staging_;
   std::unique_ptr<BufferInternal> readback_staging_;
+  std::vector<PendingRegionUpload> pending_region_uploads_;
 };
 
 } // namespace hierro

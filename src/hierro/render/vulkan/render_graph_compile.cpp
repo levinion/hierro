@@ -46,6 +46,27 @@ namespace {
     }
     return id != SWAPCHAIN_ID && impl.preserve;
   }
+
+  // A transient target is only aliasable when its first frame access fully
+  // overwrites it (no prior-frame dependency).
+  bool first_access_clean_overwrite(const Pass::Impl& impl, ImageId id) {
+    if (impl.is_copy) {
+      return impl.copy_dst == id && !std::ranges::contains(impl.image_reads, id);
+    }
+    if (impl.preserve) {
+      return false;
+    }
+    if (impl.is_compute) {
+      return std::ranges::contains(impl.image_writes, id);
+    }
+    if (auto it = impl.color_attachments.find(id); it != impl.color_attachments.end()) {
+      return it->second.load_op == LoadOp::eClear || it->second.load_op == LoadOp::eDontCare;
+    }
+    if (auto it = impl.depth_attachments.find(id); it != impl.depth_attachments.end()) {
+      return it->second.load_op == LoadOp::eClear || it->second.load_op == LoadOp::eDontCare;
+    }
+    return std::ranges::contains(impl.image_writes, id);
+  }
 } // namespace
 
 std::optional<vk::ImageMemoryBarrier2> RenderGraph::Impl::transition_barrier(
@@ -488,6 +509,7 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     }
   }
 
+  this->has_external_roots_ = !roots.empty();
   std::vector<bool> keep(count, false);
   if (roots.empty()) {
     // Headless/offscreen graphs without explicit roots keep all enabled passes.
@@ -612,6 +634,331 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
   return hierro::Ok();
 }
 
+void RenderGraph::Impl::retire_alias_plan() {
+  std::vector<std::unique_ptr<Image>> old_images;
+  for (size_t index = 1; index < this->registered_.size(); ++index) {
+    auto& slot = this->registered_[index];
+    if (!slot || !slot->aliased) {
+      continue;
+    }
+    if (slot->owned) {
+      old_images.push_back(std::move(slot->owned));
+    }
+    slot->aliased = false;
+    slot->alias_first_pass = -1;
+    slot->alias_last_pass = -1;
+    slot->alias_slot = UINT32_MAX;
+    slot->alias_predecessor = INVALID_IMAGE_ID;
+    if (index < this->current_image_states_.size()) {
+      this->current_image_states_[index] = {};
+    }
+    if (index < this->initialized_images_.size()) {
+      this->initialized_images_[index] = 0;
+    }
+  }
+  std::vector<std::unique_ptr<AliasedAllocationBlock>> old_blocks;
+  old_blocks.swap(this->aliased_blocks_);
+  this->aliased_image_count_ = 0;
+  this->transient_memory_bytes_ = 0;
+  if (old_images.empty() && old_blocks.empty()) {
+    return;
+  }
+  RendererInternal::scheduler(*this->renderer_)
+    .defer_release(
+      [images = std::move(old_images), blocks = std::move(old_blocks)]() mutable {
+        images.clear();
+        blocks.clear();
+      }
+    );
+}
+
+hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
+  if (!this->has_external_roots_) {
+    // Offscreen graphs without exported roots have no way to tell which
+    // intermediate targets the caller will inspect via readback, so keep
+    // every target independently addressable.
+    this->aliased_image_count_ = 0;
+    this->transient_memory_bytes_ = 0;
+    this->alias_plan_dirty_ = false;
+    return hierro::Ok();
+  }
+  struct ImageLifetime {
+    bool seen = false;
+    bool aliasable = true;
+    int32_t first_pass = -1;
+    int32_t last_pass = -1;
+  };
+  std::vector<ImageLifetime> lifetimes(this->registered_.size());
+  for (size_t pass_index = 0; pass_index < this->scheduled_passes_.size(); ++pass_index) {
+    const auto& impl = PassInternal::get(*this->scheduled_passes_[pass_index]);
+    std::vector<ImageId> touched;
+    touched.reserve(impl.image_reads.size() + impl.image_writes.size());
+    const auto add_touched = [&](ImageId id) {
+      if (id != SWAPCHAIN_ID && id != INVALID_IMAGE_ID) {
+        touched.push_back(id);
+      }
+    };
+    for (auto id : impl.image_reads) {
+      add_touched(id);
+    }
+    for (auto id : impl.image_writes) {
+      add_touched(id);
+    }
+    std::unordered_set<uint32_t> seen_this_pass;
+    for (auto id : touched) {
+      if (!seen_this_pass.insert(id.id).second || id.id >= lifetimes.size()) {
+        continue;
+      }
+      auto& lt = lifetimes[id.id];
+      if (!lt.seen) {
+        lt.seen = true;
+        lt.first_pass = static_cast<int32_t>(pass_index);
+        const bool reads = std::ranges::contains(impl.image_reads, id);
+        const bool writes = std::ranges::contains(impl.image_writes, id);
+        if (!writes || reads || !first_access_clean_overwrite(impl, id)) {
+          lt.aliasable = false;
+        }
+      }
+      lt.last_pass = static_cast<int32_t>(pass_index);
+    }
+  }
+
+  struct Candidate {
+    ImageId id;
+    int32_t first_pass = 0;
+    int32_t last_pass = 0;
+    VkMemoryRequirements memory_requirements {};
+    uint32_t slot = UINT32_MAX;
+    ImageId predecessor = INVALID_IMAGE_ID;
+  };
+  std::vector<Candidate> candidates;
+  auto& gpu = RendererInternal::gpu(*this->renderer_);
+  const vk::Device device = *gpu.device->device;
+  for (size_t index = 1; index < this->registered_.size(); ++index) {
+    auto& slot = this->registered_[index];
+    if (!slot || slot->borrowed || slot->texture) {
+      continue;
+    }
+    if (index < this->exported_images_.size() && this->exported_images_[index] != 0) {
+      continue;
+    }
+    if (index >= lifetimes.size()) {
+      continue;
+    }
+    const auto& lt = lifetimes[index];
+    if (!lt.seen || !lt.aliasable) {
+      continue;
+    }
+    Candidate candidate;
+    candidate.id = ImageId { static_cast<uint32_t>(index) };
+    candidate.first_pass = lt.first_pass;
+    candidate.last_pass = lt.last_pass;
+
+    vk::ImageCreateInfo query_info = slot->info;
+    query_info.flags |= vk::ImageCreateFlagBits::eAlias;
+    const VkImageCreateInfo raw_info = static_cast<VkImageCreateInfo>(query_info);
+    VkImage temporary = VK_NULL_HANDLE;
+    const VkResult create_result = vkCreateImage(
+      static_cast<VkDevice>(device),
+      &raw_info,
+      nullptr,
+      &temporary
+    );
+    if (create_result != VK_SUCCESS) {
+      return hierro::DeviceError(
+        std::format(
+          "render graph alias query failed to create image: result {}",
+          (int)create_result
+        )
+      );
+    }
+    vkGetImageMemoryRequirements(
+      static_cast<VkDevice>(device),
+      temporary,
+      &candidate.memory_requirements
+    );
+    vkDestroyImage(static_cast<VkDevice>(device), temporary, nullptr);
+    if (candidate.memory_requirements.memoryTypeBits == 0) {
+      return hierro::Unsupported("render graph alias image has no compatible memory types");
+    }
+    candidates.push_back(candidate);
+  }
+  if (candidates.empty()) {
+    this->aliased_image_count_ = 0;
+    this->transient_memory_bytes_ = 0;
+    this->alias_plan_dirty_ = false;
+    return hierro::Ok();
+  }
+
+  std::sort(
+    candidates.begin(),
+    candidates.end(),
+    [](const Candidate& a, const Candidate& b) {
+      if (a.first_pass != b.first_pass) {
+        return a.first_pass < b.first_pass;
+      }
+      return a.id.id < b.id.id;
+    }
+  );
+  struct Slot {
+    int32_t last_pass = -1;
+    VkDeviceSize size = 0;
+    VkDeviceSize alignment = 1;
+    uint32_t memory_type_bits = 0;
+    ImageId last_image = INVALID_IMAGE_ID;
+  };
+  std::vector<Slot> slots;
+  for (auto& candidate : candidates) {
+    size_t chosen = slots.size();
+    for (size_t index = 0; index < slots.size(); ++index) {
+      if (
+        slots[index].last_pass < candidate.first_pass
+        && (slots[index].memory_type_bits & candidate.memory_requirements.memoryTypeBits) != 0
+      ) {
+        chosen = index;
+        break;
+      }
+    }
+    if (chosen == slots.size()) {
+      Slot slot;
+      slot.last_pass = candidate.last_pass;
+      slot.size = candidate.memory_requirements.size;
+      slot.alignment = candidate.memory_requirements.alignment;
+      slot.memory_type_bits = candidate.memory_requirements.memoryTypeBits;
+      slot.last_image = candidate.id;
+      slots.push_back(slot);
+      candidate.slot = static_cast<uint32_t>(slots.size() - 1);
+      candidate.predecessor = INVALID_IMAGE_ID;
+    } else {
+      auto& slot = slots[chosen];
+      candidate.predecessor = slot.last_image;
+      candidate.slot = static_cast<uint32_t>(chosen);
+      slot.last_pass = candidate.last_pass;
+      slot.size = std::max(slot.size, candidate.memory_requirements.size);
+      slot.alignment = std::max(slot.alignment, candidate.memory_requirements.alignment);
+      slot.memory_type_bits &= candidate.memory_requirements.memoryTypeBits;
+      slot.last_image = candidate.id;
+    }
+  }
+
+  std::vector<std::unique_ptr<AliasedAllocationBlock>> new_blocks;
+  new_blocks.reserve(slots.size());
+  for (const auto& slot : slots) {
+    VkMemoryRequirements requirements {};
+    requirements.size = slot.size;
+    requirements.alignment = slot.alignment;
+    requirements.memoryTypeBits = slot.memory_type_bits;
+    // Raw vmaAllocateMemory cannot use AUTO* usage values (they require a
+    // known resource create-info); preferring DEVICE_LOCAL matches
+    // VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE for these shared image blocks.
+    VmaAllocationCreateInfo alloc_info {};
+    alloc_info.usage = VMA_MEMORY_USAGE_UNKNOWN;
+    alloc_info.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    alloc_info.memoryTypeBits = slot.memory_type_bits;
+    VmaAllocation allocation = nullptr;
+    const VkResult result = vmaAllocateMemory(
+      gpu.allocator->allocator,
+      &requirements,
+      &alloc_info,
+      &allocation,
+      nullptr
+    );
+    if (result != VK_SUCCESS) {
+      return hierro::ResourceExhausted(
+        std::format("render graph failed to allocate aliased memory: result {}", (int)result)
+      );
+    }
+    auto block = std::make_unique<AliasedAllocationBlock>();
+    block->allocator = gpu.allocator;
+    block->allocation = allocation;
+    block->bytes = slot.size;
+    new_blocks.push_back(std::move(block));
+  }
+
+  std::vector<std::unique_ptr<Image>> replaced_images;
+  for (const auto& candidate : candidates) {
+    auto& entry = *this->registered_[candidate.id.id];
+    if (entry.owned) {
+      replaced_images.push_back(std::move(entry.owned));
+    }
+  }
+  if (!replaced_images.empty()) {
+    RendererInternal::scheduler(*this->renderer_)
+      .defer_release(
+        [images = std::move(replaced_images)]() mutable { images.clear(); }
+      );
+  }
+
+  std::vector<size_t> created_indices;
+  const auto rollback = [&]() {
+    for (const size_t index : created_indices) {
+      auto& slot = this->registered_[index];
+      if (!slot) {
+        continue;
+      }
+      slot->owned.reset();
+      slot->aliased = false;
+      slot->alias_first_pass = -1;
+      slot->alias_last_pass = -1;
+      slot->alias_slot = UINT32_MAX;
+      slot->alias_predecessor = INVALID_IMAGE_ID;
+      if (index < this->current_image_states_.size()) {
+        this->current_image_states_[index] = {};
+      }
+      if (index < this->initialized_images_.size()) {
+        this->initialized_images_[index] = 0;
+      }
+    }
+    new_blocks.clear();
+    this->aliased_image_count_ = 0;
+    this->transient_memory_bytes_ = 0;
+    this->alias_plan_dirty_ = true;
+  };
+  for (const auto& candidate : candidates) {
+    auto& entry = *this->registered_[candidate.id.id];
+    auto created = Image::init_aliased(
+      gpu,
+      entry.info,
+      new_blocks[candidate.slot]->allocation,
+      0
+    );
+    if (!created) {
+      rollback();
+      return std::unexpected(created.error());
+    }
+    entry.owned = std::move(*created);
+    entry.aliased = true;
+    entry.alias_first_pass = candidate.first_pass;
+    entry.alias_last_pass = candidate.last_pass;
+    entry.alias_slot = candidate.slot;
+    entry.alias_predecessor = candidate.predecessor;
+    created_indices.push_back(candidate.id.id);
+    if (candidate.id.id < this->current_image_states_.size()) {
+      this->current_image_states_[candidate.id.id] = {};
+    }
+    if (candidate.id.id < this->initialized_images_.size()) {
+      this->initialized_images_[candidate.id.id] = 0;
+    }
+    gpu.device->set_name(entry.owned->image, "rt:" + entry.name);
+    gpu.device->set_name(*entry.owned->image_view, "rt:" + entry.name + ".view");
+    const auto refresh = RendererInternal::refresh_desc(*this->renderer_, candidate.id, *entry.owned);
+    if (!refresh) {
+      rollback();
+      return std::unexpected(refresh.error());
+    }
+  }
+
+  this->aliased_blocks_ = std::move(new_blocks);
+  this->aliased_image_count_ = candidates.size();
+  VkDeviceSize total_bytes = 0;
+  for (const auto& slot : slots) {
+    total_bytes += slot.size;
+  }
+  this->transient_memory_bytes_ = static_cast<size_t>(total_bytes);
+  this->alias_plan_dirty_ = false;
+  return hierro::Ok();
+}
+
 hierro::Status RenderGraph::Impl::build_frame_plan(
   Image* swapchain_image,
   const RenderGraphExternalTarget* external
@@ -644,6 +991,21 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
   }
   if (plan.next_initialized_images.size() < this->registered_.size()) {
     plan.next_initialized_images.resize(this->registered_.size(), 0);
+  }
+  for (size_t index = 1; index < this->registered_.size(); ++index) {
+    auto& slot = this->registered_[index];
+    if (!slot || !slot->aliased) {
+      continue;
+    }
+    if (index < plan.next_image_states.size()) {
+      // Aliased memory contents are undefined at the start of every frame;
+      // the first write will synchronize against the previous memory owner.
+      plan.next_image_states[index] = ImageTracingState {
+        vk::PipelineStageFlagBits2::eAllCommands,
+        vk::AccessFlagBits2::eMemoryWrite,
+        vk::ImageLayout::eUndefined,
+      };
+    }
   }
   plan.passes.reserve(this->scheduled_passes_.size());
   plan.passes.resize(this->scheduled_passes_.size());
@@ -941,6 +1303,21 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
         plan.next_image_states.resize(id.id + 1);
       }
       auto& cur = plan.next_image_states[id.id];
+      if (entry->aliased && static_cast<int32_t>(pass_index) == entry->alias_first_pass) {
+        cur.layout = vk::ImageLayout::eUndefined;
+        cur.access = vk::AccessFlagBits2::eMemoryWrite;
+        vk::PipelineStageFlags2 predecessor_stage = vk::PipelineStageFlagBits2::eAllCommands;
+        if (
+          entry->alias_predecessor != INVALID_IMAGE_ID
+          && entry->alias_predecessor.id < plan.next_image_states.size()
+        ) {
+          const auto& predecessor_state = plan.next_image_states[entry->alias_predecessor.id];
+          if (predecessor_state.stage != vk::PipelineStageFlagBits2::eNone) {
+            predecessor_stage = predecessor_state.stage;
+          }
+        }
+        cur.stage = predecessor_stage;
+      }
       bool read_only_pair = cur.layout == exp.layout && is_read_access(cur.access)
         && !is_write_access(cur.access) && is_read_access(exp.access)
         && !is_write_access(exp.access);

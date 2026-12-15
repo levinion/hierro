@@ -99,6 +99,7 @@ Renderer::init(std::shared_ptr<SurfaceProvider> provider) {
   impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu);
   HIERRO_RETURN_IF_ERROR(impl.scheduler->init());
   impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
+  impl.scheduler->set_transfer(impl.transfer.get());
   impl.graph = std::make_unique<RenderGraph>(*renderer);
   impl.resources =
     ResourceManagerInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors, *impl.scheduler);
@@ -123,6 +124,7 @@ RendererInternal::init_headless(const GpuHeadlessDesc& desc) {
   impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu);
   HIERRO_RETURN_IF_ERROR(impl.scheduler->init());
   impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
+  impl.scheduler->set_transfer(impl.transfer.get());
   impl.graph = std::make_unique<RenderGraph>(*renderer);
   impl.resources =
     ResourceManagerInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors, *impl.scheduler);

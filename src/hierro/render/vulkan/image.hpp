@@ -18,6 +18,15 @@ public:
   static hierro::StatusOr<std::unique_ptr<Image>> init(GpuContext& gpu, vk::ImageCreateInfo info);
   static hierro::StatusOr<std::unique_ptr<Image>>
   init(Renderer& renderer, vk::ImageCreateInfo info);
+  // Creates an aliasable image (VK_IMAGE_CREATE_ALIAS_BIT) bound to a shared
+  // VMA allocation at `allocation_offset`. The allocation stays owned by the
+  // caller and is freed only after every aliased Image is destroyed.
+  static hierro::StatusOr<std::unique_ptr<Image>> init_aliased(
+    GpuContext& gpu,
+    vk::ImageCreateInfo info,
+    VmaAllocation shared_allocation,
+    vk::DeviceSize allocation_offset = 0
+  );
 
   // Wraps an externally owned image (e.g. a swapchain image). No VMA
   // allocation: the owner destroys the handle.
@@ -59,6 +68,7 @@ private:
   std::shared_ptr<Allocator> allocator_;
   VmaAllocation allocation_ = nullptr;
   VmaAllocationInfo alloc_info_;
+  bool owns_allocation_ = true;
 };
 
 } // namespace hierro

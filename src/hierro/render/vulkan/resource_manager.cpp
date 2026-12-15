@@ -171,7 +171,11 @@ hierro::Status ResourceManager::destroy(TextureHandle handle) {
     return hierro::NotFound("texture handle is invalid");
   }
   erase_name_entry(impl.texture_names, handle);
-  const uint32_t descriptor_slot = TextureInternal::get(**removed).cached_texture_handle;
+  auto& removed_impl = TextureInternal::get(**removed);
+  if (removed_impl.image && removed_impl.transfer) {
+    removed_impl.transfer->drop_pending_uploads_for(removed_impl.image->image);
+  }
+  const uint32_t descriptor_slot = removed_impl.cached_texture_handle;
   auto* descriptors = impl.descriptors;
   impl.scheduler->defer_release(
     [texture = std::move(removed), descriptor_slot, descriptors]() mutable {

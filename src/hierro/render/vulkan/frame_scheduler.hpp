@@ -22,6 +22,7 @@
 namespace hierro {
 
 class RenderGraph;
+class TransferManager;
 
 struct ExternalRenderTarget {
   vk::Image image {};
@@ -57,6 +58,9 @@ public:
   ~FrameScheduler();
 
   hierro::Status init();
+  void set_transfer(TransferManager* transfer) {
+    this->transfer_ = transfer;
+  }
   hierro::Status enable_occlusion_queries(uint32_t capacity);
   uint32_t occlusion_query_capacity() const;
   const OcclusionQueryResults& occlusion_results() const;
@@ -196,6 +200,7 @@ private:
   void collect_gpu_timings(uint32_t slot);
 
   GpuContext* gpu_;
+  TransferManager* transfer_ = nullptr;
   std::unique_ptr<Swapchain> swapchain_;
 
   vk::raii::CommandPool command_pool_ = nullptr;

@@ -675,6 +675,82 @@ hierro::Status run_phase_explicit_ordering() {
   return hierro::Ok();
 }
 
+hierro::Status run_transient_aliasing() {
+  constexpr uint32_t W = 16;
+  constexpr uint32_t H = 16;
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  auto& graph = renderer->graph();
+  const auto target_a = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+  const auto helper_x = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+  const auto target_b = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+  const auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+  graph.export_image(output);
+  const auto noop = [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); };
+
+  graph.add_pass("alias_seed_a")
+    .write_color(
+      hierro::ColorAttachment { target_a, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } }
+    )
+    .on_execute(noop);
+  graph.add_copy_pass("alias_copy_a_x", target_a, helper_x);
+  graph.add_pass("alias_seed_b")
+    .read(helper_x)
+    .write_color(
+      hierro::ColorAttachment { target_b, hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } }
+    )
+    .on_execute(noop);
+  graph.add_copy_pass("alias_copy_b_c", target_b, output);
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(output));
+  bool blue = pixels.size() == size_t(W) * H * 4;
+  for (size_t i = 0; blue && i < pixels.size(); i += 4) {
+    blue = pixels[i] == 0 && pixels[i + 1] == 0 && pixels[i + 2] == 255
+      && pixels[i + 3] == 255;
+  }
+  test::check(blue, "aliased transient chain produces the expected final pixels");
+  const size_t individual_bytes = size_t(W) * H * 4 * 3; // targetA, helperX, targetB
+  test::check(
+    graph.aliased_image_count() >= 2,
+    "non-overlapping transient targets are bound to aliased memory"
+  );
+  test::check(
+    graph.transient_memory_bytes() > 0 && graph.transient_memory_bytes() < individual_bytes,
+    "transient image aliasing reduces peak image memory"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_preserve_not_aliased() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  const auto history = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
+  const auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
+  graph.export_image(output);
+  const auto noop = [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); };
+
+  auto& history_pass = graph.add_pass("preserve_history")
+                         .write_color(
+                           hierro::ColorAttachment {
+                             history, hierro::LoadOp::eClear, { 0.f, 1.f, 0.f, 1.f },
+                           }
+                         );
+  history_pass.preserve().on_execute(noop);
+  graph.add_pass("preserve_output")
+    .read(history)
+    .write_color(
+      hierro::ColorAttachment { output, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } }
+    )
+    .on_execute(noop);
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    graph.aliased_image_count() == 0,
+    "preserve and cross-frame feedback targets are never aliased"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_graph() {
@@ -697,5 +773,7 @@ int suite_graph() {
   EXIT_IF_ERROR(run_resource_cycle_diagnostics());
   EXIT_IF_ERROR(run_phase_ordering());
   EXIT_IF_ERROR(run_phase_explicit_ordering());
+  EXIT_IF_ERROR(run_transient_aliasing());
+  EXIT_IF_ERROR(run_preserve_not_aliased());
   return 0;
 }

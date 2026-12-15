@@ -1209,6 +1209,112 @@ hierro::Status run_canvas2d_formats() {
   return hierro::Ok();
 }
 
+hierro::Status run_batched_region_uploads() {
+  constexpr uint32_t W = 8;
+  constexpr uint32_t H = 8;
+  const std::array<uint8_t, 4> background { 10, 20, 30, 255 };
+  const std::array<uint8_t, 4> color_a { 200, 10, 10, 255 };
+  const std::array<uint8_t, 4> color_b { 10, 200, 10, 255 };
+  const std::array<uint8_t, 4> color_override { 10, 10, 200, 255 };
+  const std::array<uint8_t, 4> color_readback { 240, 120, 20, 255 };
+
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  std::vector<uint8_t> pixels(size_t(W) * H * 4);
+  for (uint32_t y = 0; y < H; ++y) {
+    for (uint32_t x = 0; x < W; ++x) {
+      set_pixel(pixels, W, x, y, background);
+    }
+  }
+  hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
+  ASSIGN_OR_RETURN(auto handle, renderer->resources().create_texture("batched", desc));
+
+  std::array<uint8_t, 2 * 2 * 4> region_a {};
+  std::array<uint8_t, 2 * 2 * 4> region_b {};
+  std::array<uint8_t, 2 * 2 * 4> region_override {};
+  std::array<uint8_t, 2 * 2 * 4> region_readback {};
+  for (uint32_t i = 0; i < 4; ++i) {
+    for (uint32_t c = 0; c < 4; ++c) {
+      region_a[i * 4 + c] = color_a[c];
+      region_b[i * 4 + c] = color_b[c];
+      region_override[i * 4 + c] = color_override[c];
+      region_readback[i * 4 + c] = color_readback[c];
+    }
+  }
+  const std::array<hierro::TextureRegionUpload, 1> first_call {{
+    hierro::TextureRegionUpload {
+      .x = 1, .y = 1, .width = 2, .height = 2, .row_stride = 0, .pixels = region_a,
+    },
+  }};
+  const std::array<hierro::TextureRegionUpload, 2> second_call {{
+    hierro::TextureRegionUpload {
+      .x = 1, .y = 1, .width = 2, .height = 2, .row_stride = 0,
+      .pixels = region_override,
+    },
+    hierro::TextureRegionUpload {
+      .x = 5, .y = 5, .width = 2, .height = 2, .row_stride = 0, .pixels = region_b,
+    },
+  }};
+  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, first_call));
+  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, second_call));
+
+  ASSIGN_OR_RETURN(auto imported, renderer->graph().add_texture("batched", handle));
+  const auto target =
+    renderer->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+  RETURN_IF_ERROR(add_copy_pass(*renderer, imported, target, W, H));
+  RETURN_IF_ERROR(renderer->render_frame());
+  ASSIGN_OR_RETURN(auto readback, renderer->readback<uint8_t>(target));
+
+  bool matches = readback.size() == size_t(W) * H * 4;
+  for (uint32_t y = 0; y < H && matches; ++y) {
+    for (uint32_t x = 0; x < W; ++x) {
+      std::array<uint8_t, 4> expected = background;
+      if (x >= 1 && x < 3 && y >= 1 && y < 3) {
+        expected = color_override;
+      } else if (x >= 5 && x < 7 && y >= 5 && y < 7) {
+        expected = color_b;
+      }
+      if (get_pixel(readback, W, x, y) != expected) {
+        matches = false;
+        break;
+      }
+    }
+  }
+  test::check(
+    matches,
+    "multiple queued update_regions calls render together with last-write-wins semantics"
+  );
+
+  const std::array<hierro::TextureRegionUpload, 1> readback_call {{
+    hierro::TextureRegionUpload {
+      .x = 1, .y = 1, .width = 2, .height = 2, .row_stride = 0,
+      .pixels = region_readback,
+    },
+  }};
+  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, readback_call));
+  std::array<uint8_t, 2 * 2 * 4> immediate {};
+  RETURN_IF_ERROR(
+    renderer->readback_texture(handle, { 1, 1, 2, 2 }, immediate, 0)
+  );
+  bool immediate_matches = true;
+  for (uint32_t i = 0; i < 4; ++i) {
+    for (uint32_t c = 0; c < 4; ++c) {
+      immediate_matches = immediate_matches && immediate[i * 4 + c] == color_readback[c];
+    }
+  }
+  test::check(
+    immediate_matches,
+    "readback_texture flushes queued region uploads without rendering a frame"
+  );
+
+  ASSIGN_OR_RETURN(auto ephemeral, renderer->resources().create_texture("ephemeral", desc));
+  RETURN_IF_ERROR(renderer->resources().update_texture_regions(ephemeral, second_call));
+  RETURN_IF_ERROR(renderer->resources().destroy(ephemeral));
+  RETURN_IF_ERROR(renderer->render_frame());
+  RETURN_IF_ERROR(renderer->render_frame());
+  test::check(true, "destroying a texture with queued region uploads is safe");
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_texture_regions() {
@@ -1230,6 +1336,7 @@ int suite_region_readback() {
 
 int suite_packed_region_update() {
   EXIT_IF_ERROR(run_packed_region_update());
+  EXIT_IF_ERROR(run_batched_region_uploads());
   return 0;
 }
 

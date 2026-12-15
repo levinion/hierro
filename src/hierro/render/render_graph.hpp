@@ -85,6 +85,11 @@ public:
 
   bool is_initialized(ImageId id) const;
 
+  // Number of transient graph-owned images currently bound to aliased
+  // shared-memory blocks, and the sum of those block sizes in bytes.
+  size_t aliased_image_count() const;
+  size_t transient_memory_bytes() const;
+
   std::string describe(ImageId id) const;
 
   struct PassInfo {

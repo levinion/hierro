@@ -25,6 +25,8 @@ hierro::Status RenderGraph::Impl::execute(
   const std::function<hierro::Status(vk::CommandBuffer)>& post_record
 ) {
   hierro::Extent2D ext = external ? external->extent : this->renderer_->get_extent();
+  HIERRO_RETURN_IF_ERROR(this->ensure_schedule());
+  bool alias_rebuild = this->alias_plan_dirty_;
   for (size_t index = 1; index < this->registered_.size(); ++index) {
     auto& slot = this->registered_[index];
     if (!slot) {
@@ -42,6 +44,16 @@ hierro::Status RenderGraph::Impl::execute(
       std::max(1u, ext.height / divisor),
       1,
     };
+    if (entry.aliased) {
+      if (
+        !entry.fixed_extent
+        && (info.extent.width != cur_ext.width || info.extent.height != cur_ext.height)
+      ) {
+        info.setExtent(cur_ext);
+        alias_rebuild = true;
+      }
+      continue;
+    }
     if (entry.owned && !entry.fixed_extent) {
       bool need_realloc = false;
       std::string reason;
@@ -79,14 +91,42 @@ hierro::Status RenderGraph::Impl::execute(
         // first frame, while there was no allocated image to trigger reallocation.
         info.setExtent(cur_ext);
       }
-      hierro::log::debug("render", "allocating {} format {}", this->describe(id), (int)info.format);
-      HIERRO_ASSIGN_OR_RETURN(entry.owned, Image::init(RendererInternal::gpu(*this->renderer_), info));
-      RendererInternal::gpu(*this->renderer_)
-        .device->set_name(entry.owned->image, "rt:" + entry.name);
-      RendererInternal::gpu(*this->renderer_)
-        .device->set_name(*entry.owned->image_view, "rt:" + entry.name + ".view");
-      HIERRO_RETURN_IF_ERROR(RendererInternal::refresh_desc(*this->renderer_, id, *entry.owned));
+      alias_rebuild = true;
     }
+  }
+
+  if (alias_rebuild) {
+    this->retire_alias_plan();
+    HIERRO_RETURN_IF_ERROR(this->rebuild_alias_plan());
+  }
+
+  for (size_t index = 1; index < this->registered_.size(); ++index) {
+    auto& slot = this->registered_[index];
+    if (!slot) {
+      continue;
+    }
+    const ImageId id { static_cast<uint32_t>(index) };
+    auto& entry = *slot;
+    if (entry.borrowed || entry.owned) {
+      continue;
+    }
+    auto& info = entry.info;
+    const uint32_t divisor = std::max(1u, entry.extent_divisor);
+    const vk::Extent3D cur_ext {
+      std::max(1u, ext.width / divisor),
+      std::max(1u, ext.height / divisor),
+      1,
+    };
+    if (!entry.fixed_extent) {
+      info.setExtent(cur_ext);
+    }
+    hierro::log::debug("render", "allocating {} format {}", this->describe(id), (int)info.format);
+    HIERRO_ASSIGN_OR_RETURN(entry.owned, Image::init(RendererInternal::gpu(*this->renderer_), info));
+    RendererInternal::gpu(*this->renderer_)
+      .device->set_name(entry.owned->image, "rt:" + entry.name);
+    RendererInternal::gpu(*this->renderer_)
+      .device->set_name(*entry.owned->image_view, "rt:" + entry.name + ".view");
+    HIERRO_RETURN_IF_ERROR(RendererInternal::refresh_desc(*this->renderer_, id, *entry.owned));
   }
 
   this->image_table_.assign(std::max<size_t>(this->registered_.size(), 1), nullptr);
@@ -497,6 +537,14 @@ void RenderGraph::export_buffer(BufferId id) {
 
 bool RenderGraph::is_initialized(ImageId id) const {
   return this->impl_->is_initialized(id);
+}
+
+size_t RenderGraph::aliased_image_count() const {
+  return this->impl_->aliased_image_count_;
+}
+
+size_t RenderGraph::transient_memory_bytes() const {
+  return this->impl_->transient_memory_bytes_;
 }
 
 std::string RenderGraph::describe(ImageId id) const {
