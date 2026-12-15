@@ -81,6 +81,14 @@ public:
     return *this;
   }
 
+  // Declares an indirect command or count buffer read by a graphics pass.
+  template<typename... T>
+    requires(... && std::is_same_v<T, BufferId>)
+  Pass& read_indirect(T... id) {
+    (this->add_read_buffer(id), ...);
+    return *this;
+  }
+
   Pass& clear_color(float r, float g, float b, float a);
   Pass& clear_depth(float depth, uint32_t stencil = 0);
 

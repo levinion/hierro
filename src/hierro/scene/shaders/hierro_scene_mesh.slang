@@ -32,7 +32,9 @@ struct SceneFrameUbo {
   CascadeData cascades;
 };
 
-struct SceneDrawUbo {
+struct GpuSceneDraw {
+  Vertex* verts;
+  uint* indices;
   float4x4 model;
   float4x4 normal_matrix;
   float4 base_color;
@@ -50,16 +52,14 @@ struct SceneDrawUbo {
   uint normal_tex;
   uint normal_samp;
   uint skinning_valid;
-  uint pad1;
+  uint pad0;
   SkinVertex* skin_weights_address;
   float4x4* joint_matrices_address;
 };
 
 struct Push {
-  Vertex* verts;
-  uint* indices;
+  GpuSceneDraw* draws;
   SceneFrameUbo* frame_ubo;
-  SceneDrawUbo* draw_ubo;
   LocalLightData* cluster_lights;
   ClusterGrid* cluster_grid;
   uint* cluster_light_indices;
@@ -79,13 +79,15 @@ struct VSOutput {
   float3 normal : TEXCOORD2;
   float4 world_tangent : TEXCOORD3;
   float2 screen_uv : TEXCOORD4;
+  nointerpolation uint draw_id : TEXCOORD5;
 };
 
-[shader("vertex")] VSOutput vertMain(uint vid : SV_VertexID) {
-  const uint vertex_index = push.indices[vid];
-  const Vertex v = push.verts[vertex_index];
+[shader("vertex")] VSOutput
+vertMain(uint vid : SV_VertexID, uint base_instance : SV_StartInstanceLocation) {
+  const GpuSceneDraw draw = push.draws[base_instance];
+  const uint vertex_index = draw.indices[vid];
+  const Vertex v = draw.verts[vertex_index];
   const SceneFrameUbo frame = *push.frame_ubo;
-  const SceneDrawUbo draw = *push.draw_ubo;
   const float4x4 skin = compute_skin_matrix(
     draw.skin_weights_address,
     draw.joint_matrices_address,
@@ -107,6 +109,7 @@ struct VSOutput {
   const float tangent_length = length(world_tangent);
   world_tangent = tangent_length > 1e-5 ? world_tangent / tangent_length : float3(1.0, 0.0, 0.0);
   o.world_tangent = float4(world_tangent, v.tangent[3]);
+  o.draw_id = base_instance;
   return o;
 }
 
@@ -115,7 +118,7 @@ float3 tangent_fallback(float3 normal) {
   return normalize(cross(normal, axis));
 }
 
-float3 apply_normal_map(SceneDrawUbo draw, VSOutput input, float3 normal) {
+float3 apply_normal_map(GpuSceneDraw draw, VSOutput input, float3 normal) {
   if (draw.normal_tex == 0xffffffffu) {
     return normal;
   }
@@ -140,7 +143,7 @@ float3 apply_normal_map(SceneDrawUbo draw, VSOutput input, float3 normal) {
   );
 }
 
-float4 sample_albedo(SceneDrawUbo draw, VSOutput input) {
+float4 sample_albedo(GpuSceneDraw draw, VSOutput input) {
   float4 albedo = draw.base_color;
   if (draw.albedo_tex != 0xffffffffu) {
     Texture2D<float4> texture = hierro_texture(draw.albedo_tex);
@@ -152,7 +155,8 @@ float4 sample_albedo(SceneDrawUbo draw, VSOutput input) {
   return albedo;
 }
 
-float4 shade_fragment(SceneFrameUbo frame, SceneDrawUbo draw, VSOutput input, float4 albedo) {
+float4
+shade_fragment(SceneFrameUbo frame, GpuSceneDraw draw, VSOutput input, float4 albedo) {
   float metallic = draw.metallic;
   float roughness = draw.roughness;
   if (draw.mr_tex != 0xffffffffu) {
@@ -246,14 +250,16 @@ float4 shade_fragment(SceneFrameUbo frame, SceneDrawUbo draw, VSOutput input, fl
 }
 
 [shader("fragment")] float4 fragMain(VSOutput input) : SV_Target {
-  const float4 albedo = sample_albedo(*push.draw_ubo, input);
-  return shade_fragment(*push.frame_ubo, *push.draw_ubo, input, albedo);
+  const GpuSceneDraw draw = push.draws[input.draw_id];
+  const float4 albedo = sample_albedo(draw, input);
+  return shade_fragment(*push.frame_ubo, draw, input, albedo);
 }
 
 [shader("fragment")] float4 fragMaskMain(VSOutput input) : SV_Target {
-  const float4 albedo = sample_albedo(*push.draw_ubo, input);
-  if (albedo.a < push.draw_ubo->alpha_cutoff) {
+  const GpuSceneDraw draw = push.draws[input.draw_id];
+  const float4 albedo = sample_albedo(draw, input);
+  if (albedo.a < draw.alpha_cutoff) {
     discard;
   }
-  return shade_fragment(*push.frame_ubo, *push.draw_ubo, input, albedo);
+  return shade_fragment(*push.frame_ubo, draw, input, albedo);
 }

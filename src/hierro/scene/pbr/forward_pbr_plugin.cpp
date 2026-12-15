@@ -5,6 +5,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/gpu_culling.hpp"
 #include "hierro/scene/internal/pbr_draw_helpers.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
@@ -30,6 +31,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     return hierro::InvalidArgument("a main renderer plugin is already registered");
   }
   app.world().ensure_resource<MainRendererPluginMarker>();
+  scene_internal::register_gpu_culling_systems(app);
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -183,15 +185,6 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       if (!draws) {
         return hierro::Ok();
       }
-      const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
-      const bool use_indirect = indirect && indirect->active && indirect->max_draws > 0;
-      const Buffer* commands = nullptr;
-      if (use_indirect) {
-        commands = phase2 ? indirect->phase2_commands : indirect->phase1_commands;
-      }
-      if (phase2 && !commands) {
-        return hierro::Ok();
-      }
       const auto shadows = std::span<const ImageId>(shadow_maps.data(), shadow_cascade_count);
       const auto resolutions =
         std::span<const uint32_t>(shadow_resolutions.data(), shadow_cascade_count);
@@ -210,9 +203,9 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
           .draw_transparent = false,
           .apply_tonemap = apply_tonemap,
           .use_clustered_lights = true,
-          .indirect_commands = commands,
-          .indirect_max_draws = use_indirect ? indirect->max_draws : 0u,
-          .indirect_phase2 = phase2,
+          .use_gpu_driven = true,
+          .gpu_phase2 = phase2,
+          .use_all_draws = false,
           .shadow_maps = shadows,
           .shadow_resolutions = resolutions,
         }
@@ -225,6 +218,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     phase2.on_execute([draw_mesh](RenderContext& ctx) -> hierro::Status {
       return draw_mesh(ctx, true);
     });
+    HIERRO_RETURN_IF_ERROR(scene_internal::setup_gpu_culling(world, graph, targets));
     return hierro::Ok();
   }).in_set<render_startup_sets::MainRenderer>();
   return hierro::Ok();

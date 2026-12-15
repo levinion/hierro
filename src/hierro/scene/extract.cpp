@@ -241,6 +241,11 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   };
 
   FrameDraws frame_draws;
+  if (const auto* previous = registry.ctx().find<FrameDraws>(); previous) {
+    frame_draws.revision = previous->revision + 1u;
+  } else {
+    frame_draws.revision = 1u;
+  }
   auto view = registry.view<const GlobalTransform, const MeshRenderer>();
   for (auto entity : view) {
     const auto& world = registry.get<GlobalTransform>(entity);

@@ -10,9 +10,10 @@ int suite_picking();
 int suite_raytrace();
 int suite_effects3d();
 int suite_deferred_effects();
+int suite_gpu_driven();
 
 int main(int argc, char** argv) {
-  const std::array<test::Suite, 8> suites {{
+  const std::array<test::Suite, 9> suites {{
     { "scene_extract", suite_scene_extract },
     { "animation", suite_animation },
     { "culling", suite_culling },
@@ -21,6 +22,7 @@ int main(int argc, char** argv) {
     { "raytrace", suite_raytrace },
     { "effects3d", suite_effects3d },
     { "deferred_effects", suite_deferred_effects },
+    { "gpu_driven", suite_gpu_driven },
   }};
   return test::run_suites(suites, argc, argv);
 }

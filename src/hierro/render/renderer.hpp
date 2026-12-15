@@ -64,6 +64,9 @@ public:
   bool is_headless() const;
   bool has_surface() const;
   bool ray_query_enabled() const;
+  bool supports_multi_draw_indirect() const;
+  bool supports_draw_indirect_first_instance() const;
+  bool supports_draw_indirect_count() const;
 
   // Registers a top-level acceleration structure in the bindless RT table.
   // The returned index stays valid until unregister_acceleration_structure().

@@ -3,6 +3,7 @@
 #include "hierro/core/plugin.hpp"
 #include "hierro/render/resource_id.hpp"
 #include "hierro/scene/render_data.hpp"
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -37,11 +38,6 @@ public:
   hierro::Status build(App& app) override;
 
 private:
-  void wire_main_renderer(RenderGraph& graph, SceneTargets& targets);
-  hierro::Status update_objects(World& world);
-  hierro::Status execute_cull(RenderContext& ctx, World& world, bool phase1);
-  hierro::Status publish_stats(World& world);
-
   HiZCullingConfig config_;
   struct State;
   std::unique_ptr<State> state_;

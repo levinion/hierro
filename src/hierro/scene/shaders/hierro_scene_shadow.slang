@@ -9,21 +9,38 @@ struct Vertex {
   float tangent[4];
 };
 
-struct ShadowUbo {
+struct GpuSceneDraw {
+  Vertex* verts;
+  uint* indices;
   float4x4 model;
-  float4x4 cascade_view_proj;
+  float4x4 normal_matrix;
+  float4 base_color;
+  float4 emissive;
+  float4 color_tint;
+  float4 emissive_add;
+  float metallic;
+  float roughness;
+  float normal_scale;
+  float alpha_cutoff;
   uint albedo_tex;
   uint albedo_samp;
-  float alpha_cutoff;
+  uint mr_tex;
+  uint mr_samp;
+  uint normal_tex;
+  uint normal_samp;
   uint skinning_valid;
+  uint pad0;
   SkinVertex* skin_weights_address;
   float4x4* joint_matrices_address;
 };
 
+struct ShadowFrame {
+  float4x4 cascade_view_proj;
+};
+
 struct Push {
-  Vertex* verts;
-  uint* indices;
-  ShadowUbo* ubo;
+  GpuSceneDraw* draws;
+  ShadowFrame* frame;
 };
 
 [[vk::push_constant]]
@@ -32,35 +49,39 @@ Push push;
 struct VSOutput {
   float4 pos : SV_Position;
   float2 uv : TEXCOORD0;
+  nointerpolation uint draw_id : TEXCOORD1;
 };
 
-[shader("vertex")] VSOutput vertMain(uint vid : SV_VertexID) {
-  const uint vertex_index = push.indices[vid];
-  Vertex v = push.verts[vertex_index];
-  ShadowUbo ubo = *push.ubo;
+[shader("vertex")] VSOutput
+vertMain(uint vid : SV_VertexID, uint base_instance : SV_StartInstanceLocation) {
+  const GpuSceneDraw draw = push.draws[base_instance];
+  const ShadowFrame frame = *push.frame;
+  const uint vertex_index = draw.indices[vid];
+  Vertex v = draw.verts[vertex_index];
   float4 local_pos = float4(v.pos[0], v.pos[1], v.pos[2], 1.0);
-  if (ubo.skinning_valid != 0) {
+  if (draw.skinning_valid != 0) {
     const float4x4 skin = compute_skin_matrix(
-      ubo.skin_weights_address,
-      ubo.joint_matrices_address,
-      ubo.skinning_valid,
+      draw.skin_weights_address,
+      draw.joint_matrices_address,
+      draw.skinning_valid,
       vertex_index
     );
     local_pos = mul(skin, local_pos);
   }
-  float4 world = mul(ubo.model, float4(local_pos.xyz, 1.0));
+  float4 world = mul(draw.model, float4(local_pos.xyz, 1.0));
   VSOutput o;
-  o.pos = mul(ubo.cascade_view_proj, world);
+  o.pos = mul(frame.cascade_view_proj, world);
   o.uv = float2(v.uv[0], v.uv[1]);
+  o.draw_id = base_instance;
   return o;
 }
 
-  [shader("fragment")] void fragMaskMain(VSOutput input) {
-  ShadowUbo ubo = *push.ubo;
-  if (ubo.alpha_cutoff > 0.0 && ubo.albedo_tex != 0xffffffffu) {
+[shader("fragment")] void fragMaskMain(VSOutput input) {
+  const GpuSceneDraw draw = push.draws[input.draw_id];
+  if (draw.alpha_cutoff > 0.0 && draw.albedo_tex != 0xffffffffu) {
     float4 albedo =
-      hierro_texture(ubo.albedo_tex).Sample(hierro_sampler(ubo.albedo_samp), input.uv);
-    if (albedo.a < ubo.alpha_cutoff) {
+      hierro_texture(draw.albedo_tex).Sample(hierro_sampler(draw.albedo_samp), input.uv);
+    if (albedo.a < draw.alpha_cutoff) {
       discard;
     }
   }

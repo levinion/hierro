@@ -40,6 +40,7 @@ struct DeviceSupport {
   bool shader_draw_parameters = false;
   bool multi_draw_indirect = false;
   bool draw_indirect_first_instance = false;
+  bool draw_indirect_count = false;
   bool extended_dynamic_state = false;
   bool runtime_descriptor_array = false;
 
@@ -183,6 +184,7 @@ query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceK
   support.shader_draw_parameters = v11.shaderDrawParameters == vk::True;
   support.multi_draw_indirect = features2.features.multiDrawIndirect == vk::True;
   support.draw_indirect_first_instance = features2.features.drawIndirectFirstInstance == vk::True;
+  support.draw_indirect_count = v12.drawIndirectCount == vk::True;
   support.descriptor_binding_sampled_image_update_after_bind =
     v12.descriptorBindingSampledImageUpdateAfterBind == vk::True;
   support.descriptor_binding_storage_image_update_after_bind =
@@ -411,6 +413,9 @@ hierro::Status Device::pick_physical_device() {
     selected->support.acceleration_structure_update_after_bind;
   this->device_fault_enabled = selected->support.device_fault;
   this->timeline_semaphore_enabled = selected->support.timeline_semaphore;
+  this->multi_draw_indirect_enabled = selected->support.multi_draw_indirect;
+  this->draw_indirect_first_instance_enabled = selected->support.draw_indirect_first_instance;
+  this->draw_indirect_count_enabled = selected->support.draw_indirect_count;
   this->support_ = std::make_unique<DeviceSupport>(std::move(selected->support));
   this->enabled_extra_extensions_.clear();
   const auto add_extra_extensions = [&](const std::vector<std::string>& requested_extensions) {
@@ -517,7 +522,8 @@ hierro::Status Device::create_logical_device() {
   auto v12 = vk::PhysicalDeviceVulkan12Features()
                .setRuntimeDescriptorArray(vk::True)
                .setBufferDeviceAddress(vk::True)
-               .setTimelineSemaphore(support.timeline_semaphore);
+               .setTimelineSemaphore(support.timeline_semaphore)
+               .setDrawIndirectCount(support.draw_indirect_count);
   auto v11 = vk::PhysicalDeviceVulkan11Features().setShaderDrawParameters(vk::True);
   auto ext_dynamic =
     vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT().setExtendedDynamicState(vk::True);

@@ -9,32 +9,39 @@ struct Vertex {
   float tangent[4];
 };
 
-struct GbufferUbo {
+struct GpuSceneDraw {
+  Vertex* verts;
+  uint* indices;
   float4x4 model;
-  float4x4 view;
-  float4x4 proj;
   float4x4 normal_matrix;
   float4 base_color;
   float4 emissive;
   float4 color_tint;
   float4 emissive_add;
-  float4 material_params; // x=normal_scale, y=has_albedo, z=has_mr, w=has_normal
+  float metallic;
+  float roughness;
+  float normal_scale;
+  float alpha_cutoff;
   uint albedo_tex;
   uint albedo_samp;
   uint mr_tex;
   uint mr_samp;
   uint normal_tex;
   uint normal_samp;
-  float alpha_cutoff;
   uint skinning_valid;
+  uint pad0;
   SkinVertex* skin_weights_address;
   float4x4* joint_matrices_address;
 };
 
+struct GbufferFrame {
+  float4x4 view;
+  float4x4 proj;
+};
+
 struct Push {
-  Vertex* verts;
-  uint* indices;
-  GbufferUbo* ubo;
+  GpuSceneDraw* draws;
+  GbufferFrame* frame;
 };
 
 [[vk::push_constant]]
@@ -46,32 +53,36 @@ struct VSOut {
   float3 world_pos : TEXCOORD1;
   float3 normal : TEXCOORD2;
   float4 world_tangent : TEXCOORD3;
+  nointerpolation uint draw_id : TEXCOORD4;
 };
 
-[shader("vertex")] VSOut vertMain(uint vid : SV_VertexID) {
-  const uint vertex_index = push.indices[vid];
-  Vertex v = push.verts[vertex_index];
-  GbufferUbo ubo = *push.ubo;
+[shader("vertex")] VSOut
+vertMain(uint vid : SV_VertexID, uint base_instance : SV_StartInstanceLocation) {
+  const GpuSceneDraw draw = push.draws[base_instance];
+  const GbufferFrame frame = *push.frame;
+  const uint vertex_index = draw.indices[vid];
+  Vertex v = draw.verts[vertex_index];
   const float4x4 skin = compute_skin_matrix(
-    ubo.skin_weights_address,
-    ubo.joint_matrices_address,
-    ubo.skinning_valid,
+    draw.skin_weights_address,
+    draw.joint_matrices_address,
+    draw.skinning_valid,
     vertex_index
   );
   const float4 local_pos = mul(skin, float4(v.pos[0], v.pos[1], v.pos[2], 1.0));
   const float3 local_normal = mul((float3x3)skin, float3(v.normal[0], v.normal[1], v.normal[2]));
   const float3 local_tangent =
     mul((float3x3)skin, float3(v.tangent[0], v.tangent[1], v.tangent[2]));
-  float4 world = mul(ubo.model, float4(local_pos.xyz, 1.0));
+  float4 world = mul(draw.model, float4(local_pos.xyz, 1.0));
   VSOut o;
-  o.pos = mul(ubo.proj, mul(ubo.view, world));
+  o.pos = mul(frame.proj, mul(frame.view, world));
   o.uv = float2(v.uv[0], v.uv[1]);
   o.world_pos = world.xyz;
-  o.normal = normalize(mul((float3x3)ubo.normal_matrix, local_normal));
-  float3 tangent = mul((float3x3)ubo.normal_matrix, local_tangent);
+  o.normal = normalize(mul((float3x3)draw.normal_matrix, local_normal));
+  float3 tangent = mul((float3x3)draw.normal_matrix, local_tangent);
   const float tangent_length = length(tangent);
   tangent = tangent_length > 1e-5 ? tangent / tangent_length : float3(1.0, 0.0, 0.0);
   o.world_tangent = float4(tangent, v.tangent[3]);
+  o.draw_id = base_instance;
   return o;
 }
 
@@ -80,16 +91,30 @@ float3 tangent_fallback(float3 normal) {
   return normalize(cross(normal, axis));
 }
 
-float3 apply_normal_map(GbufferUbo ubo, VSOut input, float3 normal) {
-  if (ubo.material_params.w < 0.5) {
+bool has_albedo(GpuSceneDraw draw) {
+  return draw.albedo_tex != 0xffffffffu && draw.albedo_samp != 0xffffffffu;
+}
+
+bool has_mr(GpuSceneDraw draw) {
+  return draw.mr_tex != 0xffffffffu && draw.mr_samp != 0xffffffffu;
+}
+
+bool has_normal(GpuSceneDraw draw) {
+  return draw.normal_tex != 0xffffffffu && draw.normal_samp != 0xffffffffu;
+}
+
+float3 apply_normal_map(GpuSceneDraw draw, VSOut input, float3 normal) {
+  if (!has_normal(draw)) {
     return normal;
   }
-  const float3 tangent_normal =
-    hierro_texture(ubo.normal_tex).Sample(hierro_sampler(ubo.normal_samp), input.uv).xyz * 2.0
+  float3 tangent_normal =
+    hierro_texture(draw.normal_tex).Sample(hierro_sampler(draw.normal_samp), input.uv).xyz * 2.0
     - 1.0;
   if (dot(tangent_normal, tangent_normal) < 1e-6) {
     return normal;
   }
+  tangent_normal.x *= draw.normal_scale;
+  tangent_normal.y *= draw.normal_scale;
   float3 tangent = input.world_tangent.xyz - normal * dot(input.world_tangent.xyz, normal);
   if (length(tangent) < 1e-4) {
     tangent = tangent_fallback(normal);
@@ -109,44 +134,45 @@ struct GBufferOut {
   float4 emissive_mask : SV_Target2;
 };
 
-float4 sample_albedo(GbufferUbo ubo, VSOut input) {
-  float4 albedo = ubo.base_color;
-  if (ubo.material_params.y > 0.5) {
-    albedo *= hierro_texture(ubo.albedo_tex).Sample(hierro_sampler(ubo.albedo_samp), input.uv);
+float4 sample_albedo(GpuSceneDraw draw, VSOut input) {
+  float4 albedo = draw.base_color;
+  if (has_albedo(draw)) {
+    albedo *= hierro_texture(draw.albedo_tex).Sample(hierro_sampler(draw.albedo_samp), input.uv);
   }
-  albedo *= ubo.color_tint;
-  albedo.rgb = lerp(albedo.rgb, float3(1.0, 1.0, 1.0), saturate(ubo.emissive_add.a));
+  albedo *= draw.color_tint;
+  albedo.rgb = lerp(albedo.rgb, float3(1.0, 1.0, 1.0), saturate(draw.emissive_add.a));
   return albedo;
 }
 
-GBufferOut shade_fragment(VSOut input, float4 albedo) {
-  GbufferUbo ubo = *push.ubo;
-  float metallic = 0.0;
-  float roughness = 0.5;
-  if (ubo.material_params.z > 0.5) {
-    const float4 mr = hierro_texture(ubo.mr_tex).Sample(hierro_sampler(ubo.mr_samp), input.uv);
+GBufferOut shade_fragment(GpuSceneDraw draw, VSOut input, float4 albedo) {
+  float metallic = draw.metallic;
+  float roughness = draw.roughness;
+  if (has_mr(draw)) {
+    const float4 mr = hierro_texture(draw.mr_tex).Sample(hierro_sampler(draw.mr_samp), input.uv);
     roughness = mr.g;
     metallic = mr.b;
   }
   roughness = clamp(roughness, 0.04, 1.0);
-  const float3 normal = apply_normal_map(ubo, input, normalize(input.normal));
+  const float3 normal = apply_normal_map(draw, input, normalize(input.normal));
 
   GBufferOut output;
   output.albedo_metallic = float4(albedo.rgb, metallic);
   output.normal_roughness = float4(normal, roughness);
-  output.emissive_mask = float4(ubo.emissive.rgb + ubo.emissive_add.rgb, 1.0);
+  output.emissive_mask = float4(draw.emissive.rgb + draw.emissive_add.rgb, 1.0);
   return output;
 }
 
 [shader("fragment")] GBufferOut fragMain(VSOut input) {
-  const float4 albedo = sample_albedo(*push.ubo, input);
-  return shade_fragment(input, albedo);
+  const GpuSceneDraw draw = push.draws[input.draw_id];
+  const float4 albedo = sample_albedo(draw, input);
+  return shade_fragment(draw, input, albedo);
 }
 
-  [shader("fragment")] GBufferOut fragMaskMain(VSOut input) {
-  const float4 albedo = sample_albedo(*push.ubo, input);
-  if (albedo.a < push.ubo->alpha_cutoff) {
+[shader("fragment")] GBufferOut fragMaskMain(VSOut input) {
+  const GpuSceneDraw draw = push.draws[input.draw_id];
+  const float4 albedo = sample_albedo(draw, input);
+  if (albedo.a < draw.alpha_cutoff) {
     discard;
   }
-  return shade_fragment(input, albedo);
+  return shade_fragment(draw, input, albedo);
 }

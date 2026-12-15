@@ -152,6 +152,21 @@ bool Renderer::ray_query_enabled() const {
     && this->impl_->gpu->device->ray_query_enabled;
 }
 
+bool Renderer::supports_multi_draw_indirect() const {
+  return this->impl_ && this->impl_->gpu && this->impl_->gpu->device
+    && this->impl_->gpu->device->multi_draw_indirect_enabled;
+}
+
+bool Renderer::supports_draw_indirect_first_instance() const {
+  return this->impl_ && this->impl_->gpu && this->impl_->gpu->device
+    && this->impl_->gpu->device->draw_indirect_first_instance_enabled;
+}
+
+bool Renderer::supports_draw_indirect_count() const {
+  return this->impl_ && this->impl_->gpu && this->impl_->gpu->device
+    && this->impl_->gpu->device->draw_indirect_count_enabled;
+}
+
 hierro::StatusOr<uint32_t>
 Renderer::register_acceleration_structure(const AccelerationStructure& tlas) {
   if (!this->ray_query_enabled()) {

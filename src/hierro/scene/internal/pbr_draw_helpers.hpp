@@ -25,9 +25,9 @@ namespace scene_internal {
     bool draw_transparent = false;
     bool apply_tonemap = false;
     bool use_clustered_lights = true;
-    const Buffer* indirect_commands = nullptr;
-    uint32_t indirect_max_draws = 0;
-    bool indirect_phase2 = false;
+    bool use_gpu_driven = false;
+    bool gpu_phase2 = false;
+    bool use_all_draws = false;
     std::span<const ImageId> shadow_maps {};
     std::span<const uint32_t> shadow_resolutions {};
   };

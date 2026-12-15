@@ -5,6 +5,8 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/gpu_culling.hpp"
+#include "hierro/scene/internal/gpu_scene_draw.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/lighting_ubo.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
@@ -20,29 +22,12 @@
 
 namespace hierro {
 namespace {
-  struct alignas(16) DeferredGbufferUbo {
-    glm::mat4 model { 1.f };
+  struct alignas(16) GbufferFrame {
     glm::mat4 view { 1.f };
     glm::mat4 proj { 1.f };
-    glm::mat4 normal_matrix { 1.f };
-    glm::vec4 base_color { 1.f };
-    glm::vec4 emissive { 0.f };
-    glm::vec4 color_tint { 1.f };
-    glm::vec4 emissive_add { 0.f };
-    glm::vec4 material_params { 0.f };
-    uint32_t albedo_tex = UINT32_MAX;
-    uint32_t albedo_samp = UINT32_MAX;
-    uint32_t mr_tex = UINT32_MAX;
-    uint32_t mr_samp = UINT32_MAX;
-    uint32_t normal_tex = UINT32_MAX;
-    uint32_t normal_samp = UINT32_MAX;
-    float alpha_cutoff = 0.f;
-    uint32_t skinning_valid = 0;
-    uint64_t skin_weights_address = 0;
-    uint64_t joint_matrices_address = 0;
   };
 
-  static_assert(sizeof(DeferredGbufferUbo) == 384);
+  static_assert(sizeof(GbufferFrame) == 128);
 
   struct alignas(16) DeferredLightingUbo {
     glm::mat4 inv_view_proj { 1.f };
@@ -95,13 +80,12 @@ namespace {
 
   static_assert(sizeof(DeferredLightingPush) == 112);
 
-  struct SceneMeshPush {
-    GpuAddress verts = 0;
-    GpuAddress indices = 0;
-    GpuAddress ubo = 0;
+  struct GbufferPush {
+    GpuAddress draws = 0;
+    GpuAddress frame = 0;
   };
 
-  static_assert(sizeof(SceneMeshPush) == 24);
+  static_assert(sizeof(GbufferPush) == 16);
 
 } // namespace
 
@@ -120,6 +104,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     return hierro::InvalidArgument("a main renderer plugin is already registered");
   }
   app.world().ensure_resource<MainRendererPluginMarker>();
+  scene_internal::register_gpu_culling_systems(app);
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -224,94 +209,118 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
 
       const auto draw_gbuffer =
         [world_ptr,
+         gbuffer_pipeline = gbuffer.pipeline,
+         gbuffer_phase2_pipeline = gbuffer_phase2.pipeline,
          gbuffer_mask_pipeline,
          gbuffer_phase2_mask_pipeline](RenderContext& ctx, bool phase2) -> hierro::Status {
         const auto& camera = world_ptr->resource<FrameCamera>();
         const auto& draws = world_ptr->resource<FrameDraws>();
         const auto& visible_draws = world_ptr->resource<VisibleDraws>();
-        const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
-        const bool use_indirect = indirect && indirect->active && indirect->max_draws > 0;
-        const Buffer* commands = nullptr;
-        if (use_indirect) {
-          commands = phase2 ? indirect->phase2_commands : indirect->phase1_commands;
-        }
-        if (phase2 && !commands) {
+        GpuAddress draw_table = 0;
+        uint32_t table_count = 0;
+        HIERRO_RETURN_IF_ERROR(scene_internal::prepare_gpu_scene_draws(
+          ctx,
+          *world_ptr,
+          draws.items,
+          false,
+          draw_table,
+          table_count
+        ));
+        if (table_count == 0) {
           return hierro::Ok();
         }
-        const auto draw_batch = [&](bool masked) -> hierro::Status {
+        GbufferFrame frame { camera.view, camera.proj };
+        HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+        const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
+        const bool use_gpu_driven =
+          indirect && indirect->active && indirect->max_draws > 0;
+        if (use_gpu_driven) {
+          const Buffer* commands =
+            phase2 ? indirect->phase2_commands : indirect->phase1_commands;
+          const Buffer* counts =
+            phase2 ? indirect->phase2_counts : indirect->phase1_counts;
+          if (!commands || !counts) {
+            return hierro::Ok();
+          }
+          const auto record_batch = [&](Pipeline* pipeline, uint32_t command_offset,
+                                        uint32_t count_offset) -> hierro::Status {
+            if (!pipeline) {
+              return hierro::Ok();
+            }
+            HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+            ctx.push_data(GbufferPush { draw_table, frame_address });
+            ctx.draw_indirect_count(
+              *commands,
+              command_offset,
+              *counts,
+              count_offset,
+              indirect->max_draws
+            );
+            scene_internal::record_gpu_mdi_call(*world_ptr, 1u);
+            return hierro::Ok();
+          };
+          HIERRO_RETURN_IF_ERROR(record_batch(
+            phase2 ? gbuffer_phase2_pipeline : gbuffer_pipeline,
+            indirect->opaque_command_offset,
+            indirect->opaque_count_offset
+          ));
+          HIERRO_RETURN_IF_ERROR(record_batch(
+            phase2 ? gbuffer_phase2_mask_pipeline : gbuffer_mask_pipeline,
+            indirect->mask_command_offset,
+            indirect->mask_count_offset
+          ));
+          return hierro::Ok();
+        }
+        if (phase2) {
+          return hierro::Ok();
+        }
+        const auto draw_cpu_batch =
+          [&](Pipeline* pipeline, bool masked) -> hierro::Status {
+          if (!pipeline) {
+            return hierro::Ok();
+          }
+          bool has_any = false;
           for (const uint32_t draw_index : visible_draws.visible) {
             if (draw_index >= draws.items.size()) {
               continue;
             }
             const auto& draw = draws.items[draw_index];
             if (
-              draw.alpha_mode == AlphaMode::Blend || (draw.alpha_mode == AlphaMode::Mask) != masked
+              draw.alpha_mode != AlphaMode::Blend
+              && (draw.alpha_mode == AlphaMode::Mask) == masked
+            ) {
+              has_any = true;
+              break;
+            }
+          }
+          if (!has_any) {
+            return hierro::Ok();
+          }
+          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+          ctx.push_data(GbufferPush { draw_table, frame_address });
+          for (const uint32_t draw_index : visible_draws.visible) {
+            if (draw_index >= draws.items.size()) {
+              continue;
+            }
+            const auto& draw = draws.items[draw_index];
+            if (
+              draw.alpha_mode == AlphaMode::Blend
+              || (draw.alpha_mode == AlphaMode::Mask) != masked
             ) {
               continue;
             }
-            DeferredGbufferUbo ubo;
-            ubo.model = draw.model;
-            ubo.view = camera.view;
-            ubo.proj = camera.proj;
-            ubo.normal_matrix = draw.normal_matrix;
-            ubo.base_color = draw.base_color;
-            ubo.emissive = glm::vec4(draw.emissive, 0.f);
-            ubo.color_tint = draw.color_tint;
-            ubo.emissive_add = draw.emissive_add;
-            ubo.material_params = glm::vec4(
-              draw.normal_scale,
-              draw.albedo.image != UINT32_MAX && draw.albedo.sampler != UINT32_MAX ? 1.f : 0.f,
-              draw.metallic_roughness.image != UINT32_MAX
-                  && draw.metallic_roughness.sampler != UINT32_MAX
-                ? 1.f
-                : 0.f,
-              draw.normal_map.image != UINT32_MAX && draw.normal_map.sampler != UINT32_MAX ? 1.f
-                                                                                           : 0.f
-            );
-            ubo.albedo_tex = draw.albedo.image;
-            ubo.albedo_samp = draw.albedo.sampler;
-            ubo.mr_tex = draw.metallic_roughness.image;
-            ubo.mr_samp = draw.metallic_roughness.sampler;
-            ubo.normal_tex = draw.normal_map.image;
-            ubo.normal_samp = draw.normal_map.sampler;
-            ubo.alpha_cutoff = draw.alpha_cutoff;
-            HIERRO_ASSIGN_OR_RETURN(
-              auto joint_matrices_address,
-              scene_internal::upload_joint_matrices(ctx, draw)
-            );
-            ubo.skinning_valid = draw.mesh.skin_weights != 0 && joint_matrices_address != 0
-                && !draw.joint_matrices.empty()
-              ? 1u
-              : 0u;
-            ubo.skin_weights_address = draw.mesh.skin_weights;
-            ubo.joint_matrices_address = joint_matrices_address;
-            HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-            ctx.push_data(SceneMeshPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
-            if (commands && draw_index < indirect->max_draws) {
-              ctx.draw_indirect(*commands, uint64_t(draw_index) * sizeof(DrawIndirectCommand), 1);
-            } else if (!phase2) {
-              ctx.draw(draw.mesh.index_count);
-            }
+            ctx.draw(draw.mesh.index_count, 1u, 0u, draw_index);
           }
           return hierro::Ok();
         };
-
-        HIERRO_RETURN_IF_ERROR(draw_batch(false));
-        bool has_masked = false;
-        for (const uint32_t draw_index : visible_draws.visible) {
-          if (
-            draw_index < draws.items.size() && draws.items[draw_index].alpha_mode == AlphaMode::Mask
-          ) {
-            has_masked = true;
-            break;
-          }
-        }
-        if (has_masked) {
-          HIERRO_RETURN_IF_ERROR(
-            ctx.bind_pipeline(phase2 ? gbuffer_phase2_mask_pipeline : gbuffer_mask_pipeline)
-          );
-          HIERRO_RETURN_IF_ERROR(draw_batch(true));
-        }
+        HIERRO_RETURN_IF_ERROR(draw_cpu_batch(
+          phase2 ? gbuffer_phase2_pipeline : gbuffer_pipeline,
+          false
+        ));
+        HIERRO_RETURN_IF_ERROR(draw_cpu_batch(
+          phase2 ? gbuffer_phase2_mask_pipeline : gbuffer_mask_pipeline,
+          true
+        ));
         return hierro::Ok();
       };
 
@@ -481,6 +490,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         return hierro::Ok();
       }
     );
+    HIERRO_RETURN_IF_ERROR(scene_internal::setup_gpu_culling(world, graph, targets));
     return hierro::Ok();
   }).in_set<render_startup_sets::MainRenderer>();
   return hierro::Ok();

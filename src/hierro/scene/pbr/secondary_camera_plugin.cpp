@@ -142,9 +142,9 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
               .draw_transparent = true,
               .apply_tonemap = false,
               .use_clustered_lights = false,
-              .indirect_commands = nullptr,
-              .indirect_max_draws = 0u,
-              .indirect_phase2 = false,
+              .use_gpu_driven = false,
+              .gpu_phase2 = false,
+              .use_all_draws = true,
               .shadow_maps = std::span<const ImageId>(shadow_maps.data(), shadow_count),
               .shadow_resolutions =
                 std::span<const uint32_t>(shadow_resolutions.data(), shadow_count),

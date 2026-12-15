@@ -42,31 +42,6 @@ struct alignas(16) SceneFrameUbo {
 
 static_assert(sizeof(SceneFrameUbo) == 2784);
 
-struct alignas(16) SceneDrawUbo {
-  glm::mat4 model { 1.f };
-  glm::mat4 normal_matrix { 1.f };
-  glm::vec4 base_color { 1.f };
-  glm::vec4 emissive { 0.f };
-  glm::vec4 color_tint { 1.f };
-  glm::vec4 emissive_add { 0.f };
-  float metallic = 0.f;
-  float roughness = 0.5f;
-  float normal_scale = 1.f;
-  float alpha_cutoff = 0.f;
-  uint32_t albedo_tex = UINT32_MAX;
-  uint32_t albedo_samp = UINT32_MAX;
-  uint32_t mr_tex = UINT32_MAX;
-  uint32_t mr_samp = UINT32_MAX;
-  uint32_t normal_tex = UINT32_MAX;
-  uint32_t normal_samp = UINT32_MAX;
-  uint32_t skinning_valid = 0;
-  uint32_t pad1 = 0;
-  uint64_t skin_weights_address = 0;
-  uint64_t joint_matrices_address = 0;
-};
-
-static_assert(sizeof(SceneDrawUbo) == 256);
-
 struct ClusterPush {
   GpuAddress lights = 0;
   GpuAddress cluster_grid = 0;
@@ -80,14 +55,12 @@ struct ClusterPush {
 static_assert(sizeof(ClusterPush) == 40);
 
 struct SceneMeshPush {
-  GpuAddress verts = 0;
-  GpuAddress indices = 0;
+  GpuAddress draws = 0;
   GpuAddress frame_ubo = 0;
-  GpuAddress draw_ubo = 0;
   ClusterPush cluster {};
 };
 
-static_assert(sizeof(SceneMeshPush) == 72);
+static_assert(sizeof(SceneMeshPush) == 56);
 
 inline ClusterPush make_cluster_push(const FrameClusteredLights* clustered) {
   ClusterPush push;
@@ -101,44 +74,6 @@ inline ClusterPush make_cluster_push(const FrameClusteredLights* clustered) {
     push.valid = 1;
   }
   return push;
-}
-
-inline SceneDrawUbo make_scene_draw_ubo(const DrawItem& draw, GpuAddress joint_matrices_address) {
-  SceneDrawUbo ubo;
-  ubo.model = draw.model;
-  ubo.normal_matrix = draw.normal_matrix;
-  ubo.base_color = draw.base_color;
-  ubo.emissive = glm::vec4(draw.emissive, 0.f);
-  ubo.color_tint = draw.color_tint;
-  ubo.emissive_add = draw.emissive_add;
-  ubo.metallic = draw.metallic;
-  ubo.roughness = draw.roughness;
-  ubo.normal_scale = draw.normal_scale;
-  ubo.alpha_cutoff = draw.alpha_cutoff;
-  ubo.albedo_tex = draw.albedo.image;
-  ubo.albedo_samp = draw.albedo.sampler;
-  ubo.mr_tex = draw.metallic_roughness.image;
-  ubo.mr_samp = draw.metallic_roughness.sampler;
-  ubo.normal_tex = draw.normal_map.image;
-  ubo.normal_samp = draw.normal_map.sampler;
-  ubo.skinning_valid =
-    draw.mesh.skin_weights != 0 && joint_matrices_address != 0 && !draw.joint_matrices.empty() ? 1u
-                                                                                               : 0u;
-  ubo.skin_weights_address = draw.mesh.skin_weights;
-  ubo.joint_matrices_address = joint_matrices_address;
-  return ubo;
-}
-
-inline hierro::StatusOr<GpuAddress>
-upload_joint_matrices(RenderContext& ctx, const DrawItem& draw) {
-  if (draw.mesh.skin_weights == 0 || draw.joint_matrices.empty()) {
-    return GpuAddress(0);
-  }
-  return ctx.upload_transient(
-    draw.joint_matrices.data(),
-    draw.joint_matrices.size() * sizeof(glm::mat4),
-    16
-  );
 }
 
 inline void fill_scene_frame_ubo(

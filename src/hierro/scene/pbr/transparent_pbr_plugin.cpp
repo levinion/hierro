@@ -6,6 +6,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/gpu_scene_draw.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/render_data.hpp"
@@ -166,6 +167,19 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
           : 0u;
         const auto* clustered = world_ptr->try_resource<FrameClusteredLights>();
         const auto cluster = scene_internal::make_cluster_push(clustered);
+        GpuAddress draw_table = 0;
+        uint32_t table_count = 0;
+        HIERRO_RETURN_IF_ERROR(scene_internal::prepare_gpu_scene_draws(
+          ctx,
+          *world_ptr,
+          draws.items,
+          false,
+          draw_table,
+          table_count
+        ));
+        if (table_count == 0) {
+          return hierro::Ok();
+        }
 
         scene_internal::SceneFrameUbo frame;
         scene_internal::fill_scene_frame_ubo(
@@ -182,24 +196,12 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
         );
         HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
 
+        ctx.push_data(
+          scene_internal::SceneMeshPush { draw_table, frame_address, cluster }
+        );
         for (const uint32_t draw_index : transparent) {
           const auto& draw = draws.items[draw_index];
-          HIERRO_ASSIGN_OR_RETURN(
-            auto joint_matrices_address,
-            scene_internal::upload_joint_matrices(ctx, draw)
-          );
-          const auto draw_ubo = scene_internal::make_scene_draw_ubo(draw, joint_matrices_address);
-          HIERRO_ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
-          ctx.push_data(
-            scene_internal::SceneMeshPush {
-              draw.mesh.verts,
-              draw.mesh.indices,
-              frame_address,
-              draw_address,
-              cluster,
-            }
-          );
-          ctx.draw(draw.mesh.index_count);
+          ctx.draw(draw.mesh.index_count, 1u, 0u, draw_index);
         }
         return hierro::Ok();
       }

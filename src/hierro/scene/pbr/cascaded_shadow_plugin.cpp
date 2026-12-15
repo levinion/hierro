@@ -4,6 +4,8 @@
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/internal/gpu_culling.hpp"
+#include "hierro/scene/internal/gpu_scene_draw.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/scene_plugin.hpp"
@@ -15,26 +17,18 @@
 
 namespace hierro {
 namespace {
-  struct alignas(16) SceneShadowUbo {
-    glm::mat4 model { 1.f };
+  struct alignas(16) ShadowFrame {
     glm::mat4 cascade_view_proj { 1.f };
-    uint32_t albedo_tex = UINT32_MAX;
-    uint32_t albedo_samp = UINT32_MAX;
-    float alpha_cutoff = 0.f;
-    uint32_t skinning_valid = 0;
-    uint64_t skin_weights_address = 0;
-    uint64_t joint_matrices_address = 0;
   };
 
-  static_assert(sizeof(SceneShadowUbo) == 160);
+  static_assert(sizeof(ShadowFrame) == 64);
 
   struct ShadowPush {
-    GpuAddress verts = 0;
-    GpuAddress indices = 0;
-    GpuAddress ubo = 0;
+    GpuAddress draws = 0;
+    GpuAddress frame = 0;
   };
 
-  static_assert(sizeof(ShadowPush) == 24);
+  static_assert(sizeof(ShadowPush) == 16);
 } // namespace
 
 CascadedShadowPlugin::CascadedShadowPlugin(CascadedShadowConfig config) :
@@ -256,15 +250,63 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
           }
         )
       );
-      shadow_pass.on_execute([world_ptr, i, mask_pipeline](RenderContext& ctx) -> hierro::Status {
+      shadow_pass.on_execute(
+        [world_ptr, i, mask_pipeline, opaque_pipeline = shadow_pass.pipeline](
+          RenderContext& ctx
+        ) -> hierro::Status {
         const auto* lights = world_ptr->try_resource<FrameLights>();
         const auto* cascades = world_ptr->try_resource<FrameShadowCascades>();
         const auto* draws = world_ptr->try_resource<FrameDraws>();
         if (!lights || !cascades || !draws || !lights->cast_shadows || i >= cascades->count) {
           return hierro::Ok();
         }
+        GpuAddress draw_table = 0;
+        uint32_t table_count = 0;
+        HIERRO_RETURN_IF_ERROR(scene_internal::prepare_gpu_scene_draws(
+          ctx,
+          *world_ptr,
+          draws->items,
+          false,
+          draw_table,
+          table_count
+        ));
+        if (table_count == 0) {
+          return hierro::Ok();
+        }
+        ShadowFrame frame { cascades->view_proj[i] };
+        HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+        const auto* gpu_state = world_ptr->try_resource<scene_internal::GpuCullingState>();
+        const bool gpu_driven = gpu_state && gpu_state->created && gpu_state->enabled
+          && gpu_state->active && i < gpu_state->shadow_cascade_count
+          && gpu_state->shadow[i].commands && gpu_state->shadow[i].counts;
+        if (gpu_driven) {
+          const auto& scope = gpu_state->shadow[i];
+          const uint32_t mask_offset =
+            gpu_state->max_draws * sizeof(DrawIndirectCommand);
+          const auto record_batch = [&](Pipeline* pipeline, uint32_t command_offset,
+                                        uint32_t count_offset) -> hierro::Status {
+            if (!pipeline) {
+              return hierro::Ok();
+            }
+            HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+            ctx.push_data(ShadowPush { draw_table, frame_address });
+            ctx.draw_indirect_count(
+              *scope.commands,
+              command_offset,
+              *scope.counts,
+              count_offset,
+              gpu_state->max_draws
+            );
+            scene_internal::record_gpu_mdi_call(*world_ptr, 1u);
+            return hierro::Ok();
+          };
+          HIERRO_RETURN_IF_ERROR(record_batch(opaque_pipeline, 0u, 0u));
+          HIERRO_RETURN_IF_ERROR(record_batch(mask_pipeline, mask_offset, sizeof(uint32_t)));
+          return hierro::Ok();
+        }
         const auto planes = scene_internal::extract_frustum_planes(cascades->view_proj[i]);
-        const auto draw_batch = [&](bool masked) -> hierro::Status {
+        const auto draw_batch = [&](Pipeline* pipeline, bool masked) -> hierro::Status {
+          bool has_any = false;
           for (const auto& draw : draws->items) {
             if ((draw.alpha_cutoff > 0.f) != masked) {
               continue;
@@ -279,40 +321,35 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
             ) {
               continue;
             }
-            SceneShadowUbo ubo;
-            ubo.model = draw.model;
-            ubo.cascade_view_proj = cascades->view_proj[i];
-            ubo.albedo_tex = draw.albedo.image;
-            ubo.albedo_samp = draw.albedo.sampler;
-            ubo.alpha_cutoff = draw.alpha_cutoff;
-            HIERRO_ASSIGN_OR_RETURN(
-              auto joint_matrices_address,
-              scene_internal::upload_joint_matrices(ctx, draw)
-            );
-            ubo.skinning_valid = draw.mesh.skin_weights != 0 && joint_matrices_address != 0
-                && !draw.joint_matrices.empty()
-              ? 1u
-              : 0u;
-            ubo.skin_weights_address = draw.mesh.skin_weights;
-            ubo.joint_matrices_address = joint_matrices_address;
-            HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-            ctx.push_data(ShadowPush { draw.mesh.verts, draw.mesh.indices, ubo_address });
-            ctx.draw(draw.mesh.index_count);
+            has_any = true;
+            break;
+          }
+          if (!has_any || !pipeline) {
+            return hierro::Ok();
+          }
+          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+          ctx.push_data(ShadowPush { draw_table, frame_address });
+          for (size_t index = 0; index < draws->items.size(); ++index) {
+            const auto& draw = draws->items[index];
+            if ((draw.alpha_cutoff > 0.f) != masked) {
+              continue;
+            }
+            if (
+              draw.local_bounds.valid
+              && !scene_internal::sphere_in_frustum(
+                planes,
+                draw.world_sphere_center,
+                draw.world_sphere_radius
+              )
+            ) {
+              continue;
+            }
+            ctx.draw(draw.mesh.index_count, 1u, 0u, static_cast<uint32_t>(index));
           }
           return hierro::Ok();
         };
-        HIERRO_RETURN_IF_ERROR(draw_batch(false));
-        bool has_masked = false;
-        for (const auto& draw : draws->items) {
-          if (draw.alpha_mode == AlphaMode::Mask) {
-            has_masked = true;
-            break;
-          }
-        }
-        if (has_masked) {
-          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(mask_pipeline));
-          HIERRO_RETURN_IF_ERROR(draw_batch(true));
-        }
+        HIERRO_RETURN_IF_ERROR(draw_batch(opaque_pipeline, false));
+        HIERRO_RETURN_IF_ERROR(draw_batch(mask_pipeline, true));
         return hierro::Ok();
       });
     }

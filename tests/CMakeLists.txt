@@ -58,7 +58,7 @@ foreach(s fill fill_image buffer_copy life_test mip_read)
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
     ENTRIES compMain)
 endforeach()
-foreach(s geometry depth_preserve sample_to_target)
+foreach(s geometry depth_preserve sample_to_target indirect_instance)
   hierro_test_shader(${s}
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
     ENTRIES vertMain fragMain)
@@ -282,10 +282,11 @@ if(TARGET hierro::app)
     test_picking.cpp
     test_raytrace.cpp
     test_effects3d.cpp
-    test_deferred_effects.cpp)
+    test_deferred_effects.cpp
+    test_gpu_driven.cpp)
   target_link_libraries(hierro_test_scene PRIVATE hierro::app)
   hierro_register_test(hierro_test_scene)
-  add_dependencies(hierro_test_scene hierro_stage_scene_test_shaders)
+  add_dependencies(hierro_test_scene hierro_stage_scene_test_shaders hierro_shader_indirect_instance)
 endif()
 
 add_custom_target(hierro_tests)

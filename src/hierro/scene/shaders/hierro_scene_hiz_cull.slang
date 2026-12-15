@@ -7,28 +7,37 @@ struct DrawIndirectCommand {
   uint first_instance;
 };
 
-struct HiZObjectGpu {
+struct GpuCullObject {
   float4 aabb_min;
   float4 aabb_max;
+  float4 sphere_center_radius;
   uint index_count;
-  uint flags;
-  uint pad0;
-  uint pad1;
+  uint bucket; // 0 opaque, 1 mask, 2 skip/transparent
+  uint layers_mask;
+  uint flags; // bit 0 bounds valid, bit 1 casts shadows
 };
 
-struct HiZCullUbo {
+struct GpuCullUbo {
   float4x4 view_proj;
+  float4 frustum_planes[6];
   float4 screen; // full width, height, 1/width, 1/height
   float4 camera_pos;
-  uint4 params; // object_count, history_valid, phase, 0
+  uint4 params; // object_count, camera_layers, mode, history_valid
+  uint4 extra;
 };
 
 struct Push {
-  HiZObjectGpu* objects;
-  DrawIndirectCommand* commands;
-  uint* phase1_visible;
+  GpuCullObject* objects;
+  DrawIndirectCommand* opaque_commands;
+  DrawIndirectCommand* mask_commands;
+  uint* counts;
+  uint* visibility;
   uint* stats;
-  HiZCullUbo* ubo;
+  GpuCullUbo* ubo;
+  uint max_commands;
+  uint clear_commands;
+  uint reset_stats;
+  uint flags;
   uint hiz_tex[6];
   uint hiz_samp[6];
 };
@@ -39,20 +48,35 @@ Push push;
 static const uint kHiZLevels = 6u;
 static const int kHiZMaxCoverageTexels = 12;
 
-bool camera_inside_aabb(HiZObjectGpu object, float3 camera_pos) {
+bool camera_inside_aabb(GpuCullObject object, float3 camera_pos) {
   const float3 minimum = object.aabb_min.xyz;
   const float3 maximum = object.aabb_max.xyz;
   const float margin = 0.02;
   return all(camera_pos >= minimum - margin) && all(camera_pos <= maximum + margin);
 }
 
+bool sphere_in_frustum(GpuCullObject object, GpuCullUbo ubo) {
+  if ((object.flags & 1u) == 0u) {
+    return true;
+  }
+  const float3 center = object.sphere_center_radius.xyz;
+  const float radius = object.sphere_center_radius.w;
+  for (uint i = 0u; i < 6u; ++i) {
+    const float4 plane = ubo.frustum_planes[i];
+    if (dot(plane.xyz, center) + plane.w < -radius) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool aabb_occluded(uint id) {
-  const HiZObjectGpu object = push.objects[id];
+  const GpuCullObject object = push.objects[id];
   if ((object.flags & 1u) == 0u) {
     return false;
   }
-  const HiZCullUbo ubo = *push.ubo;
-  if (ubo.params.y == 0u) {
+  const GpuCullUbo ubo = *push.ubo;
+  if (ubo.params.w == 0u) {
     return false;
   }
   if (camera_inside_aabb(object, ubo.camera_pos.xyz)) {
@@ -69,7 +93,6 @@ bool aabb_occluded(uint id) {
       (corner & 4u) != 0u ? object.aabb_max.z : object.aabb_min.z
     );
     const float4 clip = mul(ubo.view_proj, float4(point, 1.0));
-    // Near-plane crossing and corners behind the eye are conservatively visible.
     if (clip.w <= 0.0001) {
       return false;
     }
@@ -121,49 +144,106 @@ bool aabb_occluded(uint id) {
   return min_z > occluder_z + 0.0001;
 }
 
-[numthreads(64, 1, 1)][shader("compute")] void compMain(uint3 dispatch_id : SV_DispatchThreadID) {
-  const uint id = dispatch_id.x;
-  const uint object_count = push.ubo->params.x;
-  if (id >= object_count) {
-    return;
-  }
-  const uint phase = push.ubo->params.z;
+void emit_command(uint id, GpuCullObject object, bool phase2) {
   DrawIndirectCommand command;
-  command.vertex_count = 0u;
-  command.instance_count = 0u;
+  command.vertex_count = object.index_count;
+  command.instance_count = 1u;
   command.first_vertex = 0u;
-  command.first_instance = 0u;
-  const HiZObjectGpu object = push.objects[id];
-  if (phase == 1u) {
-    bool visible = true;
-    if (object.index_count > 0u) {
-      visible = !aabb_occluded(id);
-      if (!visible) {
-        InterlockedAdd(push.stats[0], 1u);
-      }
-      InterlockedAdd(push.stats[3], 1u);
+  command.first_instance = id;
+  uint slot = 0u;
+  if (object.bucket == 0u) {
+    InterlockedAdd(push.counts[0], 1u, slot);
+    push.opaque_commands[slot] = command;
+    if (phase2) {
+      InterlockedAdd(push.stats[6], 1u);
+    } else {
+      InterlockedAdd(push.stats[4], 1u);
     }
-    command.vertex_count = object.index_count;
-    command.instance_count = visible ? 1u : 0u;
-    push.commands[id] = command;
-    push.phase1_visible[id] = visible ? 1u : 0u;
   } else {
-    if (object.index_count > 0u && push.phase1_visible[id] == 0u) {
-      const bool visible = !aabb_occluded(id);
-      command.vertex_count = object.index_count;
-      command.instance_count = visible ? 1u : 0u;
-      if (visible) {
-        InterlockedAdd(push.stats[1], 1u);
-      } else {
-        InterlockedAdd(push.stats[2], 1u);
-      }
+    InterlockedAdd(push.counts[1], 1u, slot);
+    push.mask_commands[slot] = command;
+    if (phase2) {
+      InterlockedAdd(push.stats[7], 1u);
+    } else {
+      InterlockedAdd(push.stats[5], 1u);
     }
-    push.commands[id] = command;
   }
 }
 
-  [numthreads(1, 1, 1)][shader("compute")] void resetMain(uint3 dispatch_id : SV_DispatchThreadID) {
-  for (uint i = 0u; i < 4u; ++i) {
-    push.stats[i] = 0u;
+[numthreads(64, 1, 1)][shader("compute")] void compMain(uint3 dispatch_id : SV_DispatchThreadID) {
+  const uint id = dispatch_id.x;
+  const GpuCullUbo ubo = *push.ubo;
+  if (id >= ubo.params.x) {
+    return;
+  }
+  const GpuCullObject object = push.objects[id];
+  if (object.index_count == 0u || object.bucket > 1u) {
+    if (ubo.params.z != 3u) {
+      push.visibility[id] = 0u;
+    }
+    return;
+  }
+
+  const uint mode = ubo.params.z;
+  if (mode == 3u) {
+    if ((object.flags & 2u) == 0u || !sphere_in_frustum(object, ubo)) {
+      return;
+    }
+    emit_command(id, object, false);
+    return;
+  }
+
+  if ((object.layers_mask & ubo.params.y) == 0u) {
+    push.visibility[id] = 0u;
+    return;
+  }
+  if (!sphere_in_frustum(object, ubo)) {
+    push.visibility[id] = 0u;
+    return;
+  }
+
+  if (mode == 2u) {
+    if (push.visibility[id] != 2u) {
+      return;
+    }
+    if (aabb_occluded(id)) {
+      InterlockedAdd(push.stats[2], 1u);
+      return;
+    }
+    InterlockedAdd(push.stats[1], 1u);
+    push.visibility[id] = 1u;
+    emit_command(id, object, true);
+    return;
+  }
+
+  InterlockedAdd(push.stats[3], 1u);
+  if (mode == 1u && aabb_occluded(id)) {
+    InterlockedAdd(push.stats[0], 1u);
+    push.visibility[id] = 2u;
+    return;
+  }
+  push.visibility[id] = 1u;
+  emit_command(id, object, false);
+}
+
+[numthreads(64, 1, 1)][shader("compute")] void resetMain(uint3 dispatch_id : SV_DispatchThreadID) {
+  const uint tid = dispatch_id.x;
+  if (tid == 0u) {
+    push.counts[0] = 0u;
+    push.counts[1] = 0u;
+    if (push.reset_stats != 0u) {
+      for (uint i = 0u; i < 16u; ++i) {
+        push.stats[i] = 0u;
+      }
+    }
+  }
+  if (push.clear_commands != 0u && tid < push.max_commands) {
+    DrawIndirectCommand zero;
+    zero.vertex_count = 0u;
+    zero.instance_count = 0u;
+    zero.first_vertex = 0u;
+    zero.first_instance = 0u;
+    push.opaque_commands[tid] = zero;
+    push.mask_commands[tid] = zero;
   }
 }

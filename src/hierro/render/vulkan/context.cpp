@@ -191,6 +191,62 @@ void RenderContext::draw_indirect(
   this->impl_->cmd->drawIndirect(internal->buffer, offset, draw_count, stride);
 }
 
+void RenderContext::draw_indirect_count(
+  const Buffer& buffer,
+  uint64_t offset,
+  const Buffer& count_buffer,
+  uint64_t count_offset,
+  uint32_t max_draw_count,
+  uint32_t stride
+) {
+  if (max_draw_count == 0) {
+    return;
+  }
+  const auto& internal = BufferInternalAccess::get(buffer).buffer;
+  const auto& count_internal = BufferInternalAccess::get(count_buffer).buffer;
+  if (!internal || !count_internal) {
+    return;
+  }
+  const uint64_t command_bytes = uint64_t(sizeof(DrawIndirectCommand));
+  if (stride < command_bytes || (stride % 4u) != 0u) {
+    return;
+  }
+  const uint64_t capacity = internal->size();
+  const uint64_t stride_bytes = stride;
+  const uint64_t command_span = command_bytes + stride_bytes * uint64_t(max_draw_count - 1);
+  if (offset > capacity || command_span > capacity - offset) {
+    return;
+  }
+  const uint64_t count_capacity = count_internal->size();
+  if (count_offset > count_capacity || sizeof(uint32_t) > count_capacity - count_offset) {
+    return;
+  }
+  const auto& device = *RendererInternal::gpu(*this->impl_->renderer).device;
+  if (device.draw_indirect_count_enabled) {
+    this->impl_->cmd->drawIndirectCount(
+      internal->buffer,
+      offset,
+      count_internal->buffer,
+      count_offset,
+      max_draw_count,
+      stride
+    );
+    return;
+  }
+  if (device.multi_draw_indirect_enabled) {
+    this->impl_->cmd->drawIndirect(internal->buffer, offset, max_draw_count, stride);
+    return;
+  }
+  for (uint32_t i = 0; i < max_draw_count; ++i) {
+    this->impl_->cmd->drawIndirect(
+      internal->buffer,
+      offset + uint64_t(i) * stride_bytes,
+      1,
+      stride
+    );
+  }
+}
+
 void RenderContext::dispatch(uint32_t x, uint32_t y, uint32_t z) {
   this->impl_->cmd->dispatch(x, y, z);
 }

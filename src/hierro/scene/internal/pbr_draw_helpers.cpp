@@ -5,6 +5,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/environment_map.hpp"
+#include "hierro/scene/internal/gpu_scene_draw.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
 #include "hierro/scene/pbr/skybox_plugin.hpp"
@@ -64,6 +65,19 @@ hierro::Status draw_forward_pbr(
   const auto* environment = world.try_resource<Environment>();
   auto* render = world.try_resource<RenderDevice>();
   if (!lights || !environment || !render) {
+    return hierro::Ok();
+  }
+  GpuAddress draw_table = 0;
+  uint32_t draw_count = 0;
+  HIERRO_RETURN_IF_ERROR(prepare_gpu_scene_draws(
+    ctx,
+    world,
+    options.draws,
+    options.use_all_draws,
+    draw_table,
+    draw_count
+  ));
+  if (draw_count == 0) {
     return hierro::Ok();
   }
 
@@ -127,57 +141,81 @@ hierro::Status draw_forward_pbr(
   HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
   const ClusterPush cluster = make_cluster_push(clustered);
 
-  const auto draw_mesh = [&](uint32_t draw_index) -> hierro::Status {
-    const auto& draw = options.draws[draw_index];
-    HIERRO_ASSIGN_OR_RETURN(auto joint_matrices_address, upload_joint_matrices(ctx, draw));
-    const auto draw_ubo = make_scene_draw_ubo(draw, joint_matrices_address);
-    HIERRO_ASSIGN_OR_RETURN(auto draw_address, ctx.upload_transient(draw_ubo));
-    ctx.push_data(
-      SceneMeshPush {
-        draw.mesh.verts,
-        draw.mesh.indices,
-        frame_address,
-        draw_address,
-        cluster,
-      }
-    );
-    if (options.indirect_commands && draw_index < options.indirect_max_draws) {
-      ctx.draw_indirect(
-        *options.indirect_commands,
-        uint64_t(draw_index) * sizeof(DrawIndirectCommand),
-        1
+  const auto* indirect = world.try_resource<GpuIndirectDraws>();
+  const bool use_gpu_driven =
+    options.use_gpu_driven && indirect && indirect->active && indirect->max_draws > 0;
+
+  if (use_gpu_driven) {
+    const Buffer* commands =
+      options.gpu_phase2 ? indirect->phase2_commands : indirect->phase1_commands;
+    const Buffer* counts =
+      options.gpu_phase2 ? indirect->phase2_counts : indirect->phase1_counts;
+    if (commands && counts) {
+      const auto record_batch = [&](Pipeline* pipeline, uint32_t command_offset,
+                                    uint32_t count_offset) -> hierro::Status {
+        if (!pipeline) {
+          return hierro::Ok();
+        }
+        HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+        ctx.push_data(SceneMeshPush { draw_table, frame_address, cluster });
+        ctx.draw_indirect_count(
+          *commands,
+          command_offset,
+          *counts,
+          count_offset,
+          indirect->max_draws
+        );
+        record_gpu_mdi_call(world, 1u);
+        return hierro::Ok();
+      };
+      HIERRO_RETURN_IF_ERROR(
+        record_batch(
+          opaque_pipeline,
+          indirect->opaque_command_offset,
+          indirect->opaque_count_offset
+        )
       );
-    } else if (!options.indirect_phase2) {
-      ctx.draw(draw.mesh.index_count);
+      HIERRO_RETURN_IF_ERROR(
+        record_batch(mask_pipeline, indirect->mask_command_offset, indirect->mask_count_offset)
+      );
     }
-    return hierro::Ok();
-  };
-
-  if (opaque_pipeline) {
-    HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(opaque_pipeline));
-  }
-  for (const uint32_t index : selected) {
-    const auto& draw = options.draws[index];
-    if (draw.alpha_mode != AlphaMode::Opaque) {
-      continue;
-    }
-    HIERRO_RETURN_IF_ERROR(draw_mesh(index));
-  }
-
-  bool has_masked = false;
-  for (const uint32_t index : selected) {
-    if (options.draws[index].alpha_mode == AlphaMode::Mask) {
-      has_masked = true;
-      break;
-    }
-  }
-  if (has_masked && mask_pipeline) {
-    HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(mask_pipeline));
-    for (const uint32_t index : selected) {
-      if (options.draws[index].alpha_mode == AlphaMode::Mask) {
-        HIERRO_RETURN_IF_ERROR(draw_mesh(index));
+  } else {
+    const auto draw_cpu_batch =
+      [&](Pipeline* pipeline, auto&& predicate) -> hierro::Status {
+      if (!pipeline) {
+        return hierro::Ok();
       }
-    }
+      bool has_any = false;
+      for (const uint32_t index : selected) {
+        if (predicate(options.draws[index])) {
+          has_any = true;
+          break;
+        }
+      }
+      if (!has_any) {
+        return hierro::Ok();
+      }
+      HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+      ctx.push_data(SceneMeshPush { draw_table, frame_address, cluster });
+      for (const uint32_t index : selected) {
+        const auto& draw = options.draws[index];
+        if (!predicate(draw)) {
+          continue;
+        }
+        ctx.draw(draw.mesh.index_count, 1u, 0u, index);
+      }
+      return hierro::Ok();
+    };
+    HIERRO_RETURN_IF_ERROR(
+      draw_cpu_batch(opaque_pipeline, [](const DrawItem& draw) {
+        return draw.alpha_mode == AlphaMode::Opaque;
+      })
+    );
+    HIERRO_RETURN_IF_ERROR(
+      draw_cpu_batch(mask_pipeline, [](const DrawItem& draw) {
+        return draw.alpha_mode == AlphaMode::Mask;
+      })
+    );
   }
 
   if (options.draw_transparent) {
@@ -194,8 +232,10 @@ hierro::Status draw_forward_pbr(
         return glm::dot(pa, pa) > glm::dot(pb, pb);
       });
       HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(blend_pipeline));
+      ctx.push_data(SceneMeshPush { draw_table, frame_address, cluster });
       for (const uint32_t index : transparent) {
-        HIERRO_RETURN_IF_ERROR(draw_mesh(index));
+        const auto& draw = options.draws[index];
+        ctx.draw(draw.mesh.index_count, 1u, 0u, index);
       }
     }
   }

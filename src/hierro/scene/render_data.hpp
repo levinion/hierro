@@ -21,6 +21,18 @@ struct GpuIndirectDraws {
   const Buffer* phase2_commands = nullptr;
   BufferId phase1_buffer_id = BufferId{};
   BufferId phase2_buffer_id = BufferId{};
+  const Buffer* phase1_counts = nullptr;
+  const Buffer* phase2_counts = nullptr;
+  BufferId phase1_counts_id = BufferId{};
+  BufferId phase2_counts_id = BufferId{};
+  // Per-cascade shadow compaction buffers (up to kMaxShadowCascades).
+  std::array<const Buffer*, 4> shadow_commands {};
+  std::array<const Buffer*, 4> shadow_counts {};
+  uint32_t opaque_command_offset = 0;
+  uint32_t mask_command_offset = 0;
+  uint32_t opaque_count_offset = 0;
+  uint32_t mask_count_offset = 0;
+  uint32_t shadow_cascade_count = 0;
   uint32_t max_draws = 0;
   bool active = false;
 };

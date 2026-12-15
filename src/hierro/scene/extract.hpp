@@ -97,6 +97,8 @@ struct FrameDraws {
   // All visible draws before the primary-camera layer filter. Secondary
   // cameras use this list with their own RenderLayers.
   std::vector<DrawItem> all_items;
+  // Monotonic per-extraction revision used to cache the GPU draw table upload.
+  uint64_t revision = 0;
 };
 
 struct VisibleDraws {

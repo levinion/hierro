@@ -84,6 +84,16 @@ public:
     uint32_t draw_count = 1,
     uint32_t stride = sizeof(DrawIndirectCommand)
   );
+  // Records vkCmdDrawIndirectCount when supported; falls back to multi-draw
+  // or per-command indirect draws when unavailable.
+  void draw_indirect_count(
+    const Buffer& buffer,
+    uint64_t offset,
+    const Buffer& count_buffer,
+    uint64_t count_offset,
+    uint32_t max_draw_count,
+    uint32_t stride = sizeof(DrawIndirectCommand)
+  );
 
   // Ceil-divides groups; rejects zero local size.
   void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1);

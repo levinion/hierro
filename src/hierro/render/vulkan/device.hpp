@@ -62,6 +62,9 @@ public:
   bool ray_query_enabled = false;
   // Vulkan 1.2 timeline semaphores were enabled on the logical device.
   bool timeline_semaphore_enabled = false;
+  bool multi_draw_indirect_enabled = false;
+  bool draw_indirect_first_instance_enabled = false;
+  bool draw_indirect_count_enabled = false;
   bool acceleration_structure_update_after_bind = false;
   bool has_extension(std::string_view name) const;
   // No-op without debug utils or for a null handle.
