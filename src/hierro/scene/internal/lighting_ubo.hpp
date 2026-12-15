@@ -2,7 +2,7 @@
 
 #include "hierro/core/types.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/render_data.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>

@@ -1,5 +1,4 @@
 #include "hierro/scene/post/taa_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/render/context.hpp"
@@ -124,10 +123,10 @@ hierro::Status TaaPlugin::build(App& app) {
           if (this->registered_) {
             targets.hdr_color = this->input_color_;
           }
-          if (auto* resolve = graph.pass(targets.taa_resolve_pass); resolve) {
+          if (auto* resolve = graph.pass(this->resolve_pass_); resolve) {
             resolve->set_enabled(false);
           }
-          if (auto* history = graph.pass(targets.taa_copy_history_pass); history) {
+          if (auto* history = graph.pass(this->copy_history_pass_); history) {
             history->set_enabled(false);
           }
           return hierro::Ok();
@@ -135,10 +134,10 @@ hierro::Status TaaPlugin::build(App& app) {
         if (this->registered_) {
           targets.hdr_color = this->output_color_;
         }
-        if (auto* resolve = graph.pass(targets.taa_resolve_pass); resolve) {
+        if (auto* resolve = graph.pass(this->resolve_pass_); resolve) {
           resolve->set_enabled(true);
         }
-        if (auto* history = graph.pass(targets.taa_copy_history_pass); history) {
+        if (auto* history = graph.pass(this->copy_history_pass_); history) {
           history->set_enabled(true);
         }
         if (temporal.frame_index == 0) {
@@ -200,7 +199,7 @@ hierro::Status TaaPlugin::build(App& app) {
 
     auto& resolve = graph.add_pass("taa_resolve");
     resolve.set_phase(render_phases::kPostLighting);
-    targets.taa_resolve_pass = resolve.id();
+    this->resolve_pass_ = resolve.id();
     resolve.read(input_color, depth, taa_history);
     resolve.write_color(ColorAttachment { taa_output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(resolve.attach_pipeline(
@@ -264,7 +263,7 @@ hierro::Status TaaPlugin::build(App& app) {
 
     auto& history = graph.add_copy_pass("taa_copy_history", taa_output, taa_history);
     history.set_phase(render_phases::kPostLighting);
-    targets.taa_copy_history_pass = history.id();
+    this->copy_history_pass_ = history.id();
     history.set_enabled(false);
 
     this->input_color_ = input_color;

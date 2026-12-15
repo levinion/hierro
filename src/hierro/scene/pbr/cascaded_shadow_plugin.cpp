@@ -189,14 +189,14 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       resolutions[i] = static_cast<float>(resolution);
     }
     if (auto* render = world.try_resource<RenderDevice>(); render) {
-      const auto& targets = world.ensure_resource<SceneTargets>();
-      for (size_t i = 0; i < targets.shadow_passes.size(); ++i) {
-        if (auto* pass = render->graph().pass(targets.shadow_passes[i]); pass) {
+      const auto& shadow_targets = world.ensure_resource<ShadowTargets>();
+      for (size_t i = 0; i < shadow_targets.shadow_passes.size(); ++i) {
+        if (auto* pass = render->graph().pass(shadow_targets.shadow_passes[i]); pass) {
           pass->set_enabled(shadow_settings.enabled && i < count);
         }
       }
-      for (uint32_t i = 0; i < count && i < targets.shadow_maps.size(); ++i) {
-        const auto shadow_map = targets.shadow_maps[i];
+      for (uint32_t i = 0; i < count && i < shadow_targets.shadow_maps.size(); ++i) {
+        const auto shadow_map = shadow_targets.shadow_maps[i];
         if (shadow_map == ImageId{}) {
           continue;
         }
@@ -219,9 +219,9 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    auto& targets = world.ensure_resource<SceneTargets>();
-    targets.shadow_maps.clear();
-    targets.shadow_passes.clear();
+    auto& shadow_targets = world.ensure_resource<ShadowTargets>();
+    shadow_targets.shadow_maps.clear();
+    shadow_targets.shadow_passes.clear();
     auto* world_ptr = &world;
     const uint32_t count = std::clamp(this->config_.cascade_count, 1u, 4u);
     const uint32_t base_resolution = std::max(1u, this->config_.resolution);
@@ -231,10 +231,10 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
         : base_resolution;
       auto shadow_map = graph.add_depth_target(Format::eD32Sfloat, { resolution, resolution });
       graph.set_debug_name(shadow_map, "scene.shadow_map." + std::to_string(i));
-      targets.shadow_maps.push_back(shadow_map);
+      shadow_targets.shadow_maps.push_back(shadow_map);
       auto& shadow_pass = graph.add_pass("mesh_shadow_" + std::to_string(i));
       shadow_pass.set_phase(render_phases::kShadow);
-      targets.shadow_passes.push_back(shadow_pass.id());
+      shadow_targets.shadow_passes.push_back(shadow_pass.id());
       shadow_pass.write_depth(DepthAttachment { shadow_map, LoadOp::eClear, 1.f, 0 });
       HIERRO_RETURN_IF_ERROR(shadow_pass.attach_pipeline(
         this->config_.shader_path,

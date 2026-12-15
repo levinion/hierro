@@ -7,6 +7,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/scene_markers.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <array>

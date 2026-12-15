@@ -12,7 +12,6 @@
 #include "hierro/render/resource_manager.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <concepts>

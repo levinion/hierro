@@ -1,7 +1,6 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/types.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include <cstdint>

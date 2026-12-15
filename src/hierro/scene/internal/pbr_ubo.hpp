@@ -4,9 +4,11 @@
 #include "hierro/render/context.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/environment_map.hpp"
 #include "hierro/scene/internal/lighting_ubo.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
-#include "hierro/scene/render_data.hpp"
+#include "hierro/scene/pbr/cluster_light.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>

@@ -6,7 +6,6 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <cmath>
@@ -448,8 +447,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
         if (!camera || !camera->valid) {
           ribbons.clear_transient();
           if (auto* render = world.try_resource<RenderDevice>(); render) {
-            const auto& targets = world.ensure_resource<SceneTargets>();
-            if (auto* pass = render->graph().pass(targets.effects_3d_pass); pass) {
+            if (auto* pass = render->graph().pass(this->pass_); pass) {
               pass->set_enabled(false);
             }
           }
@@ -493,8 +491,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
         stats.ribbon_draws =
           (state.alpha_ribbons.empty() ? 0u : 1u) + (state.additive_ribbons.empty() ? 0u : 1u);
         if (auto* render = world.try_resource<RenderDevice>(); render) {
-          const auto& targets = world.ensure_resource<SceneTargets>();
-          if (auto* pass = render->graph().pass(targets.effects_3d_pass); pass) {
+          if (auto* pass = render->graph().pass(this->pass_); pass) {
             pass->set_enabled(
               !state.alpha_particles.empty() || !state.additive_particles.empty()
               || !state.alpha_ribbons.empty() || !state.additive_ribbons.empty()
@@ -529,7 +526,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
 
     auto& pass = graph.add_pass("effects_3d");
     pass.set_phase(render_phases::kTransparent);
-    targets.effects_3d_pass = pass.id();
+    this->pass_ = pass.id();
     pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
     if (depth_target != ImageId{}) {
       pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });

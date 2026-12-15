@@ -5,11 +5,13 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/environment_map.hpp"
+#include "hierro/scene/internal/gpu_culling.hpp"
 #include "hierro/scene/internal/gpu_scene_draw.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
+#include "hierro/scene/pbr/cluster_light.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/scene/pbr/skybox_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -141,16 +143,20 @@ hierro::Status draw_forward_pbr(
   HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
   const ClusterPush cluster = make_cluster_push(clustered);
 
-  const auto* indirect = world.try_resource<GpuIndirectDraws>();
-  const bool use_gpu_driven =
-    options.use_gpu_driven && indirect && indirect->active && indirect->max_draws > 0;
+  const auto* culling = world.try_resource<scene_internal::GpuCullingState>();
+  const bool use_gpu_driven = options.use_gpu_driven && culling && culling->created
+    && culling->enabled && culling->active && culling->max_draws > 0;
 
   if (use_gpu_driven) {
-    const Buffer* commands =
-      options.gpu_phase2 ? indirect->phase2_commands : indirect->phase1_commands;
-    const Buffer* counts =
-      options.gpu_phase2 ? indirect->phase2_counts : indirect->phase1_counts;
+    const auto& scope = options.gpu_phase2 ? culling->main_phase2 : culling->main_phase1;
+    const Buffer* commands = scope.commands.get();
+    const Buffer* counts = scope.counts.get();
     if (commands && counts) {
+      const uint32_t opaque_command_offset = 0u;
+      const uint32_t mask_command_offset =
+        culling->max_draws * uint32_t(sizeof(DrawIndirectCommand));
+      const uint32_t opaque_count_offset = 0u;
+      const uint32_t mask_count_offset = uint32_t(sizeof(uint32_t));
       const auto record_batch = [&](Pipeline* pipeline, uint32_t command_offset,
                                     uint32_t count_offset) -> hierro::Status {
         if (!pipeline) {
@@ -163,20 +169,16 @@ hierro::Status draw_forward_pbr(
           command_offset,
           *counts,
           count_offset,
-          indirect->max_draws
+          culling->max_draws
         );
         record_gpu_mdi_call(world, 1u);
         return hierro::Ok();
       };
       HIERRO_RETURN_IF_ERROR(
-        record_batch(
-          opaque_pipeline,
-          indirect->opaque_command_offset,
-          indirect->opaque_count_offset
-        )
+        record_batch(opaque_pipeline, opaque_command_offset, opaque_count_offset)
       );
       HIERRO_RETURN_IF_ERROR(
-        record_batch(mask_pipeline, indirect->mask_command_offset, indirect->mask_count_offset)
+        record_batch(mask_pipeline, mask_command_offset, mask_count_offset)
       );
     }
   } else {

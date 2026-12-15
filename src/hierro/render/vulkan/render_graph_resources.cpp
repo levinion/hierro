@@ -35,6 +35,24 @@ const Pass* RenderGraph::Impl::pass(PassId id) const {
   return this->passes_[id.id - 1].get();
 }
 
+Pass* RenderGraph::find_pass(std::string_view name) {
+  for (const auto& pass : this->impl_->passes_) {
+    if (pass->name == name) {
+      return pass.get();
+    }
+  }
+  return nullptr;
+}
+
+const Pass* RenderGraph::find_pass(std::string_view name) const {
+  for (const auto& pass : this->impl_->passes_) {
+    if (pass->name == name) {
+      return pass.get();
+    }
+  }
+  return nullptr;
+}
+
 Pass& RenderGraph::Impl::add_pass(std::string name) {
   auto pass = std::make_unique<Pass>(std::move(name));
   PassInternal::get(*pass).renderer = this->renderer_;

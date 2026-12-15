@@ -291,7 +291,6 @@ hierro::Status PostProcessPlugin::build(App& app) {
       }
     }
 
-    targets.bloom_prefilter_pass = this->bloom_prefilter_pass_;
     auto& tonemap = graph.add_pass("post_tonemap");
     tonemap.set_phase(render_phases::kPostProcess);
     this->tonemap_pass_ = tonemap.id();

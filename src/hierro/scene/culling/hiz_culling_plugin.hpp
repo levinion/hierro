@@ -2,7 +2,6 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/render/resource_id.hpp"
-#include "hierro/scene/render_data.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>

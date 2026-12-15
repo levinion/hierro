@@ -9,6 +9,7 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
+#include "hierro/scene/internal/scene_markers.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <glm/glm.hpp>

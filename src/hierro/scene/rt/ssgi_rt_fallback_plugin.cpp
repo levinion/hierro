@@ -1,5 +1,4 @@
 #include "hierro/scene/rt/ssgi_rt_fallback_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/core/time.hpp"
@@ -9,6 +8,8 @@
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/rt/rt_fallback_pass.hpp"
+#include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
+#include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
@@ -75,25 +76,27 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
           return hierro::Ok();
         }
         auto& graph = render->graph();
-        auto& targets = world.ensure_resource<SceneTargets>();
-        const auto raw = targets.ssgi_raw;
+        auto& ssgi_targets = world.ensure_resource<SsgiTargets>();
+        const auto& hiz_targets = world.ensure_resource<HiZTargets>();
+        const auto raw = ssgi_targets.raw;
         const ImageId hiz =
-          targets.hiz.size() > 1 ? targets.hiz[1] : ImageId{};
+          hiz_targets.levels.size() > 1 ? hiz_targets.levels[1] : ImageId{};
         const ImageId hiz_fallback =
-          targets.hiz.empty() ? ImageId{} : targets.hiz[0];
+          hiz_targets.levels.empty() ? ImageId{} : hiz_targets.levels[0];
         if (raw == ImageId{} || (hiz == ImageId{} && hiz_fallback == ImageId{})) {
           std::string reason = "ssgi_rt_fallback skipped: missing SSGI trace or Hi-Z target";
           graph.add_diagnostic(std::move(reason));
           return hierro::Ok();
         }
         const ImageId hiz_input = hiz != ImageId{} ? hiz : hiz_fallback;
-        const auto normal = targets.g_normal;
+        const auto* gbuffer = world.try_resource<GbufferTargets>();
+        const auto normal = gbuffer ? gbuffer->normal : ImageId{};
         const auto merged = graph.add_storage_target_scaled(Format::eR16G16B16A16F, 4);
-        targets.ssgi_raw = merged;
+        ssgi_targets.raw = merged;
 
         auto& pass = graph.add_pass("ssgi_rt_fallback");
         pass.set_phase(render_phases::kPostLighting);
-        targets.ssgi_rt_fallback_pass = pass.id();
+        ssgi_targets.rt_fallback_pass = pass.id();
         pass.read(raw, hiz_input);
         if (normal != ImageId{}) {
           pass.read(normal);

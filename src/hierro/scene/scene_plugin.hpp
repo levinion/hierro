@@ -4,6 +4,7 @@
 #include "hierro/core/status.hpp"
 #include "hierro/render/vertex.hpp"
 #include "hierro/scene/components.hpp"
+#include "hierro/scene/scene_targets.hpp"
 #include <entt/entity/fwd.hpp>
 #include <memory>
 #include <string_view>

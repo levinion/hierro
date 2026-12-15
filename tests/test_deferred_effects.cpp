@@ -151,10 +151,11 @@ struct ExternalGBufferUpstream final: hierro::Plugin {
     const auto material_image = graph.import_texture(*material_texture, "external.material");
     const auto depth_image = graph.import_texture(*depth_texture, "external.depth");
     auto& targets = app.world().ensure_resource<hierro::SceneTargets>();
-    targets.g_albedo = albedo_image;
-    targets.g_normal = normal_image;
-    targets.g_material = material_image;
+    auto& gbuffer = app.world().ensure_resource<hierro::GbufferTargets>();
     targets.main_depth = depth_image;
+    gbuffer.albedo = albedo_image;
+    gbuffer.normal = normal_image;
+    gbuffer.material = material_image;
     return hierro::Ok();
   }
 };
@@ -241,22 +242,26 @@ hierro::Status run_external_gbuffer_effects() {
   }
   auto& graph = render->graph();
   const auto& targets = app.world().resource<hierro::SceneTargets>();
+  const auto& gbuffer = app.world().resource<hierro::GbufferTargets>();
+  const auto& gtao = app.world().resource<hierro::GtaoTargets>();
+  const auto& contact = app.world().resource<hierro::ContactShadowTargets>();
   test::check(
-    targets.g_albedo != hierro::ImageId{}
-      && targets.g_normal != hierro::ImageId{}
-      && targets.g_material != hierro::ImageId{}
+    gbuffer.albedo != hierro::ImageId{}
+      && gbuffer.normal != hierro::ImageId{}
+      && gbuffer.material != hierro::ImageId{}
       && targets.main_depth != hierro::ImageId{}
-      && targets.ao_raw != hierro::ImageId{}
-      && targets.ao_filtered != hierro::ImageId{}
-      && targets.contact_shadow != hierro::ImageId{},
+      && gtao.ao_filtered != hierro::ImageId{}
+      && contact.contact_shadow != hierro::ImageId{},
     "typed scene targets drive AO and contact shadow consumers"
   );
+  const auto pass_by_name = [&](std::string_view name) -> const hierro::Pass* {
+    return graph.find_pass(name);
+  };
   test::check(
     graph.pass(targets.main_pass) == nullptr
       && graph.pass(targets.main_phase2_pass) == nullptr
-      && graph.pass(targets.gtao_pass) != nullptr
-      && graph.pass(targets.gtao_blur_pass) != nullptr
-      && graph.pass(targets.contact_shadows_pass) != nullptr,
+      && pass_by_name("gtao") != nullptr && pass_by_name("gtao_blur") != nullptr
+      && pass_by_name("contact_shadows") != nullptr,
     "pre-bound G-Buffer targets skip geometry passes while effects still register"
   );
 
@@ -314,31 +319,34 @@ hierro::Status run_camera_effect_opt_in() {
     return hierro::FailedPrecondition("opt-in test requires RenderDevice");
   }
   auto& graph = render->graph();
-  const auto& targets = app.world().resource<hierro::SceneTargets>();
-  const auto check_disabled = [&](hierro::PassId id, std::string_view name) {
-    auto* pass = graph.pass(id);
+  const auto& hiz_targets = app.world().resource<hierro::HiZTargets>();
+  const auto find_pass = [&](std::string_view name) -> hierro::Pass* {
+    return graph.find_pass(name);
+  };
+  const auto check_disabled = [&](std::string_view name) {
+    auto* pass = find_pass(name);
     const auto message = std::string(name) + " is disabled without a camera component";
     test::check(pass != nullptr && !pass->enabled(), message.c_str());
   };
-  check_disabled(targets.ssr_trace_pass, "ssr_trace");
-  check_disabled(targets.ssgi_trace_pass, "ssgi_trace");
-  check_disabled(targets.gtao_pass, "gtao");
-  check_disabled(targets.contact_shadows_pass, "contact_shadows");
-  for (size_t i = 0; i < targets.hiz_passes.size(); ++i) {
-    auto* pass = graph.pass(targets.hiz_passes[i]);
+  check_disabled("ssr_trace");
+  check_disabled("ssgi_trace");
+  check_disabled("gtao");
+  check_disabled("contact_shadows");
+  for (size_t i = 0; i < hiz_targets.passes.size(); ++i) {
+    auto* pass = graph.pass(hiz_targets.passes[i]);
     const auto message = "hiz_" + std::to_string(i) + " is disabled without a camera component";
     test::check(pass != nullptr && !pass->enabled(), message.c_str());
   }
-  check_disabled(targets.taa_resolve_pass, "taa_resolve");
-  check_disabled(targets.taa_copy_history_pass, "taa_copy_history");
-  check_disabled(targets.bloom_prefilter_pass, "bloom_prefilter");
+  check_disabled("taa_resolve");
+  check_disabled("taa_copy_history");
+  check_disabled("bloom_prefilter");
 
   auto camera_view = app.world().registry().view<hierro::Camera>();
   if (!camera_view.empty()) {
     const auto camera_entity = *camera_view.begin();
     app.world().registry().emplace<hierro::ScreenSpaceReflections>(camera_entity);
     RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
-    auto* hiz = graph.pass(targets.hiz_passes.empty() ? hierro::PassId{} : targets.hiz_passes[0]);
+    auto* hiz = graph.pass(hiz_targets.passes.empty() ? hierro::PassId{} : hiz_targets.passes[0]);
     test::check(
       hiz != nullptr && hiz->enabled(),
       "HiZ stays active when the camera enables screen-space reflections"

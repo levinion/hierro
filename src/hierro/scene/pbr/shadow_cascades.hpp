@@ -1,14 +1,31 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
+#include "hierro/render/resource_id.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/render_data.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
+#include <glm/glm.hpp>
 
 namespace hierro {
+
+struct FrameShadowCascades {
+  static constexpr uint32_t kMaxCascades = 4;
+  uint32_t count = 0;
+  std::array<glm::mat4, kMaxCascades> view_proj {};
+  std::array<float, kMaxCascades> split_depths {};
+  std::array<float, kMaxCascades> world_texel {};
+  float blend = 0.1f;
+  bool debug = false;
+};
+
+struct ShadowTargets {
+  std::vector<ImageId> shadow_maps;
+  std::vector<PassId> shadow_passes;
+};
 
 enum class ShadowPreset : uint8_t { Off = 0, Low = 1, Medium = 2, High = 3 };
 

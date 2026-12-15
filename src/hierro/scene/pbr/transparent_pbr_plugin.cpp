@@ -8,8 +8,9 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/gpu_scene_draw.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
+#include "hierro/scene/pbr/cluster_light.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -66,11 +67,13 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
       msaa_target != ImageId{} ? graph.image_samples(msaa_target) : SampleCount::e1;
     const bool apply_tonemap = color_target == ImageId::swapchain();
 
+    const auto* shadow_targets = world.try_resource<ShadowTargets>();
+    const size_t shadow_map_count = shadow_targets ? shadow_targets->shadow_maps.size() : 0u;
     std::array<ImageId, 4> shadow_maps {};
     std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
     uint32_t shadow_count = 0;
-    for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
-      const auto shadow = targets.shadow_maps[i];
+    for (uint32_t i = 0; i < shadow_maps.size() && i < shadow_map_count; ++i) {
+      const auto shadow = shadow_targets->shadow_maps[i];
       if (shadow == ImageId{}) {
         continue;
       }
@@ -82,10 +85,6 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
 
     auto& pass = graph.add_pass("transparent_pbr");
     pass.set_phase(render_phases::kTransparent);
-    targets.transparent_pass = pass.id();
-    if (auto* hiz_phase2 = graph.pass(targets.hiz_cull_phase2_pass); hiz_phase2) {
-      pass.after(*hiz_phase2);
-    }
     pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
     if (depth_target != ImageId{}) {
       pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
@@ -93,15 +92,17 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
     for (uint32_t i = 0; i < shadow_count; ++i) {
       pass.read(shadow_maps[i]);
     }
-    if (targets.cluster_grid != BufferId{}) {
-      pass.read_buffer(targets.cluster_grid);
-    }
-    if (targets.cluster_indices != BufferId{}) {
-      pass.read_buffer(targets.cluster_indices);
-    }
-    for (const auto buffer : targets.clustered_lights) {
-      if (buffer != BufferId{}) {
-        pass.read_buffer(buffer);
+    if (const auto* clustered_targets = world.try_resource<ClusteredLightTargets>()) {
+      if (clustered_targets->grid != BufferId{}) {
+        pass.read_buffer(clustered_targets->grid);
+      }
+      if (clustered_targets->indices != BufferId{}) {
+        pass.read_buffer(clustered_targets->indices);
+      }
+      for (const auto buffer : clustered_targets->light_buffers) {
+        if (buffer != BufferId{}) {
+          pass.read_buffer(buffer);
+        }
       }
     }
 

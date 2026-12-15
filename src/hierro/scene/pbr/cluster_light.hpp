@@ -1,12 +1,35 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include "hierro/scene/render_data.hpp"
+#include "hierro/core/types.hpp"
+#include "hierro/render/resource_id.hpp"
 #include <cstdint>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace hierro {
+
+struct FrameClusteredLights {
+  static constexpr uint32_t kGridX = 16;
+  static constexpr uint32_t kGridY = 9;
+  static constexpr uint32_t kGridZ = 24;
+  static constexpr uint32_t kMaxLightsPerCluster = 32;
+
+  GpuAddress lights_buffer = 0;
+  GpuAddress cluster_grid = 0;
+  GpuAddress light_indices = 0;
+  uint32_t light_count = 0;
+  float z_scale = 0.f;
+  float z_bias = 0.f;
+  bool valid = false;
+};
+
+struct ClusteredLightTargets {
+  std::vector<BufferId> light_buffers;
+  BufferId grid {};
+  BufferId indices {};
+};
 
 struct ClusteredLightSettings {
   bool enabled = true;

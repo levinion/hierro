@@ -1,5 +1,4 @@
 #include "hierro/scene/rt/ssr_rt_fallback_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/core/time.hpp"
@@ -9,6 +8,8 @@
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/rt/rt_fallback_pass.hpp"
+#include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
+#include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
@@ -74,21 +75,23 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
           return hierro::Ok();
         }
         auto& graph = render->graph();
-        auto& targets = world.ensure_resource<SceneTargets>();
-        const auto raw = targets.ssr_raw;
-        const auto hiz = targets.hiz.empty() ? ImageId{} : targets.hiz[0];
+        auto& ssr_targets = world.ensure_resource<SsrTargets>();
+        const auto& hiz_targets = world.ensure_resource<HiZTargets>();
+        const auto raw = ssr_targets.raw;
+        const auto hiz = hiz_targets.levels.empty() ? ImageId{} : hiz_targets.levels[0];
         if (raw == ImageId{} || hiz == ImageId{}) {
           std::string reason = "ssr_rt_fallback skipped: missing SSR trace or Hi-Z target";
           graph.add_diagnostic(std::move(reason));
           return hierro::Ok();
         }
-        const auto normal = targets.g_normal;
+        const auto* gbuffer = world.try_resource<GbufferTargets>();
+        const auto normal = gbuffer ? gbuffer->normal : ImageId{};
         const auto merged = graph.add_storage_target_scaled(Format::eR16G16B16A16F, 2);
-        targets.ssr_raw = merged;
+        ssr_targets.raw = merged;
 
         auto& pass = graph.add_pass("ssr_rt_fallback");
         pass.set_phase(render_phases::kPostLighting);
-        targets.ssr_rt_fallback_pass = pass.id();
+        ssr_targets.rt_fallback_pass = pass.id();
         pass.read(raw, hiz);
         if (normal != ImageId{}) {
           pass.read(normal);

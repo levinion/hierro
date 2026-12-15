@@ -1,5 +1,4 @@
 #include "hierro/scene/post/hiz_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/scene/culling/culling_stats.hpp"
 #include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/extract.hpp"
@@ -11,6 +10,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -46,13 +46,14 @@ hierro::Status HiZPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto& targets = world.ensure_resource<SceneTargets>();
+    auto& hiz_targets = world.ensure_resource<HiZTargets>();
     const auto depth = targets.main_depth;
     if (depth == ImageId{} || targets.msaa_color != ImageId{}) {
       return hierro::Ok();
     }
-    targets.hiz.clear();
-    targets.hiz_passes.clear();
+    hiz_targets.levels.clear();
+    hiz_targets.passes.clear();
     auto* world_ptr = &world;
     constexpr uint32_t kHiZLevels = 6;
     std::array<ImageId, kHiZLevels> hiz {};
@@ -60,7 +61,7 @@ hierro::Status HiZPlugin::build(App& app) {
     for (uint32_t i = 0; i < hiz.size(); ++i) {
       hiz[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, divisors[i]);
       graph.set_debug_name(hiz[i], "scene.hiz." + std::to_string(i));
-      targets.hiz.push_back(hiz[i]);
+      hiz_targets.levels.push_back(hiz[i]);
     }
 
     const auto add_hiz_pass = [&](
@@ -72,7 +73,7 @@ hierro::Status HiZPlugin::build(App& app) {
                               ) {
       auto& pass = graph.add_pass(std::move(name));
       pass.set_phase(render_phases::kGBuffer);
-      targets.hiz_passes.push_back(pass.id());
+      hiz_targets.passes.push_back(pass.id());
       pass.read(source);
       pass.write_color(ColorAttachment { destination, LoadOp::eClear, { 1.f, 1.f, 0.f, 1.f } });
       auto status = pass.attach_pipeline(
@@ -133,8 +134,8 @@ hierro::Status HiZPlugin::build(App& app) {
           needed = (ssr && ssr->enabled) || (ssgi && ssgi->enabled);
         }
         auto& graph = render->graph();
-        const auto& targets = world.ensure_resource<SceneTargets>();
-        for (const auto id : targets.hiz_passes) {
+        const auto& hiz_targets = world.ensure_resource<HiZTargets>();
+        for (const auto id : hiz_targets.passes) {
           if (auto* pass = graph.pass(id); pass) {
             pass->set_enabled(needed);
           }

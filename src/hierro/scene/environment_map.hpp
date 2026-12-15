@@ -36,6 +36,15 @@ struct EnvironmentMap {
   bool operator==(const EnvironmentMap&) const = default;
 };
 
+struct FrameEnvironmentMap {
+  TextureHandles cubemap {};
+  std::array<glm::vec4, 9> sh_irradiance {};
+  float max_mip = 0.f;
+  float intensity = 1.f;
+  glm::vec4 rotation { 1.f, 0.f, 0.f, 0.f };
+  bool valid = false;
+};
+
 // CPU-side payload produced by the async .hdr worker and consumed on commit.
 // mip_faces is laid out [mip * 6 + face] with RGBA16F texels.
 struct EnvironmentMapCpuData {

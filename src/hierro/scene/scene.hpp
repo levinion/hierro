@@ -5,6 +5,7 @@
 #include "hierro/scene/environment_map.hpp"
 #include "hierro/core/transform_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_targets.hpp"
 #include "hierro/scene/free_camera_plugin.hpp"
 #include "hierro/scene/orbit_camera_plugin.hpp"
 #include "hierro/scene/gltf_loader.hpp"

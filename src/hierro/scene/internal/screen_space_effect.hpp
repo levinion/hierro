@@ -7,8 +7,12 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
-#include "hierro/scene/render_data.hpp"
+#include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
+#include "hierro/scene/post/hiz_plugin.hpp"
+#include "hierro/scene/post/ssgi_plugin.hpp"
+#include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -156,22 +160,28 @@ namespace detail {
 
   static_assert(sizeof(CompositePush) == 48);
 
-  inline ImageId resolve_hiz(const SceneTargets& targets, bool ssgi) {
-    if (targets.hiz.empty()) {
+  inline ImageId resolve_hiz(const HiZTargets& targets, bool ssgi) {
+    if (targets.levels.empty()) {
       return ImageId{};
     }
-    if (ssgi && targets.hiz.size() > 1) {
-      return targets.hiz[1];
+    if (ssgi && targets.levels.size() > 1) {
+      return targets.levels[1];
     }
-    return targets.hiz[0];
+    return targets.levels[0];
   }
 
-  inline ImageId& raw_image(SceneTargets& targets, bool ssgi) {
-    return ssgi ? targets.ssgi_raw : targets.ssr_raw;
+  inline ImageId& raw_image(World& world, bool ssgi) {
+    return ssgi ? world.ensure_resource<SsgiTargets>().raw
+                : world.ensure_resource<SsrTargets>().raw;
   }
 
-  inline ImageId raw_image(const SceneTargets& targets, bool ssgi) {
-    return ssgi ? targets.ssgi_raw : targets.ssr_raw;
+  inline ImageId raw_image(const World& world, bool ssgi) {
+    const auto* ssgi_targets = world.try_resource<SsgiTargets>();
+    const auto* ssr_targets = world.try_resource<SsrTargets>();
+    if (ssgi) {
+      return ssgi_targets ? ssgi_targets->raw : ImageId{};
+    }
+    return ssr_targets ? ssr_targets->raw : ImageId{};
   }
 
   inline bool supported(
@@ -233,10 +243,10 @@ inline void set_screen_space_active(
   set_enabled(state.denoise_pass, enabled);
   set_enabled(state.composite_pass, enabled);
   set_enabled(state.copy_history_pass, enabled);
-  set_enabled(
-    config.ssgi ? targets.ssgi_rt_fallback_pass : targets.ssr_rt_fallback_pass,
-    enabled
-  );
+  const PassId fallback_pass = config.ssgi
+    ? world.ensure_resource<SsgiTargets>().rt_fallback_pass
+    : world.ensure_resource<SsrTargets>().rt_fallback_pass;
+  set_enabled(fallback_pass, enabled);
 }
 
 inline SystemBuilder build_screen_space_trace(
@@ -257,27 +267,24 @@ inline SystemBuilder build_screen_space_trace(
       }
       auto& graph = render->graph();
       auto& targets = world.ensure_resource<SceneTargets>();
+      auto& hiz_targets = world.ensure_resource<HiZTargets>();
+      auto* gbuffer = world.try_resource<GbufferTargets>();
       const ImageId input = targets.hdr_color;
       const ImageId depth = targets.main_depth;
-      const ImageId hiz = detail::resolve_hiz(targets, config.ssgi);
+      const ImageId hiz = detail::resolve_hiz(hiz_targets, config.ssgi);
       if (!detail::supported(targets, input, depth, hiz)) {
         graph.add_diagnostic(detail::unsupported_reason(config, targets, input, depth, hiz));
         return hierro::Ok();
       }
-      const ImageId normal = targets.g_normal;
+      const ImageId normal = gbuffer ? gbuffer->normal : ImageId{};
       auto* world_ptr = &world;
 
       const auto raw = graph.add_color_target_scaled(config.color_format, config.raw_divisor);
       graph.set_debug_name(raw, config.ssgi ? "scene.ssgi.raw" : "scene.ssr.raw");
-      detail::raw_image(targets, config.ssgi) = raw;
+      detail::raw_image(world, config.ssgi) = raw;
       auto& trace = graph.add_pass(config.pass_prefix + "_trace");
       trace.set_phase(render_phases::kPostLighting);
       state_ptr->trace_pass = trace.id();
-      if (config.ssgi) {
-        targets.ssgi_trace_pass = trace.id();
-      } else {
-        targets.ssr_trace_pass = trace.id();
-      }
       trace.read(input, depth, hiz);
       if (normal != ImageId{}) {
         trace.read(normal);
@@ -358,10 +365,12 @@ inline SystemBuilder build_screen_space_resolve(
       }
       auto& graph = render->graph();
       auto& targets = world.ensure_resource<SceneTargets>();
+      auto& hiz_targets = world.ensure_resource<HiZTargets>();
+      auto* gbuffer = world.try_resource<GbufferTargets>();
       const ImageId input = targets.hdr_color;
       const ImageId depth = targets.main_depth;
-      const ImageId hiz = detail::resolve_hiz(targets, config.ssgi);
-      const ImageId raw_found = detail::raw_image(targets, config.ssgi);
+      const ImageId hiz = detail::resolve_hiz(hiz_targets, config.ssgi);
+      const ImageId raw_found = detail::raw_image(world, config.ssgi);
       if (!detail::supported(targets, input, depth, hiz)) {
         graph.add_diagnostic(detail::unsupported_reason(config, targets, input, depth, hiz));
         return hierro::Ok();
@@ -370,8 +379,8 @@ inline SystemBuilder build_screen_space_resolve(
         graph.add_diagnostic(config.pass_prefix + " skipped: missing raw trace target");
         return hierro::Ok();
       }
-      const ImageId normal = targets.g_normal;
-      const ImageId albedo = targets.g_albedo;
+      const ImageId normal = gbuffer ? gbuffer->normal : ImageId{};
+      const ImageId albedo = gbuffer ? gbuffer->albedo : ImageId{};
       auto* world_ptr = &world;
       const ImageId raw = raw_found;
       const ImageId hiz_input = hiz;
@@ -388,11 +397,6 @@ inline SystemBuilder build_screen_space_resolve(
       auto& denoise = graph.add_pass(config.pass_prefix + "_denoise");
       denoise.set_phase(render_phases::kPostLighting);
       state_ptr->denoise_pass = denoise.id();
-      if (config.ssgi) {
-        targets.ssgi_denoise_pass = denoise.id();
-      } else {
-        targets.ssr_denoise_pass = denoise.id();
-      }
       denoise.read(raw, hiz_input, history);
       if (normal != ImageId{}) {
         denoise.read(normal);
@@ -456,11 +460,6 @@ inline SystemBuilder build_screen_space_resolve(
       auto& composite = graph.add_pass(config.pass_prefix + "_composite");
       composite.set_phase(render_phases::kPostLighting);
       state_ptr->composite_pass = composite.id();
-      if (config.ssgi) {
-        targets.ssgi_composite_pass = composite.id();
-      } else {
-        targets.ssr_composite_pass = composite.id();
-      }
       composite.read(input, denoised, depth);
       if (normal != ImageId{}) {
         composite.read(normal);

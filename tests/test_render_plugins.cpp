@@ -522,22 +522,26 @@ hierro::Status run_configured_plugins() {
     auto* pass = render->graph().pass(id);
     return pass && pass->enabled();
   };
+  const auto pass_enabled_by_name = [&](std::string_view name) {
+    auto* pass = render->graph().find_pass(name);
+    return pass && pass->enabled();
+  };
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
   const auto& targets = app.world().resource<hierro::SceneTargets>();
-  test::check(pass_enabled(targets.gtao_pass), "camera component enables GTAO pass");
-  test::check(pass_enabled(targets.gtao_blur_pass), "camera component enables GTAO blur pass");
+  test::check(pass_enabled_by_name("gtao"), "camera component enables GTAO pass");
+  test::check(pass_enabled_by_name("gtao_blur"), "camera component enables GTAO blur pass");
   test::check(
-    pass_enabled(targets.contact_shadows_pass),
+    pass_enabled_by_name("contact_shadows"),
     "camera component enables contact shadows pass"
   );
   test::check(
-    pass_enabled(targets.bloom_prefilter_pass),
+    pass_enabled_by_name("bloom_prefilter"),
     "camera component enables bloom pass"
   );
   test::check(
-    !pass_enabled(targets.ssr_trace_pass) && !pass_enabled(targets.ssgi_trace_pass)
-      && !pass_enabled(targets.taa_resolve_pass) && !pass_enabled(targets.skybox_pass),
+    !pass_enabled_by_name("ssr_trace") && !pass_enabled_by_name("ssgi_trace")
+      && !pass_enabled_by_name("taa_resolve") && !pass_enabled(targets.skybox_pass),
     "disabled camera components keep their passes disabled"
   );
   const auto& post = app.world().registry().get<hierro::PostProcess>(camera);
@@ -556,14 +560,23 @@ hierro::Status run_configured_plugins() {
   registry.get<hierro::Skybox>(camera).enabled = true;
   RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
   test::check(
-    !pass_enabled(targets.gtao_pass) && !pass_enabled(targets.gtao_blur_pass)
-      && !pass_enabled(targets.contact_shadows_pass)
-      && !pass_enabled(targets.bloom_prefilter_pass),
+    !pass_enabled_by_name("gtao") && !pass_enabled_by_name("gtao_blur")
+      && !pass_enabled_by_name("contact_shadows")
+      && !pass_enabled_by_name("bloom_prefilter"),
     "disabling camera components disables their passes without stale settings"
   );
-  test::check(pass_enabled(targets.ssr_trace_pass), "enabled SSR component enables trace pass");
-  test::check(pass_enabled(targets.ssgi_trace_pass), "enabled SSGI component enables trace pass");
-  test::check(pass_enabled(targets.taa_resolve_pass), "enabled TAA component enables resolve pass");
+  test::check(
+    pass_enabled_by_name("ssr_trace"),
+    "enabled SSR component enables trace pass"
+  );
+  test::check(
+    pass_enabled_by_name("ssgi_trace"),
+    "enabled SSGI component enables trace pass"
+  );
+  test::check(
+    pass_enabled_by_name("taa_resolve"),
+    "enabled TAA component enables resolve pass"
+  );
   test::check(pass_enabled(targets.skybox_pass), "enabled Skybox component enables sky pass");
 
   const auto pbr_children = hierro::PbrPlugin::build_group(

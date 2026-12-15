@@ -1,7 +1,6 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/types.hpp"
 #include "hierro/render/resource_id.hpp"
 #include <array>
@@ -10,6 +9,13 @@
 #include <string>
 
 namespace hierro {
+
+struct GbufferTargets {
+  ImageId albedo {};
+  ImageId normal {};
+  ImageId material {};
+  PassId deferred_lighting_pass {};
+};
 
 struct DeferredPbrConfig {
   std::filesystem::path gbuffer_shader_path = "shaders/hierro_scene_gbuffer.spv";

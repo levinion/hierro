@@ -7,8 +7,10 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
+#include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
@@ -133,7 +135,7 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
   app
     .add_system(
       Stage::RenderExtract,
-      [](World& world) -> hierro::Status {
+      [this](World& world) -> hierro::Status {
         auto* render = world.try_resource<RenderDevice>();
         if (!render) {
           return hierro::Ok();
@@ -141,8 +143,7 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
         const auto camera = scene_internal::find_primary_camera_entity(world);
         const auto* component =
           camera != entt::null ? world.registry().try_get<ContactShadows>(camera) : nullptr;
-        const auto& targets = world.ensure_resource<SceneTargets>();
-        if (auto* pass = render->graph().pass(targets.contact_shadows_pass)) {
+        if (auto* pass = render->graph().pass(this->pass_)) {
           pass->set_enabled(component && component->enabled);
         }
         return hierro::Ok();
@@ -156,21 +157,23 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto& targets = world.ensure_resource<SceneTargets>();
+    auto& shadow_targets = world.ensure_resource<ContactShadowTargets>();
+    const auto* gbuffer = world.try_resource<GbufferTargets>();
     const auto depth = targets.main_depth;
-    const auto normal = targets.g_normal;
+    const auto normal = gbuffer ? gbuffer->normal : ImageId{};
     if (depth == ImageId{} || normal == ImageId{}) {
       graph.add_diagnostic("contact shadows skipped: missing deferred depth or normal");
       return hierro::Ok();
     }
     auto* world_ptr = &world;
     const auto output = graph.add_color_target(this->config_.shadow_format);
-    targets.contact_shadow = output;
+    shadow_targets.contact_shadow = output;
     graph.set_debug_name(output, "scene.contact_shadows");
 
     auto& pass = graph.add_pass("contact_shadows");
     pass.set_phase(render_phases::kPreLighting);
-    targets.contact_shadows_pass = pass.id();
+    this->pass_ = pass.id();
     pass.read(depth, normal);
     pass.write_color(ColorAttachment { output, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
@@ -206,7 +209,8 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
     );
     pass.set_enabled(false);
 
-    if (auto* lighting = graph.pass(targets.deferred_lighting_pass); lighting) {
+    auto* lighting = gbuffer ? graph.pass(gbuffer->deferred_lighting_pass) : nullptr;
+    if (lighting) {
       lighting->read(output);
     } else {
       graph.add_diagnostic("contact shadows skipped: deferred_lighting pass not found");

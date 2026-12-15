@@ -1,5 +1,4 @@
 #include "hierro/scene/culling/hiz_culling_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/render/pass.hpp"
@@ -8,8 +7,11 @@
 #include "hierro/scene/culling/frustum_culling_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/gpu_culling.hpp"
+#include "hierro/scene/internal/scene_markers.hpp"
+#include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/post/hiz_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_targets.hpp"
 #include <array>
 #include <memory>
 #include <string>
@@ -79,8 +81,12 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     }
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
+    auto& hiz_targets = world.ensure_resource<HiZTargets>();
     const auto depth = targets.main_depth;
-    if (depth == ImageId{} || targets.msaa_color != ImageId{} || targets.hiz.size() < kHiZLevels) {
+    if (
+      depth == ImageId{} || targets.msaa_color != ImageId{}
+      || hiz_targets.levels.size() < kHiZLevels
+    ) {
       graph.add_diagnostic(
         depth == ImageId{} ? "hiz_culling skipped: missing scene depth"
                            : "hiz_culling skipped: MSAA or missing Hi-Z levels"
@@ -90,22 +96,22 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     }
     this->state_ = std::make_unique<State>();
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
-      gpu_state->hiz[i] = targets.hiz[i];
+      gpu_state->hiz[i] = hiz_targets.levels[i];
     }
 
-    targets.hiz_prev.clear();
+    hiz_targets.prev_levels.clear();
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
       this->state_->hiz_prev[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, 2u << i);
       graph.set_debug_name(
         this->state_->hiz_prev[i],
         "scene.hiz.prev." + std::to_string(i)
       );
-      targets.hiz_prev.push_back(this->state_->hiz_prev[i]);
+      hiz_targets.prev_levels.push_back(this->state_->hiz_prev[i]);
       graph.export_image(this->state_->hiz_prev[i]);
       gpu_state->hiz_prev[i] = this->state_->hiz_prev[i];
       auto& copy = graph.add_copy_pass(
         "hiz_copy_prev_" + std::to_string(i),
-        targets.hiz[i],
+        hiz_targets.levels[i],
         this->state_->hiz_prev[i]
       );
       copy.set_phase(render_phases::kGBuffer);
@@ -131,7 +137,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
       for (const auto image : gpu_state->hiz) {
         phase2->read(image);
       }
-      for (const auto id : targets.hiz_passes) {
+      for (const auto id : hiz_targets.passes) {
         if (auto* level = graph.pass(id); level) {
           phase2->after(*level);
         }
@@ -155,17 +161,19 @@ hierro::Status HiZCullingPlugin::build(App& app) {
       for (const auto image : gpu_state->hiz) {
         main_phase2->read(image);
       }
-      for (const auto id : targets.hiz_passes) {
+      for (const auto id : hiz_targets.passes) {
         if (auto* level = graph.pass(id); level) {
           main_phase2->after(*level);
         }
       }
-      if (auto* skybox = graph.pass(targets.skybox_pass); skybox && !targets.hiz_passes.empty()) {
-        if (auto* hiz0 = graph.pass(targets.hiz_passes[0]); hiz0) {
+      if (auto* skybox = graph.pass(targets.skybox_pass); skybox && !hiz_targets.passes.empty()) {
+        if (auto* hiz0 = graph.pass(hiz_targets.passes[0]); hiz0) {
           skybox->after(*hiz0);
         }
       }
-      if (auto* lighting = graph.pass(targets.deferred_lighting_pass); lighting) {
+      const auto* gbuffer = world.try_resource<GbufferTargets>();
+      auto* lighting = gbuffer ? graph.pass(gbuffer->deferred_lighting_pass) : nullptr;
+      if (lighting) {
         lighting->after(*main_phase2);
       }
     }

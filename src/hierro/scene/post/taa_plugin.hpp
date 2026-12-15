@@ -1,8 +1,8 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/types.hpp"
+#include "hierro/render/resource_id.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <glm/glm.hpp>
@@ -42,6 +42,8 @@ private:
   TaaConfig config_;
   ImageId input_color_ = ImageId{};
   ImageId output_color_ = ImageId{};
+  PassId resolve_pass_ = PassId{};
+  PassId copy_history_pass_ = PassId{};
   bool registered_ = false;
 };
 

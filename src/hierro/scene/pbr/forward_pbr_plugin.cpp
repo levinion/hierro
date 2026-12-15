@@ -7,8 +7,10 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/gpu_culling.hpp"
 #include "hierro/scene/internal/pbr_draw_helpers.hpp"
+#include "hierro/scene/internal/scene_markers.hpp"
+#include "hierro/scene/pbr/cluster_light.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -40,11 +42,13 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
     auto* world_ptr = &world;
+    const auto* shadow_targets = world.try_resource<ShadowTargets>();
+    const size_t shadow_map_count = shadow_targets ? shadow_targets->shadow_maps.size() : 0u;
     std::array<ImageId, 4> shadow_maps {};
     std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
     uint32_t shadow_cascade_count = 0;
-    for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
-      const auto shadow = targets.shadow_maps[i];
+    for (uint32_t i = 0; i < shadow_maps.size() && i < shadow_map_count; ++i) {
+      const auto shadow = shadow_targets->shadow_maps[i];
       if (shadow == ImageId{}) {
         continue;
       }
@@ -83,15 +87,17 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
 
     auto& pass = graph.add_pass("mesh_render");
     pass.set_phase(render_phases::kMainOpaque);
-    if (targets.cluster_grid != BufferId{}) {
-      pass.read_buffer(targets.cluster_grid);
-    }
-    if (targets.cluster_indices != BufferId{}) {
-      pass.read_buffer(targets.cluster_indices);
-    }
-    for (const auto buffer : targets.clustered_lights) {
-      if (buffer != BufferId{}) {
-        pass.read_buffer(buffer);
+    if (const auto* clustered_targets = world.try_resource<ClusteredLightTargets>()) {
+      if (clustered_targets->grid != BufferId{}) {
+        pass.read_buffer(clustered_targets->grid);
+      }
+      if (clustered_targets->indices != BufferId{}) {
+        pass.read_buffer(clustered_targets->indices);
+      }
+      for (const auto buffer : clustered_targets->light_buffers) {
+        if (buffer != BufferId{}) {
+          pass.read_buffer(buffer);
+        }
       }
     }
     const ImageId pass_color = actual_samples != SampleCount::e1 ? msaa_color : color_target;

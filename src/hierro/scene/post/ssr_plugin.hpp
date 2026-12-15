@@ -1,14 +1,19 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/types.hpp"
+#include "hierro/render/resource_id.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
 
 namespace hierro {
+
+struct SsrTargets {
+  ImageId raw {};
+  PassId rt_fallback_pass {};
+};
 
 struct SsrTraceSet {};
 

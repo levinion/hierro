@@ -10,10 +10,12 @@
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/lighting_ubo.hpp"
 #include "hierro/scene/internal/pbr_ubo.hpp"
+#include "hierro/scene/internal/scene_markers.hpp"
+#include "hierro/scene/pbr/cluster_light.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/contact_shadows_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -112,12 +114,15 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     }
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
+    auto& gbuffer_targets = world.ensure_resource<GbufferTargets>();
+    const auto* shadow_targets = world.try_resource<ShadowTargets>();
+    const size_t shadow_map_count = shadow_targets ? shadow_targets->shadow_maps.size() : 0u;
     auto* world_ptr = &world;
     std::array<ImageId, 4> shadow_maps {};
     std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
     uint32_t shadow_cascade_count = 0;
-    for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
-      const auto shadow = targets.shadow_maps[i];
+    for (uint32_t i = 0; i < shadow_maps.size() && i < shadow_map_count; ++i) {
+      const auto shadow = shadow_targets->shadow_maps[i];
       if (shadow == ImageId{}) {
         continue;
       }
@@ -136,21 +141,22 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
     }
 
     const bool external_gbuffer =
-      targets.g_albedo != ImageId{} && targets.g_normal != ImageId{}
-      && targets.g_material != ImageId{} && targets.main_depth != ImageId{};
+      gbuffer_targets.albedo != ImageId{} && gbuffer_targets.normal != ImageId{}
+      && gbuffer_targets.material != ImageId{} && targets.main_depth != ImageId{};
 
-    ImageId g_albedo =
-      external_gbuffer ? targets.g_albedo : graph.add_color_target(Format::eR8G8B8A8Unorm);
-    ImageId g_normal =
-      external_gbuffer ? targets.g_normal : graph.add_color_target(Format::eR16G16B16A16F);
-    ImageId g_emissive =
-      external_gbuffer ? targets.g_material : graph.add_color_target(Format::eR16G16B16A16F);
-    ImageId depth = external_gbuffer ? targets.main_depth : graph.add_depth_target(Format::eD32Sfloat);
+    ImageId g_albedo = external_gbuffer ? gbuffer_targets.albedo
+                                        : graph.add_color_target(Format::eR8G8B8A8Unorm);
+    ImageId g_normal = external_gbuffer ? gbuffer_targets.normal
+                                        : graph.add_color_target(Format::eR16G16B16A16F);
+    ImageId g_emissive = external_gbuffer ? gbuffer_targets.material
+                                          : graph.add_color_target(Format::eR16G16B16A16F);
+    ImageId depth =
+      external_gbuffer ? targets.main_depth : graph.add_depth_target(Format::eD32Sfloat);
     targets.hdr_color = color_target;
     targets.main_depth = depth;
-    targets.g_albedo = g_albedo;
-    targets.g_normal = g_normal;
-    targets.g_material = g_emissive;
+    gbuffer_targets.albedo = g_albedo;
+    gbuffer_targets.normal = g_normal;
+    gbuffer_targets.material = g_emissive;
     auto& outputs = world.ensure_resource<RenderOutputs>();
     outputs.scene_color = color_target;
 
@@ -231,17 +237,21 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         }
         GbufferFrame frame { camera.view, camera.proj };
         HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
-        const auto* indirect = world_ptr->try_resource<GpuIndirectDraws>();
-        const bool use_gpu_driven =
-          indirect && indirect->active && indirect->max_draws > 0;
+        const auto* culling = world_ptr->try_resource<scene_internal::GpuCullingState>();
+        const bool use_gpu_driven = culling && culling->created && culling->enabled
+          && culling->active && culling->max_draws > 0;
         if (use_gpu_driven) {
-          const Buffer* commands =
-            phase2 ? indirect->phase2_commands : indirect->phase1_commands;
-          const Buffer* counts =
-            phase2 ? indirect->phase2_counts : indirect->phase1_counts;
+          const auto& scope = phase2 ? culling->main_phase2 : culling->main_phase1;
+          const Buffer* commands = scope.commands.get();
+          const Buffer* counts = scope.counts.get();
           if (!commands || !counts) {
             return hierro::Ok();
           }
+          const uint32_t opaque_command_offset = 0u;
+          const uint32_t mask_command_offset =
+            culling->max_draws * uint32_t(sizeof(DrawIndirectCommand));
+          const uint32_t opaque_count_offset = 0u;
+          const uint32_t mask_count_offset = uint32_t(sizeof(uint32_t));
           const auto record_batch = [&](Pipeline* pipeline, uint32_t command_offset,
                                         uint32_t count_offset) -> hierro::Status {
             if (!pipeline) {
@@ -254,20 +264,20 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
               command_offset,
               *counts,
               count_offset,
-              indirect->max_draws
+              culling->max_draws
             );
             scene_internal::record_gpu_mdi_call(*world_ptr, 1u);
             return hierro::Ok();
           };
           HIERRO_RETURN_IF_ERROR(record_batch(
             phase2 ? gbuffer_phase2_pipeline : gbuffer_pipeline,
-            indirect->opaque_command_offset,
-            indirect->opaque_count_offset
+            opaque_command_offset,
+            opaque_count_offset
           ));
           HIERRO_RETURN_IF_ERROR(record_batch(
             phase2 ? gbuffer_phase2_mask_pipeline : gbuffer_mask_pipeline,
-            indirect->mask_command_offset,
-            indirect->mask_count_offset
+            mask_command_offset,
+            mask_count_offset
           ));
           return hierro::Ok();
         }
@@ -334,16 +344,18 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
 
     auto& lighting = graph.add_pass("deferred_lighting");
     lighting.set_phase(render_phases::kMainOpaque);
-    targets.deferred_lighting_pass = lighting.id();
-    if (targets.cluster_grid != BufferId{}) {
-      lighting.read_buffer(targets.cluster_grid);
-    }
-    if (targets.cluster_indices != BufferId{}) {
-      lighting.read_buffer(targets.cluster_indices);
-    }
-    for (const auto buffer : targets.clustered_lights) {
-      if (buffer != BufferId{}) {
-        lighting.read_buffer(buffer);
+    gbuffer_targets.deferred_lighting_pass = lighting.id();
+    if (const auto* clustered_targets = world.try_resource<ClusteredLightTargets>()) {
+      if (clustered_targets->grid != BufferId{}) {
+        lighting.read_buffer(clustered_targets->grid);
+      }
+      if (clustered_targets->indices != BufferId{}) {
+        lighting.read_buffer(clustered_targets->indices);
+      }
+      for (const auto buffer : clustered_targets->light_buffers) {
+        if (buffer != BufferId{}) {
+          lighting.read_buffer(buffer);
+        }
       }
     }
     lighting.read(g_albedo, g_normal, g_emissive, depth);
@@ -379,11 +391,9 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         SampledImage ao_image {};
         uint32_t ao_flags = 0;
-        const auto* scene_targets = world_ptr->try_resource<SceneTargets>();
-        if (
-          scene_targets && scene_targets->ao_filtered != ImageId{}
-        ) {
-          HIERRO_ASSIGN_OR_RETURN(ao_image, ctx.sampled(scene_targets->ao_filtered));
+        const auto* gtao_targets = world_ptr->try_resource<GtaoTargets>();
+        if (gtao_targets && gtao_targets->ao_filtered != ImageId{}) {
+          HIERRO_ASSIGN_OR_RETURN(ao_image, ctx.sampled(gtao_targets->ao_filtered));
           const auto* settings = camera.entity != entt::null
             ? world_ptr->registry().try_get<AmbientOcclusion>(camera.entity)
             : nullptr;
@@ -399,12 +409,11 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         }
         SampledImage contact_shadow_image {};
         uint32_t contact_shadow_flags = 0;
-        if (
-          scene_targets && scene_targets->contact_shadow != ImageId{}
-        ) {
+        const auto* contact_targets = world_ptr->try_resource<ContactShadowTargets>();
+        if (contact_targets && contact_targets->contact_shadow != ImageId{}) {
           HIERRO_ASSIGN_OR_RETURN(
             contact_shadow_image,
-            ctx.sampled(scene_targets->contact_shadow)
+            ctx.sampled(contact_targets->contact_shadow)
           );
           const auto* settings = camera.entity != entt::null
             ? world_ptr->registry().try_get<ContactShadows>(camera.entity)

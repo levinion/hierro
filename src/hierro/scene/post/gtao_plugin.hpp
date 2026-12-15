@@ -1,13 +1,17 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/types.hpp"
+#include "hierro/render/resource_id.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <string>
 
 namespace hierro {
+
+struct GtaoTargets {
+  ImageId ao_filtered {};
+};
 
 struct AmbientOcclusion {
   bool enabled = true;
@@ -41,6 +45,8 @@ public:
 private:
   GtaoConfig config_;
   uint64_t frame_index_ = 0;
+  PassId pass_ {};
+  PassId blur_pass_ {};
 };
 
 } // namespace hierro

@@ -2,6 +2,7 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/status.hpp"
+#include "hierro/render/resource_id.hpp"
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <memory>
@@ -174,6 +175,7 @@ public:
 private:
   struct State;
   std::unique_ptr<State> state_;
+  PassId pass_ {};
 };
 
 } // namespace hierro

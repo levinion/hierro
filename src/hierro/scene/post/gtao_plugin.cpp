@@ -6,7 +6,9 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
+#include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -140,7 +142,7 @@ hierro::Status GtaoPlugin::build(App& app) {
   app
     .add_system(
       Stage::RenderExtract,
-      [](World& world) -> hierro::Status {
+      [this](World& world) -> hierro::Status {
         auto* render = world.try_resource<RenderDevice>();
         if (!render) {
           return hierro::Ok();
@@ -150,11 +152,10 @@ hierro::Status GtaoPlugin::build(App& app) {
           camera != entt::null ? world.registry().try_get<AmbientOcclusion>(camera) : nullptr;
         const bool enabled = component && component->enabled;
         auto& graph = render->graph();
-        const auto& targets = world.ensure_resource<SceneTargets>();
-        if (auto* pass = graph.pass(targets.gtao_pass)) {
+        if (auto* pass = graph.pass(this->pass_)) {
           pass->set_enabled(enabled);
         }
-        if (auto* blur = graph.pass(targets.gtao_blur_pass)) {
+        if (auto* blur = graph.pass(this->blur_pass_)) {
           blur->set_enabled(enabled);
         }
         return hierro::Ok();
@@ -168,9 +169,11 @@ hierro::Status GtaoPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto& targets = world.ensure_resource<SceneTargets>();
+    auto& gtao_targets = world.ensure_resource<GtaoTargets>();
+    const auto* gbuffer = world.try_resource<GbufferTargets>();
     const auto depth = targets.main_depth;
-    const auto normal = targets.g_normal;
+    const auto normal = gbuffer ? gbuffer->normal : ImageId{};
     if (depth == ImageId{} || normal == ImageId{}) {
       graph.add_diagnostic("gtao skipped: missing deferred depth or normal G-Buffer");
       return hierro::Ok();
@@ -178,14 +181,13 @@ hierro::Status GtaoPlugin::build(App& app) {
     auto* world_ptr = &world;
     const auto raw = graph.add_color_target(this->config_.ao_format);
     const auto filtered = graph.add_color_target(this->config_.ao_format);
-    targets.ao_raw = raw;
-    targets.ao_filtered = filtered;
+    gtao_targets.ao_filtered = filtered;
     graph.set_debug_name(raw, "scene.ao.raw");
     graph.set_debug_name(filtered, "scene.ao.filtered");
 
     auto& ao = graph.add_pass("gtao");
     ao.set_phase(render_phases::kPreLighting);
-    targets.gtao_pass = ao.id();
+    this->pass_ = ao.id();
     ao.read(depth, normal);
     ao.write_color(ColorAttachment { raw, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(ao.attach_pipeline(
@@ -222,7 +224,7 @@ hierro::Status GtaoPlugin::build(App& app) {
 
     auto& blur = graph.add_pass("gtao_blur");
     blur.set_phase(render_phases::kPreLighting);
-    targets.gtao_blur_pass = blur.id();
+    this->blur_pass_ = blur.id();
     blur.after(ao);
     blur.read(raw, depth, normal);
     blur.write_color(ColorAttachment { filtered, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
@@ -266,7 +268,8 @@ hierro::Status GtaoPlugin::build(App& app) {
     ao.set_enabled(false);
     blur.set_enabled(false);
 
-    if (auto* lighting = graph.pass(targets.deferred_lighting_pass); lighting) {
+    auto* lighting = gbuffer ? graph.pass(gbuffer->deferred_lighting_pass) : nullptr;
+    if (lighting) {
       lighting->read(filtered);
     } else {
       graph.add_diagnostic("gtao skipped: deferred_lighting pass not found");

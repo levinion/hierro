@@ -41,7 +41,8 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto& graph = render->graph();
-    auto& targets = world.ensure_resource<SceneTargets>();
+    const auto* shadow_targets = world.try_resource<ShadowTargets>();
+    const size_t shadow_map_count = shadow_targets ? shadow_targets->shadow_maps.size() : 0u;
     auto& secondary_targets = world.ensure_resource<SecondaryCameraTargets>();
     secondary_targets.targets.clear();
     auto& outputs = world.ensure_resource<RenderOutputs>();
@@ -60,8 +61,8 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       std::array<ImageId, 4> shadow_maps {};
       std::array<uint32_t, 4> shadow_resolutions { 2048, 2048, 2048, 2048 };
       uint32_t shadow_count = 0;
-      for (uint32_t i = 0; i < shadow_maps.size() && i < targets.shadow_maps.size(); ++i) {
-        const auto shadow = targets.shadow_maps[i];
+      for (uint32_t i = 0; i < shadow_maps.size() && i < shadow_map_count; ++i) {
+        const auto shadow = shadow_targets->shadow_maps[i];
         if (shadow == ImageId{}) {
           continue;
         }

@@ -1,5 +1,6 @@
 #include "scene_test_support.hpp"
 #include "hierro/scene.hpp"
+#include "hierro/scene/internal/gpu_culling.hpp"
 
 namespace {
 
@@ -320,14 +321,15 @@ hierro::Status run_hiz_culling_two_phase() {
   for (uint32_t frame = 0; frame < 2; ++frame) {
     RETURN_IF_ERROR(app.update());
   }
-  const auto* indirect = world.try_resource<hierro::GpuIndirectDraws>();
-  test::check(indirect && indirect->active, "Hi-Z culling publishes active indirect draws");
+  const auto* culling = world.try_resource<hierro::scene_internal::GpuCullingState>();
+  test::check(culling && culling->active, "Hi-Z culling publishes active indirect draws");
   auto* hiz_render = world.try_resource<hierro::RenderDevice>();
-  const auto& targets = world.resource<hierro::SceneTargets>();
+  const auto& hiz_targets = world.resource<hierro::HiZTargets>();
   test::check(
-    hiz_render && targets.hiz.size() >= 6 && targets.hiz[5] != hierro::ImageId{}
-      && targets.hiz_prev.size() >= 6
-      && targets.hiz_prev[5] != hierro::ImageId{},
+    hiz_render && hiz_targets.levels.size() >= 6
+      && hiz_targets.levels[5] != hierro::ImageId{}
+      && hiz_targets.prev_levels.size() >= 6
+      && hiz_targets.prev_levels[5] != hierro::ImageId{},
     "Hi-Z builds all six pyramid levels"
   );
   const auto& stats = world.resource<hierro::CullingStats>();
@@ -424,8 +426,9 @@ hierro::Status run_hiz_large_projection_culling() {
   for (uint32_t frame = 0; frame < 3; ++frame) {
     RETURN_IF_ERROR(app.update());
   }
-  const auto* indirect = app.world().try_resource<hierro::GpuIndirectDraws>();
-  test::check(indirect && indirect->active, "large-projection Hi-Z publishes indirect draws");
+  const auto* culling =
+    app.world().try_resource<hierro::scene_internal::GpuCullingState>();
+  test::check(culling && culling->active, "large-projection Hi-Z publishes indirect draws");
   test::check(
     app.world().resource<hierro::CullingStats>().occlusion_culled >= 1,
     "Hi-Z culls a 200px occluded object at 1080p instead of abandoning large projections"

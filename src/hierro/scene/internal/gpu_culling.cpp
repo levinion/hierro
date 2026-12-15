@@ -9,8 +9,9 @@
 #include "hierro/scene/culling/occlusion_culling_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
-#include "hierro/scene/render_data.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -89,11 +90,9 @@ void register_gpu_culling_systems(App& app) {
 }
 
 hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets& targets) {
-  auto& indirect = world.ensure_resource<GpuIndirectDraws>();
   world.ensure_resource<CullingStats>();
   auto& info = world.ensure_resource<OcclusionCullingInfo>();
   if (world.has_resource<OcclusionCullingSettings>()) {
-    indirect.active = false;
     return hierro::Ok();
   }
   if (world.has_resource<GpuCullingState>()) {
@@ -245,8 +244,11 @@ hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets&
     false
   ));
 
+  auto* shadow_targets = world.try_resource<ShadowTargets>();
+  const size_t shadow_pass_count =
+    shadow_targets ? shadow_targets->shadow_passes.size() : size_t { 0 };
   const uint32_t shadow_count =
-    static_cast<uint32_t>(std::min<size_t>(targets.shadow_passes.size(), state.shadow.size()));
+    static_cast<uint32_t>(std::min<size_t>(shadow_pass_count, state.shadow.size()));
   state.shadow_cascade_count = shadow_count;
   for (uint32_t cascade = 0; cascade < shadow_count; ++cascade) {
     auto& scope = state.shadow[cascade];
@@ -262,7 +264,7 @@ hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets&
       true,
       false
     ));
-    if (auto* shadow_pass = graph.pass(targets.shadow_passes[cascade]); shadow_pass) {
+    if (auto* shadow_pass = graph.pass(shadow_targets->shadow_passes[cascade]); shadow_pass) {
       shadow_pass->read_buffer(scope.commands_id, scope.counts_id);
       auto* cull = graph.pass(scope.cull_pass);
       if (cull) {
@@ -279,25 +281,6 @@ hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets&
     }
   }
 
-  indirect.phase1_commands = state.main_phase1.commands.get();
-  indirect.phase2_commands = state.main_phase2.commands.get();
-  indirect.phase1_buffer_id = state.main_phase1.commands_id;
-  indirect.phase2_buffer_id = state.main_phase2.commands_id;
-  indirect.phase1_counts = state.main_phase1.counts.get();
-  indirect.phase2_counts = state.main_phase2.counts.get();
-  indirect.phase1_counts_id = state.main_phase1.counts_id;
-  indirect.phase2_counts_id = state.main_phase2.counts_id;
-  indirect.opaque_command_offset = 0;
-  indirect.mask_command_offset = state.max_draws * sizeof(DrawIndirectCommand);
-  indirect.opaque_count_offset = 0;
-  indirect.mask_count_offset = sizeof(uint32_t);
-  indirect.shadow_cascade_count = shadow_count;
-  for (uint32_t cascade = 0; cascade < shadow_count; ++cascade) {
-    indirect.shadow_commands[cascade] = state.shadow[cascade].commands.get();
-    indirect.shadow_counts[cascade] = state.shadow[cascade].counts.get();
-  }
-  indirect.max_draws = state.max_draws;
-  indirect.active = false;
   return hierro::Ok();
 }
 
@@ -461,12 +444,8 @@ hierro::Status update_gpu_culling(World& world) {
   }
   state->frame_mdi_calls = 0;
   state->active = false;
-  auto* indirect = world.try_resource<GpuIndirectDraws>();
   auto* draws = world.try_resource<FrameDraws>();
   auto* camera = world.try_resource<FrameCamera>();
-  if (!indirect) {
-    return hierro::Ok();
-  }
   if (state->hiz_available) {
     const auto* hiz_settings = world.try_resource<HiZCullingSettings>();
     state->hiz_active =
@@ -478,7 +457,6 @@ hierro::Status update_gpu_culling(World& world) {
     state->hiz_active = false;
   }
   if (!draws || !camera || !camera->valid || !state->objects) {
-    indirect->active = false;
     return hierro::Ok();
   }
   const uint32_t count = std::min<uint32_t>(
@@ -536,21 +514,6 @@ hierro::Status update_gpu_culling(World& world) {
     );
   }
   state->active = count > 0;
-  indirect->active = state->active;
-  indirect->max_draws = state->max_draws;
-  indirect->shadow_cascade_count = state->shadow_cascade_count;
-  indirect->phase1_commands = state->main_phase1.commands.get();
-  indirect->phase2_commands = state->main_phase2.commands.get();
-  indirect->phase1_counts = state->main_phase1.counts.get();
-  indirect->phase2_counts = state->main_phase2.counts.get();
-  indirect->opaque_command_offset = 0;
-  indirect->mask_command_offset = state->max_draws * sizeof(DrawIndirectCommand);
-  indirect->opaque_count_offset = 0;
-  indirect->mask_count_offset = sizeof(uint32_t);
-  for (uint32_t cascade = 0; cascade < state->shadow_cascade_count; ++cascade) {
-    indirect->shadow_commands[cascade] = state->shadow[cascade].commands.get();
-    indirect->shadow_counts[cascade] = state->shadow[cascade].counts.get();
-  }
   return hierro::Ok();
 }
 

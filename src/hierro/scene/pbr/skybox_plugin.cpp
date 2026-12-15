@@ -1,5 +1,4 @@
 #include "hierro/scene/pbr/skybox_plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/render/context.hpp"

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "hierro/core/plugin.hpp"
-#include "hierro/scene/render_data.hpp"
 #include "hierro/render/resource_id.hpp"
 #include <cstdint>
 #include <filesystem>

@@ -33,6 +33,9 @@ public:
   // Looks up a pass by stable graph-assigned id.
   Pass* pass(PassId id);
   const Pass* pass(PassId id) const;
+  // Looks up a pass by its stable name; returns nullptr when absent.
+  Pass* find_pass(std::string_view name);
+  const Pass* find_pass(std::string_view name) const;
   // Hardware vkCmdCopyImage pass. Source and destination must have matching
   // format and extent; both must support transfer usage.
   Pass& add_copy_pass(std::string name, ImageId src, ImageId dst);
