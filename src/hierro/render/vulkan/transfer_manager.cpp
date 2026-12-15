@@ -900,9 +900,17 @@ TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderG
     })
   );
 
-  for (auto& [id, entry] : RenderGraphInternal::get(graph).registered_) {
+  auto& graph_impl = RenderGraphInternal::get(graph);
+  for (size_t index = 1; index < graph_impl.registered_.size(); ++index) {
+    if (!graph_impl.registered_[index]) {
+      continue;
+    }
+    auto& entry = *graph_impl.registered_[index];
     if (entry.texture && uploaded_textures.contains(entry.texture)) {
-      RenderGraphInternal::get(graph).current_image_states_[id] = {
+      if (index >= graph_impl.current_image_states_.size()) {
+        graph_impl.current_image_states_.resize(index + 1);
+      }
+      graph_impl.current_image_states_[index] = {
         vk::PipelineStageFlagBits2::eAllCommands,
         vk::AccessFlagBits2::eShaderRead,
         vk::ImageLayout::eShaderReadOnlyOptimal,
@@ -1131,11 +1139,11 @@ hierro::Status TransferManager::readback_region(
         vk::AccessFlagBits2::eTransferRead,
         vk::ImageLayout::eTransferSrcOptimal,
       };
-      auto state_it = RenderGraphInternal::get(graph).current_image_states_.find(id);
-      RenderGraph::Impl::ImageTracingState current =
-        state_it == RenderGraphInternal::get(graph).current_image_states_.end()
-          ? RenderGraph::Impl::ImageTracingState {}
-          : state_it->second;
+      auto& states = RenderGraphInternal::get(graph).current_image_states_;
+      if (id.id >= states.size()) {
+        states.resize(id.id + 1);
+      }
+      RenderGraph::Impl::ImageTracingState current = states[id.id];
       if (
         auto barrier = RenderGraph::Impl::transition_barrier(
           current,
@@ -1167,7 +1175,11 @@ hierro::Status TransferManager::readback_region(
       return hierro::Ok();
     })
   );
-  RenderGraphInternal::get(graph).current_image_states_[id] = {
+  auto& readback_states = RenderGraphInternal::get(graph).current_image_states_;
+  if (id.id >= readback_states.size()) {
+    readback_states.resize(id.id + 1);
+  }
+  readback_states[id.id] = {
     vk::PipelineStageFlagBits2::eTransfer,
     vk::AccessFlagBits2::eTransferRead,
     vk::ImageLayout::eTransferSrcOptimal,
@@ -1364,11 +1376,11 @@ TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& grap
         if (!barrier_ids.insert(copy.id).second) {
           continue; // Multiple output planes can read the same image; barrier it once.
         }
-        auto state_it = RenderGraphInternal::get(graph).current_image_states_.find(copy.id);
-        RenderGraph::Impl::ImageTracingState current =
-          state_it == RenderGraphInternal::get(graph).current_image_states_.end()
-          ? RenderGraph::Impl::ImageTracingState {}
-          : state_it->second;
+        auto& states = RenderGraphInternal::get(graph).current_image_states_;
+        if (copy.id.id >= states.size()) {
+          states.resize(copy.id.id + 1);
+        }
+        RenderGraph::Impl::ImageTracingState current = states[copy.id.id];
         if (
           auto barrier = RenderGraph::Impl::transition_barrier(
             current,
@@ -1404,8 +1416,12 @@ TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& grap
       return hierro::Ok();
     })
   );
+  auto& copy_states = RenderGraphInternal::get(graph).current_image_states_;
   for (auto& copy : copies) {
-    RenderGraphInternal::get(graph).current_image_states_[copy.id] = {
+    if (copy.id.id >= copy_states.size()) {
+      copy_states.resize(copy.id.id + 1);
+    }
+    copy_states[copy.id.id] = {
       vk::PipelineStageFlagBits2::eTransfer,
       vk::AccessFlagBits2::eTransferRead,
       vk::ImageLayout::eTransferSrcOptimal,

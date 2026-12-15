@@ -5,7 +5,7 @@
 #include "hierro/render/pipeline.hpp"
 #include "hierro/render/render_graph.hpp"
 #include "hierro/render/resource_id.hpp"
-#include "hierro/render/snapshot.hpp"
+#include "hierro/render/readback.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/core/function.hpp"
 #include "hierro/core/handle.hpp"
@@ -26,7 +26,7 @@ namespace hierro {
 constexpr int MAX_FRAMES_IN_FLIGHT = 3;
 
 // Latest completed GPU-frame occlusion query results. Backend-free.
-struct OcclusionQuerySnapshot {
+struct OcclusionQueryResults {
   uint64_t generation = 0;
   std::vector<uint64_t> samples;
   std::vector<uint8_t> available;
@@ -83,7 +83,7 @@ public:
   // for idle and recreates the pools.
   hierro::Status enable_occlusion_queries(uint32_t capacity);
   uint32_t occlusion_query_capacity() const;
-  const OcclusionQuerySnapshot& occlusion_results() const;
+  const OcclusionQueryResults& occlusion_results() const;
   uint64_t current_occlusion_generation() const;
   bool gpu_timings_supported() const;
   const std::vector<PassTiming>& pass_timings() const;
@@ -128,7 +128,7 @@ public:
   template<typename T>
   hierro::StatusOr<std::vector<std::vector<T>>> readback_all(std::span<const ImageId> ids);
   // readback() + extent. Does NOT render.
-  hierro::StatusOr<Snapshot> snapshot(ImageId id);
+  hierro::StatusOr<ReadbackImage> readback_image(ImageId id);
   // Copies a sub-rectangle of `id` directly into caller-owned memory without
   // intermediate vector allocation. `dst_stride == 0` means tightly packed.
   // A zero-area region is a no-op and returns Ok. Does NOT render.

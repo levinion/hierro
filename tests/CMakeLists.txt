@@ -29,9 +29,6 @@ function(hierro_test_shader name)
     return()
   endif()
   set(_files "${HIERRO_ROOT_DIR}/dist/shaders/${name}.spv")
-  if(EXISTS "${HIERRO_ROOT_DIR}/dist/shaders/${name}.bindless.spv")
-    list(APPEND _files "${HIERRO_ROOT_DIR}/dist/shaders/${name}.bindless.spv")
-  endif()
   add_custom_target(hierro_shader_${name}
     COMMAND ${CMAKE_COMMAND} -E make_directory "${HIERRO_TEST_SHADER_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_files} "${HIERRO_TEST_SHADER_DIR}/"
@@ -72,8 +69,6 @@ endforeach()
 hierro_test_shader(ray_query
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_query.slang
   ENTRIES compMain
-  NO_BINDLESS
-  NO_DESCRIPTOR_HEAP
   EXTRA_FLAGS -capability spvRayQueryKHR)
 
 hierro_test_shader(cubemap_test
@@ -128,7 +123,7 @@ hierro_register_test(hierro_test_status_macros)
 add_executable(hierro_test_render
   test_render_main.cpp
   test_staging.cpp
-  test_snapshot.cpp
+  test_readback.cpp
   test_compute.cpp
   test_graphics.cpp
   test_graph.cpp
@@ -178,8 +173,7 @@ if(HIERRO_BUILD_UI)
   hierro_stage_test_shaders(hierro_stage_ui_test_shaders
     TARGETS hierro_shader_hierro_ui_blur
     FILES
-      ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.bindless.spv)
+      ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.spv)
   add_dependencies(hierro_test_ui hierro_stage_ui_test_shaders)
 endif()
 
@@ -197,11 +191,8 @@ if(HIERRO_BUILD_SCENE2D)
       hierro_shader_hierro_post_2d
     FILES
       ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_sprite_2d.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_2d.bindless.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.bindless.spv)
+      ${CMAKE_BINARY_DIR}/shaders/hierro_post_2d.spv)
   add_dependencies(hierro_test_scene2d hierro_stage_scene2d_test_shaders)
 endif()
 
@@ -214,65 +205,35 @@ endif()
 if(TARGET hierro::app)
   set(HIERRO_SCENE_TEST_SHADERS
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_mesh.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_unlit.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_unlit.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_cluster_cull.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_cluster_cull.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_rt_fallback_sw.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_rt_fallback_sw.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_rt_fallback_sw.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_rt_fallback_sw.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_shadow.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_occlusion.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_3d.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_gizmo_3d.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz_cull.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz_cull.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_trace.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_trace.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_denoise.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_denoise.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_composite.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_composite.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_trace.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_trace.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_denoise.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_denoise.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_composite.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_composite.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_sw.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_sw.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_copy.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_copy.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_bloom.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_tonemap.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gbuffer.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao_blur.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_gtao_blur.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_contact_shadows.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_contact_shadows.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_deferred_lighting.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_taa.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_particle3d.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_particle3d.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ribbon3d.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ribbon3d.bindless.spv
     ${CMAKE_BINARY_DIR}/shaders/cubemap_seam_test.spv
-    ${CMAKE_BINARY_DIR}/shaders/cubemap_seam_test.bindless.spv
   )
 
   set(HIERRO_SCENE_TEST_SHADER_TARGETS

@@ -7,7 +7,9 @@
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/acceleration_structure.hpp"
+#include <array>
 #include <limits>
+#include <vector>
 
 namespace hierro {
 namespace {
@@ -45,6 +47,26 @@ namespace {
       return hierro::ResourceExhausted("descriptor heap exceeds device maximum heap size");
     }
     return total;
+  }
+
+  vk::DescriptorSetAndBindingMappingEXT heap_mapping(
+    uint32_t binding,
+    vk::SpirvResourceTypeFlagBitsEXT resource,
+    uint32_t stride
+  ) {
+    return vk::DescriptorSetAndBindingMappingEXT()
+      .setDescriptorSet(0)
+      .setFirstBinding(binding)
+      .setBindingCount(1)
+      .setResourceMask(vk::SpirvResourceTypeFlagsEXT(resource))
+      .setSource(vk::DescriptorMappingSourceEXT::eHeapWithConstantOffset)
+      .setSourceData(
+        vk::DescriptorMappingSourceDataEXT(
+          vk::DescriptorMappingSourceConstantOffsetEXT()
+            .setHeapOffset(0)
+            .setHeapArrayStride(stride)
+        )
+      );
   }
 
   class DescriptorHeapBackend final: public DescriptorBackend {
@@ -106,6 +128,8 @@ namespace {
     std::unique_ptr<BufferInternal> sampler_heap_buffer_;
     uint32_t sampler_index_ = 0;
     DescriptorSlotPool resource_slots_;
+    std::array<vk::DescriptorSetAndBindingMappingEXT, 4> mappings_ {};
+    uint32_t mapping_count_ = 0;
   };
 
   hierro::Status DescriptorHeapBackend::init() {
@@ -187,6 +211,30 @@ namespace {
       this->sampler_heap_range_size_,
       "heap:sampler"
     ));
+    this->mappings_[0] = heap_mapping(
+      0,
+      vk::SpirvResourceTypeFlagBitsEXT::eSampledImage,
+      static_cast<uint32_t>(this->properties_.imageDescriptorSize)
+    );
+    this->mappings_[1] = heap_mapping(
+      1,
+      vk::SpirvResourceTypeFlagBitsEXT::eReadWriteImage,
+      static_cast<uint32_t>(this->properties_.imageDescriptorSize)
+    );
+    this->mappings_[2] = heap_mapping(
+      2,
+      vk::SpirvResourceTypeFlagBitsEXT::eSampler,
+      static_cast<uint32_t>(this->properties_.samplerDescriptorSize)
+    );
+    this->mapping_count_ = 3;
+    if (this->gpu_->device->ray_query_enabled) {
+      this->mappings_[3] = heap_mapping(
+        3,
+        vk::SpirvResourceTypeFlagBitsEXT::eAccelerationStructure,
+        static_cast<uint32_t>(this->properties_.imageDescriptorSize)
+      );
+      this->mapping_count_ = 4;
+    }
     hierro::log::debug(
       "render",
       "DescriptorHeapBackend: imageSize={} samplerSize={} resHeap={} sampHeap={}",
@@ -248,10 +296,14 @@ namespace {
     vk::ShaderModule shader_module,
     const char* entry_point
   ) const {
+    auto mapping_info = vk::ShaderDescriptorSetAndBindingMappingInfoEXT()
+                          .setMappingCount(this->mapping_count_)
+                          .setPMappings(this->mappings_.data());
     auto stage = vk::PipelineShaderStageCreateInfo()
                    .setStage(vk::ShaderStageFlagBits::eCompute)
                    .setModule(shader_module)
-                   .setPName(entry_point);
+                   .setPName(entry_point)
+                   .setPNext(&mapping_info);
     auto compute_info = vk::ComputePipelineCreateInfo().setStage(stage).setLayout(nullptr);
     auto flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(
       vk::PipelineCreateFlagBits2KHR::eDescriptorHeapEXT
@@ -269,7 +321,22 @@ namespace {
     vk::GraphicsPipelineCreateInfo base_info,
     const vk::PipelineRenderingCreateInfo& rendering_info
   ) const {
-    auto pipeline_info = base_info.setLayout(nullptr);
+    std::vector<vk::PipelineShaderStageCreateInfo> stages;
+    if (base_info.stageCount != 0 && base_info.pStages != nullptr) {
+      stages.assign(base_info.pStages, base_info.pStages + base_info.stageCount);
+    }
+    std::vector<vk::ShaderDescriptorSetAndBindingMappingInfoEXT> mapping_infos(stages.size());
+    for (size_t i = 0; i < stages.size(); ++i) {
+      mapping_infos[i]
+        .setPNext(stages[i].pNext)
+        .setMappingCount(this->mapping_count_)
+        .setPMappings(this->mappings_.data());
+      stages[i].pNext = &mapping_infos[i];
+    }
+    auto pipeline_info = base_info
+                           .setStageCount(static_cast<uint32_t>(stages.size()))
+                           .setPStages(stages.empty() ? nullptr : stages.data())
+                           .setLayout(nullptr);
     auto flags2 = vk::PipelineCreateFlags2CreateInfoKHR().setFlags(
       vk::PipelineCreateFlagBits2KHR::eDescriptorHeapEXT
     );

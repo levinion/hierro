@@ -11,7 +11,7 @@ std::unique_ptr<RenderContext> RenderContextInternal::create(
   vk::raii::CommandBuffer& command_buffer,
   Renderer& renderer,
   hierro::Extent2D extent,
-  std::unordered_map<ImageId, Image*>& images,
+  std::span<Image*> images,
   hierro::Format target_format,
   hierro::Rect2D render_area,
   hierro::SampleCount target_samples
@@ -20,7 +20,7 @@ std::unique_ptr<RenderContext> RenderContextInternal::create(
   impl->cmd = &command_buffer;
   impl->renderer = &renderer;
   impl->extent = extent;
-  impl->images = &images;
+  impl->images = images;
   impl->target_format = target_format;
   impl->render_area = render_area;
   impl->target_samples = target_samples;
@@ -37,11 +37,10 @@ const RenderContext::Impl& RenderContextInternal::get(const RenderContext& conte
 
 hierro::StatusOr<Image*> RenderContextInternal::get_image(RenderContext& context, ImageId id) {
   auto& impl = *context.impl_;
-  auto it = impl.images->find(id);
-  if (it == impl.images->end()) {
+  if (id.id >= impl.images.size() || impl.images[id.id] == nullptr) {
     return hierro::NotFound("cannot find image " + std::to_string(id.id));
   }
-  return it->second;
+  return impl.images[id.id];
 }
 
 RenderContext::RenderContext(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}

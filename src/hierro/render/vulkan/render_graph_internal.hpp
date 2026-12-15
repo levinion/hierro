@@ -4,13 +4,12 @@
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/render_graph.hpp"
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
+#include <utility>
 #include <vector>
 #include <vulkan/vulkan.hpp>
 
@@ -53,10 +52,10 @@ struct RenderGraph::Impl {
     std::vector<PassPlan> passes;
     std::optional<vk::ImageMemoryBarrier2> present_barrier;
     std::optional<vk::ImageMemoryBarrier2> swapchain_acquire_barrier;
-    std::unordered_map<ImageId, ImageTracingState> next_image_states;
-    std::unordered_map<BufferId, BufferTracingState> next_buffer_states;
-    std::map<vk::Image, ImageTracingState> next_swapchain_states;
-    std::unordered_set<ImageId> next_initialized_images;
+    std::vector<ImageTracingState> next_image_states;
+    std::vector<BufferTracingState> next_buffer_states;
+    std::vector<std::pair<vk::Image, ImageTracingState>> next_swapchain_states;
+    std::vector<uint8_t> next_initialized_images;
   };
 
   struct RegisteredImage {
@@ -127,11 +126,11 @@ struct RenderGraph::Impl {
     const std::function<hierro::Status(vk::CommandBuffer)>& pre_record = {},
     const std::function<hierro::Status(vk::CommandBuffer)>& post_record = {}
   );
-  hierro::StatusOr<FramePlan>
+  hierro::Status
   build_frame_plan(Image* swapchain_image, const RenderGraphExternalTarget* external = nullptr);
   hierro::StatusOr<hierro::Extent2D> resolve_pass_extent(
     const Pass& pass,
-    const std::unordered_map<ImageId, Image*>& table,
+    std::span<Image*> table,
     hierro::Extent2D fallback
   ) const;
 
@@ -153,16 +152,22 @@ struct RenderGraph::Impl {
   std::vector<std::unique_ptr<Pass>> passes_;
   std::vector<Pass*> scheduled_passes_;
   bool schedule_dirty_ = true;
-  std::unordered_map<ImageId, RegisteredImage> registered_;
+  std::vector<std::optional<RegisteredImage>> registered_;
   uint32_t next_image_id_ = 1;
-  std::unordered_map<ImageId, ImageTracingState> current_image_states_;
-  std::map<vk::Image, ImageTracingState> swapchain_states_;
-  std::unordered_set<ImageId> initialized_images_;
-  std::unordered_map<BufferId, RegisteredBuffer> registered_buffers_;
+  std::vector<ImageTracingState> current_image_states_;
+  std::vector<std::pair<vk::Image, ImageTracingState>> swapchain_states_;
+  std::vector<uint8_t> initialized_images_;
+  std::vector<std::optional<RegisteredBuffer>> registered_buffers_;
   uint32_t next_buffer_id_ = 1;
-  std::unordered_map<BufferId, BufferTracingState> current_buffer_states_;
-  std::unordered_set<ImageId> exported_images_;
-  std::unordered_set<BufferId> exported_buffers_;
+  std::vector<BufferTracingState> current_buffer_states_;
+  std::vector<uint8_t> exported_images_;
+  std::vector<uint8_t> exported_buffers_;
+  std::vector<uint8_t> active_initialized_scratch_;
+  std::vector<ImageId> resolve_targets_scratch_;
+  std::vector<std::pair<ImageId, ImageTracingState>> expected_images_scratch_;
+  std::vector<std::pair<BufferId, BufferTracingState>> expected_buffers_scratch_;
+  FramePlan frame_plan_;
+  std::vector<Image*> image_table_;
   std::vector<std::string> diagnostics_;
   std::vector<RenderGraph::PassInfo> pass_infos_;
 

@@ -17,7 +17,8 @@
 namespace hierro {
 
 bool RenderGraph::Impl::is_initialized(ImageId id) const {
-  return this->initialized_images_.contains(id);
+  return id != INVALID_IMAGE_ID && id.id < this->initialized_images_.size()
+    && this->initialized_images_[id.id] != 0;
 }
 
 Pass* RenderGraph::Impl::pass(PassId id) {
@@ -43,24 +44,34 @@ Pass& RenderGraph::Impl::add_pass(std::string name) {
 }
 
 RenderGraph::Impl::RegisteredImage* RenderGraph::Impl::find(ImageId id) {
-  auto it = this->registered_.find(id);
-  return it == this->registered_.end() ? nullptr : &it->second;
+  if (id == INVALID_IMAGE_ID || id.id >= this->registered_.size() || !this->registered_[id.id]) {
+    return nullptr;
+  }
+  return &*this->registered_[id.id];
 }
 
 const RenderGraph::Impl::RegisteredImage* RenderGraph::Impl::find(ImageId id) const {
-  auto it = this->registered_.find(id);
-  return it == this->registered_.end() ? nullptr : &it->second;
+  if (id == INVALID_IMAGE_ID || id.id >= this->registered_.size() || !this->registered_[id.id]) {
+    return nullptr;
+  }
+  return &*this->registered_[id.id];
 }
 
 RenderGraph::Impl::RegisteredBuffer* RenderGraph::Impl::buffer_entry(BufferId id) {
-  auto it = this->registered_buffers_.find(id);
-  return it == this->registered_buffers_.end() ? nullptr : &it->second;
+  if (id == INVALID_BUFFER_ID || id.id >= this->registered_buffers_.size()
+      || !this->registered_buffers_[id.id]) {
+    return nullptr;
+  }
+  return &*this->registered_buffers_[id.id];
 }
 
 const RenderGraph::Impl::RegisteredBuffer*
 RenderGraph::Impl::buffer_entry(BufferId id) const {
-  auto it = this->registered_buffers_.find(id);
-  return it == this->registered_buffers_.end() ? nullptr : &it->second;
+  if (id == INVALID_BUFFER_ID || id.id >= this->registered_buffers_.size()
+      || !this->registered_buffers_[id.id]) {
+    return nullptr;
+  }
+  return &*this->registered_buffers_[id.id];
 }
 
 Image* RenderGraph::Impl::image_of(ImageId id) {
@@ -101,7 +112,11 @@ ImageId RenderGraph::Impl::register_owned(vk::ImageCreateInfo info) {
   RegisteredImage entry;
   entry.name = "target" + std::to_string(id.id);
   entry.info = info;
-  this->registered_.emplace(id, std::move(entry));
+  this->registered_.resize(id.id + 1);
+  this->current_image_states_.resize(id.id + 1);
+  this->initialized_images_.resize(id.id + 1, 0);
+  this->exported_images_.resize(id.id + 1, 0);
+  this->registered_[id.id] = std::move(entry);
   return id;
 }
 
@@ -132,10 +147,13 @@ void RenderGraph::Impl::set_debug_name(BufferId id, std::string_view name) {
 std::vector<RenderGraph::DebugImageEntry> RenderGraph::Impl::debug_images() const {
   std::vector<RenderGraph::DebugImageEntry> result;
   result.reserve(this->registered_.size());
-  for (const auto& [id, entry] : this->registered_) {
-    if (!entry.name.empty()) {
-      result.push_back(RenderGraph::DebugImageEntry { entry.name, id });
+  for (size_t i = 1; i < this->registered_.size(); ++i) {
+    if (!this->registered_[i] || this->registered_[i]->name.empty()) {
+      continue;
     }
+    result.push_back(
+      RenderGraph::DebugImageEntry { this->registered_[i]->name, ImageId { static_cast<uint32_t>(i) } }
+    );
   }
   std::sort(
     result.begin(),
@@ -162,7 +180,12 @@ ImageId RenderGraph::Impl::add_texture(std::string_view name, Texture& texture) 
     vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
     vk::ImageLayout::eShaderReadOnlyOptimal,
   };
-  this->registered_.emplace(id, std::move(entry));
+  this->registered_.resize(id.id + 1);
+  this->current_image_states_.resize(id.id + 1);
+  this->current_image_states_[id.id] = entry.initial_state.value_or(ImageTracingState {});
+  this->initialized_images_.resize(id.id + 1, 0);
+  this->exported_images_.resize(id.id + 1, 0);
+  this->registered_[id.id] = std::move(entry);
   return id;
 }
 
@@ -198,7 +221,7 @@ ImageId RenderGraph::Impl::add_color_target(Format format) {
 ImageId RenderGraph::Impl::add_color_target(Format format, hierro::Extent2D extent) {
   ImageId id = this->add_color_target(format);
   if (extent.width != 0 && extent.height != 0) {
-    auto& target = this->registered_.at(id);
+    auto& target = (*this->registered_.at(id.id));
     target.info.setExtent({ extent.width, extent.height, 1 });
     target.fixed_extent = true;
   }
@@ -207,7 +230,7 @@ ImageId RenderGraph::Impl::add_color_target(Format format, hierro::Extent2D exte
 
 ImageId RenderGraph::Impl::add_color_target(Format format, SampleCount samples) {
   ImageId id = this->add_color_target(format);
-  auto& target = this->registered_.at(id);
+  auto& target = (*this->registered_.at(id.id));
   target.samples = RendererInternal::gpu(*this->renderer_).clamp_sample_count(samples);
   target.info.setSamples(to_vk(target.samples));
   return id;
@@ -215,7 +238,7 @@ ImageId RenderGraph::Impl::add_color_target(Format format, SampleCount samples) 
 
 ImageId RenderGraph::Impl::add_depth_target(Format format, SampleCount samples) {
   ImageId id = this->add_depth_target(format);
-  auto& target = this->registered_.at(id);
+  auto& target = (*this->registered_.at(id.id));
   target.samples = RendererInternal::gpu(*this->renderer_).clamp_sample_count(samples);
   target.info.setSamples(to_vk(target.samples));
   return id;
@@ -223,7 +246,7 @@ ImageId RenderGraph::Impl::add_depth_target(Format format, SampleCount samples) 
 
 ImageId RenderGraph::Impl::add_color_target_scaled(Format format, uint32_t divisor) {
   ImageId id = this->add_color_target(format);
-  auto& target = this->registered_.at(id);
+  auto& target = (*this->registered_.at(id.id));
   target.extent_divisor = divisor == 0 ? 1u : divisor;
   const auto base = this->renderer_->get_extent();
   target.info.setExtent(
@@ -250,7 +273,7 @@ ImageId RenderGraph::Impl::add_storage_target(Format format) {
 
 ImageId RenderGraph::Impl::add_storage_target_scaled(Format format, uint32_t divisor) {
   ImageId id = this->add_storage_target(format);
-  auto& target = this->registered_.at(id);
+  auto& target = (*this->registered_.at(id.id));
   target.extent_divisor = divisor == 0 ? 1u : divisor;
   const auto base = this->renderer_->get_extent();
   target.info.setExtent(
@@ -266,7 +289,7 @@ ImageId RenderGraph::Impl::add_storage_target_scaled(Format format, uint32_t div
 ImageId RenderGraph::Impl::add_storage_target(Format format, hierro::Extent2D extent) {
   ImageId id = this->add_storage_target(format);
   if (extent.width != 0 && extent.height != 0) {
-    auto& target = this->registered_.at(id);
+    auto& target = (*this->registered_.at(id.id));
     target.info.setExtent({ extent.width, extent.height, 1 });
     target.fixed_extent = true;
   }
@@ -283,7 +306,7 @@ ImageId RenderGraph::Impl::add_depth_target(Format format) {
 ImageId RenderGraph::Impl::add_depth_target(Format format, hierro::Extent2D extent) {
   ImageId id = this->add_depth_target(format);
   if (extent.width != 0 && extent.height != 0) {
-    auto& target = this->registered_.at(id);
+    auto& target = (*this->registered_.at(id.id));
     target.info.setExtent({ extent.width, extent.height, 1 });
     target.fixed_extent = true;
   }
@@ -299,7 +322,11 @@ BufferId RenderGraph::Impl::add_buffer(std::string_view name, Buffer& buffer) {
     entry.buffer = internal->buffer;
     entry.size = internal->size();
   }
-  this->registered_buffers_.emplace(id, std::move(entry));
+  this->registered_buffers_.resize(id.id + 1);
+  this->current_buffer_states_.resize(id.id + 1);
+  this->current_buffer_states_[id.id] = entry.initial_state;
+  this->exported_buffers_.resize(id.id + 1, 0);
+  this->registered_buffers_[id.id] = std::move(entry);
   this->invalidate_schedule();
   return id;
 }
@@ -332,12 +359,16 @@ std::optional<hierro::Extent2D> RenderGraph::Impl::image_extent(ImageId id) cons
 }
 
 void RenderGraph::Impl::export_image(ImageId id) {
-  this->exported_images_.insert(id);
+  if (id != INVALID_IMAGE_ID && id.id < this->exported_images_.size()) {
+    this->exported_images_[id.id] = 1;
+  }
   this->invalidate_schedule();
 }
 
 void RenderGraph::Impl::export_buffer(BufferId id) {
-  this->exported_buffers_.insert(id);
+  if (id != INVALID_BUFFER_ID && id.id < this->exported_buffers_.size()) {
+    this->exported_buffers_[id.id] = 1;
+  }
   this->invalidate_schedule();
 }
 

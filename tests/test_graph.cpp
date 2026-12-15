@@ -466,22 +466,22 @@ hierro::Status run_scaled_targets() {
     );
 
   RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto half_snapshot, renderer->snapshot(half));
-  ASSIGN_OR_RETURN(auto eighth_snapshot, renderer->snapshot(eighth));
+  ASSIGN_OR_RETURN(auto half_readback, renderer->readback_image(half));
+  ASSIGN_OR_RETURN(auto eighth_readback, renderer->readback_image(eighth));
   test::check(
-    half_snapshot.width == 32 && half_snapshot.height == 32,
+    half_readback.width == 32 && half_readback.height == 32,
     "scaled target divides the dynamic extent"
   );
   test::check(
-    eighth_snapshot.width == 8 && eighth_snapshot.height == 8,
+    eighth_readback.width == 8 && eighth_readback.height == 8,
     "scaled target supports larger divisors"
   );
 
   RETURN_IF_ERROR(renderer->resize_headless({ 8, 8 }));
   RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto min_snapshot, renderer->snapshot(eighth));
+  ASSIGN_OR_RETURN(auto min_readback, renderer->readback_image(eighth));
   test::check(
-    min_snapshot.width == 1 && min_snapshot.height == 1,
+    min_readback.width == 1 && min_readback.height == 1,
     "scaled targets clamp to at least one pixel"
   );
   return hierro::Ok();

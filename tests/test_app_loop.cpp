@@ -55,8 +55,8 @@ hierro::Status run() {
       break;
     }
     const auto& state = app.world().resource<LoopState>();
-    auto snapshot = render->get_renderer().snapshot(state.color);
-    if (!snapshot.has_value() || snapshot->pixels.size() != 32 * 32 * 4) {
+    auto readback = render->get_renderer().readback_image(state.color);
+    if (!readback.has_value() || readback->pixels.size() != 32 * 32 * 4) {
       frames_ok = false;
       break;
     }

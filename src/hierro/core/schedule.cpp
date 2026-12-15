@@ -305,7 +305,9 @@ hierro::Status Schedule::run_stage(Stage stage, World& world) {
 
 hierro::Status Schedule::run_schedule(ScheduleId id, World& world) {
   HIERRO_RETURN_IF_ERROR(this->compile());
-  return this->run_compiled(id, world);
+  const auto status = this->run_compiled(id, world);
+  world.advance_change_tick();
+  return status;
 }
 
 hierro::Status Schedule::run_frame(World& world) {
@@ -336,6 +338,7 @@ hierro::Status Schedule::run_frame(World& world) {
     }
     HIERRO_RETURN_IF_ERROR(this->run_compiled(id, world));
   }
+  world.advance_change_tick();
   return hierro::Ok();
 }
 

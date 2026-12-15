@@ -234,12 +234,12 @@ hierro::Status run_pbr_materials() {
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
 
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   uint32_t red_pixels = 0;
   uint32_t blue_pixels = 0;
-  for (size_t i = 0; i < snapshot.pixels.size(); i += 4) {
-    const auto r = snapshot.pixels[i + 0];
-    const auto b = snapshot.pixels[i + 2];
+  for (size_t i = 0; i < readback.pixels.size(); i += 4) {
+    const auto r = readback.pixels[i + 0];
+    const auto b = readback.pixels[i + 2];
     if (r > 50 && r > b + 20) {
       ++red_pixels;
     }
@@ -303,12 +303,12 @@ hierro::Status run_custom_material() {
     extracted.items.size() == 1,
     "MaterialPlugin extraction skips hidden and non-matching RenderLayers meshes"
   );
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   uint32_t red_pixels = 0;
-  for (size_t i = 0; i + 3 < snapshot.pixels.size(); i += 4) {
+  for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
     if (
-      snapshot.pixels[i] > 40 && snapshot.pixels[i] > snapshot.pixels[i + 1] + 10
-      && snapshot.pixels[i] > snapshot.pixels[i + 2] + 10
+      readback.pixels[i] > 40 && readback.pixels[i] > readback.pixels[i + 1] + 10
+      && readback.pixels[i] > readback.pixels[i + 2] + 10
     ) {
       ++red_pixels;
     }
@@ -605,13 +605,13 @@ hierro::Status run_shadow_map_layers(uint32_t cascade_count) {
   app.add_system(hierro::Stage::Startup, setup_shadow_scene);
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto shadowed, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto shadowed, render->get_renderer().readback_image(color));
 
   app.world().registry().view<hierro::DirectionalLight>().each([](hierro::DirectionalLight& light) {
     light.cast_shadows = false;
   });
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto lit, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto lit, render->get_renderer().readback_image(color));
 
   int max_drop = 0;
   size_t lit_pixels = 0;
@@ -654,9 +654,9 @@ hierro::Status run_forward_pbr_plugin() {
     app.world().registry().all_of<hierro::GlobalTransform>(state.entity),
     "world.spawn(Transform, MeshRenderer) auto-completes GlobalTransform"
   );
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
-  const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
-    return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  const auto pixel = [&readback](uint32_t x, uint32_t y, uint32_t channel) {
+    return readback.pixels[(size_t(y) * readback.width + x) * 4 + channel];
   };
   const bool left_red = pixel(18, 32, 0) > 140 && pixel(18, 32, 1) < 80;
   const bool right_green = pixel(46, 32, 1) > 140 && pixel(46, 32, 0) < 80;
@@ -693,11 +693,11 @@ hierro::Status run_runtime_toggles() {
   app.world().resource<hierro::TransparentPbrSettings>().enabled = false;
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   bool non_black = false;
-  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-    non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-      || snapshot.pixels[i + 2] != 0;
+  for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+    non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
+      || readback.pixels[i + 2] != 0;
   }
   test::check(non_black, "disabled runtime toggles leave the render path functional");
   return hierro::Ok();
@@ -714,10 +714,10 @@ hierro::Status run_flat_ambient() {
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
 
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
-  const size_t center = (size_t(32) * snapshot.width + 32) * 4;
-  const int luma = int(snapshot.pixels[center]) + int(snapshot.pixels[center + 1])
-    + int(snapshot.pixels[center + 2]);
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  const size_t center = (size_t(32) * readback.width + 32) * 4;
+  const int luma = int(readback.pixels[center]) + int(readback.pixels[center + 1])
+    + int(readback.pixels[center + 2]);
   test::check(luma > 30, "dielectric sphere receives flat diffuse ambient lighting");
   return hierro::Ok();
 }
@@ -733,12 +733,12 @@ hierro::Status run_point_light() {
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
 
-  ASSIGN_OR_RETURN(auto lit, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto lit, render->get_renderer().readback_image(color));
   app.world().registry().view<hierro::PointLight>().each([](hierro::PointLight& light) {
     light.intensity = 0.f;
   });
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto dark, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto dark, render->get_renderer().readback_image(color));
 
   const size_t center = (size_t(32) * lit.width + 32) * 4;
   const int lit_r = int(lit.pixels[center]);
@@ -763,11 +763,11 @@ hierro::Status run_skybox() {
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
 
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
-  const auto sample = [&snapshot](uint32_t x, uint32_t y) {
-    const size_t index = (size_t(y) * snapshot.width + x) * 4;
-    return int(snapshot.pixels[index]) + int(snapshot.pixels[index + 1])
-      + int(snapshot.pixels[index + 2]);
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  const auto sample = [&readback](uint32_t x, uint32_t y) {
+    const size_t index = (size_t(y) * readback.width + x) * 4;
+    return int(readback.pixels[index]) + int(readback.pixels[index + 1])
+      + int(readback.pixels[index + 2]);
   };
   const int top = sample(32, 4);
   const int bottom = sample(32, H - 5);
@@ -887,7 +887,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
   });
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto main_snapshot, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto main_readback, render->get_renderer().readback_image(color));
   const auto& secondary_targets = app.world().resource<hierro::SecondaryCameraTargets>();
   test::check(
     !secondary_targets.targets.empty()
@@ -895,10 +895,10 @@ hierro::Status run_secondary_camera_and_graph_ui() {
     "secondary camera publishes its typed render target"
   );
   const auto pip_image = secondary_targets.targets.front().color;
-  ASSIGN_OR_RETURN(auto pip_snapshot, render->get_renderer().snapshot(pip_image));
+  ASSIGN_OR_RETURN(auto pip_readback, render->get_renderer().readback_image(pip_image));
   uint32_t pip_red = 0;
-  for (size_t i = 0; i + 3 < pip_snapshot.pixels.size(); i += 4) {
-    if (pip_snapshot.pixels[i] > 20 && pip_snapshot.pixels[i] > pip_snapshot.pixels[i + 2] + 10) {
+  for (size_t i = 0; i + 3 < pip_readback.pixels.size(); i += 4) {
+    if (pip_readback.pixels[i] > 20 && pip_readback.pixels[i] > pip_readback.pixels[i + 2] + 10) {
       ++pip_red;
     }
   }
@@ -911,7 +911,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
       }
       const size_t i = (size_t(y) * W + x) * 4;
       if (
-        main_snapshot.pixels[i] > 20 && main_snapshot.pixels[i] > main_snapshot.pixels[i + 2] + 10
+        main_readback.pixels[i] > 20 && main_readback.pixels[i] > main_readback.pixels[i + 2] + 10
       ) {
         ++main_red_outside_pip;
       }
@@ -922,7 +922,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
   for (uint32_t y = 18; y < 46; ++y) {
     for (uint32_t x = 18; x < 46; ++x) {
       const size_t i = (size_t(y) * W + x) * 4;
-      pip_region_nonempty = pip_region_nonempty || main_snapshot.pixels[i] > 10;
+      pip_region_nonempty = pip_region_nonempty || main_readback.pixels[i] > 10;
     }
   }
   test::check(
@@ -1176,11 +1176,11 @@ hierro::Status run_post_process_hdr() {
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "post-process test has RenderDevice");
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 2 }));
-  test::check(snapshot.width == W && snapshot.height == H, "post-process output extent");
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 2 }));
+  test::check(readback.width == W && readback.height == H, "post-process output extent");
   bool non_black = false;
-  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+  for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+    if (readback.pixels[i] != 0 || readback.pixels[i + 1] != 0 || readback.pixels[i + 2] != 0) {
       non_black = true;
       break;
     }
@@ -1190,9 +1190,9 @@ hierro::Status run_post_process_hdr() {
   if (!camera_view.empty()) {
     app.world().registry().get<hierro::PostProcess>(*camera_view.begin()).enabled = false;
     RETURN_IF_ERROR(app.update());
-    ASSIGN_OR_RETURN(auto without_post, render->get_renderer().snapshot(hierro::ImageId { 2 }));
+    ASSIGN_OR_RETURN(auto without_post, render->get_renderer().readback_image(hierro::ImageId { 2 }));
     test::check(
-      without_post.pixels != snapshot.pixels,
+      without_post.pixels != readback.pixels,
       "PostProcess camera component directly changes tonemap output"
     );
   }
@@ -1324,10 +1324,10 @@ hierro::Status run_deferred_pbr() {
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "deferred test has RenderDevice");
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   bool non_black = false;
-  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+  for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+    if (readback.pixels[i] != 0 || readback.pixels[i + 1] != 0 || readback.pixels[i + 2] != 0) {
       non_black = true;
       break;
     }
@@ -1429,9 +1429,9 @@ hierro::Status run_plugin_integration() {
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "RenderPlugin installs RenderDevice");
   const auto& state = app.world().resource<IntegrationState>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(state.color));
-  const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
-    return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(state.color));
+  const auto pixel = [&readback](uint32_t x, uint32_t y, uint32_t channel) {
+    return readback.pixels[(size_t(y) * readback.width + x) * 4 + channel];
   };
   const bool left_red = pixel(18, 32, 0) > 200 && pixel(18, 32, 1) < 50;
   const bool right_green = pixel(46, 32, 1) > 200 && pixel(46, 32, 0) < 50;
@@ -1499,10 +1499,10 @@ hierro::Status run_screen_space_headless(bool ssr, bool ssgi) {
   if (!render) {
     return hierro::FailedPrecondition("screen-space test lost RenderDevice");
   }
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   int total = 0;
-  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-    total += snapshot.pixels[i] + snapshot.pixels[i + 1] + snapshot.pixels[i + 2];
+  for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+    total += readback.pixels[i] + readback.pixels[i + 1] + readback.pixels[i + 2];
   }
   test::check(
     total > 0,
@@ -1647,15 +1647,13 @@ hierro::Status run_shader_hot_reload() {
   }
   const auto source_dir = std::filesystem::current_path() / "shaders";
   const auto source_heap = source_dir / "scene_mesh.spv";
-  const auto source_bindless = source_dir / "scene_mesh.bindless.spv";
   const auto test_heap = directory / "scene_mesh.spv";
-  const auto test_bindless = directory / "scene_mesh.bindless.spv";
   const auto copy = [](const std::filesystem::path& from, const std::filesystem::path& to) {
     std::error_code error;
     std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, error);
     return !error;
   };
-  if (!copy(source_heap, test_heap) || !copy(source_bindless, test_bindless)) {
+  if (!copy(source_heap, test_heap)) {
     std::filesystem::remove_all(directory, fs_error);
     return hierro::IoError("failed to copy shader files for reload test");
   }
@@ -1667,7 +1665,6 @@ hierro::Status run_shader_hot_reload() {
     );
   };
   const auto original_heap = read_bytes(test_heap);
-  const auto original_bindless = read_bytes(test_bindless);
   const auto original_time = std::filesystem::last_write_time(test_heap, fs_error);
   test::check(!original_heap.empty() && !fs_error, "hot reload starts with a valid SPIR-V shader");
 
@@ -1684,11 +1681,6 @@ hierro::Status run_shader_hot_reload() {
   hierro::Pipeline* const pipeline_address = *pipeline;
 
   std::filesystem::last_write_time(test_heap, original_time + std::chrono::seconds(5), fs_error);
-  std::filesystem::last_write_time(
-    test_bindless,
-    original_time + std::chrono::seconds(5),
-    fs_error
-  );
   auto reloaded = renderer.reload_modified_pipelines(false);
   test::check(
     static_cast<bool>(reloaded) && reloaded->reloaded_pipelines >= 1,
@@ -1701,11 +1693,6 @@ hierro::Status run_shader_hot_reload() {
 
   {
     std::ofstream corrupt(test_heap, std::ios::binary | std::ios::trunc);
-    const uint32_t invalid = 0xdeadbeefu;
-    corrupt.write(reinterpret_cast<const char*>(&invalid), sizeof(invalid));
-  }
-  {
-    std::ofstream corrupt(test_bindless, std::ios::binary | std::ios::trunc);
     const uint32_t invalid = 0xdeadbeefu;
     corrupt.write(reinterpret_cast<const char*>(&invalid), sizeof(invalid));
   }
@@ -1726,15 +1713,7 @@ hierro::Status run_shader_hot_reload() {
       static_cast<std::streamsize>(original_heap.size())
     );
   }
-  {
-    std::ofstream restore(test_bindless, std::ios::binary | std::ios::trunc);
-    restore.write(
-      reinterpret_cast<const char*>(original_bindless.data()),
-      static_cast<std::streamsize>(original_bindless.size())
-    );
-  }
   std::filesystem::last_write_time(test_heap, original_time, fs_error);
-  std::filesystem::last_write_time(test_bindless, original_time, fs_error);
   std::filesystem::remove_all(directory, fs_error);
   return hierro::Ok();
 }
@@ -1759,10 +1738,10 @@ hierro::Status run_transparent_forward_msaa() {
     RETURN_IF_ERROR(app.update());
   }
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   const size_t center = (size_t(H / 2) * W + W / 2) * 4;
   test::check(
-    snapshot.pixels[center] > 10 && snapshot.pixels[center + 2] > 10,
+    readback.pixels[center] > 10 && readback.pixels[center + 2] > 10,
     "transparent glass blends on the Forward MSAA path"
   );
   return hierro::Ok();
@@ -1805,10 +1784,10 @@ hierro::Status run_transparent_headless() {
     "clustered light data is published"
   );
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 2 }));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 2 }));
   const size_t center = (size_t(H / 2) * W + W / 2) * 4;
-  const auto red = snapshot.pixels[center + 0];
-  const auto blue = snapshot.pixels[center + 2];
+  const auto red = readback.pixels[center + 0];
+  const auto blue = readback.pixels[center + 2];
   test::check(
     red > 10 && blue > 10,
     "transparent glass blends with the opaque background instead of replacing it"
@@ -2158,10 +2137,10 @@ hierro::Status run_environment_specular(bool deferred) {
   });
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
-  const size_t center = (size_t(32) * snapshot.width + 32) * 4;
-  const int luma = int(snapshot.pixels[center]) + int(snapshot.pixels[center + 1])
-    + int(snapshot.pixels[center + 2]);
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  const size_t center = (size_t(32) * readback.width + 32) * 4;
+  const int luma = int(readback.pixels[center]) + int(readback.pixels[center + 1])
+    + int(readback.pixels[center + 2]);
   test::check(
     luma > 20,
     deferred ? "deferred metallic sphere samples prefiltered HDRI"
@@ -2191,13 +2170,13 @@ hierro::Status run_environment_diffuse(bool deferred) {
   });
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
-  const auto sample = [&snapshot](uint32_t x, uint32_t y) {
-    const size_t index = (size_t(y) * snapshot.width + x) * 4;
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  const auto sample = [&readback](uint32_t x, uint32_t y) {
+    const size_t index = (size_t(y) * readback.width + x) * 4;
     return std::array<int, 3> {
-      int(snapshot.pixels[index]),
-      int(snapshot.pixels[index + 1]),
-      int(snapshot.pixels[index + 2]),
+      int(readback.pixels[index]),
+      int(readback.pixels[index + 1]),
+      int(readback.pixels[index + 2]),
     };
   };
   const auto top = sample(32, 24);
@@ -2253,7 +2232,7 @@ hierro::Status run_environment_skybox() {
   });
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto with_hdri, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto with_hdri, render->get_renderer().readback_image(color));
   const size_t center = (size_t(32) * with_hdri.width + 32) * 4;
   test::check(
     with_hdri.pixels[center + 2] > with_hdri.pixels[center] + 20,
@@ -2262,7 +2241,7 @@ hierro::Status run_environment_skybox() {
 
   app.world().registry().remove<hierro::EnvironmentMap>(camera_entity);
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto fallback, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto fallback, render->get_renderer().readback_image(color));
   test::check(
     fallback.pixels[center] > fallback.pixels[center + 2] + 20,
     "skybox falls back to background_color when EnvironmentMap is removed"

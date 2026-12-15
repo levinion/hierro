@@ -134,11 +134,11 @@ hierro::Status run_gizmos3d_render() {
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (render) {
-    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
     bool non_black = false;
-    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-        || snapshot.pixels[i + 2] != 0;
+    for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+      non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
+        || readback.pixels[i + 2] != 0;
     }
     test::check(non_black, "Gizmos3d renders batched line primitives headlessly");
   }

@@ -12,6 +12,7 @@
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <algorithm>
+#include <unordered_set>
 #include <format>
 
 namespace hierro {
@@ -24,7 +25,13 @@ hierro::Status RenderGraph::Impl::execute(
   const std::function<hierro::Status(vk::CommandBuffer)>& post_record
 ) {
   hierro::Extent2D ext = external ? external->extent : this->renderer_->get_extent();
-  for (auto& [id, entry] : this->registered_) {
+  for (size_t index = 1; index < this->registered_.size(); ++index) {
+    auto& slot = this->registered_[index];
+    if (!slot) {
+      continue;
+    }
+    const ImageId id { static_cast<uint32_t>(index) };
+    auto& entry = *slot;
     if (entry.borrowed) {
       continue;
     }
@@ -62,8 +69,8 @@ hierro::Status RenderGraph::Impl::execute(
         auto retired = std::move(entry.owned);
         RendererInternal::scheduler(*this->renderer_)
           .defer_release([image = std::move(retired)]() mutable { image.reset(); });
-        this->current_image_states_[id] = {};
-        this->initialized_images_.erase(id);
+        this->current_image_states_[id.id] = {};
+        this->initialized_images_[id.id] = 0;
       }
     }
     if (!entry.owned) {
@@ -82,17 +89,21 @@ hierro::Status RenderGraph::Impl::execute(
     }
   }
 
-  std::unordered_map<ImageId, Image*> table;
+  this->image_table_.assign(std::max<size_t>(this->registered_.size(), 1), nullptr);
   if (swapchain_image) {
-    table[SWAPCHAIN_ID] = swapchain_image;
+    this->image_table_[SWAPCHAIN_ID.id] = swapchain_image;
   }
-  for (auto& [id, entry] : this->registered_) {
-    if (auto* img = entry.borrowed ? entry.borrowed : entry.owned.get()) {
-      table[id] = img;
+  for (size_t index = 1; index < this->registered_.size(); ++index) {
+    auto& slot = this->registered_[index];
+    if (!slot) {
+      continue;
     }
+    auto& entry = *slot;
+    this->image_table_[index] = entry.borrowed ? entry.borrowed : entry.owned.get();
   }
 
-  HIERRO_ASSIGN_OR_RETURN(auto plan, this->build_frame_plan(swapchain_image, external));
+  HIERRO_RETURN_IF_ERROR(this->build_frame_plan(swapchain_image, external));
+  auto& plan = this->frame_plan_;
 
   VK_RETURN_IF_ERROR(cb.reset());
   VK_RETURN_IF_ERROR(cb.begin({}));
@@ -117,28 +128,29 @@ hierro::Status RenderGraph::Impl::execute(
   // Execution-local initialization view: pass load ops must observe earlier
   // passes in this frame, but persistent initialized_images_ is only committed
   // once cb.end() succeeds.
-  std::unordered_set<ImageId> active_initialized = this->initialized_images_;
+  this->active_initialized_scratch_ = this->initialized_images_;
+  auto& active_initialized = this->active_initialized_scratch_;
   // Format reported through RenderContext::target_format(): the pass's
   // primary color attachment when present, otherwise the swapchain/external
   // target format.
   const auto context_target_format = [&](const Pass::Impl& impl) -> hierro::Format {
     if (!impl.is_compute) {
-      std::unordered_set<ImageId> resolve_targets;
+      auto& resolve_targets = this->resolve_targets_scratch_;
+      resolve_targets.clear();
       for (const auto& [target, attachment] : impl.color_attachments) {
         (void)target;
         if (attachment.resolve_target != INVALID_IMAGE_ID) {
-          resolve_targets.insert(attachment.resolve_target);
+          resolve_targets.push_back(attachment.resolve_target);
         }
       }
       for (auto id : impl.image_writes) {
-        if (resolve_targets.contains(id)) {
+        if (std::ranges::contains(resolve_targets, id)) {
           continue;
         }
-        const auto found = table.find(id);
-        if (found == table.end() || found->second == nullptr) {
+        if (id.id >= this->image_table_.size() || this->image_table_[id.id] == nullptr) {
           continue;
         }
-        const vk::Format vk_format = found->second->image_view_info.format;
+        const vk::Format vk_format = this->image_table_[id.id]->image_view_info.format;
         if (id != SWAPCHAIN_ID && is_depth_vk_format(vk_format)) {
           continue;
         }
@@ -154,28 +166,27 @@ hierro::Status RenderGraph::Impl::execute(
   // the primary color attachment selection used for target_format().
   const auto context_target_samples = [&](const Pass::Impl& impl) -> hierro::SampleCount {
     if (!impl.is_compute) {
-      std::unordered_set<ImageId> resolve_targets;
+      auto& resolve_targets = this->resolve_targets_scratch_;
+      resolve_targets.clear();
       for (const auto& [target, attachment] : impl.color_attachments) {
         (void)target;
         if (attachment.resolve_target != INVALID_IMAGE_ID) {
-          resolve_targets.insert(attachment.resolve_target);
+          resolve_targets.push_back(attachment.resolve_target);
         }
       }
       for (auto id : impl.image_writes) {
-        if (resolve_targets.contains(id)) {
+        if (std::ranges::contains(resolve_targets, id)) {
           continue;
         }
-        const auto found = table.find(id);
-        if (found == table.end() || found->second == nullptr) {
+        if (id.id >= this->image_table_.size() || this->image_table_[id.id] == nullptr) {
           continue;
         }
-        const vk::Format vk_format = found->second->image_view_info.format;
+        const vk::Format vk_format = this->image_table_[id.id]->image_view_info.format;
         if (id != SWAPCHAIN_ID && is_depth_vk_format(vk_format)) {
           continue;
         }
-        const auto registered = this->registered_.find(id);
-        if (registered != this->registered_.end()) {
-          return registered->second.samples;
+        if (id.id < this->registered_.size() && this->registered_[id.id]) {
+          return this->registered_[id.id]->samples;
         }
         return SampleCount::e1;
       }
@@ -200,11 +211,16 @@ hierro::Status RenderGraph::Impl::execute(
     if (is_copy) {
       const auto* src_entry = this->find(pass_impl.copy_src);
       const auto* dst_entry = this->find(pass_impl.copy_dst);
-      const auto src_it = table.find(pass_impl.copy_src);
-      const auto dst_it = table.find(pass_impl.copy_dst);
-      if (!src_entry || !dst_entry || src_it == table.end() || dst_it == table.end()) {
+      if (
+        !src_entry || !dst_entry || pass_impl.copy_src.id >= this->image_table_.size()
+        || pass_impl.copy_dst.id >= this->image_table_.size()
+        || this->image_table_[pass_impl.copy_src.id] == nullptr
+        || this->image_table_[pass_impl.copy_dst.id] == nullptr
+      ) {
         return hierro::Internal("copy pass '" + pass->name + "' has missing images");
       }
+      Image* src_image = this->image_table_[pass_impl.copy_src.id];
+      Image* dst_image = this->image_table_[pass_impl.copy_dst.id];
       vk::ImageCopy region {};
       region.srcSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
       region.srcSubresource.layerCount = 1;
@@ -216,9 +232,9 @@ hierro::Status RenderGraph::Impl::execute(
         1,
       };
       cb.copyImage(
-        src_it->second->image,
+        src_image->image,
         vk::ImageLayout::eTransferSrcOptimal,
-        dst_it->second->image,
+        dst_image->image,
         vk::ImageLayout::eTransferDstOptimal,
         region
       );
@@ -271,7 +287,7 @@ hierro::Status RenderGraph::Impl::execute(
         cb,
         *this->renderer_,
         pass_extent,
-        table,
+        std::span<Image*>(this->image_table_),
         context_target_format(pass_impl),
         active_render_area,
         context_target_samples(pass_impl)
@@ -315,7 +331,9 @@ hierro::Status RenderGraph::Impl::execute(
     for (auto id : PassInternal::get(*pass).image_writes) {
       // Swapchain content is initialized for later passes in this frame, but
       // must not leak into the cross-frame initialized_images_ set.
-      active_initialized.insert(id);
+      if (id != INVALID_IMAGE_ID && id.id < active_initialized.size()) {
+        active_initialized[id.id] = 1;
+      }
     }
   }
 
@@ -333,10 +351,10 @@ hierro::Status RenderGraph::Impl::execute(
   }
   VK_RETURN_IF_ERROR(cb.end());
 
-  this->current_image_states_ = std::move(plan.next_image_states);
-  this->current_buffer_states_ = std::move(plan.next_buffer_states);
-  this->swapchain_states_ = std::move(plan.next_swapchain_states);
-  this->initialized_images_ = std::move(plan.next_initialized_images);
+  std::swap(this->current_image_states_, plan.next_image_states);
+  std::swap(this->current_buffer_states_, plan.next_buffer_states);
+  std::swap(this->swapchain_states_, plan.next_swapchain_states);
+  std::swap(this->initialized_images_, plan.next_initialized_images);
   return hierro::Ok();
 }
 

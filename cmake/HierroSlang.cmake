@@ -1,9 +1,7 @@
 # Shared Slang shader compilation for the engine, tests and examples.
 #
-# Every shader that uses the common bindless descriptors is built twice:
-#   <name>.spv           -> VK_EXT_descriptor_heap (untyped pointers)
-#   <name>.bindless.spv  -> standard Vulkan 1.2/1.3 descriptor set
-# The runtime picks the matching file from Device::binding_model.
+# Every shader that uses the common descriptors is compiled once. The
+# descriptor heap backend maps the same set-0 bindings at pipeline creation.
 
 include_guard(GLOBAL)
 
@@ -83,16 +81,16 @@ endfunction()
 #   SOURCE <file>
 #   ENTRIES <entry>...
 #   [TARGET <consumer-target>]
-#   [NO_BINDLESS] [NO_DESCRIPTOR_HEAP] [NO_EMBED] [PROFILE <spirv profile>]
+#   [NO_EMBED] [PROFILE <spirv profile>]
 #   [DEPENDS <file>...]
 #   [EXTRA_FLAGS <flag>...])
 #
-# Outputs both variants into ${CMAKE_CURRENT_BINARY_DIR}/shaders and mirrors
-# them into ${CMAKE_BINARY_DIR}/shaders and <repo>/dist/shaders. Sets
-# <name>_SPV_OUTPUTS, <name>_HEAP_SPV and <name>_BINDLESS_SPV in the parent
-# scope so callers can add the generated files as dependencies.
+# Compiles a single <name>.spv using the unified descriptor-set layout. The
+# runtime binds the same SPIR-V through either descriptor indexing or
+# VK_EXT_descriptor_heap. Mirrors output into ${CMAKE_BINARY_DIR}/shaders and
+# <repo>/dist/shaders. Sets <name>_SPV_OUTPUTS in the parent scope.
 function(hierro_compile_slang name)
-  set(options NO_BINDLESS NO_DESCRIPTOR_HEAP NO_EMBED)
+  set(options NO_EMBED)
   set(one_value_args SOURCE TARGET PROFILE)
   set(multi_value_args ENTRIES DEPENDS EXTRA_FLAGS)
   cmake_parse_arguments(ARG "${options}" "${one_value_args}" "${multi_value_args}" ${ARGN})
@@ -120,88 +118,43 @@ function(hierro_compile_slang name)
     list(APPEND mirror_dirs "${CMAKE_BINARY_DIR}/shaders")
   endif()
 
-  set(profile "spirv_1_6")
+  set(profile "spirv_1_5")
   if(ARG_PROFILE)
     set(profile "${ARG_PROFILE}")
   endif()
 
-  # Heap variant: descriptor heap + untyped pointers, targeting SPIR-V 1.6.
-  set(heap_flags
+  set(flags
     -target spirv
     -profile ${profile}
     -g
     -warnings-disable 41012
     -I "${HIERRO_SHADER_INCLUDE_DIR}"
-  )
-  if(ARG_NO_DESCRIPTOR_HEAP)
-    list(APPEND heap_flags -capability SPV_KHR_physical_storage_buffer)
-  else()
-    list(APPEND heap_flags
-      -capability spvDescriptorHeapEXT
-      -capability SPV_KHR_untyped_pointers
-      -capability SPV_KHR_physical_storage_buffer
-    )
-  endif()
-  list(APPEND heap_flags -emit-spirv-directly -fvk-use-entrypoint-name ${ARG_EXTRA_FLAGS})
-  foreach(entry IN LISTS ARG_ENTRIES)
-    list(APPEND heap_flags -entry ${entry})
-  endforeach()
-
-  # Bindless variant: plain Vulkan 1.2/1.3 descriptor set (SPIR-V 1.5).
-  set(bindless_flags
-    -target spirv
-    -profile spirv_1_5
-    -g
-    -warnings-disable 41012
-    -I "${HIERRO_SHADER_INCLUDE_DIR}"
-    -DHIERRO_BINDLESS_SET=1
     -capability SPV_KHR_physical_storage_buffer
     -emit-spirv-directly
     -fvk-use-entrypoint-name
     ${ARG_EXTRA_FLAGS}
   )
   foreach(entry IN LISTS ARG_ENTRIES)
-    list(APPEND bindless_flags -entry ${entry})
+    list(APPEND flags -entry ${entry})
   endforeach()
 
-  set(heap_out "${output_dir}/${name}.spv")
-  set(outputs "${heap_out}")
-  set(bindless_out "")
-  if(NOT ARG_NO_BINDLESS)
-    set(bindless_out "${output_dir}/${name}.bindless.spv")
-    list(APPEND outputs "${bindless_out}")
-  endif()
+  set(output "${output_dir}/${name}.spv")
+  set(outputs "${output}")
 
   set(embed_outputs "")
   set(embed_functions "")
   if(ARG_TARGET AND NOT ARG_NO_EMBED)
-    set(heap_embed "${output_dir}/${name}.embedded.spv.cpp")
-    set(heap_function "hierro_embedded_${name}_heap")
+    set(embed "${output_dir}/${name}.embedded.spv.cpp")
+    set(function_name "hierro_embedded_${name}")
     hierro_generate_embedded_shader_source(
-      "${heap_embed}"
-      "${heap_function}"
+      "${embed}"
+      "${function_name}"
       "shaders/${name}.spv"
-      "${heap_out}"
+      "${output}"
     )
-    set_source_files_properties("${heap_embed}" PROPERTIES OBJECT_DEPENDS "${heap_out}")
-    list(APPEND embed_outputs "${heap_embed}")
-    list(APPEND embed_functions "${heap_function}")
-    if(NOT ARG_NO_BINDLESS)
-      set(bindless_embed "${output_dir}/${name}.embedded.bindless.spv.cpp")
-      set(bindless_function "hierro_embedded_${name}_bindless")
-      hierro_generate_embedded_shader_source(
-        "${bindless_embed}"
-        "${bindless_function}"
-        "shaders/${name}.bindless.spv"
-        "${bindless_out}"
-      )
-      set_source_files_properties(
-        "${bindless_embed}"
-        PROPERTIES OBJECT_DEPENDS "${bindless_out}"
-      )
-      list(APPEND embed_outputs "${bindless_embed}")
-      list(APPEND embed_functions "${bindless_function}")
-    endif()
+    set_source_files_properties("${embed}" PROPERTIES OBJECT_DEPENDS "${output}")
+    list(APPEND embed_outputs "${embed}")
+    list(APPEND embed_functions "${function_name}")
     foreach(function_name IN LISTS embed_functions)
       set_property(GLOBAL APPEND PROPERTY HIERRO_EMBED_FUNCTIONS_${ARG_TARGET} "${function_name}")
     endforeach()
@@ -209,20 +162,11 @@ function(hierro_compile_slang name)
 
   set(commands
     COMMAND ${CMAKE_COMMAND} -E make_directory "${output_dir}"
-    COMMAND ${SLANGC} "${source}" ${heap_flags} -o "${heap_out}"
+    COMMAND ${SLANGC} "${source}" ${flags} -o "${output}"
   )
-  if(NOT ARG_NO_BINDLESS)
-    list(APPEND commands COMMAND ${SLANGC} "${source}" ${bindless_flags} -o "${bindless_out}")
-  endif()
   foreach(dir IN LISTS mirror_dirs)
     list(APPEND commands COMMAND ${CMAKE_COMMAND} -E make_directory "${dir}")
-    if(ARG_NO_BINDLESS)
-      list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_if_different "${heap_out}" "${dir}/")
-    else()
-      list(APPEND commands
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          "${heap_out}" "${bindless_out}" "${dir}/")
-    endif()
+    list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_if_different "${output}" "${dir}/")
   endforeach()
 
   add_custom_command(
@@ -230,6 +174,7 @@ function(hierro_compile_slang name)
     DEPENDS
       "${source}"
       "${HIERRO_SHADER_INCLUDE_DIR}/bindless.slang"
+      "${HIERRO_SHADER_INCLUDE_DIR}/bindless_rt.slang"
       ${ARG_DEPENDS}
     ${commands}
     COMMENT "Compiling ${name} shader"
@@ -245,8 +190,6 @@ function(hierro_compile_slang name)
   endif()
 
   set(${name}_SPV_OUTPUTS "${outputs}" PARENT_SCOPE)
-  set(${name}_HEAP_SPV "${heap_out}" PARENT_SCOPE)
-  set(${name}_BINDLESS_SPV "${bindless_out}" PARENT_SCOPE)
 endfunction()
 
 

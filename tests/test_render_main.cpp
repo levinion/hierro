@@ -3,7 +3,7 @@
 #include <array>
 
 int suite_staging();
-int suite_snapshot();
+int suite_readback();
 int suite_compute();
 int suite_graphics();
 int suite_graph();
@@ -21,7 +21,7 @@ int suite_canvas_2d();
 int main(int argc, char** argv) {
   const std::array<test::Suite, 15> suites {{
     { "staging", suite_staging },
-    { "snapshot", suite_snapshot },
+    { "readback", suite_readback },
     { "compute", suite_compute },
     { "graphics", suite_graphics },
     { "graph", suite_graph },

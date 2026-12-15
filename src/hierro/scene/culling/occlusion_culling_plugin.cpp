@@ -257,19 +257,19 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
     const auto& draws = world.resource<FrameDraws>();
     auto& visible_draws = world.resource<VisibleDraws>();
     auto& stats = world.resource<CullingStats>();
-    const auto& snapshot = render->get_renderer().occlusion_results();
-    if (snapshot.generation != 0 && snapshot.generation != this->state_->last_applied_generation) {
-      this->state_->last_applied_generation = snapshot.generation;
-      const auto found = this->state_->generation_entities.find(snapshot.generation);
+    const auto& readback = render->get_renderer().occlusion_results();
+    if (readback.generation != 0 && readback.generation != this->state_->last_applied_generation) {
+      this->state_->last_applied_generation = readback.generation;
+      const auto found = this->state_->generation_entities.find(readback.generation);
       if (found != this->state_->generation_entities.end()) {
         const size_t count =
-          std::min({ found->second.size(), snapshot.samples.size(), snapshot.available.size() });
+          std::min({ found->second.size(), readback.samples.size(), readback.available.size() });
         for (size_t i = 0; i < count; ++i) {
-          if (snapshot.available[i] == 0) {
+          if (readback.available[i] == 0) {
             continue;
           }
           auto& streak = this->state_->occluded_streak[found->second[i]];
-          if (snapshot.samples[i] > 0) {
+          if (readback.samples[i] > 0) {
             streak = 0;
           } else {
             streak = static_cast<uint8_t>(std::min<uint32_t>(uint32_t(streak) + 1u, 255u));

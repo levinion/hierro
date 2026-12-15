@@ -178,15 +178,15 @@ hierro::Status setup_external_scene(hierro::World& world) {
   return hierro::Ok();
 }
 
-uint64_t luma_sum(const hierro::Snapshot& snapshot) {
+uint64_t luma_sum(const hierro::ReadbackImage& readback) {
   uint64_t sum = 0;
-  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-    sum += snapshot.pixels[i] + snapshot.pixels[i + 1] + snapshot.pixels[i + 2];
+  for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+    sum += readback.pixels[i] + readback.pixels[i + 1] + readback.pixels[i + 2];
   }
   return sum;
 }
 
-size_t changed_pixels(const hierro::Snapshot& a, const hierro::Snapshot& b, int threshold = 2) {
+size_t changed_pixels(const hierro::ReadbackImage& a, const hierro::ReadbackImage& b, int threshold = 2) {
   size_t changed = 0;
   const size_t count = std::min(a.pixels.size(), b.pixels.size());
   for (size_t i = 0; i + 2 < count; i += 4) {
@@ -260,7 +260,7 @@ hierro::Status run_external_gbuffer_effects() {
     "pre-bound G-Buffer targets skip geometry passes while effects still register"
   );
 
-  ASSIGN_OR_RETURN(auto both, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto both, render->get_renderer().readback_image(color));
   test::check(luma_sum(both) > 0, "external 2.5D G-Buffer produces a non-black frame");
 
   auto& camera_component = app.world().registry().get<hierro::AmbientOcclusion>(
@@ -272,13 +272,13 @@ hierro::Status run_external_gbuffer_effects() {
   camera_component.enabled = false;
   shadow_component.enabled = false;
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto plain, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto plain, render->get_renderer().readback_image(color));
   test::check(luma_sum(plain) > 0, "external G-Buffer frame remains lit with effects disabled");
 
   camera_component.enabled = true;
   shadow_component.enabled = false;
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto ao_only, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto ao_only, render->get_renderer().readback_image(color));
   test::check(
     changed_pixels(plain, ao_only, 1) > 8,
     "GTAO modulates the external 2.5D G-Buffer lighting"
@@ -287,7 +287,7 @@ hierro::Status run_external_gbuffer_effects() {
   camera_component.enabled = false;
   shadow_component.enabled = true;
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto shadow_only, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto shadow_only, render->get_renderer().readback_image(color));
   test::check(
     changed_pixels(plain, shadow_only, 1) > 8,
     "contact shadows modulate the external 2.5D G-Buffer lighting"
@@ -407,8 +407,8 @@ hierro::Status run_full_deferred_hiz_effects() {
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "full Deferred + HiZ + effects has RenderDevice");
   if (render) {
-    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(output_color));
-    test::check(!snapshot.pixels.empty(), "full Deferred + HiZ + effects renders a frame");
+    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(output_color));
+    test::check(!readback.pixels.empty(), "full Deferred + HiZ + effects renders a frame");
   }
   RETURN_IF_ERROR(app.update());
   return hierro::Ok();

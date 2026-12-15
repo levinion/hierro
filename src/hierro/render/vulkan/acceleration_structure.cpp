@@ -1,4 +1,3 @@
-#include "hierro/native/vulkan.hpp"
 #include "hierro/render/acceleration_structure.hpp"
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
@@ -312,11 +311,9 @@ hierro::StatusOr<std::unique_ptr<AccelerationStructure>> AccelerationStructure::
   );
 }
 
-namespace native::vulkan {
-  vk::AccelerationStructureKHR
-  acceleration_structure_handle(const AccelerationStructure& acceleration_structure) {
-    return *AccelerationStructureInternal::get(acceleration_structure).structure;
-  }
-} // namespace native::vulkan
+vk::AccelerationStructureKHR
+acceleration_structure_handle(const AccelerationStructure& acceleration_structure) {
+  return *AccelerationStructureInternal::get(acceleration_structure).structure;
+}
 
 } // namespace hierro

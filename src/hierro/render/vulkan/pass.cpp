@@ -244,7 +244,7 @@ std::optional<int32_t> Pass::phase() const {
 hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
   RenderContext& ctx,
   hierro::Extent2D pass_extent,
-  const std::unordered_set<ImageId>& initialized
+  std::span<const uint8_t> initialized
 ) {
   this->color_infos.clear();
   this->depth_info.reset();
@@ -279,7 +279,8 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       cv.setColor(vk::ClearColorValue(attachment.clear_color));
       load_op = to_vk_load_op(attachment.load_op);
       if (
-        load_op == vk::AttachmentLoadOp::eLoad && id != SWAPCHAIN_ID && !initialized.contains(id)
+        load_op == vk::AttachmentLoadOp::eLoad && id != SWAPCHAIN_ID
+        && (id.id >= initialized.size() || initialized[id.id] == 0)
       ) {
         load_op = vk::AttachmentLoadOp::eClear;
       }
@@ -287,7 +288,8 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       if (this->clear_color_value) {
         cv.setColor(*this->clear_color_value);
       }
-      const bool load = this->preserve && id != SWAPCHAIN_ID && initialized.contains(id);
+      const bool load = this->preserve && id != SWAPCHAIN_ID && id.id < initialized.size()
+        && initialized[id.id] != 0;
       load_op = load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear;
     }
     vk::RenderingAttachmentInfo color_info =
@@ -322,7 +324,8 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
         vk::ClearDepthStencilValue(attachment.clear_depth, attachment.clear_stencil)
       );
       load_op = to_vk_load_op(attachment.load_op);
-      if (load_op == vk::AttachmentLoadOp::eLoad && !initialized.contains(depth_id)) {
+      if (load_op == vk::AttachmentLoadOp::eLoad
+          && (depth_id.id >= initialized.size() || initialized[depth_id.id] == 0)) {
         load_op = vk::AttachmentLoadOp::eClear;
       }
     } else {
@@ -331,7 +334,8 @@ hierro::StatusOr<vk::RenderingInfo> Pass::Impl::build_rendering_info(
       } else {
         cv.setDepthStencil(vk::ClearDepthStencilValue(1.f, 0));
       }
-      const bool load = this->preserve && initialized.contains(depth_id);
+      const bool load = this->preserve && depth_id.id < initialized.size()
+        && initialized[depth_id.id] != 0;
       load_op = load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear;
     }
     this->depth_info = vk::RenderingAttachmentInfo()

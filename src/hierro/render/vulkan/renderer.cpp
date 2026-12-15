@@ -215,7 +215,7 @@ uint32_t Renderer::occlusion_query_capacity() const {
   return this->impl_->scheduler->occlusion_query_capacity();
 }
 
-const OcclusionQuerySnapshot& Renderer::occlusion_results() const {
+const OcclusionQueryResults& Renderer::occlusion_results() const {
   return this->impl_->scheduler->occlusion_results();
 }
 
@@ -363,22 +363,22 @@ hierro::StatusOr<std::vector<float>> Renderer::readback<float>(ImageId id) {
   return std::move(planes.front());
 }
 
-hierro::StatusOr<Snapshot> Renderer::snapshot(ImageId id) {
+hierro::StatusOr<ReadbackImage> Renderer::readback_image(ImageId id) {
   HIERRO_ASSIGN_OR_RETURN(auto pixels, this->readback<uint8_t>(id));
   HIERRO_ASSIGN_OR_RETURN(auto extent, this->impl_->transfer->image_extent(*this->impl_->graph, id));
   if (pixels.size() != size_t(extent.width) * extent.height * 4) {
-    return hierro::Internal("snapshot: pixel count doesn't match image extent");
+    return hierro::Internal("readback: pixel count doesn't match image extent");
   }
   auto* image = RenderGraphInternal::get(*this->impl_->graph).image_of(id);
   if (!image) {
-    return hierro::NotFound("snapshot: " + this->impl_->graph->describe(id) + " not allocated");
+    return hierro::NotFound("readback: " + this->impl_->graph->describe(id) + " not allocated");
   }
-  Snapshot snapshot;
-  snapshot.pixels = std::move(pixels);
-  snapshot.width = extent.width;
-  snapshot.height = extent.height;
-  snapshot.format = from_vk(image->image_view_info.format);
-  return snapshot;
+  ReadbackImage readback;
+  readback.pixels = std::move(pixels);
+  readback.width = extent.width;
+  readback.height = extent.height;
+  readback.format = from_vk(image->image_view_info.format);
+  return readback;
 }
 
 Renderer::Impl& RendererInternal::get(Renderer& renderer) {
@@ -545,18 +545,19 @@ RendererInternal::reload_modified_pipelines(Renderer& renderer, bool force) {
   }
 
   if (!pending.empty()) {
-    impl.scheduler->wait_idle();
+    const uint64_t release_serial = impl.scheduler->last_submitted_serial();
     for (auto& item : pending) {
       auto old_impl = PipelineInternal::take_impl(*item.entry->pipeline);
       auto replacement_impl = PipelineInternal::take_impl(*item.replacement);
       PipelineInternal::replace_impl(*item.entry->pipeline, std::move(replacement_impl));
-      // `item.replacement` now owns the old implementation and is destroyed
-      // after the device has gone idle.
+      impl.scheduler->defer_release_at(
+        release_serial,
+        [old_impl = std::move(old_impl)]() mutable { old_impl.reset(); }
+      );
       item.entry->resolved_spv = std::move(item.resolved_spv);
       item.entry->mtime = item.mtime;
       item.entry->disk_present = item.disk_present;
       ++result.reloaded_pipelines;
-      (void)old_impl;
     }
   }
   return result;
@@ -592,14 +593,14 @@ hierro::StatusOr<Pipeline*> RendererInternal::create_pipeline_for_pass(
       colors.push_back(from_vk(RendererInternal::color_format(renderer)));
       continue;
     }
-    auto it = graph_impl.registered_.find(id);
-    if (it == graph_impl.registered_.end()) {
+    if (id.id >= graph_impl.registered_.size() || !graph_impl.registered_[id.id]) {
       continue;
     }
-    if (is_depth_vk_format(it->second.info.format)) {
-      depth = from_vk(it->second.info.format);
+    const auto& entry = *graph_impl.registered_[id.id];
+    if (is_depth_vk_format(entry.info.format)) {
+      depth = from_vk(entry.info.format);
     } else {
-      colors.push_back(from_vk(it->second.info.format));
+      colors.push_back(from_vk(entry.info.format));
     }
   }
   PipelineDesc desc;

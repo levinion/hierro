@@ -276,4 +276,8 @@ create_shader_module(Renderer& renderer, const std::vector<char>& code) {
   return RendererInternal::create_shader_module(renderer, code);
 }
 
+  vk::AccelerationStructureKHR
+  acceleration_structure_handle(const AccelerationStructure& acceleration_structure) {
+    return hierro::acceleration_structure_handle(acceleration_structure);
+  }
 } // namespace hierro::native::vulkan

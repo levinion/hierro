@@ -2,11 +2,11 @@
 #include "hierro/render/vulkan/device.hpp"
 #include "hierro/render/vulkan/image.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
+#include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/acceleration_structure.hpp"
-#include "hierro/native/vulkan.hpp"
 #include <array>
 
 namespace hierro {
@@ -240,12 +240,7 @@ namespace {
 
   hierro::StatusOr<std::filesystem::path>
   BindlessSetBackend::resolve_shader_path(const std::filesystem::path& path) const {
-    auto bindless = path;
-    bindless.replace_extension(".bindless.spv");
-    // Existence is checked by the pipeline loader: disk files take priority,
-    // then the embedded variant. Returning the logical path keeps hot reload
-    // able to pick up a file that appears later.
-    return bindless;
+    return path;
   }
 
   hierro::StatusOr<vk::raii::Pipeline> BindlessSetBackend::create_compute_pipeline(
@@ -350,7 +345,7 @@ namespace {
       );
     }
     const std::array structures {
-      hierro::native::vulkan::acceleration_structure_handle(acceleration_structure)
+      acceleration_structure_handle(acceleration_structure)
     };
     auto as_info =
       vk::WriteDescriptorSetAccelerationStructureKHR().setAccelerationStructures(structures);

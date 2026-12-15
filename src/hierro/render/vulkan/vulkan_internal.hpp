@@ -31,11 +31,15 @@ namespace hierro {
 
 class GpuContext;
 class Renderer;
+class AccelerationStructure;
 class DescriptorBackend;
 class TransferManager;
 class FrameScheduler;
 
 class GpuContext;
+
+vk::AccelerationStructureKHR
+acceleration_structure_handle(const AccelerationStructure& acceleration_structure);
 
 class BufferInternal {
 public:
@@ -106,7 +110,7 @@ struct RenderContext::Impl {
   vk::raii::CommandBuffer* cmd = nullptr;
   Renderer* renderer = nullptr;
   hierro::Extent2D extent;
-  std::unordered_map<ImageId, Image*>* images = nullptr;
+  std::span<Image*> images {};
   hierro::Format target_format = Format::eUndefined;
   hierro::Rect2D render_area {};
   hierro::SampleCount target_samples = SampleCount::e1;
@@ -117,7 +121,7 @@ struct RenderContextInternal {
     vk::raii::CommandBuffer& command_buffer,
     Renderer& renderer,
     hierro::Extent2D extent,
-    std::unordered_map<ImageId, Image*>& images,
+    std::span<Image*> images,
     hierro::Format target_format = Format::eUndefined,
     hierro::Rect2D render_area = {},
     hierro::SampleCount target_samples = SampleCount::e1
@@ -170,7 +174,7 @@ struct Pass::Impl {
   hierro::StatusOr<vk::RenderingInfo> build_rendering_info(
     RenderContext& ctx,
     hierro::Extent2D pass_extent,
-    const std::unordered_set<ImageId>& initialized
+    std::span<const uint8_t> initialized
   );
 };
 

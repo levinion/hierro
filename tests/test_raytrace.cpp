@@ -70,11 +70,11 @@ hierro::Status run_raytrace_software() {
   if (!render) {
     return hierro::FailedPrecondition("raytrace test lost RenderDevice");
   }
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
-  const size_t center = (size_t(H / 2) * snapshot.width + W / 2) * 4;
-  const int r = snapshot.pixels[center];
-  const int g = snapshot.pixels[center + 1];
-  const int b = snapshot.pixels[center + 2];
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
+  const size_t center = (size_t(H / 2) * readback.width + W / 2) * 4;
+  const int r = readback.pixels[center];
+  const int g = readback.pixels[center + 1];
+  const int b = readback.pixels[center + 2];
   test::check(r + g + b > 20, "software BVH path trace produces a lit center pixel");
   test::check(
     std::isfinite(float(r)) && std::isfinite(float(g)) && std::isfinite(float(b)),

@@ -1,17 +1,11 @@
 // Immediate-mode 2D canvas shader: pixel-space quads, rounded-box SDF,
 // hollow borders, transformed/affine sampled textures, tint, and solid fills.
-// Compiled manually into committed SPIR-V binaries so minimal builds do not
-// require slangc:
-//   slangc hierro_canvas_2d.slang -target spirv -profile spirv_1_6 -g \
+// Compiled manually into committed SPIR-V so minimal builds do not require
+// slangc:
+//   slangc hierro_canvas_2d.slang -target spirv -profile spirv_1_5 -g \
 //     -warnings-disable 41012 -I . -emit-spirv-directly \
 //     -fvk-use-entrypoint-name -entry vertMain -entry fragMain \
-//     -capability spvDescriptorHeapEXT -capability SPV_KHR_untyped_pointers \
 //     -capability SPV_KHR_physical_storage_buffer -o hierro_canvas_2d.spv
-//   slangc hierro_canvas_2d.slang -target spirv -profile spirv_1_5 -g \
-//     -warnings-disable 41012 -I . -DHIERRO_BINDLESS_SET=1 \
-//     -emit-spirv-directly -fvk-use-entrypoint-name \
-//     -entry vertMain -entry fragMain \
-//     -capability SPV_KHR_physical_storage_buffer -o hierro_canvas_2d.bindless.spv
 #include "bindless.slang"
 
 struct Canvas2dInstance {

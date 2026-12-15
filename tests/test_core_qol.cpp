@@ -318,7 +318,7 @@ hierro::Status run_observers() {
   world.trigger(RegistrationEvent {});
   test::check(
     dynamic_hits == 0,
-    "an observer registered during dispatch is excluded from the current snapshot"
+    "an observer registered during dispatch is excluded from the current readback"
   );
   world.trigger(RegistrationEvent {});
   test::check(

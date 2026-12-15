@@ -149,8 +149,8 @@ hierro::StatusOr<std::unique_ptr<Pipeline>> create_pipeline_impl(
     shader_code = std::move(*disk_code);
   } else {
     const std::string resolved_path = shader_path.generic_string();
-    std::optional<std::span<const uint8_t>> embedded = find_embedded_shader(resolved_path);
-    if (!embedded && !resolved_path.ends_with(".bindless.spv")) {
+    auto embedded = find_embedded_shader(resolved_path);
+    if (!embedded && shader_path != desc.shader) {
       embedded = find_embedded_shader(desc.shader.generic_string());
     }
     if (!embedded) {

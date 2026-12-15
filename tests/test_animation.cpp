@@ -391,10 +391,10 @@ hierro::Status run_headless_skinning(bool deferred) {
   RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   bool non_black = false;
-  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+  for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+    if (readback.pixels[i] != 0 || readback.pixels[i + 1] != 0 || readback.pixels[i + 2] != 0) {
       non_black = true;
       break;
     }
@@ -407,12 +407,12 @@ hierro::Status run_headless_skinning(bool deferred) {
   player.time = 0.f;
   player.playing = false;
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().readback_image(color));
   size_t changed_pixels = 0;
-  for (size_t i = 0; i + 3 < snapshot.pixels.size(); i += 4) {
+  for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
     if (
-      snapshot.pixels[i] != rest_pose.pixels[i] || snapshot.pixels[i + 1] != rest_pose.pixels[i + 1]
-      || snapshot.pixels[i + 2] != rest_pose.pixels[i + 2]
+      readback.pixels[i] != rest_pose.pixels[i] || readback.pixels[i + 1] != rest_pose.pixels[i + 1]
+      || readback.pixels[i + 2] != rest_pose.pixels[i + 2]
     ) {
       ++changed_pixels;
     }
@@ -491,7 +491,7 @@ hierro::Status run_secondary_camera_skinning() {
     "secondary camera skinning publishes its typed render target"
   );
   const auto pip_image = secondary_targets.targets.front().color;
-  ASSIGN_OR_RETURN(auto opaque_pose, render->get_renderer().snapshot(pip_image));
+  ASSIGN_OR_RETURN(auto opaque_pose, render->get_renderer().readback_image(pip_image));
 
   auto& player = app.world().registry().get<hierro::AnimationPlayer>(
     *app.world().registry().view<hierro::AnimationPlayer>().begin()
@@ -499,7 +499,7 @@ hierro::Status run_secondary_camera_skinning() {
   player.time = 0.f;
   player.playing = false;
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().snapshot(pip_image));
+  ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().readback_image(pip_image));
   size_t changed_pixels = 0;
   for (size_t i = 0; i + 3 < opaque_pose.pixels.size(); i += 4) {
     if (
@@ -526,7 +526,7 @@ hierro::Status run_secondary_camera_skinning() {
     }
   }
   RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto blend_pose, render->get_renderer().snapshot(pip_image));
+  ASSIGN_OR_RETURN(auto blend_pose, render->get_renderer().readback_image(pip_image));
   bool blend_non_black = false;
   for (size_t i = 0; i + 2 < blend_pose.pixels.size(); i += 4) {
     if (

@@ -48,7 +48,7 @@ hierro::Status check_frame(
   const char* name
 ) {
   RETURN_IF_ERROR(r.render_frame());
-  ASSIGN_OR_RETURN(auto snap, r.snapshot(color));
+  ASSIGN_OR_RETURN(auto snap, r.readback_image(color));
   test::check(snap.width == w && snap.height == h && is_red(snap.pixels), name);
   ASSIGN_OR_RETURN(auto px, r.readback<uint8_t>(storage));
   test::check(is_checker(px, w, h), name);
@@ -63,9 +63,9 @@ hierro::Status run_resize_before_first_frame() {
 
   RETURN_IF_ERROR(r->resize_headless({ 48, 32 }));
   RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto snapshot, r->snapshot(color));
+  ASSIGN_OR_RETURN(auto readback, r->readback_image(color));
   test::check(
-    snapshot.width == 48 && snapshot.height == 32 && is_red(snapshot.pixels),
+    readback.width == 48 && readback.height == 32 && is_red(readback.pixels),
     "resize before first frame updates target extent"
   );
   return hierro::Ok();

@@ -23,12 +23,12 @@ hierro::Status run() {
   pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
 
   RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto snap, r->snapshot(color));
-  test::check(snap.width == 64 && snap.height == 64, "snapshot extent");
+  ASSIGN_OR_RETURN(auto snap, r->readback_image(color));
+  test::check(snap.width == 64 && snap.height == 64, "readback extent");
   test::check(
     snap.pixels.size() == 64 * 64 * 4 && snap.pixels[0] == 255 && snap.pixels[1] == 0
       && snap.pixels[2] == 0 && snap.pixels[3] == 255,
-    "snapshot pixels are clear-red"
+    "readback pixels are clear-red"
   );
 
   RETURN_IF_ERROR(r->render_frame());
@@ -69,7 +69,7 @@ hierro::Status run_depth_reject() {
 
 } // namespace
 
-int suite_snapshot() {
+int suite_readback() {
   EXIT_IF_ERROR(run());
   EXIT_IF_ERROR(run_depth_reject());
   return 0;

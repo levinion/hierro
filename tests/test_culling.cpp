@@ -159,9 +159,9 @@ hierro::Status run_occlusion_culling() {
     render && render->get_renderer().occlusion_query_capacity() == 8,
     "occlusion query pools expose their configured capacity"
   );
-  const auto& snapshot = render->get_renderer().occlusion_results();
+  const auto& readback = render->get_renderer().occlusion_results();
   test::check(
-    snapshot.generation != 0 && !snapshot.samples.empty(),
+    readback.generation != 0 && !readback.samples.empty(),
     "occlusion query results publish a completed generation"
   );
   const auto& initial_visible = world.resource<hierro::VisibleDraws>();
@@ -336,12 +336,12 @@ hierro::Status run_hiz_culling_two_phase() {
   world.registry().get<hierro::MeshRenderer>(world.resource<HiZSceneState>().wall).visible = false;
   RETURN_IF_ERROR(app.update());
   auto* render = world.try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   uint32_t red_pixels = 0;
-  for (size_t i = 0; i + 3 < snapshot.pixels.size(); i += 4) {
+  for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
     if (
-      snapshot.pixels[i] > 60 && snapshot.pixels[i] > snapshot.pixels[i + 1] + 20
-      && snapshot.pixels[i] > snapshot.pixels[i + 2] + 20
+      readback.pixels[i] > 60 && readback.pixels[i] > readback.pixels[i + 1] + 20
+      && readback.pixels[i] > readback.pixels[i + 2] + 20
     ) {
       ++red_pixels;
     }

@@ -195,7 +195,7 @@ public:
     if (!observers) {
       return;
     }
-    // Snapshot so callbacks may register observers, remove resources, or
+    // ReadbackImage so callbacks may register observers, remove resources, or
     // trigger nested events without invalidating this dispatch.
     const auto callbacks = observers->callbacks;
     for (const auto& callback : callbacks) {

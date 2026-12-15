@@ -358,7 +358,7 @@ uint32_t FrameScheduler::occlusion_query_capacity() const {
   return this->occlusion_capacity_;
 }
 
-const OcclusionQuerySnapshot& FrameScheduler::occlusion_results() const {
+const OcclusionQueryResults& FrameScheduler::occlusion_results() const {
   return this->occlusion_results_;
 }
 
@@ -422,7 +422,7 @@ void FrameScheduler::collect_occlusion_results(uint32_t slot) {
     return;
   }
   // Slots complete in a ring; never let an older slot overwrite a newer
-  // published snapshot when the headless path collects twice.
+  // published readback when the headless path collects twice.
   if (this->occlusion_results_.generation > this->submitted_generation_[slot]) {
     return;
   }
@@ -443,16 +443,16 @@ void FrameScheduler::collect_occlusion_results(uint32_t slot) {
     this->occlusion_results_ = {};
     return;
   }
-  OcclusionQuerySnapshot snapshot;
-  snapshot.generation = this->submitted_generation_[slot];
-  snapshot.samples.resize(count);
-  snapshot.available.resize(count);
+  OcclusionQueryResults readback;
+  readback.generation = this->submitted_generation_[slot];
+  readback.samples.resize(count);
+  readback.available.resize(count);
   for (uint32_t i = 0; i < count; ++i) {
-    snapshot.samples[i] = values[static_cast<size_t>(i) * kEntryValues];
-    snapshot.available[i] =
+    readback.samples[i] = values[static_cast<size_t>(i) * kEntryValues];
+    readback.available[i] =
       (values[static_cast<size_t>(i) * kEntryValues + 1] & 0xFFFFFFFFu) != 0 ? 1 : 0;
   }
-  this->occlusion_results_ = std::move(snapshot);
+  this->occlusion_results_ = std::move(readback);
 }
 
 bool FrameScheduler::gpu_timings_supported() const {

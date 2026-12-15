@@ -11,6 +11,8 @@
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
 #include <format>
 #include <functional>
 #include <map>
@@ -472,12 +474,15 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
     }
     auto& impl = PassInternal::get(*this->passes_[i]);
     for (auto id : impl.image_writes) {
-      if (id == SWAPCHAIN_ID || this->exported_images_.contains(id)) {
+      if (
+        id == SWAPCHAIN_ID
+        || (id.id < this->exported_images_.size() && this->exported_images_[id.id] != 0)
+      ) {
         roots.insert(i);
       }
     }
     for (auto id : impl.buffer_writes) {
-      if (this->exported_buffers_.contains(id)) {
+      if (id.id < this->exported_buffers_.size() && this->exported_buffers_[id.id] != 0) {
         roots.insert(i);
       }
     }
@@ -607,8 +612,7 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
   return hierro::Ok();
 }
 
-hierro::StatusOr<RenderGraph::Impl::FramePlan>
-RenderGraph::Impl::build_frame_plan(
+hierro::Status RenderGraph::Impl::build_frame_plan(
   Image* swapchain_image,
   const RenderGraphExternalTarget* external
 ) {
@@ -616,14 +620,53 @@ RenderGraph::Impl::build_frame_plan(
 
   const hierro::Extent2D fallback_extent =
     external ? external->extent : this->renderer_->get_extent();
-  FramePlan plan;
-  plan.next_image_states = this->current_image_states_;
-  plan.next_buffer_states = this->current_buffer_states_;
-  plan.next_swapchain_states = this->swapchain_states_;
-  plan.next_initialized_images = this->initialized_images_;
+  auto& plan = this->frame_plan_;
+  plan.present_barrier.reset();
+  plan.swapchain_acquire_barrier.reset();
+  plan.next_image_states.assign(
+    this->current_image_states_.begin(),
+    this->current_image_states_.end()
+  );
+  plan.next_buffer_states.assign(
+    this->current_buffer_states_.begin(),
+    this->current_buffer_states_.end()
+  );
+  plan.next_swapchain_states.assign(
+    this->swapchain_states_.begin(),
+    this->swapchain_states_.end()
+  );
+  plan.next_initialized_images.assign(
+    this->initialized_images_.begin(),
+    this->initialized_images_.end()
+  );
+  if (plan.next_image_states.size() < this->registered_.size()) {
+    plan.next_image_states.resize(this->registered_.size());
+  }
+  if (plan.next_initialized_images.size() < this->registered_.size()) {
+    plan.next_initialized_images.resize(this->registered_.size(), 0);
+  }
   plan.passes.reserve(this->scheduled_passes_.size());
+  plan.passes.resize(this->scheduled_passes_.size());
+  const auto find_swapchain_state =
+    [](std::vector<std::pair<vk::Image, ImageTracingState>>& states, vk::Image image)
+      -> ImageTracingState* {
+    for (auto& [candidate, state] : states) {
+      if (candidate == image) {
+        return &state;
+      }
+    }
+    return nullptr;
+  };
+  const auto ensure_swapchain_state =
+    [&](vk::Image image) -> ImageTracingState& {
+    if (auto* state = find_swapchain_state(plan.next_swapchain_states, image); state) {
+      return *state;
+    }
+    plan.next_swapchain_states.emplace_back(image, ImageTracingState {});
+    return plan.next_swapchain_states.back().second;
+  };
   if (external && swapchain_image) {
-    plan.next_swapchain_states[swapchain_image->image] = ImageTracingState {
+    ensure_swapchain_state(swapchain_image->image) = ImageTracingState {
       vk::PipelineStageFlagBits2::eTopOfPipe,
       vk::AccessFlagBits2::eNone,
       external->initial_layout,
@@ -648,19 +691,14 @@ RenderGraph::Impl::build_frame_plan(
     }
   }
 
-  std::unordered_map<ImageId, Image*> table;
-  if (swapchain_image) {
-    table[SWAPCHAIN_ID] = swapchain_image;
-  }
-  for (auto& [id, entry] : this->registered_) {
-    if (auto* image = entry.borrowed ? entry.borrowed : entry.owned.get()) {
-      table[id] = image;
-    }
-  }
+  const std::span<Image*> table(this->image_table_);
 
-  for (auto* pass : this->scheduled_passes_) {
-    FramePlan::PassPlan pass_plan;
+  for (size_t pass_index = 0; pass_index < this->scheduled_passes_.size(); ++pass_index) {
+    auto* pass = this->scheduled_passes_[pass_index];
+    auto& pass_plan = plan.passes[pass_index];
     pass_plan.pass = pass;
+    pass_plan.image_barriers.clear();
+    pass_plan.buffer_barriers.clear();
     auto& pass_impl = PassInternal::get(*pass);
     if (!pass_impl.is_compute) {
       HIERRO_ASSIGN_OR_RETURN(
@@ -684,17 +722,20 @@ RenderGraph::Impl::build_frame_plan(
 
     // Deterministic expected-state order: read order, then write order, with
     // duplicate accesses merged in place.
-    std::vector<std::pair<ImageId, ImageTracingState>> expected;
-    std::unordered_map<ImageId, size_t> expected_indices;
+    auto& expected = this->expected_images_scratch_;
+    expected.clear();
     auto merge_expected = [&](ImageId id, const ImageTracingState& state) {
-      auto [it, inserted] = expected_indices.try_emplace(id, expected.size());
-      if (inserted) {
+      const auto found = std::find_if(
+        expected.begin(),
+        expected.end(),
+        [id](const auto& item) { return item.first == id; }
+      );
+      if (found == expected.end()) {
         expected.emplace_back(id, state);
         return;
       }
-      auto& merged = expected[it->second].second;
-      merged.stage |= state.stage;
-      merged.access |= state.access;
+      found->second.stage |= state.stage;
+      found->second.access |= state.access;
     };
 
     if (pass_impl.is_copy) {
@@ -868,7 +909,7 @@ RenderGraph::Impl::build_frame_plan(
               "(no swapchain image). Render to a normal ImageId instead."
           );
         }
-        auto& cur = plan.next_swapchain_states[swapchain_image->image];
+        auto& cur = ensure_swapchain_state(swapchain_image->image);
         if (
           auto barrier = transition_barrier(
             cur,
@@ -896,9 +937,10 @@ RenderGraph::Impl::build_frame_plan(
       if (has_stencil_vk_format(image->image_view_info.format)) {
         range.aspectMask |= vk::ImageAspectFlagBits::eStencil;
       }
-      auto& cur =
-        plan.next_image_states.try_emplace(id, entry->initial_state.value_or(ImageTracingState {}))
-          .first->second;
+      if (id.id >= plan.next_image_states.size()) {
+        plan.next_image_states.resize(id.id + 1);
+      }
+      auto& cur = plan.next_image_states[id.id];
       bool read_only_pair = cur.layout == exp.layout && is_read_access(cur.access)
         && !is_write_access(cur.access) && is_read_access(exp.access)
         && !is_write_access(exp.access);
@@ -925,17 +967,20 @@ RenderGraph::Impl::build_frame_plan(
       : vk::AccessFlags2(
           vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eIndirectCommandRead
         );
-    std::vector<std::pair<BufferId, BufferTracingState>> expected_buffers;
-    std::unordered_map<BufferId, size_t> expected_buffer_indices;
+    auto& expected_buffers = this->expected_buffers_scratch_;
+    expected_buffers.clear();
     auto merge_expected_buffer = [&](BufferId id, const BufferTracingState& state) {
-      auto [it, inserted] = expected_buffer_indices.try_emplace(id, expected_buffers.size());
-      if (inserted) {
+      const auto found = std::find_if(
+        expected_buffers.begin(),
+        expected_buffers.end(),
+        [id](const auto& item) { return item.first == id; }
+      );
+      if (found == expected_buffers.end()) {
         expected_buffers.emplace_back(id, state);
         return;
       }
-      auto& merged = expected_buffers[it->second].second;
-      merged.stage |= state.stage;
-      merged.access |= state.access;
+      found->second.stage |= state.stage;
+      found->second.access |= state.access;
     };
     for (auto id : pass_impl.buffer_reads) {
       if (!this->buffer_entry(id)) {
@@ -964,7 +1009,10 @@ RenderGraph::Impl::build_frame_plan(
       if (!entry->buffer) {
         return hierro::NotInitialized("buffer " + this->describe(id) + " has no native handle");
       }
-      auto& cur = plan.next_buffer_states.try_emplace(id, entry->initial_state).first->second;
+      if (id.id >= plan.next_buffer_states.size()) {
+        plan.next_buffer_states.resize(id.id + 1);
+      }
+      auto& cur = plan.next_buffer_states[id.id];
       bool read_only_pair = is_read_access(cur.access) && !is_write_access(cur.access)
         && is_read_access(exp.access) && !is_write_access(exp.access);
       if (auto barrier = transition_buffer_barrier(cur, exp, entry->buffer)) {
@@ -979,15 +1027,17 @@ RenderGraph::Impl::build_frame_plan(
     }
 
     for (auto id : pass_impl.image_writes) {
-      if (id != SWAPCHAIN_ID) {
-        plan.next_initialized_images.insert(id);
+      if (id != SWAPCHAIN_ID && id != INVALID_IMAGE_ID) {
+        if (id.id >= plan.next_initialized_images.size()) {
+          plan.next_initialized_images.resize(id.id + 1, 0);
+        }
+        plan.next_initialized_images[id.id] = 1;
       }
     }
-    plan.passes.push_back(std::move(pass_plan));
   }
 
   if (swapchain_image) {
-    auto& cur = plan.next_swapchain_states[swapchain_image->image];
+    auto& cur = ensure_swapchain_state(swapchain_image->image);
     const ImageTracingState final_state {
       vk::PipelineStageFlagBits2::eBottomOfPipe,
       vk::AccessFlagBits2::eNone,
@@ -1019,19 +1069,19 @@ RenderGraph::Impl::build_frame_plan(
     cur = final_state;
   }
 
-  return plan;
+  return hierro::Ok();
 }
 
 hierro::StatusOr<hierro::Extent2D> RenderGraph::Impl::resolve_pass_extent(
   const Pass& pass,
-  const std::unordered_map<ImageId, Image*>& table,
+  std::span<Image*> table,
   hierro::Extent2D fallback
 ) const {
   std::optional<hierro::Extent2D> extent;
   for (auto id : PassInternal::get(pass).image_writes) {
     hierro::Extent2D current = fallback;
     if (id != SWAPCHAIN_ID) {
-      if (!table.contains(id)) {
+      if (id.id >= table.size() || table[id.id] == nullptr) {
         return hierro::Internal("missing image for pass extent: " + this->describe(id));
       }
       const auto* entry = this->find(id);

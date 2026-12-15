@@ -20,9 +20,6 @@ namespace {
 #embed "shaders/hierro_canvas_2d.spv"
   };
 
-  constexpr uint8_t kCanvas2dBindlessSpv[] = {
-#embed "shaders/hierro_canvas_2d.bindless.spv"
-  };
 
   constexpr uint32_t kFlagSolid = 1u << 0;
   constexpr uint32_t kFlagOpaqueAlpha = 1u << 1;
@@ -80,10 +77,6 @@ namespace {
       register_embedded_shader(
         "shaders/hierro_canvas_2d.spv",
         std::span<const uint8_t>(kCanvas2dSpv, sizeof(kCanvas2dSpv))
-      );
-      register_embedded_shader(
-        "shaders/hierro_canvas_2d.bindless.spv",
-        std::span<const uint8_t>(kCanvas2dBindlessSpv, sizeof(kCanvas2dBindlessSpv))
       );
       return true;
     }();

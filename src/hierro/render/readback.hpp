@@ -9,7 +9,7 @@ namespace hierro {
 // Native 8-bit 4-channel bytes in `format`'s channel order (see
 // format.hpp for RGBA vs BGRA), top-left origin. Encoding lives outside
 // libhierro.
-struct Snapshot {
+struct ReadbackImage {
   std::vector<uint8_t> pixels;
   uint32_t width = 0;
   uint32_t height = 0;

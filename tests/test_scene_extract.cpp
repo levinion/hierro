@@ -341,13 +341,13 @@ hierro::Status run_incremental_transform() {
     "World::modify runs the callback and marks the component dirty"
   );
 
-  // Bypass get_mut/mark_changed entirely: the TransformPropagate snapshot
-  // backstop must still notice the raw write in this frame.
+  // Raw registry writes must be paired with World::mark_changed.
   world.registry().get<hierro::Transform>(parent).position = { 13.f, 0.f, 0.f };
+  world.mark_changed<hierro::Transform>(parent);
   RETURN_IF_ERROR(app.update());
   test::check(
     child_follows(13.f),
-    "direct registry.get<Transform> writes are caught by the propagation snapshot"
+    "mark_changed publishes raw registry Transform writes to propagation"
   );
 
   const auto bare = world.spawn();
@@ -570,11 +570,11 @@ hierro::Status run_end_to_end() {
   });
 
   RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto snapshot, renderer->snapshot(color));
-  test::check(snapshot.width == W && snapshot.height == H, "scene readback extent");
+  ASSIGN_OR_RETURN(auto readback, renderer->readback_image(color));
+  test::check(readback.width == W && readback.height == H, "scene readback extent");
 
-  const auto pixel = [&snapshot](uint32_t x, uint32_t y, uint32_t channel) {
-    return snapshot.pixels[(size_t(y) * snapshot.width + x) * 4 + channel];
+  const auto pixel = [&readback](uint32_t x, uint32_t y, uint32_t channel) {
+    return readback.pixels[(size_t(y) * readback.width + x) * 4 + channel];
   };
   const bool left_red = pixel(18, 32, 0) > 200 && pixel(18, 32, 1) < 50;
   const bool right_green = pixel(46, 32, 1) > 200 && pixel(46, 32, 0) < 50;
@@ -955,10 +955,10 @@ hierro::Status run_gltf_import() {
     );
   }
 
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(color));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   size_t lit_pixels = 0;
-  for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-    if (int(snapshot.pixels[i]) + int(snapshot.pixels[i + 1]) + int(snapshot.pixels[i + 2]) > 20) {
+  for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+    if (int(readback.pixels[i]) + int(readback.pixels[i + 1]) + int(readback.pixels[i + 2]) > 20) {
       ++lit_pixels;
     }
   }

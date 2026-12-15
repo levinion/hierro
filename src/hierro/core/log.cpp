@@ -170,7 +170,7 @@ namespace {
   public:
     explicit MemoryRingSink(size_t capacity) : capacity_(capacity) {}
 
-    std::vector<LogEntry> snapshot() {
+    std::vector<LogEntry> entries() {
       std::lock_guard<std::mutex> lock(this->mutex_);
       return std::vector<LogEntry>(this->entries_.begin(), this->entries_.end());
     }
@@ -247,7 +247,7 @@ namespace {
     }
 
     std::vector<LogEntry> recent_entries() const {
-      return this->ring_sink_->snapshot();
+      return this->ring_sink_->entries();
     }
 
     void clear_history() {

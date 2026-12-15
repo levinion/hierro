@@ -529,14 +529,14 @@ hierro::Status run_headless_overlay() {
     "UiRenderPlugin captures the pointer over opaque hit regions"
   );
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   uint32_t non_background = 0;
   uint32_t bright_pixels = 0;
-  for (size_t i = 0; i + 3 < snapshot.pixels.size(); i += 4) {
-    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+  for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
+    if (readback.pixels[i] != 0 || readback.pixels[i + 1] != 0 || readback.pixels[i + 2] != 0) {
       ++non_background;
     }
-    if (snapshot.pixels[i] > 180 && snapshot.pixels[i + 1] > 180 && snapshot.pixels[i + 2] > 180) {
+    if (readback.pixels[i] > 180 && readback.pixels[i + 1] > 180 && readback.pixels[i + 2] > 180) {
       ++bright_pixels;
     }
   }
@@ -544,7 +544,7 @@ hierro::Status run_headless_overlay() {
   test::check(bright_pixels > 8, "UiRenderPlugin renders native text pixels headlessly");
   const size_t shadow_index = (size_t(41) * W + 32) * 4;
   test::check(
-    snapshot.pixels[shadow_index] > 5 && snapshot.pixels[shadow_index + 1] < 20,
+    readback.pixels[shadow_index] > 5 && readback.pixels[shadow_index + 1] < 20,
     "UiRenderPlugin renders the analytic SDF shadow"
   );
   return hierro::Ok();
@@ -590,10 +590,10 @@ hierro::Status run_headless_blur() {
   });
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   const size_t center = (size_t(28) * W + 32) * 4;
   test::check(
-    snapshot.pixels[center] > 10 && snapshot.pixels[center] > snapshot.pixels[center + 2],
+    readback.pixels[center] > 10 && readback.pixels[center] > readback.pixels[center + 2],
     "Dual-Kawase backdrop blur renders inside its rounded region"
   );
   return hierro::Ok();
@@ -919,14 +919,14 @@ hierro::Status run_declarative_headless_render() {
   });
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(hierro::ImageId { 1 }));
+  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   uint32_t non_background = 0;
   uint32_t bright_pixels = 0;
-  for (size_t i = 0; i + 3 < snapshot.pixels.size(); i += 4) {
-    if (snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0 || snapshot.pixels[i + 2] != 0) {
+  for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
+    if (readback.pixels[i] != 0 || readback.pixels[i + 1] != 0 || readback.pixels[i + 2] != 0) {
       ++non_background;
     }
-    if (snapshot.pixels[i] > 180 && snapshot.pixels[i + 1] > 180 && snapshot.pixels[i + 2] > 180) {
+    if (readback.pixels[i] > 180 && readback.pixels[i + 1] > 180 && readback.pixels[i + 2] > 180) {
       ++bright_pixels;
     }
   }

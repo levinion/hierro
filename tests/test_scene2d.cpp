@@ -50,11 +50,9 @@ struct CurrentPathGuard {
 
 hierro::Status run_embedded_shaders() {
   const auto embedded = hierro::find_embedded_shader("shaders/hierro_sprite_2d.spv");
-  const auto embedded_bindless =
-    hierro::find_embedded_shader("shaders/hierro_sprite_2d.bindless.spv");
   test::check(
-    embedded && !embedded->empty() && embedded_bindless && !embedded_bindless->empty(),
-    "engine shaders register both embedded SPIR-V variants"
+    embedded && !embedded->empty(),
+    "engine shaders register the unified embedded SPIR-V"
   );
 
   hierro::App registration_app;
@@ -96,11 +94,11 @@ hierro::Status run_embedded_shaders() {
     RETURN_IF_ERROR(app.update());
     auto* render = app.world().try_resource<hierro::RenderDevice>();
     if (render) {
-      ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+      ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(target));
       bool non_black = false;
-      for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-        non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-          || snapshot.pixels[i + 2] != 0;
+      for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+        non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
+          || readback.pixels[i + 2] != 0;
       }
       test::check(
         non_black,
@@ -142,11 +140,11 @@ hierro::Status run_hdr_post_process() {
     "Sprite2dConfig hdr_target publishes Scene2dTargets::hdr_color"
   );
   if (render) {
-    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(target));
     bool non_black = false;
-    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-        || snapshot.pixels[i + 2] != 0;
+    for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+      non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
+        || readback.pixels[i + 2] != 0;
     }
     test::check(non_black, "PostProcess2d completes an HDR bloom frame headlessly");
   }
@@ -424,11 +422,11 @@ hierro::Status run_sprite_batching() {
   test::check(stats.particle_count == 64, "Particle2d appends its particles to the sprite queue");
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (render) {
-    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(target));
     bool non_black = false;
-    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-        || snapshot.pixels[i + 2] != 0;
+    for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+      non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
+        || readback.pixels[i + 2] != 0;
     }
     test::check(non_black, "Sprite2d renders the alpha sprite batch headlessly");
   }
@@ -481,12 +479,12 @@ hierro::Status run_handle_first_sprite_asset() {
   if (!render) {
     return hierro::FailedPrecondition("handle-first sprite test requires RenderDevice");
   }
-  const auto center_pixel = [&](const auto& snapshot) {
-    return &snapshot.pixels[(size_t(H / 2) * snapshot.width + W / 2) * 4];
+  const auto center_pixel = [&](const auto& readback) {
+    return &readback.pixels[(size_t(H / 2) * readback.width + W / 2) * 4];
   };
   const auto read_center = [&](uint8_t& r, uint8_t& g, uint8_t& b) -> hierro::Status {
-    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
-    const auto* pixel = center_pixel(snapshot);
+    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(target));
+    const auto* pixel = center_pixel(readback);
     r = pixel[0];
     g = pixel[1];
     b = pixel[2];
@@ -564,11 +562,11 @@ hierro::Status run_gizmos2d() {
   RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (render) {
-    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(target));
     bool non_black = false;
-    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-        || snapshot.pixels[i + 2] != 0;
+    for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+      non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
+        || readback.pixels[i + 2] != 0;
     }
     test::check(non_black, "Gizmos2d renders batched line primitives headlessly");
   }
@@ -707,11 +705,11 @@ hierro::Status run_material2d() {
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "Material2dPlugin creates a headless render graph pass");
   if (render) {
-    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(target));
     bool non_black = false;
-    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-        || snapshot.pixels[i + 2] != 0;
+    for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+      non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
+        || readback.pixels[i + 2] != 0;
     }
     test::check(non_black, "Material2dPlugin renders a custom Quad2d material");
   }
@@ -752,11 +750,11 @@ hierro::Status run_material2d_hdr() {
     "Material2dPlugin can target Scene2dTargets::hdr_color"
   );
   if (render) {
-    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(target));
     bool non_black = false;
-    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-        || snapshot.pixels[i + 2] != 0;
+    for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+      non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
+        || readback.pixels[i + 2] != 0;
     }
     test::check(non_black, "Material2dPlugin renders into the HDR target before PostProcess2d");
   }
@@ -817,11 +815,11 @@ hierro::Status run_shape2d_batching() {
     "Sprite, six SDF shapes and queued shapes share one alpha batch"
   );
   if (render) {
-    ASSIGN_OR_RETURN(auto snapshot, render->get_renderer().snapshot(target));
+    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(target));
     bool non_black = false;
-    for (size_t i = 0; i + 2 < snapshot.pixels.size(); i += 4) {
-      non_black = non_black || snapshot.pixels[i] != 0 || snapshot.pixels[i + 1] != 0
-        || snapshot.pixels[i + 2] != 0;
+    for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
+      non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
+        || readback.pixels[i + 2] != 0;
     }
     test::check(non_black, "SDF Shape2d and Shape2dQueue render headlessly");
   }

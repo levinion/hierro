@@ -100,8 +100,8 @@ hierro::Status run() {
   });
 
   RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto snap, r->snapshot(color));
-  test::check(snap.width == W && snap.height == H, "snapshot extent");
+  ASSIGN_OR_RETURN(auto snap, r->readback_image(color));
+  test::check(snap.width == W && snap.height == H, "readback extent");
   bool red = snap.pixels.size() == size_t(W) * H * 4;
   for (size_t i = 0; red && i < snap.pixels.size(); i += 4) {
     red = snap.pixels[i] == 255 && snap.pixels[i + 1] == 0 && snap.pixels[i + 2] == 0
@@ -126,7 +126,7 @@ hierro::Status run() {
   );
 
   RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto fixed_snap, r->snapshot(fixed));
+  ASSIGN_OR_RETURN(auto fixed_snap, r->readback_image(fixed));
   test::check(
     fixed_snap.width == fixed_width && fixed_snap.height == fixed_height,
     "fixed-extent graphics pass renders at the target extent"

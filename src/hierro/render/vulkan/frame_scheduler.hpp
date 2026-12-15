@@ -59,7 +59,7 @@ public:
   hierro::Status init();
   hierro::Status enable_occlusion_queries(uint32_t capacity);
   uint32_t occlusion_query_capacity() const;
-  const OcclusionQuerySnapshot& occlusion_results() const;
+  const OcclusionQueryResults& occlusion_results() const;
   uint64_t current_occlusion_generation() const;
   hierro::Status begin_occlusion_query(uint32_t query_index);
   hierro::Status end_occlusion_query(uint32_t query_index);
@@ -231,7 +231,7 @@ private:
   std::array<uint64_t, MAX_FRAMES_IN_FLIGHT> submitted_generation_ {};
   std::vector<uint8_t> query_active_;
   uint64_t current_generation_ = 0;
-  OcclusionQuerySnapshot occlusion_results_;
+  OcclusionQueryResults occlusion_results_;
 
   static constexpr uint32_t kTimestampCapacity = 128;
   std::vector<vk::raii::QueryPool> timestamp_pools_;

@@ -22,7 +22,7 @@
 #include "hierro/render/geometry.hpp"
 #include "hierro/render/acceleration_structure.hpp"
 #include "hierro/render/resource_manager.hpp"
-#include "hierro/render/snapshot.hpp"
+#include "hierro/render/readback.hpp"
 #include "hierro/window/window.hpp"
 #include "hierro/window/window_plugin.hpp"
 #include "hierro/core/status.hpp"
