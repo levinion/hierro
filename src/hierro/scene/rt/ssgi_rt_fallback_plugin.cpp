@@ -27,10 +27,6 @@ std::string_view SsgiRtFallbackPlugin::name() const {
   return "ssgi_rt_fallback";
 }
 
-std::optional<std::string_view> SsgiRtFallbackPlugin::slot() const {
-  return "ssgi_fallback";
-}
-
 std::vector<PluginId> SsgiRtFallbackPlugin::requires_plugins() const {
   return {
     plugin_id<RenderPlugin>(),
@@ -164,6 +160,7 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
       }
     )
     .in_set<SsgiFallbackSet>()
+    .in_set<render_startup_sets::ScreenSpace>()
     .after<SsgiTraceSet>()
     .before<SsgiResolveSet>();
   return hierro::Ok();

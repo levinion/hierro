@@ -109,16 +109,8 @@ std::string_view UiRenderPlugin::name() const {
   return "ui_render";
 }
 
-std::optional<std::string_view> UiRenderPlugin::slot() const {
-  return "ui_renderer";
-}
-
 std::vector<PluginId> UiRenderPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>() };
-}
-
-std::vector<std::string_view> UiRenderPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "anti_aliasing", "post_process", "secondary_camera" };
 }
 
 hierro::Status UiRenderPlugin::build(App& app) {
@@ -594,7 +586,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
       }
     );
     return hierro::Ok();
-  });
+  }).in_set<render_startup_sets::Ui>();
   return hierro::Ok();
 }
 

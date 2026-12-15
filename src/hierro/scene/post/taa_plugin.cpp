@@ -58,16 +58,8 @@ std::string_view TaaPlugin::name() const {
   return "taa";
 }
 
-std::optional<std::string_view> TaaPlugin::slot() const {
-  return "anti_aliasing";
-}
-
 std::vector<PluginId> TaaPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
-
-std::vector<std::string_view> TaaPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "ssr", "ssgi", "transparent_renderer" };
 }
 
 hierro::Status TaaPlugin::build(App& app) {
@@ -276,7 +268,7 @@ hierro::Status TaaPlugin::build(App& app) {
     this->registered_ = true;
     world.resource<TaaState>().active = true;
     return hierro::Ok();
-  });
+  }).in_set<render_startup_sets::AntiAliasing>();
   return hierro::Ok();
 }
 

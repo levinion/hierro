@@ -1,11 +1,8 @@
 #include "hierro/core/schedule.hpp"
 #include "hierro/core/time.hpp"
 #include <algorithm>
-#include <atomic>
 #include <cmath>
-#include <mutex>
-#include <optional>
-#include <thread>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -38,14 +35,87 @@ void Schedule::invalidate() {
 
 hierro::Status Schedule::compile_schedule(ScheduleId id) {
   const auto storage_it = this->schedules_.find(id);
-  if (storage_it == this->schedules_.end()) {
+  const auto sets_it = this->sets_.find(id);
+  if (storage_it == this->schedules_.end() && sets_it == this->sets_.end()) {
     return hierro::Ok();
   }
-  auto& nodes = storage_it->second.systems;
-  auto& compiled = storage_it->second.compiled;
-  const size_t count = nodes.size();
+
+  auto* nodes = storage_it != this->schedules_.end() ? &storage_it->second.systems : nullptr;
+  auto* compiled = storage_it != this->schedules_.end() ? &storage_it->second.compiled : nullptr;
+  const size_t count = nodes ? nodes->size() : 0;
+
+  std::unordered_map<SystemSetId, std::vector<SystemSetId>> set_parents;
+  if (sets_it != this->sets_.end()) {
+    for (const auto& [set, config] : sets_it->second) {
+      if (!config.parent_sets.empty()) {
+        set_parents[set] = config.parent_sets;
+      }
+    }
+  }
+
+  std::unordered_map<SystemSetId, uint8_t> visit_state;
+  const auto visit_set = [&](auto&& self, SystemSetId set) -> bool {
+    auto& state = visit_state[set];
+    if (state == 1) {
+      return false;
+    }
+    if (state == 2) {
+      return true;
+    }
+    state = 1;
+    if (const auto found = set_parents.find(set); found != set_parents.end()) {
+      for (const auto parent : found->second) {
+        if (!self(self, parent)) {
+          return false;
+        }
+      }
+    }
+    state = 2;
+    return true;
+  };
+  if (sets_it != this->sets_.end()) {
+    for (const auto& [set, config] : sets_it->second) {
+      if (!visit_set(visit_set, set)) {
+        return hierro::InvalidArgument("system set hierarchy cycle detected");
+      }
+    }
+  }
+
+  const auto collect_set_closure =
+    [&](const std::vector<SystemSetId>& direct_sets) -> std::vector<SystemSetId> {
+    std::vector<SystemSetId> effective;
+    std::unordered_set<SystemSetId> seen;
+    std::vector<SystemSetId> stack;
+    for (const auto set : direct_sets) {
+      stack.push_back(set);
+    }
+    while (!stack.empty()) {
+      const auto set = stack.back();
+      stack.pop_back();
+      if (!seen.insert(set).second) {
+        continue;
+      }
+      effective.push_back(set);
+      if (const auto found = set_parents.find(set); found != set_parents.end()) {
+        for (const auto parent : found->second) {
+          stack.push_back(parent);
+        }
+      }
+    }
+    return effective;
+  };
+
+  std::vector<std::vector<SystemSetId>> effective_sets(count);
+  std::unordered_map<SystemSetId, std::vector<size_t>> set_members;
+  for (size_t i = 0; i < count; ++i) {
+    effective_sets[i] = collect_set_closure((*nodes)[i].sets);
+    for (const auto set : effective_sets[i]) {
+      set_members[set].push_back(i);
+    }
+  }
+
   std::vector<std::unordered_set<size_t>> outgoing(count);
-  std::vector<uint32_t> indegree(count, 0);
+  std::vector<size_t> indegree(count, 0);
   const auto add_edge = [&](size_t from, size_t to) {
     if (from == to) {
       return;
@@ -55,36 +125,26 @@ hierro::Status Schedule::compile_schedule(ScheduleId id) {
     }
   };
 
-  std::unordered_map<SystemSetId, std::vector<size_t>> set_members;
-  std::unordered_map<std::string, size_t> by_name;
   for (size_t i = 0; i < count; ++i) {
-    if (!nodes[i].name.empty()) {
-      by_name.emplace(nodes[i].name, i);
-    }
-    for (const auto set : nodes[i].sets) {
-      set_members[set].push_back(i);
-    }
-  }
-
-  for (size_t i = 0; i < count; ++i) {
-    for (const auto& name : nodes[i].before_systems) {
-      if (const auto found = by_name.find(name); found != by_name.end()) {
-        add_edge(i, found->second);
+    const auto& node = (*nodes)[i];
+    for (const auto target : node.before_nodes) {
+      if (target < count) {
+        add_edge(i, target);
       }
     }
-    for (const auto& name : nodes[i].after_systems) {
-      if (const auto found = by_name.find(name); found != by_name.end()) {
-        add_edge(found->second, i);
+    for (const auto target : node.after_nodes) {
+      if (target < count) {
+        add_edge(target, i);
       }
     }
-    for (const auto set : nodes[i].before_sets) {
+    for (const auto set : node.before_sets) {
       if (const auto found = set_members.find(set); found != set_members.end()) {
         for (const auto other : found->second) {
           add_edge(i, other);
         }
       }
     }
-    for (const auto set : nodes[i].after_sets) {
+    for (const auto set : node.after_sets) {
       if (const auto found = set_members.find(set); found != set_members.end()) {
         for (const auto other : found->second) {
           add_edge(other, i);
@@ -94,7 +154,6 @@ hierro::Status Schedule::compile_schedule(ScheduleId id) {
   }
 
   // SystemSet configuration edges for this schedule.
-  const auto sets_it = this->sets_.find(id);
   if (sets_it != this->sets_.end()) {
     for (const auto& [set, config] : sets_it->second) {
       const auto members = set_members.find(set);
@@ -122,65 +181,34 @@ hierro::Status Schedule::compile_schedule(ScheduleId id) {
     }
   }
 
-  const auto reachable = [&](size_t from, size_t to) {
-    std::vector<uint8_t> seen(count, 0);
-    std::vector<size_t> stack { from };
-    while (!stack.empty()) {
-      const size_t current = stack.back();
-      stack.pop_back();
-      if (current == to) {
-        return true;
-      }
-      if (seen[current]) {
-        continue;
-      }
-      seen[current] = 1;
-      for (const auto next : outgoing[current]) {
-        stack.push_back(next);
-      }
-    }
-    return false;
-  };
-
-  // Deterministic conflict edges in registration order, unless an explicit
-  // path already orders the pair in the other direction.
+  // Deterministic Kahn ordering: registration index breaks ties so unconstrained
+  // systems execute in exact registration order.
+  std::set<size_t> ready;
   for (size_t i = 0; i < count; ++i) {
-    for (size_t j = i + 1; j < count; ++j) {
-      if (nodes[i].access.conflicts_with(nodes[j].access) && !reachable(j, i) && !reachable(i, j)) {
-        add_edge(i, j);
-      }
+    if (indegree[i] == 0) {
+      ready.insert(i);
     }
   }
-
-  std::vector<uint32_t> remaining = indegree;
-  std::vector<size_t> ready;
-  for (size_t i = 0; i < count; ++i) {
-    if (remaining[i] == 0) {
-      ready.push_back(i);
-    }
-  }
-  std::sort(ready.begin(), ready.end());
-  std::vector<std::vector<size_t>> levels;
-  size_t visited = 0;
+  std::vector<size_t> order;
+  order.reserve(count);
   while (!ready.empty()) {
-    levels.push_back(ready);
-    visited += ready.size();
-    std::vector<size_t> next;
-    for (const auto node : ready) {
-      for (const auto successor : outgoing[node]) {
-        if (--remaining[successor] == 0) {
-          next.push_back(successor);
-        }
+    const size_t current = *ready.begin();
+    ready.erase(ready.begin());
+    order.push_back(current);
+    for (const auto next : outgoing[current]) {
+      if (--indegree[next] == 0) {
+        ready.insert(next);
       }
     }
-    std::sort(next.begin(), next.end());
-    ready = std::move(next);
   }
-  if (visited != count) {
+  if (order.size() != count) {
     return hierro::InvalidArgument("system dependency cycle detected");
   }
-  compiled.levels = std::move(levels);
-  compiled.valid = true;
+  if (compiled) {
+    compiled->order = std::move(order);
+    compiled->effective_sets = std::move(effective_sets);
+    compiled->valid = true;
+  }
   return hierro::Ok();
 }
 
@@ -188,8 +216,18 @@ hierro::Status Schedule::compile() {
   if (this->compiled_) {
     return hierro::Ok();
   }
-  for (auto& entry : this->schedules_) {
-    HIERRO_RETURN_IF_ERROR(this->compile_schedule(entry.first));
+  std::vector<ScheduleId> schedule_ids;
+  schedule_ids.reserve(this->schedules_.size() + this->sets_.size());
+  for (const auto& [id, storage] : this->schedules_) {
+    schedule_ids.push_back(id);
+  }
+  for (const auto& [id, sets] : this->sets_) {
+    if (!this->schedules_.contains(id)) {
+      schedule_ids.push_back(id);
+    }
+  }
+  for (const auto id : schedule_ids) {
+    HIERRO_RETURN_IF_ERROR(this->compile_schedule(id));
   }
   this->compiled_ = true;
   return hierro::Ok();
@@ -200,7 +238,8 @@ bool Schedule::condition_passes(ScheduleId id, size_t node_index, const World& w
   if (storage_it == this->schedules_.end() || node_index >= storage_it->second.systems.size()) {
     return true;
   }
-  const auto& node = storage_it->second.systems[node_index];
+  const auto& storage = storage_it->second;
+  const auto& node = storage.systems[node_index];
   for (const auto& condition : node.run_if) {
     if (condition && !condition(world)) {
       return false;
@@ -210,7 +249,10 @@ bool Schedule::condition_passes(ScheduleId id, size_t node_index, const World& w
   if (sets_it == this->sets_.end()) {
     return true;
   }
-  for (const auto set : node.sets) {
+  if (node_index >= storage.compiled.effective_sets.size()) {
+    return true;
+  }
+  for (const auto set : storage.compiled.effective_sets[node_index]) {
     const auto found = sets_it->second.find(set);
     if (found == sets_it->second.end()) {
       continue;
@@ -229,105 +271,26 @@ hierro::Status Schedule::run_compiled(ScheduleId id, World& world) {
   if (storage_it == this->schedules_.end()) {
     return hierro::Ok();
   }
-  auto& compiled = storage_it->second.compiled;
-  auto& nodes = storage_it->second.systems;
+  auto& storage = storage_it->second;
+  auto& compiled = storage.compiled;
+  auto& nodes = storage.systems;
   if (!compiled.valid || nodes.empty()) {
     return hierro::Ok();
   }
 
-  Commands pending(&world);
-  std::mutex command_mutex;
-  std::optional<hierro::Error> first_error;
-  std::mutex error_mutex;
-  const bool use_pool =
-    this->parallel_ && this->task_pool_ != nullptr && this->task_pool_->worker_count() > 0;
-  this->run_mask_.assign(std::max<size_t>(this->run_mask_.size(), nodes.size()), 0);
-
-  for (const auto& level : compiled.levels) {
-    if (level.empty()) {
+  for (const size_t node_index : compiled.order) {
+    if (node_index >= nodes.size()) {
       continue;
     }
-    pending.flush(world);
-    for (size_t i = 0; i < level.size(); ++i) {
-      this->run_mask_[i] = this->condition_passes(id, level[i], world) ? 1u : 0u;
-    }
-
-    if (!use_pool) {
-      for (size_t i = 0; i < level.size(); ++i) {
-        if (this->run_mask_[i] == 0) {
-          continue;
-        }
-        const size_t node_index = level[i];
-        Commands local(&world);
-        const auto status = nodes[node_index].call(world, local);
-        pending.append(std::move(local));
-        pending.flush(world);
-        if (!status) {
-          return status;
-        }
-      }
+    if (!this->condition_passes(id, node_index, world)) {
       continue;
     }
-
-    std::atomic<uint32_t> remaining { 0 };
-    for (size_t i = 0; i < level.size(); ++i) {
-      const size_t node_index = level[i];
-      if (
-        this->run_mask_[i] == 0 || nodes[node_index].main_thread
-        || nodes[node_index].access.exclusive
-      ) {
-        continue;
-      }
-      remaining.fetch_add(1, std::memory_order_relaxed);
-      this->task_pool_->submit([&, node_index]() {
-        Commands local(&world);
-        const auto status = nodes[node_index].call(world, local);
-        {
-          std::lock_guard lock(command_mutex);
-          pending.append(std::move(local));
-        }
-        if (!status) {
-          std::lock_guard lock(error_mutex);
-          if (!first_error) {
-            first_error = status.error();
-          }
-        }
-        remaining.fetch_sub(1, std::memory_order_release);
-      });
+    Commands local(&world);
+    const auto status = nodes[node_index].call(world, local);
+    local.flush(world);
+    if (!status) {
+      return status;
     }
-
-    // Main-thread systems wait for the parallel portion of this level. This
-    // keeps direct registry access and Commands flushes deterministic.
-    while (remaining.load(std::memory_order_acquire) != 0) {
-      std::this_thread::yield();
-    }
-    for (size_t i = 0; i < level.size(); ++i) {
-      const size_t node_index = level[i];
-      if (
-        this->run_mask_[i] == 0
-        || (!nodes[node_index].main_thread && !nodes[node_index].access.exclusive)
-      ) {
-        continue;
-      }
-      pending.flush(world);
-      Commands local(&world);
-      const auto status = nodes[node_index].call(world, local);
-      pending.append(std::move(local));
-      pending.flush(world);
-      if (!status) {
-        std::lock_guard lock(error_mutex);
-        if (!first_error) {
-          first_error = status.error();
-        }
-      }
-    }
-    if (first_error) {
-      return std::unexpected(*first_error);
-    }
-    pending.flush(world);
-  }
-  if (first_error) {
-    return std::unexpected(*first_error);
   }
   return hierro::Ok();
 }
@@ -378,6 +341,13 @@ hierro::Status Schedule::run_frame(World& world) {
 
 namespace hierro {
 
+SystemId SystemBuilder::id() const {
+  if (!this->schedule_) {
+    return {};
+  }
+  return SystemId { this->schedule_id_, static_cast<uint32_t>(this->index_) };
+}
+
 SystemBuilder& SystemBuilder::named(std::string name) {
   if (this->schedule_) {
     this->schedule_->node(this->schedule_id_, this->index_).name = std::move(name);
@@ -386,25 +356,17 @@ SystemBuilder& SystemBuilder::named(std::string name) {
   return *this;
 }
 
-SystemBuilder& SystemBuilder::before_system(std::string_view name) {
-  if (this->schedule_) {
-    this->schedule_->node(this->schedule_id_, this->index_).before_systems.emplace_back(name);
+SystemBuilder& SystemBuilder::before(SystemId other) {
+  if (this->schedule_ && other.valid() && other.schedule == this->schedule_id_) {
+    this->schedule_->node(this->schedule_id_, this->index_).before_nodes.push_back(other.index);
     this->schedule_->invalidate();
   }
   return *this;
 }
 
-SystemBuilder& SystemBuilder::after_system(std::string_view name) {
-  if (this->schedule_) {
-    this->schedule_->node(this->schedule_id_, this->index_).after_systems.emplace_back(name);
-    this->schedule_->invalidate();
-  }
-  return *this;
-}
-
-SystemBuilder& SystemBuilder::main_thread() {
-  if (this->schedule_) {
-    this->schedule_->node(this->schedule_id_, this->index_).main_thread = true;
+SystemBuilder& SystemBuilder::after(SystemId other) {
+  if (this->schedule_ && other.valid() && other.schedule == this->schedule_id_) {
+    this->schedule_->node(this->schedule_id_, this->index_).after_nodes.push_back(other.index);
     this->schedule_->invalidate();
   }
   return *this;

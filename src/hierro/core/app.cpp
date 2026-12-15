@@ -10,8 +10,6 @@
 namespace hierro {
 
 App::App() {
-  this->schedule_.set_task_pool(&this->task_pool_);
-  this->schedule_.set_parallel(true);
   this->add_event<AppExit>();
 }
 
@@ -98,28 +96,6 @@ hierro::Status App::finish() {
     return hierro::Ok();
   }
 
-  // Slot exclusivity.
-  std::unordered_map<std::string, size_t> slot_owners;
-  for (size_t i = 0; i < concrete.size(); ++i) {
-    const auto slot = this->plugins_[concrete[i]].plugin->slot();
-    if (!slot || slot->empty()) {
-      continue;
-    }
-    const std::string slot_name(*slot);
-    const auto [it, inserted] = slot_owners.emplace(slot_name, i);
-    if (!inserted) {
-      const auto& first = *this->plugins_[concrete[it->second]].plugin;
-      const auto& second = *this->plugins_[concrete[i]].plugin;
-      return fail(
-        hierro::Error {
-          hierro::Code::InvalidArgument,
-          "plugin slot '" + slot_name + "' is occupied by '" + std::string(first.name()) + "' and '"
-            + std::string(second.name()) + "'",
-        }
-      );
-    }
-  }
-
   std::unordered_set<PluginId> concrete_ids;
   concrete_ids.reserve(concrete.size());
   std::unordered_map<PluginId, size_t> index_by_id;
@@ -166,12 +142,6 @@ hierro::Status App::finish() {
     for (const auto dependency : plugin.after_plugins()) {
       const auto found = index_by_id.find(dependency);
       if (found != index_by_id.end()) {
-        add_edge(found->second, i);
-      }
-    }
-    for (const auto slot : plugin.after_slots()) {
-      const auto found = slot_owners.find(std::string(slot));
-      if (found != slot_owners.end()) {
         add_edge(found->second, i);
       }
     }

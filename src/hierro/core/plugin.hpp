@@ -33,16 +33,6 @@ public:
     return {};
   }
 
-  // Soft slot ordering: build after the currently registered slot owner.
-  virtual std::vector<std::string_view> after_slots() const {
-    return {};
-  }
-
-  // Mutually exclusive slot (for example "shadow_provider").
-  virtual std::optional<std::string_view> slot() const {
-    return std::nullopt;
-  }
-
   // A plugin group expands into child plugins during finish().
   virtual bool is_group() const {
     return false;

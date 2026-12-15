@@ -44,10 +44,6 @@ std::string_view CascadedShadowPlugin::name() const {
   return "cascaded_shadow";
 }
 
-std::optional<std::string_view> CascadedShadowPlugin::slot() const {
-  return "shadow_provider";
-}
-
 std::vector<PluginId> CascadedShadowPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
@@ -315,7 +311,9 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       });
     }
     return hierro::Ok();
-  });
+  })
+    .in_set<render_startup_sets::Prepare>()
+    .in_set<CascadedShadowPlugin>();
   return hierro::Ok();
 }
 

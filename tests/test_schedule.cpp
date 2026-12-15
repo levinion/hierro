@@ -2,10 +2,8 @@
 #include "hierro/core/parallel.hpp"
 #include "hierro/core/state.hpp"
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -13,14 +11,6 @@
 #include "check.hpp"
 
 namespace {
-
-struct Counter {
-  int value = 0;
-};
-
-struct OtherCounter {
-  int value = 0;
-};
 
 struct Position {
   int x = 0;
@@ -34,13 +24,20 @@ struct SetA {};
 
 struct SetB {};
 
+struct GrandParentSet {};
+
+struct ParentSet {};
+
+struct ChildSet {};
+
+struct OtherSet {};
+
 hierro::Status run_world_access() {
   hierro::World world;
   world.insert_resource<int>(7);
   world.insert_resource<float>(2.f);
   const auto entity = world.spawn(Position { 1 }, Velocity { 2 });
   hierro::Schedule schedule;
-  schedule.set_parallel(false);
   schedule
     .add_system(
       hierro::Stage::Update,
@@ -59,11 +56,9 @@ hierro::Status run_world_access() {
         );
         return hierro::Ok();
       }
-    )
-    .reads<int, Position>()
-    .writes<float, Velocity>();
+    );
   RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
-  test::check(world.resource<float>() == 9.f, "explicit world reads/writes update resources");
+  test::check(world.resource<float>() == 9.f, "world mutations update resources");
   test::check(world.resource<int>() == 13, "Commands are flushed at stage end");
   test::check(
     world.registry().get<Velocity>(entity).dx == 3,
@@ -99,7 +94,6 @@ hierro::Status run_commands_structural() {
 hierro::Status run_set_topology_and_cycle() {
   std::vector<std::string> order;
   hierro::Schedule schedule;
-  schedule.set_parallel(false);
   schedule.configure_set<SetA>(hierro::Stage::Update).after<SetB>();
   schedule
     .add_system(
@@ -124,16 +118,140 @@ hierro::Status run_set_topology_and_cycle() {
   test::check(order == std::vector<std::string>({ "b", "a" }), "SystemSet after topology");
 
   hierro::Schedule cycle;
-  cycle.add_system(hierro::Stage::Update, [](hierro::World&) {})
-    .named("first")
-    .after_system("second");
-  cycle.add_system(hierro::Stage::Update, [](hierro::World&) {})
-    .named("second")
-    .after_system("first");
+  auto first = cycle.add_system(hierro::Stage::Update, [](hierro::World&) {}).named("first");
+  auto second = cycle.add_system(hierro::Stage::Update, [](hierro::World&) {}).named("second");
+  first.after(second.id());
+  second.after(first.id());
   auto cycle_status = cycle.compile();
   test::check(
-    !cycle_status && cycle_status.error().code == hierro::Code::InvalidArgument,
+    !cycle_status && cycle_status.error().code == hierro::Code::InvalidArgument
+      && cycle_status.error().message == "system dependency cycle detected",
     "system dependency cycles are rejected"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_typed_system_ordering() {
+  std::vector<std::string> before_order;
+  {
+    hierro::Schedule schedule;
+    auto second =
+      schedule.add_system(hierro::Stage::Update, [&before_order](hierro::World&) {
+        before_order.push_back("second");
+      })
+        .named("second");
+    auto first =
+      schedule.add_system(hierro::Stage::Update, [&before_order](hierro::World&) {
+        before_order.push_back("first");
+      })
+        .named("first");
+    first.before(second.id());
+    hierro::World world;
+    RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+    test::check(
+      before_order == std::vector<std::string>({ "first", "second" }),
+      "SystemId::before orders a system before another"
+    );
+  }
+
+  std::vector<std::string> after_order;
+  {
+    hierro::Schedule schedule;
+    auto first =
+      schedule.add_system(hierro::Stage::Update, [&after_order](hierro::World&) {
+        after_order.push_back("first");
+      })
+        .named("first");
+    auto second =
+      schedule.add_system(hierro::Stage::Update, [&after_order](hierro::World&) {
+        after_order.push_back("second");
+      })
+        .named("second");
+    first.after(second.id());
+    hierro::World world;
+    RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+    test::check(
+      after_order == std::vector<std::string>({ "second", "first" }),
+      "SystemId::after orders a system after another"
+    );
+  }
+
+  std::vector<std::string> chain_order;
+  {
+    hierro::Schedule schedule;
+    hierro::World world;
+    const auto entity = world.spawn();
+    schedule
+      .add_system(
+        hierro::Stage::Update,
+        [&chain_order, entity](hierro::World&, hierro::Commands& commands) {
+          chain_order.push_back("a");
+          commands.emplace<Position>(entity, 7);
+        }
+      )
+      .then([&chain_order, entity](hierro::World& target) {
+        chain_order.push_back(
+          target.registry().all_of<Position>(entity) ? "b" : "b_missing"
+        );
+      })
+      .then([&chain_order](hierro::World&) { chain_order.push_back("c"); });
+    RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+    test::check(
+      chain_order == std::vector<std::string>({ "a", "b", "c" }),
+      "then chains systems and flushes Commands between them"
+    );
+  }
+  return hierro::Ok();
+}
+
+hierro::Status run_nested_sets() {
+  std::vector<std::string> order;
+  bool enabled = true;
+  int child_runs = 0;
+  hierro::Schedule schedule;
+  schedule.configure_set<GrandParentSet>(hierro::Stage::Update)
+    .before<OtherSet>()
+    .run_if([&enabled](const hierro::World&) { return enabled; });
+  schedule.configure_set<ParentSet>(hierro::Stage::Update).in_set<GrandParentSet>();
+  schedule.configure_set<ChildSet>(hierro::Stage::Update).in_set<ParentSet>();
+  schedule.configure_set<OtherSet>(hierro::Stage::Update);
+  schedule
+    .add_system(hierro::Stage::Update, [&order](hierro::World&) { order.push_back("other"); })
+    .in_set<OtherSet>();
+  schedule
+    .add_system(
+      hierro::Stage::Update,
+      [&order, &child_runs](hierro::World&) {
+        order.push_back("child");
+        ++child_runs;
+      }
+    )
+    .in_set<ChildSet>();
+
+  hierro::World world;
+  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  test::check(
+    order == std::vector<std::string>({ "child", "other" }),
+    "nested in_set inherits parent set ordering"
+  );
+  test::check(child_runs == 1, "nested in_set runs a child system when inherited run_if passes");
+
+  enabled = false;
+  order.clear();
+  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  test::check(
+    order == std::vector<std::string>({ "other" }) && child_runs == 1,
+    "nested in_set inherits parent set run_if"
+  );
+
+  hierro::Schedule cycle;
+  cycle.configure_set<SetA>(hierro::Stage::Update).in_set<SetB>();
+  cycle.configure_set<SetB>(hierro::Stage::Update).in_set<SetA>();
+  auto status = cycle.compile();
+  test::check(
+    !status && status.error().code == hierro::Code::InvalidArgument
+      && status.error().message == "system set hierarchy cycle detected",
+    "system set hierarchy cycles are rejected"
   );
   return hierro::Ok();
 }
@@ -142,14 +260,16 @@ hierro::Status run_conditions_and_states() {
   bool skipped = false;
   bool downstream = false;
   hierro::Schedule schedule;
-  schedule.set_parallel(false);
-  schedule.add_system(hierro::Stage::Update, [&skipped](hierro::World&) { skipped = true; })
-    .named("skipped")
-    .run_if([](const hierro::World&) { return false; });
-  schedule.add_system(
-            hierro::Stage::Update,
-            [&downstream](hierro::World&) { downstream = true; }
-  ).after_system("skipped");
+  auto skipped_system =
+    schedule.add_system(hierro::Stage::Update, [&skipped](hierro::World&) { skipped = true; })
+      .named("skipped")
+      .run_if([](const hierro::World&) { return false; });
+  schedule
+    .add_system(
+      hierro::Stage::Update,
+      [&downstream](hierro::World&) { downstream = true; }
+    )
+    .after(skipped_system.id());
   hierro::World world;
   RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(!skipped && downstream, "run_if skips a system without blocking downstream");
@@ -189,7 +309,6 @@ hierro::Status run_fixed_update() {
   world.insert_resource<hierro::Time>();
   int steps = 0;
   hierro::Schedule schedule;
-  schedule.set_parallel(false);
   schedule.add_system(hierro::Stage::FixedUpdate, [&steps](hierro::World&) { ++steps; });
   world.resource<hierro::Time>().delta_seconds = 0.05f;
   RETURN_IF_ERROR(schedule.run_frame(world));
@@ -201,114 +320,16 @@ hierro::Status run_fixed_update() {
   return hierro::Ok();
 }
 
-hierro::Status run_parallel_execution() {
-  hierro::TaskPool pool(2);
+hierro::Status run_serial_error_propagation() {
   hierro::World world;
-  world.insert_resource<Counter>();
-  world.insert_resource<OtherCounter>();
-  std::mutex mutex;
-  std::vector<std::thread::id> ids;
   hierro::Schedule schedule;
-  schedule.set_task_pool(&pool);
-  schedule.set_parallel(true);
-  schedule
-    .add_system(
-      hierro::Stage::Update,
-      [&](hierro::World& target) -> hierro::Status {
-        {
-          std::lock_guard lock(mutex);
-          ids.push_back(std::this_thread::get_id());
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        target.resource<Counter>().value = 1;
-        return hierro::Ok();
-      }
-    )
-    .writes<Counter>();
-  schedule
-    .add_system(
-      hierro::Stage::Update,
-      [&](hierro::World& target) -> hierro::Status {
-        {
-          std::lock_guard lock(mutex);
-          ids.push_back(std::this_thread::get_id());
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        target.resource<OtherCounter>().value = 1;
-        return hierro::Ok();
-      }
-    )
-    .writes<OtherCounter>();
-  const auto main_thread = std::this_thread::get_id();
-  bool main_thread_ok = false;
-  schedule
-    .add_system(
-      hierro::Stage::Update,
-      [&](hierro::World&, hierro::Commands&) {
-        main_thread_ok = std::this_thread::get_id() == main_thread;
-      }
-    )
-    .main_thread();
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
-  test::check(ids.size() == 2, "explicit independent systems run in one wavefront");
-  test::check(ids[0] != ids[1], "independent systems execute on different workers");
-  test::check(main_thread_ok, "main_thread systems run on the calling thread");
-
-  std::vector<int> order;
-  hierro::World conflict_world;
-  conflict_world.insert_resource<Counter>();
-  hierro::Schedule conflict_schedule;
-  conflict_schedule.set_task_pool(&pool);
-  conflict_schedule.set_parallel(true);
-  conflict_schedule
-    .add_system(
-      hierro::Stage::Update,
-      [&](hierro::World& target) {
-        order.push_back(1);
-        target.resource<Counter>().value = 1;
-      }
-    )
-    .writes<Counter>();
-  conflict_schedule
-    .add_system(
-      hierro::Stage::Update,
-      [&](hierro::World& target) {
-        order.push_back(2);
-        target.resource<Counter>().value = 2;
-      }
-    )
-    .writes<Counter>();
-  RETURN_IF_ERROR(conflict_schedule.run_stage(hierro::Stage::Update, conflict_world));
-  test::check(order == std::vector<int>({ 1, 2 }), "write-write systems keep registration order");
-
-  std::vector<int> default_order;
-  hierro::Schedule default_schedule;
-  default_schedule.set_task_pool(&pool);
-  default_schedule.set_parallel(true);
-  default_schedule.add_system(hierro::Stage::Update, [&](hierro::World&) {
-    default_order.push_back(1);
+  schedule.add_system(hierro::Stage::Update, [](hierro::World&) -> hierro::Status {
+    return hierro::Internal("system failure");
   });
-  default_schedule.add_system(hierro::Stage::Update, [&](hierro::World&) {
-    default_order.push_back(2);
-  });
-  hierro::World default_world;
-  RETURN_IF_ERROR(default_schedule.run_stage(hierro::Stage::Update, default_world));
+  auto status = schedule.run_stage(hierro::Stage::Update, world);
   test::check(
-    default_order == std::vector<int>({ 1, 2 }),
-    "systems without explicit access declarations remain exclusive and serial"
-  );
-
-  hierro::World error_world;
-  hierro::Schedule error_schedule;
-  error_schedule.set_task_pool(&pool);
-  error_schedule.set_parallel(true);
-  error_schedule.add_system(hierro::Stage::Update, [](hierro::World&) -> hierro::Status {
-    return hierro::Internal("parallel failure");
-  });
-  auto error_status = error_schedule.run_stage(hierro::Stage::Update, error_world);
-  test::check(
-    !error_status && error_status.error().code == hierro::Code::Internal,
-    "parallel system errors propagate"
+    !status && status.error().code == hierro::Code::Internal,
+    "system errors propagate"
   );
   return hierro::Ok();
 }
@@ -384,9 +405,11 @@ int suite_schedule() {
   EXIT_IF_ERROR(run_world_access());
   EXIT_IF_ERROR(run_commands_structural());
   EXIT_IF_ERROR(run_set_topology_and_cycle());
+  EXIT_IF_ERROR(run_typed_system_ordering());
+  EXIT_IF_ERROR(run_nested_sets());
   EXIT_IF_ERROR(run_conditions_and_states());
   EXIT_IF_ERROR(run_fixed_update());
-  EXIT_IF_ERROR(run_parallel_execution());
+  EXIT_IF_ERROR(run_serial_error_propagation());
   EXIT_IF_ERROR(run_parallel_primitives());
   EXIT_IF_ERROR(run_async());
   return 0;

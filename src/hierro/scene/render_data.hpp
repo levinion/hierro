@@ -10,6 +10,9 @@
 
 namespace hierro {
 
+struct MainRendererPluginMarker {};
+struct OcclusionCullingPluginMarker {};
+
 class Buffer;
 
 struct GpuIndirectDraws {

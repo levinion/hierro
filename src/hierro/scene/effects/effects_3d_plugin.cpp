@@ -349,13 +349,6 @@ std::vector<PluginId> Effects3dPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
 
-std::vector<std::string_view> Effects3dPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "ssr", "ssgi", "anti_aliasing", "transparent_renderer" };
-}
-
-std::optional<std::string_view> Effects3dPlugin::slot() const {
-  return "scene_effects";
-}
 
 hierro::Status Effects3dPlugin::build(App& app) {
   app.world().ensure_resource<Particle3dQueue>();
@@ -647,7 +640,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
       }
     );
     return hierro::Ok();
-  });
+  }).in_set<render_startup_sets::Effects>();
   return hierro::Ok();
 }
 

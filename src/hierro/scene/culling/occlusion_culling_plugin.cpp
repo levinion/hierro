@@ -106,10 +106,6 @@ std::string_view OcclusionCullingPlugin::name() const {
   return "occlusion_culling";
 }
 
-std::optional<std::string_view> OcclusionCullingPlugin::slot() const {
-  return "occlusion_culling";
-}
-
 std::vector<PluginId> OcclusionCullingPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
@@ -118,11 +114,11 @@ std::vector<PluginId> OcclusionCullingPlugin::after_plugins() const {
   return { plugin_id<FrustumCullingPlugin>() };
 }
 
-std::vector<std::string_view> OcclusionCullingPlugin::after_slots() const {
-  return { "main_renderer" };
-}
-
 hierro::Status OcclusionCullingPlugin::build(App& app) {
+  if (app.world().has_resource<OcclusionCullingPluginMarker>()) {
+    return hierro::InvalidArgument("an occlusion culling plugin is already registered");
+  }
+  app.world().ensure_resource<OcclusionCullingPluginMarker>();
   app.world().ensure_resource<CullingStats>();
   app.world().ensure_resource<OcclusionCullingSettings>();
   app.world().ensure_resource<OcclusionCullingInfo>().hardware_query = true;
@@ -241,7 +237,7 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
       return hierro::Ok();
     });
     return hierro::Ok();
-  });
+  }).in_set<render_startup_sets::PostMain>();
 
   app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();

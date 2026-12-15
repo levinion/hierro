@@ -21,19 +21,15 @@ std::string_view ForwardPbrPlugin::name() const {
   return "forward_pbr";
 }
 
-std::optional<std::string_view> ForwardPbrPlugin::slot() const {
-  return "main_renderer";
-}
-
 std::vector<PluginId> ForwardPbrPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
 
-std::vector<std::string_view> ForwardPbrPlugin::after_slots() const {
-  return { "shadow_provider", "light_culling" };
-}
-
 hierro::Status ForwardPbrPlugin::build(App& app) {
+  if (app.world().has_resource<MainRendererPluginMarker>()) {
+    return hierro::InvalidArgument("a main renderer plugin is already registered");
+  }
+  app.world().ensure_resource<MainRendererPluginMarker>();
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
@@ -229,7 +225,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       return draw_mesh(ctx, true);
     });
     return hierro::Ok();
-  });
+  }).in_set<render_startup_sets::MainRenderer>();
   return hierro::Ok();
 }
 

@@ -100,10 +100,6 @@ std::string_view HiZCullingPlugin::name() const {
   return "hiz_culling";
 }
 
-std::optional<std::string_view> HiZCullingPlugin::slot() const {
-  return "occlusion_culling";
-}
-
 std::vector<PluginId> HiZCullingPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>(), plugin_id<HiZPlugin>() };
 }
@@ -113,6 +109,10 @@ std::vector<PluginId> HiZCullingPlugin::after_plugins() const {
 }
 
 hierro::Status HiZCullingPlugin::build(App& app) {
+  if (app.world().has_resource<OcclusionCullingPluginMarker>()) {
+    return hierro::InvalidArgument("an occlusion culling plugin is already registered");
+  }
+  app.world().ensure_resource<OcclusionCullingPluginMarker>();
   app.world().ensure_resource<CullingStats>();
   app.world().ensure_resource<HiZCullingSettings>();
   app.world().ensure_resource<OcclusionCullingInfo>().two_phase_hiz = true;
@@ -307,7 +307,9 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     this->wire_main_renderer(graph);
     this->state_->available = true;
     return hierro::Ok();
-  });
+  })
+    .in_set<render_startup_sets::PostMain>()
+    .after<HiZPlugin>();
 
   app
     .add_system(

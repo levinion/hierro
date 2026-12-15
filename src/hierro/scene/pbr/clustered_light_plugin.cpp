@@ -65,10 +65,6 @@ std::string_view ClusteredLightPlugin::name() const {
   return "clustered_light";
 }
 
-std::optional<std::string_view> ClusteredLightPlugin::slot() const {
-  return "light_culling";
-}
-
 std::vector<PluginId> ClusteredLightPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
@@ -226,7 +222,7 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
       return hierro::Ok();
     });
     return hierro::Ok();
-  });
+  }).in_set<render_startup_sets::Prepare>();
   return hierro::Ok();
 }
 

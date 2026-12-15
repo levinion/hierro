@@ -95,10 +95,6 @@ struct TagAfterA {};
 
 struct TagAfterB {};
 
-struct TagSlotOwner {};
-
-struct TagSlotFollower {};
-
 struct TagCycleA {};
 
 struct TagCycleB {};
@@ -113,23 +109,17 @@ struct TestPlugin final: hierro::Plugin {
   std::vector<hierro::PluginId>* built_order = nullptr;
   std::vector<hierro::PluginId> required_plugins;
   std::vector<hierro::PluginId> after_dependencies;
-  std::vector<std::string_view> ordered_slots;
-  std::optional<std::string_view> slot_name;
 
   TestPlugin(
     std::string_view label_,
     std::vector<hierro::PluginId>* built_order_,
     std::vector<hierro::PluginId> requires_,
-    std::vector<hierro::PluginId> after_,
-    std::vector<std::string_view> after_slots_,
-    std::optional<std::string_view> slot_name_
+    std::vector<hierro::PluginId> after_
   ) :
     label(label_),
     built_order(built_order_),
     required_plugins(std::move(requires_)),
-    after_dependencies(std::move(after_)),
-    ordered_slots(std::move(after_slots_)),
-    slot_name(slot_name_) {}
+    after_dependencies(std::move(after_)) {}
 
   std::string_view name() const override {
     return this->label;
@@ -141,14 +131,6 @@ struct TestPlugin final: hierro::Plugin {
 
   std::vector<hierro::PluginId> after_plugins() const override {
     return this->after_dependencies;
-  }
-
-  std::vector<std::string_view> after_slots() const override {
-    return this->ordered_slots;
-  }
-
-  std::optional<std::string_view> slot() const override {
-    return this->slot_name;
   }
 
   hierro::Status build(hierro::App&) override {
@@ -180,9 +162,7 @@ struct TestGroup final: hierro::Plugin {
       "group_child",
       nullptr,
       std::vector<hierro::PluginId> {},
-      std::vector<hierro::PluginId> {},
-      std::vector<std::string_view> {},
-      std::nullopt
+      std::vector<hierro::PluginId> {}
     );
     return hierro::Ok();
   }
@@ -195,17 +175,13 @@ hierro::Status run_plugin_dependency_topology() {
     "B",
     &order,
     std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagA>>() },
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> {},
-    std::nullopt
+    std::vector<hierro::PluginId> {}
   );
   app.add_plugin<TestPlugin<TagA>>(
     "A",
     &order,
     std::vector<hierro::PluginId> {},
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> {},
-    std::nullopt
+    std::vector<hierro::PluginId> {}
   );
   RETURN_IF_ERROR(app.finish());
   test::check(
@@ -222,17 +198,13 @@ hierro::Status run_plugin_dependency_topology() {
     "after_b",
     &after_order,
     std::vector<hierro::PluginId> {},
-    std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagAfterA>>() },
-    std::vector<std::string_view> {},
-    std::nullopt
+    std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagAfterA>>() }
   );
   after_app.add_plugin<TestPlugin<TagAfterA>>(
     "after_a",
     &after_order,
     std::vector<hierro::PluginId> {},
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> {},
-    std::nullopt
+    std::vector<hierro::PluginId> {}
   );
   RETURN_IF_ERROR(after_app.finish());
   test::check(
@@ -243,41 +215,12 @@ hierro::Status run_plugin_dependency_topology() {
     "after_plugins soft ordering sorts registered targets first"
   );
 
-  std::vector<hierro::PluginId> slot_order;
-  hierro::App slot_app;
-  slot_app.add_plugin<TestPlugin<TagSlotFollower>>(
-    "slot_follower",
-    &slot_order,
-    std::vector<hierro::PluginId> {},
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> { "renderer_slot" },
-    std::nullopt
-  );
-  slot_app.add_plugin<TestPlugin<TagSlotOwner>>(
-    "slot_owner",
-    &slot_order,
-    std::vector<hierro::PluginId> {},
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> {},
-    std::string_view("renderer_slot")
-  );
-  RETURN_IF_ERROR(slot_app.finish());
-  test::check(
-    slot_order == std::vector<hierro::PluginId> {
-                    hierro::plugin_id<TagSlotOwner>(),
-                    hierro::plugin_id<TagSlotFollower>(),
-                  },
-    "after_slots sorts after the slot owner"
-  );
-
   hierro::App missing_app;
   missing_app.add_plugin<TestPlugin<TagC>>(
     "C",
     nullptr,
     std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagA>>() },
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> {},
-    std::nullopt
+    std::vector<hierro::PluginId> {}
   );
   auto missing = missing_app.finish();
   test::check(
@@ -285,45 +228,18 @@ hierro::Status run_plugin_dependency_topology() {
     "missing strong dependency fails finish"
   );
 
-  hierro::App slot_conflict;
-  slot_conflict.add_plugin<TestPlugin<TagA>>(
-    "slot_a",
-    nullptr,
-    std::vector<hierro::PluginId> {},
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> {},
-    std::string_view("same_slot")
-  );
-  slot_conflict.add_plugin<TestPlugin<TagB>>(
-    "slot_b",
-    nullptr,
-    std::vector<hierro::PluginId> {},
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> {},
-    std::string_view("same_slot")
-  );
-  auto conflict = slot_conflict.finish();
-  test::check(
-    !conflict && conflict.error().code == hierro::Code::InvalidArgument,
-    "duplicate slots fail finish"
-  );
-
   hierro::App cycle_app;
   cycle_app.add_plugin<TestPlugin<TagCycleA>>(
     "cycle_a",
     nullptr,
     std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagCycleB>>() },
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> {},
-    std::nullopt
+    std::vector<hierro::PluginId> {}
   );
   cycle_app.add_plugin<TestPlugin<TagCycleB>>(
     "cycle_b",
     nullptr,
     std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagCycleA>>() },
-    std::vector<hierro::PluginId> {},
-    std::vector<std::string_view> {},
-    std::nullopt
+    std::vector<hierro::PluginId> {}
   );
   auto cycle = cycle_app.finish();
   test::check(
@@ -755,25 +671,21 @@ hierro::Status run_event_cursors() {
   std::vector<int> gated;
   bool gate = false;
   app.add_system(
-       hierro::Stage::Update,
-       [&](hierro::World& world) { world.send_event(++sent); }
-  ).writes<hierro::Events<int>>();
-  app
-    .add_system(
-      hierro::Stage::Update,
-      [&first, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
-        world.read_events(cursor, [&](const int& value) { first.push_back(value); });
-      }
-    )
-    .reads<hierro::Events<int>>();
-  app
-    .add_system(
-      hierro::Stage::Update,
-      [&second, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
-        world.read_events(cursor, [&](const int& value) { second.push_back(value); });
-      }
-    )
-    .reads<hierro::Events<int>>();
+    hierro::Stage::Update,
+    [&](hierro::World& world) { world.send_event(++sent); }
+  );
+  app.add_system(
+    hierro::Stage::Update,
+    [&first, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
+      world.read_events(cursor, [&](const int& value) { first.push_back(value); });
+    }
+  );
+  app.add_system(
+    hierro::Stage::Update,
+    [&second, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
+      world.read_events(cursor, [&](const int& value) { second.push_back(value); });
+    }
+  );
   app
     .add_system(
       hierro::Stage::Update,
@@ -781,7 +693,6 @@ hierro::Status run_event_cursors() {
         world.read_events(cursor, [&](const int& value) { gated.push_back(value); });
       }
     )
-    .reads<hierro::Events<int>>()
     .run_if([&](const hierro::World&) { return gate; });
 
   RETURN_IF_ERROR(app.update());
@@ -806,20 +717,16 @@ hierro::Status run_event_cursors() {
   fixed.add_event<int>();
   int fixed_sent = 0;
   std::vector<int> fixed_seen;
-  fixed
-    .add_system(
-      hierro::Stage::FixedUpdate,
-      [&](hierro::World& world) { world.send_event(++fixed_sent); }
-    )
-    .writes<hierro::Events<int>>();
-  fixed
-    .add_system(
-      hierro::Stage::FixedUpdate,
-      [&fixed_seen, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
-        world.read_events(cursor, [&](const int& value) { fixed_seen.push_back(value); });
-      }
-    )
-    .reads<hierro::Events<int>>();
+  fixed.add_system(
+    hierro::Stage::FixedUpdate,
+    [&](hierro::World& world) { world.send_event(++fixed_sent); }
+  );
+  fixed.add_system(
+    hierro::Stage::FixedUpdate,
+    [&fixed_seen, cursor = hierro::EventCursor<int> {}](hierro::World& world) mutable {
+      world.read_events(cursor, [&](const int& value) { fixed_seen.push_back(value); });
+    }
+  );
   RETURN_IF_ERROR(fixed.update());
   test::check(
     fixed_seen == std::vector<int>({ 1, 2, 3 }),

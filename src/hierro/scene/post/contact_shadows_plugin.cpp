@@ -7,6 +7,7 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
+#include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <glm/glm.hpp>
@@ -84,16 +85,8 @@ std::string_view ContactShadowsPlugin::name() const {
   return "contact_shadows";
 }
 
-std::optional<std::string_view> ContactShadowsPlugin::slot() const {
-  return "contact_shadows";
-}
-
 std::vector<PluginId> ContactShadowsPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
-
-std::vector<std::string_view> ContactShadowsPlugin::after_slots() const {
-  return { "main_renderer", "ao" };
 }
 
 hierro::Status ContactShadowsPlugin::build(App& app) {
@@ -215,7 +208,9 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
       graph.add_diagnostic("contact shadows skipped: deferred_lighting pass not found");
     }
     return hierro::Ok();
-  });
+  })
+    .in_set<render_startup_sets::ScreenSpace>()
+    .after<GtaoPlugin>();
   return hierro::Ok();
 }
 

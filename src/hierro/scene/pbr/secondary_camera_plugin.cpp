@@ -5,6 +5,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/pbr_draw_helpers.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <array>
 #include <string>
@@ -29,16 +30,8 @@ std::string_view SecondaryCameraPlugin::name() const {
   return "secondary_camera";
 }
 
-std::optional<std::string_view> SecondaryCameraPlugin::slot() const {
-  return "secondary_camera";
-}
-
 std::vector<PluginId> SecondaryCameraPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
-
-std::vector<std::string_view> SecondaryCameraPlugin::after_slots() const {
-  return { "shadow_provider" };
 }
 
 hierro::Status SecondaryCameraPlugin::build(App& app) {
@@ -185,7 +178,9 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       );
     }
     return hierro::Ok();
-  });
+  })
+    .in_set<render_startup_sets::Prepare>()
+    .after<CascadedShadowPlugin>();
   return hierro::Ok();
 }
 

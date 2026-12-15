@@ -87,16 +87,8 @@ std::string_view GtaoPlugin::name() const {
   return "gtao";
 }
 
-std::optional<std::string_view> GtaoPlugin::slot() const {
-  return "ao";
-}
-
 std::vector<PluginId> GtaoPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
-
-std::vector<std::string_view> GtaoPlugin::after_slots() const {
-  return { "main_renderer" };
 }
 
 hierro::Status GtaoPlugin::build(App& app) {
@@ -274,7 +266,9 @@ hierro::Status GtaoPlugin::build(App& app) {
       graph.add_diagnostic("gtao skipped: deferred_lighting pass not found");
     }
     return hierro::Ok();
-  });
+  })
+    .in_set<render_startup_sets::PostMain>()
+    .in_set<GtaoPlugin>();
   return hierro::Ok();
 }
 

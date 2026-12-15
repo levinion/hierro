@@ -1263,7 +1263,7 @@ hierro::Status run_taa_jitter() {
   return hierro::Ok();
 }
 
-hierro::Status run_main_renderer_slot_conflict() {
+hierro::Status run_main_renderer_conflict() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
@@ -1273,8 +1273,9 @@ hierro::Status run_main_renderer_slot_conflict() {
   app.add_plugin<hierro::DeferredPbrPlugin>();
   auto status = app.finish();
   test::check(
-    !status && status.error().code == hierro::Code::InvalidArgument,
-    "forward and deferred main renderers share a mutually exclusive slot"
+    !status && status.error().code == hierro::Code::InvalidArgument
+      && status.error().message == "a main renderer plugin is already registered",
+    "forward and deferred main renderers are mutually exclusive"
   );
   return hierro::Ok();
 }
@@ -2379,7 +2380,7 @@ int suite_render_plugins() {
   EXIT_IF_ERROR(run_invalid_default_plugins_modes());
   EXIT_IF_ERROR(run_deferred_taa_topology());
   EXIT_IF_ERROR(run_taa_jitter());
-  EXIT_IF_ERROR(run_main_renderer_slot_conflict());
+  EXIT_IF_ERROR(run_main_renderer_conflict());
   EXIT_IF_ERROR(run_deferred_pbr());
   EXIT_IF_ERROR(run_cascaded_shadow_splits());
   EXIT_IF_ERROR(run_shadow_resolution_split());

@@ -76,8 +76,7 @@ hierro::Status PanCameraPlugin::build(App& app) {
         });
         return hierro::Ok();
       }
-    )
-    .main_thread();
+    );
   return hierro::Ok();
 }
 

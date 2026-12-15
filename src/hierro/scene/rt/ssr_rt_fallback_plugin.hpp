@@ -25,7 +25,6 @@ public:
   explicit SsrRtFallbackPlugin(SsrRtFallbackConfig config = {});
 
   std::string_view name() const override;
-  std::optional<std::string_view> slot() const override;
   std::vector<PluginId> requires_plugins() const override;
   hierro::Status build(App& app) override;
 

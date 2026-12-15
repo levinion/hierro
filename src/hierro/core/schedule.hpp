@@ -3,16 +3,13 @@
 #include "hierro/core/commands.hpp"
 #include "hierro/core/function.hpp"
 #include "hierro/core/status.hpp"
-#include "hierro/core/task_pool.hpp"
 #include "hierro/core/world.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <iterator>
 #include <string>
-#include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -35,6 +32,21 @@ enum class Stage : uint8_t {
 
 using ScheduleId = entt::id_type;
 using SystemSetId = entt::id_type;
+
+struct SystemId {
+  ScheduleId schedule = 0;
+  uint32_t index = UINT32_MAX;
+
+  bool valid() const noexcept {
+    return this->index != UINT32_MAX;
+  }
+
+  explicit operator bool() const noexcept {
+    return this->valid();
+  }
+
+  bool operator==(const SystemId&) const noexcept = default;
+};
 
 template<typename Tag>
 constexpr SystemSetId system_set_id() {
@@ -169,29 +181,6 @@ struct FixedTimeConfig {
   uint32_t max_steps_per_frame = 4;
 };
 
-struct AccessSet {
-  std::unordered_set<entt::id_type> reads;
-  std::unordered_set<entt::id_type> writes;
-  bool exclusive = true;
-
-  bool conflicts_with(const AccessSet& other) const {
-    if (this->exclusive || other.exclusive) {
-      return true;
-    }
-    for (const auto id : this->writes) {
-      if (other.reads.contains(id) || other.writes.contains(id)) {
-        return true;
-      }
-    }
-    for (const auto id : other.writes) {
-      if (this->reads.contains(id)) {
-        return true;
-      }
-    }
-    return false;
-  }
-};
-
 template<typename T>
 std::function<bool(const World&)> resource_exists() {
   return [](const World& world) { return world.template has_resource<T>(); };
@@ -224,23 +213,6 @@ public:
   template<typename Label, typename Tag>
   SetBuilder configure_set();
 
-  void set_parallel(bool enabled) {
-    this->parallel_ = enabled;
-    this->compiled_ = false;
-  }
-
-  bool parallel() const {
-    return this->parallel_;
-  }
-
-  void set_task_pool(TaskPool* pool) {
-    this->task_pool_ = pool;
-  }
-
-  TaskPool* task_pool() const {
-    return this->task_pool_;
-  }
-
   void set_fixed_time(FixedTimeConfig config) {
     this->fixed_time_ = config;
   }
@@ -270,6 +242,7 @@ public:
 
 private:
   struct SetConfig {
+    std::vector<SystemSetId> parent_sets;
     std::vector<SystemSetId> before;
     std::vector<SystemSetId> after;
     std::vector<std::function<bool(const World&)>> run_if;
@@ -279,19 +252,18 @@ private:
     std::string name;
     ScheduleId schedule = 0;
     MoveOnlyFunction<hierro::Status(World&, Commands&)> call;
-    AccessSet access;
-    bool main_thread = false;
     bool uses_commands = false;
     std::vector<SystemSetId> sets;
     std::vector<SystemSetId> before_sets;
     std::vector<SystemSetId> after_sets;
-    std::vector<std::string> before_systems;
-    std::vector<std::string> after_systems;
+    std::vector<uint32_t> before_nodes;
+    std::vector<uint32_t> after_nodes;
     std::vector<std::function<bool(const World&)>> run_if;
   };
 
   struct CompiledSchedule {
-    std::vector<std::vector<size_t>> levels;
+    std::vector<size_t> order;
+    std::vector<std::vector<SystemSetId>> effective_sets;
     bool valid = false;
   };
 
@@ -315,17 +287,15 @@ private:
   std::unordered_map<ScheduleId, std::unordered_map<SystemSetId, SetConfig>> sets_;
   MainScheduleOrder main_order_;
   bool compiled_ = false;
-  bool parallel_ = false;
-  TaskPool* task_pool_ = nullptr;
   FixedTimeConfig fixed_time_;
   double fixed_accumulator_ = 0.0;
-  std::vector<uint8_t> run_mask_;
 };
 
 class SystemBuilder {
 public:
   SystemBuilder() = default;
 
+  SystemId id() const;
   SystemBuilder& named(std::string name);
   template<typename SetTag>
   SystemBuilder& in_set();
@@ -333,34 +303,13 @@ public:
   SystemBuilder& before();
   template<typename SetTag>
   SystemBuilder& after();
-  SystemBuilder& before_system(std::string_view name);
-  SystemBuilder& after_system(std::string_view name);
+  SystemBuilder& before(SystemId other);
+  SystemBuilder& after(SystemId other);
+  template<typename F>
+  SystemBuilder then(F&& fn);
   template<typename Fn>
   SystemBuilder& run_if(Fn&& fn);
 
-  template<typename... Ts>
-  SystemBuilder& reads() {
-    if (this->schedule_) {
-      auto& access = this->schedule_->node(this->schedule_id_, this->index_).access;
-      access.exclusive = false;
-      (access.reads.insert(entt::type_hash<Ts>::value()), ...);
-      this->schedule_->invalidate();
-    }
-    return *this;
-  }
-
-  template<typename... Ts>
-  SystemBuilder& writes() {
-    if (this->schedule_) {
-      auto& access = this->schedule_->node(this->schedule_id_, this->index_).access;
-      access.exclusive = false;
-      (access.writes.insert(entt::type_hash<Ts>::value()), ...);
-      this->schedule_->invalidate();
-    }
-    return *this;
-  }
-
-  SystemBuilder& main_thread();
   template<typename F>
   SystemBuilder add_system(Stage stage, F&& fn);
 
@@ -393,6 +342,8 @@ public:
   SetBuilder& before();
   template<typename Other>
   SetBuilder& after();
+  template<typename ParentSet>
+  SetBuilder& in_set();
   template<typename Fn>
   SetBuilder& run_if(Fn&& fn);
 
@@ -478,6 +429,17 @@ template<typename Other>
 SetBuilder& SetBuilder::after() {
   if (this->schedule_) {
     this->schedule_->sets_[this->schedule_id_][this->id_].after.push_back(system_set_id<Other>());
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+template<typename ParentSet>
+SetBuilder& SetBuilder::in_set() {
+  if (this->schedule_) {
+    this->schedule_->sets_[this->schedule_id_][this->id_].parent_sets.push_back(
+      system_set_id<ParentSet>()
+    );
     this->schedule_->invalidate();
   }
   return *this;

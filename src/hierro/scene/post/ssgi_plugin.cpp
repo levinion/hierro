@@ -3,6 +3,7 @@
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/post/hiz_plugin.hpp"
+#include "hierro/scene/post/ssr_plugin.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -101,16 +102,8 @@ std::string_view SsgiPlugin::name() const {
   return "ssgi";
 }
 
-std::optional<std::string_view> SsgiPlugin::slot() const {
-  return "ssgi";
-}
-
 std::vector<PluginId> SsgiPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>(), plugin_id<HiZPlugin>() };
-}
-
-std::vector<std::string_view> SsgiPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "hiz", "ssr" };
 }
 
 hierro::Status SsgiPlugin::build(App& app) {
@@ -169,7 +162,11 @@ hierro::Status SsgiPlugin::build(App& app) {
     *this->state_,
     make_params()
   )
-    .in_set<SsgiTraceSet>();
+    .in_set<SsgiTraceSet>()
+    .in_set<render_startup_sets::ScreenSpace>()
+    .in_set<SsgiPlugin>()
+    .after<SsrPlugin>()
+    .after<HiZPlugin>();
   scene_internal::build_screen_space_resolve(
     app,
     make_config(this->config_),
@@ -177,6 +174,8 @@ hierro::Status SsgiPlugin::build(App& app) {
     make_params()
   )
     .in_set<SsgiResolveSet>()
+    .in_set<render_startup_sets::ScreenSpace>()
+    .in_set<SsgiPlugin>()
     .after<SsgiTraceSet>()
     .after<SsgiFallbackSet>();
   return hierro::Ok();

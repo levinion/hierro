@@ -167,10 +167,6 @@ public:
     return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
   }
 
-  std::vector<std::string_view> after_slots() const override {
-    return { "main_renderer" };
-  }
-
   hierro::Status build(App& app) override {
     app.world().ensure_resource<Assets<M>>();
     app.add_event<AssetEvent<M>>();
@@ -331,7 +327,7 @@ public:
         }
       );
       return hierro::Ok();
-    });
+    }).template in_set<render_startup_sets::PostMain>();
     return hierro::Ok();
   }
 

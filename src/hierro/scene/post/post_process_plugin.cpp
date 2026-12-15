@@ -74,17 +74,8 @@ std::string_view PostProcessPlugin::name() const {
   return "post_process";
 }
 
-std::optional<std::string_view> PostProcessPlugin::slot() const {
-  return "post_process";
-}
-
 std::vector<PluginId> PostProcessPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
-
-std::vector<std::string_view> PostProcessPlugin::after_slots() const {
-  return { "main_renderer",        "skybox",       "ssr", "ssgi", "anti_aliasing",
-           "transparent_renderer", "scene_effects" };
 }
 
 hierro::Status PostProcessPlugin::build(App& app) {
@@ -348,7 +339,7 @@ hierro::Status PostProcessPlugin::build(App& app) {
       }
     );
     return hierro::Ok();
-  });
+  }).in_set<render_startup_sets::PostProcess>();
   return hierro::Ok();
 }
 

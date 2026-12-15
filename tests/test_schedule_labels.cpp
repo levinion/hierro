@@ -177,7 +177,6 @@ hierro::Status run_standalone_schedule_labels() {
   hierro::World world;
   int calls = 0;
   hierro::Schedule schedule;
-  schedule.set_parallel(false);
   schedule.add_system<FrameSync>([&calls](hierro::World&) { ++calls; });
   HIERRO_RETURN_IF_ERROR(schedule.run_schedule<FrameSync>(world));
   test::check(calls == 1, "Schedule::run_schedule<Label>() runs a custom schedule");

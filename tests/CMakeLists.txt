@@ -13,6 +13,31 @@ include(${CMAKE_CURRENT_LIST_DIR}/../cmake/HierroSlang.cmake)
 
 set(HIERRO_TEST_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 
+set(HIERRO_MINIMAL_TEST_BUILD TRUE)
+foreach(_hierro_module WINDOW UI SCENE2D SCENE AUDIO PHYSICS2D DEBUG_UI)
+  if(HIERRO_BUILD_${_hierro_module})
+    set(HIERRO_MINIMAL_TEST_BUILD FALSE)
+  endif()
+endforeach()
+
+# Compiles test shaders with slangc in normal builds. Minimal builds (all
+# optional modules off) stage the committed SPIR-V from dist/shaders instead so
+# they never invoke slangc.
+function(hierro_test_shader name)
+  if(NOT HIERRO_MINIMAL_TEST_BUILD)
+    hierro_compile_slang(${name} ${ARGN})
+    return()
+  endif()
+  set(_files "${HIERRO_ROOT_DIR}/dist/shaders/${name}.spv")
+  if(EXISTS "${HIERRO_ROOT_DIR}/dist/shaders/${name}.bindless.spv")
+    list(APPEND _files "${HIERRO_ROOT_DIR}/dist/shaders/${name}.bindless.spv")
+  endif()
+  add_custom_target(hierro_shader_${name}
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${HIERRO_TEST_SHADER_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_files} "${HIERRO_TEST_SHADER_DIR}/"
+    VERBATIM)
+endfunction()
+
 # Stages shader outputs produced by module subdirectories (which compile into
 # their own binary directories and mirror into ${CMAKE_BINARY_DIR}/shaders)
 # into the tests working directory. Shared by every test target that needs
@@ -32,26 +57,26 @@ endfunction()
 # Base shaders compiled in this directory automatically land in
 # ${HIERRO_TEST_SHADER_DIR}; only module-provided shaders need staging.
 foreach(s fill fill_image buffer_copy life_test mip_read)
-  hierro_compile_slang(${s}
+  hierro_test_shader(${s}
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
     ENTRIES compMain)
 endforeach()
 foreach(s geometry depth_preserve sample_to_target)
-  hierro_compile_slang(${s}
+  hierro_test_shader(${s}
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}.slang
     ENTRIES vertMain fragMain)
 endforeach()
 
 # Hardware ray-query shaders use a private descriptor layout and push
 # constants, so they only need the plain SPIR-V variant.
-hierro_compile_slang(ray_query
+hierro_test_shader(ray_query
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray_query.slang
   ENTRIES compMain
   NO_BINDLESS
   NO_DESCRIPTOR_HEAP
   EXTRA_FLAGS -capability spvRayQueryKHR)
 
-hierro_compile_slang(cubemap_test
+hierro_test_shader(cubemap_test
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/cubemap_test.slang
   ENTRIES compMain
   NO_EMBED)

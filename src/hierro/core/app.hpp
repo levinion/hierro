@@ -131,11 +131,6 @@ public:
     return *this;
   }
 
-  App& set_parallel(bool enabled) {
-    this->schedule_.set_parallel(enabled);
-    return *this;
-  }
-
   Schedule& schedule() {
     return this->schedule_;
   }
@@ -226,7 +221,7 @@ public:
     return this->add_plugins(std::move(builder));
   }
 
-  // Expands groups, validates dependencies/slots, topologically orders plugins,
+  // Expands groups, validates dependencies, topologically orders plugins,
   // and builds them exactly once. Idempotent.
   hierro::Status finish();
 

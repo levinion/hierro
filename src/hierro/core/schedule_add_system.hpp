@@ -90,6 +90,16 @@ SystemBuilder SystemBuilder::add_system(ScheduleId id, F&& fn) {
   return this->schedule_->add_system(id, std::forward<F>(fn));
 }
 
+template<typename F>
+SystemBuilder SystemBuilder::then(F&& fn) {
+  if (!this->schedule_) {
+    return {};
+  }
+  SystemBuilder next = this->schedule_->add_system(this->schedule_id_, std::forward<F>(fn));
+  next.after(this->id());
+  return next;
+}
+
 template<typename Fn>
 SystemBuilder& SystemBuilder::run_if(Fn&& fn) {
   if (this->schedule_) {

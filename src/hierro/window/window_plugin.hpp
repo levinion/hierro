@@ -2,7 +2,6 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/window/window.hpp"
-#include <optional>
 #include <string_view>
 
 namespace hierro {
@@ -12,7 +11,6 @@ public:
   explicit WindowPlugin(WindowConfig config = {});
 
   std::string_view name() const override;
-  std::optional<std::string_view> slot() const override;
   hierro::Status build(App& app) override;
 
 private:

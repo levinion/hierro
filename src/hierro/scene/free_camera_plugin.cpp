@@ -169,8 +169,7 @@ hierro::Status FreeCameraPlugin::build(App& app) {
         }
         return hierro::Ok();
       }
-    )
-    .main_thread();
+    );
   return hierro::Ok();
 }
 

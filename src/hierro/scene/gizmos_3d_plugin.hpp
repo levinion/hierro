@@ -41,7 +41,6 @@ public:
   explicit Gizmos3dPlugin(Gizmos3dConfig config = {});
   std::string_view name() const override;
   std::vector<PluginId> requires_plugins() const override;
-  std::vector<std::string_view> after_slots() const override;
   hierro::Status build(App& app) override;
 
 private:

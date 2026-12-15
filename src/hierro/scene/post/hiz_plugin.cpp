@@ -35,16 +35,8 @@ std::string_view HiZPlugin::name() const {
   return "hiz";
 }
 
-std::optional<std::string_view> HiZPlugin::slot() const {
-  return "hiz";
-}
-
 std::vector<PluginId> HiZPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
-
-std::vector<std::string_view> HiZPlugin::after_slots() const {
-  return { "main_renderer" };
 }
 
 hierro::Status HiZPlugin::build(App& app) {
@@ -114,7 +106,9 @@ hierro::Status HiZPlugin::build(App& app) {
       );
     }
     return hierro::Ok();
-  });
+  })
+    .in_set<render_startup_sets::PostMain>()
+    .in_set<HiZPlugin>();
   app
     .add_system(
       Stage::RenderExtract,

@@ -83,7 +83,7 @@ hierro::Status run_raytrace_software() {
   return hierro::Ok();
 }
 
-hierro::Status run_raytrace_slot_conflict() {
+hierro::Status run_raytrace_renderer_conflict() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
@@ -94,8 +94,9 @@ hierro::Status run_raytrace_slot_conflict() {
   app.add_plugin<hierro::RayTracePbrPlugin>();
   auto result = app.finish();
   test::check(
-    !result && result.error().code == hierro::Code::InvalidArgument,
-    "RayTracePbrPlugin and ForwardPbrPlugin conflict on main_renderer"
+    !result && result.error().code == hierro::Code::InvalidArgument
+      && result.error().message == "a main renderer plugin is already registered",
+    "RayTracePbrPlugin and ForwardPbrPlugin are mutually exclusive"
   );
   return hierro::Ok();
 }
@@ -133,7 +134,7 @@ hierro::Status run_default_plugins_raytrace() {
 
 int suite_raytrace() {
   EXIT_IF_ERROR(run_raytrace_software());
-  EXIT_IF_ERROR(run_raytrace_slot_conflict());
+  EXIT_IF_ERROR(run_raytrace_renderer_conflict());
   EXIT_IF_ERROR(run_default_plugins_raytrace());
   return 0;
 }

@@ -477,11 +477,13 @@ hierro::Status run_culling_topology() {
     app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
     app.add_plugin<hierro::ScenePlugin>();
     app.add_plugin<hierro::OcclusionCullingPlugin>();
+    app.add_plugin<hierro::HiZPlugin>();
     app.add_plugin<hierro::HiZCullingPlugin>();
     const auto status = app.finish();
     test::check(
-      !status && status.error().code == hierro::Code::InvalidArgument,
-      "occlusion_culling slot rejects hardware and Hi-Z simultaneously"
+      !status && status.error().code == hierro::Code::InvalidArgument
+        && status.error().message == "an occlusion culling plugin is already registered",
+      "occlusion culling plugins are mutually exclusive"
     );
   }
   return hierro::Ok();

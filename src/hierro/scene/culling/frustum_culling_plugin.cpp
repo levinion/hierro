@@ -121,8 +121,6 @@ hierro::Status FrustumCullingPlugin::build(App& app) {
         return hierro::Ok();
       }
     )
-    .reads<FrameCamera, FrameDraws, FrustumCullingSettings>()
-    .writes<VisibleDraws, CullingStats>()
     .in_set<ExtractCullingSet>()
     .after<ExtractCoreSet>();
   return hierro::Ok();

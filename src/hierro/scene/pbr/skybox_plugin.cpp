@@ -23,16 +23,8 @@ std::string_view SkyboxPlugin::name() const {
   return "skybox";
 }
 
-std::optional<std::string_view> SkyboxPlugin::slot() const {
-  return "skybox";
-}
-
 std::vector<PluginId> SkyboxPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
-
-std::vector<std::string_view> SkyboxPlugin::after_slots() const {
-  return { "main_renderer" };
 }
 
 hierro::Status SkyboxPlugin::build(App& app) {
@@ -123,7 +115,7 @@ hierro::Status SkyboxPlugin::build(App& app) {
     });
     skybox.set_enabled(false);
     return hierro::Ok();
-  });
+  }).in_set<render_startup_sets::PostMain>();
   return hierro::Ok();
 }
 

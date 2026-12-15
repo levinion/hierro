@@ -47,9 +47,7 @@ public:
   ~SsgiPlugin() override;
 
   std::string_view name() const override;
-  std::optional<std::string_view> slot() const override;
   std::vector<PluginId> requires_plugins() const override;
-  std::vector<std::string_view> after_slots() const override;
   hierro::Status build(App& app) override;
 
 private:

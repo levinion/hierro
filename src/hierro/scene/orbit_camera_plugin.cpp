@@ -150,8 +150,7 @@ hierro::Status OrbitCameraPlugin::build(App& app) {
         );
         return hierro::Ok();
       }
-    )
-    .main_thread();
+    );
   return hierro::Ok();
 }
 

@@ -23,16 +23,8 @@ std::string_view TransparentPbrPlugin::name() const {
   return "transparent_pbr";
 }
 
-std::optional<std::string_view> TransparentPbrPlugin::slot() const {
-  return "transparent_renderer";
-}
-
 std::vector<PluginId> TransparentPbrPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
-
-std::vector<std::string_view> TransparentPbrPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "ssr", "ssgi" };
 }
 
 hierro::Status TransparentPbrPlugin::build(App& app) {
@@ -204,7 +196,9 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
       }
     );
     return hierro::Ok();
-  });
+  })
+    .in_set<render_startup_sets::Transparent>()
+    .in_set<TransparentPbrPlugin>();
   return hierro::Ok();
 }
 

@@ -26,10 +26,6 @@ std::string_view SsrRtFallbackPlugin::name() const {
   return "ssr_rt_fallback";
 }
 
-std::optional<std::string_view> SsrRtFallbackPlugin::slot() const {
-  return "ssr_fallback";
-}
-
 std::vector<PluginId> SsrRtFallbackPlugin::requires_plugins() const {
   return {
     plugin_id<RenderPlugin>(),
@@ -168,6 +164,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
       }
     )
     .in_set<SsrFallbackSet>()
+    .in_set<render_startup_sets::ScreenSpace>()
     .after<SsrTraceSet>()
     .before<SsrResolveSet>();
   return hierro::Ok();

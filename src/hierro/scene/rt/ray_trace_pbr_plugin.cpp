@@ -128,10 +128,6 @@ std::string_view RayTracePbrPlugin::name() const {
   return "raytrace_pbr";
 }
 
-std::optional<std::string_view> RayTracePbrPlugin::slot() const {
-  return "main_renderer";
-}
-
 std::vector<PluginId> RayTracePbrPlugin::requires_plugins() const {
   return {
     plugin_id<RenderPlugin>(),
@@ -141,6 +137,10 @@ std::vector<PluginId> RayTracePbrPlugin::requires_plugins() const {
 }
 
 hierro::Status RayTracePbrPlugin::build(App& app) {
+  if (app.world().has_resource<MainRendererPluginMarker>()) {
+    return hierro::InvalidArgument("a main renderer plugin is already registered");
+  }
+  app.world().ensure_resource<MainRendererPluginMarker>();
   app.world().ensure_resource<RayTraceSettings>();
   app.world().ensure_resource<RayTraceStats>();
   app.add_system(Stage::Startup, [](World& world) {
@@ -328,7 +328,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
     auto& accum_copy = graph.add_copy_pass("raytrace_accum_copy", output, accum);
     accum_copy.set_phase(render_phases::kMainOpaque);
     return hierro::Ok();
-  });
+  }).in_set<render_startup_sets::MainRenderer>();
   return hierro::Ok();
 }
 

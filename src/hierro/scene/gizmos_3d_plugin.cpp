@@ -4,6 +4,7 @@
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/pbr/transparent_pbr_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <cmath>
@@ -106,10 +107,6 @@ std::vector<PluginId> Gizmos3dPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
 
-std::vector<std::string_view> Gizmos3dPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "transparent_renderer" };
-}
-
 hierro::Status Gizmos3dPlugin::build(App& app) {
   app.world().ensure_resource<Gizmos3d>();
   app.add_system(Stage::First, [](World& world) {
@@ -176,7 +173,9 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
       return hierro::Ok();
     });
     return hierro::Ok();
-  });
+  })
+    .in_set<render_startup_sets::Transparent>()
+    .after<TransparentPbrPlugin>();
   return hierro::Ok();
 }
 

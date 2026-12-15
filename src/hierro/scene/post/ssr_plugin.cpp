@@ -100,16 +100,8 @@ std::string_view SsrPlugin::name() const {
   return "ssr";
 }
 
-std::optional<std::string_view> SsrPlugin::slot() const {
-  return "ssr";
-}
-
 std::vector<PluginId> SsrPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>(), plugin_id<HiZPlugin>() };
-}
-
-std::vector<std::string_view> SsrPlugin::after_slots() const {
-  return { "main_renderer", "skybox", "hiz" };
 }
 
 hierro::Status SsrPlugin::build(App& app) {
@@ -169,7 +161,10 @@ hierro::Status SsrPlugin::build(App& app) {
     *this->state_,
     make_params()
   )
-    .in_set<SsrTraceSet>();
+    .in_set<SsrTraceSet>()
+    .in_set<render_startup_sets::ScreenSpace>()
+    .in_set<SsrPlugin>()
+    .after<HiZPlugin>();
   scene_internal::build_screen_space_resolve(
     app,
     make_config(this->config_),
@@ -177,6 +172,8 @@ hierro::Status SsrPlugin::build(App& app) {
     make_params()
   )
     .in_set<SsrResolveSet>()
+    .in_set<render_startup_sets::ScreenSpace>()
+    .in_set<SsrPlugin>()
     .after<SsrTraceSet>()
     .after<SsrFallbackSet>();
   return hierro::Ok();

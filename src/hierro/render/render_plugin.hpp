@@ -10,6 +10,18 @@
 
 namespace hierro {
 
+namespace render_startup_sets {
+  struct Prepare {};      // shadows, light culling, secondary camera
+  struct MainRenderer {}; // forward / deferred / raytrace main pass
+  struct PostMain {};     // skybox, gtao, hiz, occlusion culling, materials
+  struct ScreenSpace {};  // contact shadows, ssr, ssgi
+  struct Transparent {};  // transparent pbr, gizmos 3d
+  struct AntiAliasing {}; // taa
+  struct Effects {};      // effects 3d
+  struct PostProcess {};  // post process / bloom / tonemap
+  struct Ui {};           // ui overlay & backdrop blur
+} // namespace render_startup_sets
+
 struct RenderConfig {
   uint32_t width = 800;
   uint32_t height = 600;
@@ -41,7 +53,6 @@ public:
 
   std::string_view name() const override;
   std::vector<PluginId> after_plugins() const override;
-  std::vector<std::string_view> after_slots() const override;
   hierro::Status build(App& app) override;
 
 private:

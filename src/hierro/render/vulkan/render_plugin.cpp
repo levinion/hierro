@@ -9,6 +9,8 @@
 
 namespace hierro {
 
+class WindowPlugin;
+
 RenderPlugin::RenderPlugin(RenderConfig config) : config_(std::move(config)) {}
 
 std::string_view RenderPlugin::name() const {
@@ -16,14 +18,28 @@ std::string_view RenderPlugin::name() const {
 }
 
 std::vector<PluginId> RenderPlugin::after_plugins() const {
-  return { plugin_id<AssetPlugin>() };
-}
-
-std::vector<std::string_view> RenderPlugin::after_slots() const {
-  return { "window_provider" };
+  return { plugin_id<AssetPlugin>(), plugin_id<WindowPlugin>() };
 }
 
 hierro::Status RenderPlugin::build(App& app) {
+  app.configure_set<render_startup_sets::Prepare>(Stage::Startup);
+  app.configure_set<render_startup_sets::MainRenderer>(Stage::Startup)
+    .after<render_startup_sets::Prepare>();
+  app.configure_set<render_startup_sets::PostMain>(Stage::Startup)
+    .after<render_startup_sets::MainRenderer>();
+  app.configure_set<render_startup_sets::ScreenSpace>(Stage::Startup)
+    .after<render_startup_sets::PostMain>();
+  app.configure_set<render_startup_sets::Transparent>(Stage::Startup)
+    .after<render_startup_sets::ScreenSpace>();
+  app.configure_set<render_startup_sets::AntiAliasing>(Stage::Startup)
+    .after<render_startup_sets::Transparent>();
+  app.configure_set<render_startup_sets::Effects>(Stage::Startup)
+    .after<render_startup_sets::AntiAliasing>();
+  app.configure_set<render_startup_sets::PostProcess>(Stage::Startup)
+    .after<render_startup_sets::Effects>();
+  app.configure_set<render_startup_sets::Ui>(Stage::Startup)
+    .after<render_startup_sets::PostProcess>();
+
   // External host mode: adopt a RenderDevice the host inserted before the
   // plugin built (for example one wired to its own native device).
   auto* existing = app.world().try_resource<RenderDevice>();
