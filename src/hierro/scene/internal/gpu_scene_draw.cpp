@@ -16,7 +16,8 @@ hierro::Status prepare_gpu_scene_draws(
   auto& slot = all_items ? table.all_items : table.items;
   const auto* frame_draws = world.try_resource<FrameDraws>();
   const uint64_t revision = frame_draws ? frame_draws->revision : 1u;
-  if (slot.revision == revision) {
+  const uint64_t frame_serial = ctx.frame_serial();
+  if (slot.revision == revision && slot.frame_serial == frame_serial) {
     out_address = slot.valid ? slot.draw_address : GpuAddress(0);
     out_count = static_cast<uint32_t>(slot.gpu_draws.size());
     return hierro::Ok();
@@ -95,6 +96,7 @@ hierro::Status prepare_gpu_scene_draws(
     slot.valid = true;
   }
   slot.revision = revision;
+  slot.frame_serial = frame_serial;
   out_address = slot.valid ? slot.draw_address : GpuAddress(0);
   out_count = static_cast<uint32_t>(slot.gpu_draws.size());
   return hierro::Ok();

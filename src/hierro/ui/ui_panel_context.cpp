@@ -155,6 +155,10 @@ struct UiPanelContext::Impl {
     return this->content_y - this->state->scroll_y + this->content_used;
   }
 
+  float content_end() const {
+    return this->row_top() - (this->content_used > 0.f ? kRowGap : 0.f);
+  }
+
   void advance(float height) {
     this->content_used += height + kRowGap;
   }
@@ -327,11 +331,11 @@ void UiPanelContext::pop_id() {
 
 void UiPanelContext::close_guide() {
   auto& impl = *this->impl_;
-  if (
-    !impl.guides.empty() && impl.guides.back().end < 0.f
-    && impl.guides.back().depth == impl.id_stack.size()
-  ) {
-    impl.guides.back().end = impl.content_y + impl.content_used;
+  const float bottom = impl.content_end();
+  for (auto it = impl.guides.rbegin(); it != impl.guides.rend(); ++it) {
+    if (it->end < 0.f && it->depth >= impl.id_stack.size()) {
+      it->end = bottom;
+    }
   }
 }
 
@@ -665,7 +669,7 @@ void UiPanelContext::end_panel() {
     const float viewport = std::max(0.f, impl.content_bottom - impl.content_y);
     const float max_scroll = std::max(0.f, content_height - viewport);
     impl.state->scroll_y = std::clamp(impl.state->scroll_y, 0.f, max_scroll);
-    const float bottom = impl.content_y + impl.content_used;
+    const float bottom = impl.content_end();
     for (auto& guide : impl.guides) {
       if (guide.end < 0.f) {
         guide.end = bottom;
@@ -816,10 +820,6 @@ bool UiPanelContext::collapsing_header(
   const float width = impl.content_available_width();
   const bool hover = impl.hovered(left, y, width, row_height, 6.f);
   impl.capture_hover(hover || impl.state->active_id == header_id);
-  if (nested) {
-    impl
-      .draw_rect(impl.content_x + impl.content_indent - 7.f, y, 2.f, row_height, 0.f, 0xffffff1cu);
-  }
   impl.draw_rect(
     left,
     y,
@@ -846,7 +846,14 @@ bool UiPanelContext::collapsing_header(
   const bool now_open = toggled ? !found->second : open;
   if (now_open) {
     impl.content_indent += 12.f;
-    impl.guides.push_back(Impl::Guide { left - 7.f, y + row_height, -1.f, impl.id_stack.size() });
+    impl.guides.push_back(
+      Impl::Guide {
+        impl.content_x + impl.content_indent - 7.f,
+        y + row_height,
+        -1.f,
+        impl.id_stack.size(),
+      }
+    );
   }
   return now_open;
 }

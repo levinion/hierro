@@ -75,6 +75,13 @@ hierro::Status RenderPlugin::build(App& app) {
       return render->renderer->render_frame();
     });
   }
+  app.add_system(Stage::Shutdown, [](World& world) -> hierro::Status {
+    auto* render = world.try_resource<RenderDevice>();
+    if (render && render->renderer) {
+      render->renderer->wait_idle();
+    }
+    return hierro::Ok();
+  });
   return hierro::Ok();
 }
 

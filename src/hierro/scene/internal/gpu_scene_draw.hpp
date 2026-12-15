@@ -62,6 +62,7 @@ struct GpuSceneDrawTableSlot {
   std::vector<glm::mat4> joint_matrices;
   GpuAddress draw_address = 0;
   uint64_t revision = 0;
+  uint64_t frame_serial = 0;
   bool valid = false;
 };
 

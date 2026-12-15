@@ -144,7 +144,7 @@ bool aabb_occluded(uint id) {
   return min_z > occluder_z + 0.0001;
 }
 
-void emit_command(uint id, GpuCullObject object, bool phase2) {
+void emit_command(uint id, GpuCullObject object, bool phase2, bool record_stats) {
   DrawIndirectCommand command;
   command.vertex_count = object.index_count;
   command.instance_count = 1u;
@@ -154,18 +154,22 @@ void emit_command(uint id, GpuCullObject object, bool phase2) {
   if (object.bucket == 0u) {
     InterlockedAdd(push.counts[0], 1u, slot);
     push.opaque_commands[slot] = command;
-    if (phase2) {
-      InterlockedAdd(push.stats[6], 1u);
-    } else {
-      InterlockedAdd(push.stats[4], 1u);
+    if (record_stats) {
+      if (phase2) {
+        InterlockedAdd(push.stats[6], 1u);
+      } else {
+        InterlockedAdd(push.stats[4], 1u);
+      }
     }
   } else {
     InterlockedAdd(push.counts[1], 1u, slot);
     push.mask_commands[slot] = command;
-    if (phase2) {
-      InterlockedAdd(push.stats[7], 1u);
-    } else {
-      InterlockedAdd(push.stats[5], 1u);
+    if (record_stats) {
+      if (phase2) {
+        InterlockedAdd(push.stats[7], 1u);
+      } else {
+        InterlockedAdd(push.stats[5], 1u);
+      }
     }
   }
 }
@@ -189,7 +193,7 @@ void emit_command(uint id, GpuCullObject object, bool phase2) {
     if ((object.flags & 2u) == 0u || !sphere_in_frustum(object, ubo)) {
       return;
     }
-    emit_command(id, object, false);
+    emit_command(id, object, false, false);
     return;
   }
 
@@ -212,7 +216,7 @@ void emit_command(uint id, GpuCullObject object, bool phase2) {
     }
     InterlockedAdd(push.stats[1], 1u);
     push.visibility[id] = 1u;
-    emit_command(id, object, true);
+    emit_command(id, object, true, true);
     return;
   }
 
@@ -223,7 +227,7 @@ void emit_command(uint id, GpuCullObject object, bool phase2) {
     return;
   }
   push.visibility[id] = 1u;
-  emit_command(id, object, false);
+  emit_command(id, object, false, true);
 }
 
 [numthreads(64, 1, 1)][shader("compute")] void resetMain(uint3 dispatch_id : SV_DispatchThreadID) {

@@ -674,6 +674,15 @@ void RenderGraph::Impl::retire_alias_plan() {
 
 hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
   this->clear_frame_plan_cache();
+  auto& gpu = RendererInternal::gpu(*this->renderer_);
+  if (gpu.device->portability_subset_enabled) {
+    // Portability subsets cannot guarantee aliased image memory behavior.
+    // Keep every target independently allocated.
+    this->aliased_image_count_ = 0;
+    this->transient_memory_bytes_ = 0;
+    this->alias_plan_dirty_ = false;
+    return hierro::Ok();
+  }
   if (!this->has_external_roots_) {
     // Offscreen graphs without exported roots have no way to tell which
     // intermediate targets the caller will inspect via readback, so keep
@@ -733,7 +742,6 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
     ImageId predecessor = ImageId{};
   };
   std::vector<Candidate> candidates;
-  auto& gpu = RendererInternal::gpu(*this->renderer_);
   const vk::Device device = *gpu.device->device;
   for (size_t index = 1; index < this->registered_.size(); ++index) {
     auto& slot = this->registered_[index];
@@ -1306,7 +1314,7 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
       auto& cur = plan.next_image_states[id.id];
       if (entry->aliased && static_cast<int32_t>(pass_index) == entry->alias_first_pass) {
         cur.layout = vk::ImageLayout::eUndefined;
-        cur.access = vk::AccessFlagBits2::eMemoryWrite;
+        cur.access = vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eMemoryRead;
         vk::PipelineStageFlags2 predecessor_stage = vk::PipelineStageFlagBits2::eAllCommands;
         if (
           entry->alias_predecessor != ImageId{}
@@ -1317,6 +1325,15 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
             predecessor_stage = predecessor_state.stage;
           }
         }
+        pass_plan.memory_barriers.push_back(
+          vk::MemoryBarrier2()
+            .setSrcStageMask(predecessor_stage)
+            .setSrcAccessMask(
+              vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eMemoryRead
+            )
+            .setDstStageMask(exp.stage)
+            .setDstAccessMask(exp.access)
+        );
         cur.stage = predecessor_stage;
       }
       bool read_only_pair = cur.layout == exp.layout && is_read_access(cur.access)

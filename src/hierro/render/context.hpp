@@ -40,6 +40,9 @@ public:
   hierro::SampleCount target_samples() const;
   // Active render area; the full pass extent unless a sub-rect is set.
   hierro::Rect2D render_area() const;
+  // Monotonic serial of the currently recording render frame. Stable for all
+  // passes in one frame and changes on the next render_frame() submission.
+  uint64_t frame_serial() const;
 
   hierro::Status bind_pipeline(Pipeline* pipeline);
 

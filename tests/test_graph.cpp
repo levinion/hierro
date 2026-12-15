@@ -829,6 +829,48 @@ hierro::Status run_frame_plan_cache() {
   return hierro::Ok();
 }
 
+hierro::Status run_pass_toggle_across_frames() {
+  constexpr uint32_t W = 16;
+  constexpr uint32_t H = 16;
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  auto& graph = renderer->graph();
+  const auto scratch = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+  const auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+  graph.export_image(output);
+  const auto noop = [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); };
+  graph.add_pass("toggle_scratch")
+    .write_color(
+      hierro::ColorAttachment { scratch, hierro::LoadOp::eClear, { 0.f, 1.f, 0.f, 1.f } }
+    )
+    .on_execute(noop);
+  auto& output_pass = graph.add_pass("toggle_output")
+                        .write_color(
+                          hierro::ColorAttachment {
+                            output, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f },
+                          }
+                        );
+  output_pass.on_execute(noop);
+  const auto check_red = [&]() -> hierro::Status {
+    ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(output));
+    bool red = pixels.size() == size_t(W) * H * 4;
+    for (size_t i = 0; red && i < pixels.size(); i += 4) {
+      red = pixels[i] == 255 && pixels[i + 1] == 0 && pixels[i + 2] == 0
+        && pixels[i + 3] == 255;
+    }
+    test::check(red, "toggled pass renders the expected output without corruption");
+    return hierro::Ok();
+  };
+
+  RETURN_IF_ERROR(renderer->render_frame());
+  RETURN_IF_ERROR(check_red());
+  output_pass.set_enabled(false);
+  RETURN_IF_ERROR(renderer->render_frame());
+  output_pass.set_enabled(true);
+  RETURN_IF_ERROR(renderer->render_frame());
+  RETURN_IF_ERROR(check_red());
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_graph() {
@@ -854,5 +896,6 @@ int suite_graph() {
   EXIT_IF_ERROR(run_transient_aliasing());
   EXIT_IF_ERROR(run_preserve_not_aliased());
   EXIT_IF_ERROR(run_frame_plan_cache());
+  EXIT_IF_ERROR(run_pass_toggle_across_frames());
   return 0;
 }

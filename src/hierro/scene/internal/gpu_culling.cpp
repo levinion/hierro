@@ -112,14 +112,6 @@ hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets&
     return Buffer::create(renderer, desc);
   };
   HIERRO_ASSIGN_OR_RETURN(
-    state.objects,
-    create_buffer(BufferDesc {
-      .size = uint64_t(state.max_draws) * sizeof(GpuCullObject),
-      .usage = BufferUsage::eStorage | BufferUsage::eDeviceAddress,
-      .host_visible = true,
-    })
-  );
-  HIERRO_ASSIGN_OR_RETURN(
     state.visibility,
     create_buffer(BufferDesc {
       .size = uint64_t(state.max_draws) * sizeof(uint32_t),
@@ -136,7 +128,6 @@ hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets&
       .host_random_access = true,
     })
   );
-  state.objects_id = graph.add_buffer("scene.gpu_cull.objects", *state.objects);
   state.visibility_id = graph.add_buffer("scene.gpu_cull.visibility", *state.visibility);
   state.stats_id = graph.add_buffer("scene.gpu_cull.stats", *state.stats);
 
@@ -197,7 +188,6 @@ hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets&
     auto& cull = graph.add_pass(std::string(name));
     cull.set_phase(phase);
     cull.set_enabled(enabled);
-    cull.read_buffer(state.objects_id);
     cull.read_buffer(scope.counts_id);
     cull.write_buffer(scope.commands_id, scope.counts_id);
     if (kind == GpuCullPass::eMainPhase1) {
@@ -321,7 +311,7 @@ hierro::Status record_gpu_cull(
   auto* state = world.try_resource<GpuCullingState>();
   if (
     !state || !state->created || !state->enabled || !state->active
-    || state->object_count == 0 || !state->objects || !state->stats
+    || state->object_count == 0 || state->packed_objects.empty() || !state->stats
   ) {
     return hierro::Ok();
   }
@@ -406,8 +396,20 @@ hierro::Status record_gpu_cull(
   );
 
   HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+  const uint64_t frame_serial = ctx.frame_serial();
+  if (state->objects_frame_serial != frame_serial || state->objects_address == 0) {
+    HIERRO_ASSIGN_OR_RETURN(
+      state->objects_address,
+      ctx.upload_transient(
+        state->packed_objects.data(),
+        state->packed_objects.size() * sizeof(GpuCullObject),
+        16
+      )
+    );
+    state->objects_frame_serial = frame_serial;
+  }
   HiZCullPush push;
-  push.objects = state->objects->address();
+  push.objects = state->objects_address;
   push.opaque_commands = scope->commands->address();
   push.mask_commands =
     scope->commands->address() + state->max_draws * sizeof(DrawIndirectCommand);
@@ -454,7 +456,7 @@ hierro::Status update_gpu_culling(World& world) {
   } else {
     state->hiz_active = false;
   }
-  if (!draws || !camera || !camera->valid || !state->objects) {
+  if (!draws || !camera || !camera->valid) {
     return hierro::Ok();
   }
   const uint32_t count = std::min<uint32_t>(
@@ -503,14 +505,8 @@ hierro::Status update_gpu_culling(World& world) {
     }
     state->packed_objects[i] = object;
   }
-  if (count > 0) {
-    HIERRO_RETURN_IF_ERROR(
-      state->objects->write(
-        state->packed_objects.data(),
-        state->packed_objects.size() * sizeof(GpuCullObject)
-      )
-    );
-  }
+  state->objects_address = 0;
+  state->objects_frame_serial = 0;
   state->active = count > 0;
   return hierro::Ok();
 }

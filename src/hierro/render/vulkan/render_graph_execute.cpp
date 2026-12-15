@@ -35,6 +35,13 @@ hierro::Status RenderGraph::Impl::execute(
   }
   HIERRO_RETURN_IF_ERROR(this->ensure_schedule());
   bool alias_rebuild = this->alias_plan_dirty_;
+  bool waited_idle = false;
+  const auto wait_idle = [&]() {
+    if (!waited_idle) {
+      RendererInternal::scheduler(*this->renderer_).wait_idle();
+      waited_idle = true;
+    }
+  };
   for (size_t index = 1; index < this->registered_.size(); ++index) {
     auto& slot = this->registered_[index];
     if (!slot) {
@@ -85,6 +92,7 @@ hierro::Status RenderGraph::Impl::execute(
         need_realloc = true;
       }
       if (need_realloc) {
+        wait_idle();
         hierro::log::debug("render", "realloc {} reason: {}", this->describe(id), reason);
         auto retired = std::move(entry.owned);
         RendererInternal::scheduler(*this->renderer_)
@@ -105,6 +113,7 @@ hierro::Status RenderGraph::Impl::execute(
   }
 
   if (alias_rebuild) {
+    wait_idle();
     this->retire_alias_plan();
     HIERRO_RETURN_IF_ERROR(this->rebuild_alias_plan());
   }
@@ -342,11 +351,15 @@ hierro::Status RenderGraph::Impl::execute(
   };
   for (auto& pass_plan : plan.passes) {
     auto* pass = pass_plan.pass;
-    if (!pass_plan.image_barriers.empty() || !pass_plan.buffer_barriers.empty()) {
+    if (
+      !pass_plan.image_barriers.empty() || !pass_plan.buffer_barriers.empty()
+      || !pass_plan.memory_barriers.empty()
+    ) {
       cb.pipelineBarrier2(
         vk::DependencyInfo()
           .setImageMemoryBarriers(pass_plan.image_barriers)
           .setBufferMemoryBarriers(pass_plan.buffer_barriers)
+          .setMemoryBarriers(pass_plan.memory_barriers)
       );
     }
     auto& pass_impl = PassInternal::get(*pass);

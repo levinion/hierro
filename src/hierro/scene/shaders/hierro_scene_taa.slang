@@ -18,6 +18,10 @@ struct Push {
   TaaUbo* ubo;
 };
 
+float3 sanitize_color(float3 c) {
+  return all(isfinite(c)) ? max(c, 0.0) : float3(0.0);
+}
+
 [[vk::push_constant]]
 Push push;
 
@@ -29,9 +33,11 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 }
 
 float3 sample_current(float2 uv) {
-  return hierro_texture(push.current_tex)
-    .Sample(hierro_sampler(push.current_samp), uv)
-    .rgb;
+  return sanitize_color(
+    hierro_texture(push.current_tex)
+      .Sample(hierro_sampler(push.current_samp), uv)
+      .rgb
+  );
 }
 
 float3 rgb_to_ycocg(float3 color) {
@@ -83,10 +89,14 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       max_color = max(max_color, neighbor);
     }
   }
-  const float3 history = hierro_texture(push.history_tex)
-                           .Sample(hierro_sampler(push.history_samp), prev_uv)
-                           .rgb;
+  const float3 history_raw = hierro_texture(push.history_tex)
+                               .Sample(hierro_sampler(push.history_samp), prev_uv)
+                               .rgb;
+  const float3 history = all(isfinite(history_raw)) ? max(history_raw, 0.0) : current;
   const float3 history_ycocg = clamp(rgb_to_ycocg(history), min_color, max_color);
   const float3 filtered = ycocg_to_rgb(history_ycocg);
-  return float4(lerp(filtered, current, saturate(ubo.params0.z)), 1.0);
+  return float4(
+    sanitize_color(lerp(filtered, current, saturate(ubo.params0.z))),
+    1.0
+  );
 }

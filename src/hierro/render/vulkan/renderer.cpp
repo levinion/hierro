@@ -346,6 +346,12 @@ hierro::Status Renderer::render_frame() {
   return this->impl_->scheduler->render_frame(*this->impl_->graph);
 }
 
+void Renderer::wait_idle() {
+  if (this->impl_ && this->impl_->scheduler) {
+    this->impl_->scheduler->wait_idle();
+  }
+}
+
 hierro::Status Renderer::recreate_swapchain() {
   return this->impl_->scheduler->recreate_swapchain(*this->impl_->graph);
 }

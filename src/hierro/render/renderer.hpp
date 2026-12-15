@@ -121,6 +121,8 @@ public:
 
   // Windowed presents; headless renders and waits (readback right after is safe).
   hierro::Status render_frame();
+  // Blocks until all submitted GPU work on this renderer has completed.
+  void wait_idle();
 
   // After render_frame(): top-left-origin RGBA/BGRA8 as uint8_t, or
   // RGBA16F/32F as float. readback_all() copies all ids in one submit.

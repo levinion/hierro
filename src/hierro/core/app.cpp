@@ -13,7 +13,11 @@ App::App() {
   this->add_event<AppExit>();
 }
 
-App::~App() = default;
+App::~App() {
+  if (this->finished_ && !this->shutdown_) {
+    (void)this->shutdown();
+  }
+}
 
 App& App::add_plugin_instance(PluginId id, std::unique_ptr<Plugin> plugin) {
   if (this->finished_ || this->building_) {

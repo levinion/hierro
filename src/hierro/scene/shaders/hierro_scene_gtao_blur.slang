@@ -22,6 +22,11 @@ struct Push {
   GtaoUbo* ubo;
 };
 
+float3 safe_normalize(float3 v, float3 fallback) {
+  const float len2 = dot(v, v);
+  return (len2 > 1e-8 && isfinite(len2)) ? v / sqrt(len2) : fallback;
+}
+
 [[vk::push_constant]]
 Push push;
 
@@ -50,8 +55,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   }
   const float center_linear =
     linearize_depth(center_depth, ubo.screen.z, ubo.screen.w);
-  const float3 center_normal = normalize(
-    normal_texture.SampleLevel(normal_sampler, input.uv, 0.0).xyz
+  const float3 center_normal = safe_normalize(
+    normal_texture.SampleLevel(normal_sampler, input.uv, 0.0).xyz,
+    float3(0.0, 1.0, 0.0)
   );
   const float2 tap = ubo.screen.xy * 1.5;
   float sum = 0.0;
@@ -67,8 +73,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
         linearize_depth(neighbor_depth, ubo.screen.z, ubo.screen.w);
       const float depth_weight =
         exp(-abs(neighbor_linear - center_linear) / max(ubo.params0.x * 0.1, 1e-4));
-      const float3 neighbor_normal = normalize(
-        normal_texture.SampleLevel(normal_sampler, uv, 0.0).xyz
+      const float3 neighbor_normal = safe_normalize(
+        normal_texture.SampleLevel(normal_sampler, uv, 0.0).xyz,
+        float3(0.0, 1.0, 0.0)
       );
       const float normal_weight =
         pow(saturate(dot(center_normal, neighbor_normal)), 8.0);

@@ -63,6 +63,7 @@ struct RenderGraph::Impl {
       hierro::Extent2D extent;
       std::vector<vk::ImageMemoryBarrier2> image_barriers;
       std::vector<vk::BufferMemoryBarrier2> buffer_barriers;
+      std::vector<vk::MemoryBarrier2> memory_barriers;
     };
 
     std::vector<PassPlan> passes;

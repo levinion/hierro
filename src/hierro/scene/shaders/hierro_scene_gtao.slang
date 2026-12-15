@@ -20,6 +20,11 @@ struct Push {
   GtaoUbo* ubo;
 };
 
+float3 safe_normalize(float3 v, float3 fallback) {
+  const float len2 = dot(v, v);
+  return (len2 > 1e-8 && isfinite(len2)) ? v / sqrt(len2) : fallback;
+}
+
 [[vk::push_constant]]
 Push push;
 
@@ -43,14 +48,22 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   }
 
   const float3 world = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
-  const float3 normal = normalize(
+  const float3 normal = safe_normalize(
     hierro_texture(push.normal_tex)
-      .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz
+      .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz,
+    float3(0.0, 1.0, 0.0)
   );
   const float3 view_pos = mul(ubo.view, float4(world, 1.0)).xyz;
-  const float3 view_normal = normalize(mul((float3x3)ubo.view, normal));
-  const float3 tangent = normalize(
-    cross(view_normal, abs(view_normal.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0))
+  const float3 view_normal = safe_normalize(
+    mul((float3x3)ubo.view, normal),
+    float3(0.0, 0.0, 1.0)
+  );
+  const float3 tangent = safe_normalize(
+    cross(
+      view_normal,
+      abs(view_normal.z) < 0.99 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)
+    ),
+    float3(1.0, 0.0, 0.0)
   );
   const float3 bitangent = cross(view_normal, tangent);
   const uint slices = (uint)clamp(ubo.params1.x, 1.0, 4.0);
@@ -63,8 +76,10 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
 
   for (uint slice = 0u; slice < slices; ++slice) {
     const float phi = noise + (float(slice) + 0.5) * 6.28318530718 / float(slices);
-    const float3 slice_direction =
-      normalize(tangent * cos(phi) + bitangent * sin(phi));
+    const float3 slice_direction = safe_normalize(
+      tangent * cos(phi) + bitangent * sin(phi),
+      tangent
+    );
     for (uint step = 0u; step < steps; ++step) {
       const float fraction = (float(step) + 1.0) / float(steps);
       const float distance = radius * (0.15 + 0.85 * fraction * fraction);

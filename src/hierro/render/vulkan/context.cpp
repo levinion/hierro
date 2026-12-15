@@ -77,6 +77,10 @@ hierro::Rect2D RenderContext::render_area() const {
   return this->impl_->render_area;
 }
 
+uint64_t RenderContext::frame_serial() const {
+  return RendererInternal::scheduler(*this->impl_->renderer).next_submit_serial();
+}
+
 hierro::Status RenderContext::bind_pipeline(Pipeline* pipeline) {
   if (!pipeline) {
     return hierro::InvalidArgument("bind_pipeline: null pipeline");

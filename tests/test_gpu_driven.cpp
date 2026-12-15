@@ -1,5 +1,7 @@
 #include "scene_test_support.hpp"
 #include "hierro/scene.hpp"
+#include "hierro/scene/internal/gpu_culling.hpp"
+#include "hierro/scene/internal/gpu_scene_draw.hpp"
 
 namespace {
 
@@ -283,7 +285,36 @@ hierro::Status run_forward_gpu_driven() {
   RETURN_IF_ERROR(app.update());
   auto& world = app.world();
   world.resource<GpuDrivenSceneState>().color = color;
-  return check_gpu_driven_frame(world, color, "GPU-driven forward PBR");
+  RETURN_IF_ERROR(check_gpu_driven_frame(world, color, "GPU-driven forward PBR"));
+
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("gpu-driven test lost RenderDevice");
+  }
+  const uint64_t table_serial = world.resource<hierro::scene_internal::GpuSceneDrawTable>()
+                                  .items.frame_serial;
+  const uint64_t objects_serial =
+    world.resource<hierro::scene_internal::GpuCullingState>().objects_frame_serial;
+  RETURN_IF_ERROR(render->get_renderer().render_frame());
+  const uint64_t table_serial_1 = world.resource<hierro::scene_internal::GpuSceneDrawTable>()
+                                    .items.frame_serial;
+  const uint64_t objects_serial_1 =
+    world.resource<hierro::scene_internal::GpuCullingState>().objects_frame_serial;
+  RETURN_IF_ERROR(render->get_renderer().render_frame());
+  const uint64_t table_serial_2 = world.resource<hierro::scene_internal::GpuSceneDrawTable>()
+                                    .items.frame_serial;
+  const uint64_t objects_serial_2 =
+    world.resource<hierro::scene_internal::GpuCullingState>().objects_frame_serial;
+  test::check(
+    table_serial_1 != table_serial && table_serial_2 != table_serial_1,
+    "GPU scene draw transient addresses refresh on every render_frame"
+  );
+  test::check(
+    objects_serial_1 != objects_serial && objects_serial_2 != objects_serial_1,
+    "GPU culling object transient addresses refresh on every render_frame"
+  );
+  RETURN_IF_ERROR(check_gpu_driven_frame(world, color, "GPU-driven forward PBR repeated frames"));
+  return hierro::Ok();
 }
 
 hierro::Status run_deferred_gpu_driven() {
@@ -307,11 +338,55 @@ hierro::Status run_deferred_gpu_driven() {
   return check_gpu_driven_frame(world, color, "GPU-driven deferred PBR");
 }
 
+hierro::Status run_shadow_culling_stats() {
+  constexpr uint32_t W = 64;
+  constexpr uint32_t H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(1.f / 60.f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  const auto color = add_test_color_target(app);
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::CascadedShadowConfig shadow_config;
+  shadow_config.cascade_count = 2;
+  shadow_config.resolution = 256;
+  app.add_plugin<hierro::CascadedShadowPlugin>(shadow_config);
+  hierro::ForwardPbrConfig forward;
+  forward.target = color;
+  forward.hdr_target = false;
+  app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+  app.add_plugin<hierro::FrustumCullingPlugin>();
+  app.add_system(hierro::Stage::Startup, setup_gpu_driven_scene);
+  RETURN_IF_ERROR(app.update());
+  auto& world = app.world();
+  world.resource<GpuDrivenSceneState>().color = color;
+  world.registry().view<hierro::DirectionalLight>().each(
+    [](hierro::DirectionalLight& light) {
+      light.cast_shadows = true;
+      light.intensity = 1.f;
+    }
+  );
+  RETURN_IF_ERROR(app.update());
+  const auto* culling = world.try_resource<hierro::scene_internal::GpuCullingState>();
+  test::check(
+    culling && culling->shadow_cascade_count >= 2,
+    "shadow GPU culling passes are registered for every active cascade"
+  );
+  const auto& stats = world.resource<hierro::CullingStats>();
+  test::check(
+    stats.gpu_opaque_draws > 0 && stats.gpu_mask_draws > 0
+      && stats.gpu_opaque_draws + stats.gpu_mask_draws <= 48,
+    "shadow cascade culling does not inflate main-view draw stats"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_gpu_driven() {
   EXIT_IF_ERROR(run_indirect_count_primitive());
   EXIT_IF_ERROR(run_forward_gpu_driven());
   EXIT_IF_ERROR(run_deferred_gpu_driven());
+  EXIT_IF_ERROR(run_shadow_culling_stats());
   return 0;
 }

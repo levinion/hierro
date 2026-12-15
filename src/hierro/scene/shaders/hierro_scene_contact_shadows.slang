@@ -20,6 +20,11 @@ struct Push {
   ContactShadowsUbo* ubo;
 };
 
+float3 safe_normalize(float3 v, float3 fallback) {
+  const float len2 = dot(v, v);
+  return (len2 > 1e-8 && isfinite(len2)) ? v / sqrt(len2) : fallback;
+}
+
 [[vk::push_constant]]
 Push push;
 
@@ -40,11 +45,15 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   if (depth >= 0.99999) {
     return float4(1.0, 1.0, 1.0, 1.0);
   }
-  const float3 normal = normalize(
+  const float3 normal = safe_normalize(
     hierro_texture(push.normal_tex)
-      .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz
+      .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz,
+    float3(0.0, 1.0, 0.0)
   );
-  const float3 light_direction = normalize(ubo.light_dir.xyz);
+  const float3 light_direction = safe_normalize(
+    ubo.light_dir.xyz,
+    float3(0.0, 1.0, 0.0)
+  );
   const float ndotl = dot(normal, light_direction);
   if (ndotl <= 0.0) {
     return float4(1.0, 1.0, 1.0, 1.0);

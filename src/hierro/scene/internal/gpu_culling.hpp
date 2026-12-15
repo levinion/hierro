@@ -45,8 +45,8 @@ struct GpuCullingState {
   glm::mat4 prev_view_proj { 1.f };
   std::array<ImageId, 6> hiz {};
   std::array<ImageId, 6> hiz_prev {};
-  std::unique_ptr<Buffer> objects;
-  BufferId objects_id { };
+  GpuAddress objects_address = 0;
+  uint64_t objects_frame_serial = 0;
   std::unique_ptr<Buffer> visibility;
   BufferId visibility_id { };
   std::unique_ptr<Buffer> stats;

@@ -16,6 +16,10 @@ struct BloomPush {
   float pad2;
 };
 
+float3 sanitize_color(float3 c) {
+  return all(isfinite(c)) ? max(c, 0.0) : float3(0.0);
+}
+
 [[vk::push_constant]]
 BloomPush push;
 
@@ -27,7 +31,9 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 }
 
 float3 sample_source(float2 uv, uint tex, uint sampler_index) {
-  return hierro_texture(tex).Sample(hierro_sampler(sampler_index), uv).rgb;
+  return sanitize_color(
+    hierro_texture(tex).Sample(hierro_sampler(sampler_index), uv).rgb
+  );
 }
 
 float luminance(float3 color) {
@@ -63,7 +69,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       brightness - push.threshold
     );
     const float factor = contribution / max(brightness, 1e-4);
-    return float4(color * max(factor, 0.0), 1.0);
+    return float4(sanitize_color(color * max(factor, 0.0)), 1.0);
   }
 
   if (push.mode == 1u) {
@@ -84,7 +90,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     const float3 result = c + n * 0.0625 + s * 0.0625 + e * 0.0625 + w * 0.0625
       + (nw + ne + sw + se) * 0.125
       + (nn + ss + ee + ww) * 0.0625;
-    return float4(result, 1.0);
+    return float4(sanitize_color(result), 1.0);
   }
 
   // 9-tap tent upsample, added to the same-resolution downsample.
@@ -102,5 +108,5 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     }
   }
   const float3 base = sample_source(input.uv, push.aux_tex, push.aux_samp);
-  return float4(sum / max(weight_sum, 1e-5) + base, 1.0);
+  return float4(sanitize_color(sum / max(weight_sum, 1e-5) + base), 1.0);
 }

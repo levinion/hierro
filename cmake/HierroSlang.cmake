@@ -128,6 +128,7 @@ function(hierro_compile_slang name)
     -profile ${profile}
     -g
     -warnings-disable 41012
+    -warnings-disable 39001
     -I "${HIERRO_SHADER_INCLUDE_DIR}"
     -capability SPV_KHR_physical_storage_buffer
     -emit-spirv-directly

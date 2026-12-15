@@ -55,6 +55,15 @@ struct Push {
   uint contact_shadow_flags;
 };
 
+float3 safe_normalize(float3 v, float3 fallback) {
+  const float len2 = dot(v, v);
+  return (len2 > 1e-8 && isfinite(len2)) ? v / sqrt(len2) : fallback;
+}
+
+float3 sanitize_color(float3 c) {
+  return all(isfinite(c)) ? max(c, 0.0) : float3(0.0);
+}
+
 [[vk::push_constant]]
 Push push;
 
@@ -72,8 +81,9 @@ Push push;
   const float4 emissive_mask =
     hierro_texture(push.emissive_tex).Sample(hierro_sampler(push.emissive_samp), input.uv);
   if (emissive_mask.a < 0.5) {
-    const float3 clear =
-      ubo.apply_tonemap != 0u ? aces_filmic(ubo.clear_color.rgb) : ubo.clear_color.rgb;
+    const float3 clear = sanitize_color(
+      ubo.apply_tonemap != 0u ? aces_filmic(ubo.clear_color.rgb) : ubo.clear_color.rgb
+    );
     return float4(clear, 1.0);
   }
 
@@ -81,14 +91,20 @@ Push push;
     hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), input.uv).r;
   const float3 world_pos = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
 
-  const float3 albedo = albedo_metallic.rgb;
+  const float3 albedo = sanitize_color(albedo_metallic.rgb);
   const float metallic = albedo_metallic.a;
   const float roughness = clamp(normal_roughness.a, 0.04, 1.0);
-  const float3 normal = normalize(normal_roughness.xyz);
-  const float3 view_dir = normalize(ubo.camera_pos.xyz - world_pos);
+  const float3 normal = safe_normalize(normal_roughness.xyz, float3(0.0, 1.0, 0.0));
+  const float3 view_dir = safe_normalize(
+    ubo.camera_pos.xyz - world_pos,
+    float3(0.0, 0.0, 1.0)
+  );
   const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
 
-  const float3 directional_light_dir = normalize(-ubo.light_dir.xyz);
+  const float3 directional_light_dir = safe_normalize(
+    -ubo.light_dir.xyz,
+    float3(0.0, 1.0, 0.0)
+  );
   const float csm_visibility = cascaded_shadow_factor(
     ubo.cascades,
     ubo.view,
@@ -170,7 +186,7 @@ Push push;
     ao_rgb = (push.ao_flags & 2u) != 0u ? gtao_multi_bounce(ao, albedo) : float3(ao, ao, ao);
     indirect *= ao_rgb;
   }
-  float3 hdr = indirect + direct + emissive_mask.rgb;
+  float3 hdr = indirect + direct + sanitize_color(emissive_mask.rgb);
   if ((push.ao_flags & 4u) != 0u) {
     hdr = float3(ao, ao, ao);
   }
@@ -180,6 +196,6 @@ Push push;
   if (ubo.cascades.debug != 0u && ubo.cascades.count > 0u) {
     hdr = lerp(hdr, cascade_debug_color(ubo.cascades, ubo.view, world_pos) * 0.6, 0.15);
   }
-  const float3 color = ubo.apply_tonemap != 0u ? aces_filmic(hdr) : hdr;
+  const float3 color = sanitize_color(ubo.apply_tonemap != 0u ? aces_filmic(hdr) : hdr);
   return float4(color, 1.0);
 }

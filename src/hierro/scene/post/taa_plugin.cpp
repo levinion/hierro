@@ -215,13 +215,14 @@ hierro::Status TaaPlugin::build(App& app) {
         const auto* settings = camera_entity != entt::null
           ? world_ptr->registry().try_get<TemporalAntiAliasing>(camera_entity)
           : nullptr;
-        if (!settings || !settings->enabled) {
-          return hierro::Ok();
-        }
+        const bool enabled = settings && settings->enabled;
         const auto extent = ctx.extent();
-        const bool history_valid = state.valid && state.extent == extent && temporal.history_valid;
-        state.extent = extent;
-        state.valid = true;
+        const bool history_valid = enabled && state.valid && state.extent == extent
+          && temporal.history_valid;
+        if (enabled) {
+          state.extent = extent;
+          state.valid = true;
+        }
         HIERRO_ASSIGN_OR_RETURN(auto current, ctx.sampled(input_color));
         HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         HIERRO_ASSIGN_OR_RETURN(auto history, ctx.sampled(taa_history));
@@ -231,8 +232,8 @@ hierro::Status TaaPlugin::build(App& app) {
         ubo.params0 = glm::vec4(
           temporal.jitter_ndc.x,
           temporal.jitter_ndc.y,
-          settings->blend_factor,
-          settings->enabled ? 1.f : 0.f
+          enabled ? settings->blend_factor : 0.f,
+          enabled ? 1.f : 0.f
         );
         ubo.params1 = glm::vec4(
           history_valid ? 1.f : 0.f,
@@ -253,8 +254,8 @@ hierro::Status TaaPlugin::build(App& app) {
           }
         );
         ctx.draw(3);
-        temporal.history_valid = settings->enabled;
-        if (settings->enabled) {
+        temporal.history_valid = enabled;
+        if (enabled) {
           temporal.prev_view_proj_unjittered = camera.view_proj_unjittered;
         }
         return hierro::Ok();
