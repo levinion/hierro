@@ -829,6 +829,12 @@ hierro::Status run_canvas2d_primitives() {
         3.f,
         { 0.f, 0.f, 1.f, 1.f }
       );
+      canvas.draw_rect_shadow(
+        { 28.f, 28.f, 12.f, 10.f },
+        0.f,
+        4.f,
+        { 0.f, 0.f, 0.f, 1.f }
+      );
     },
     pixels
   ));
@@ -858,6 +864,18 @@ hierro::Status run_canvas2d_primitives() {
   test::check(
     canvas_color_near(pixel(12, 34), { 0, 0, 0, 0 }),
     "Canvas2D draw_rect_border leaves center transparent"
+  );
+  test::check(
+    canvas_color_near(pixel(34, 33), { 0, 0, 0, 255 }),
+    "Canvas2D draw_rect_shadow fills the shadow core"
+  );
+  test::check(
+    canvas_color_near(pixel(23, 23), { 0, 0, 0, 0 }),
+    "Canvas2D draw_rect_shadow fades out beyond softness"
+  );
+  test::check(
+    pixel(41, 33)[3] > 10,
+    "Canvas2D draw_rect_shadow expands past the destination rect"
   );
   return hierro::Ok();
 }
@@ -932,6 +950,44 @@ hierro::Status run_canvas2d_textures() {
     renderer->resources().create_texture("canvas_white", white_desc)
   );
 
+  std::array<uint8_t, 2 * 2 * 4> straight_pixels {};
+  for (size_t i = 0; i < straight_pixels.size(); i += 4) {
+    straight_pixels[i + 0] = 200;
+    straight_pixels[i + 1] = 100;
+    straight_pixels[i + 2] = 50;
+    straight_pixels[i + 3] = 128;
+  }
+  hierro::TextureDesc straight_desc {
+    2,
+    2,
+    hierro::Format::eR8G8B8A8Unorm,
+    straight_pixels.data(),
+    hierro::TextureFilter::eNearest,
+  };
+  ASSIGN_OR_RETURN(
+    auto straight_handle,
+    renderer->resources().create_texture("canvas_straight", straight_desc)
+  );
+
+  std::array<uint8_t, 2 * 2 * 4> mask_pixels {};
+  for (size_t i = 0; i < mask_pixels.size(); i += 4) {
+    mask_pixels[i + 0] = 0;
+    mask_pixels[i + 1] = 0;
+    mask_pixels[i + 2] = 0;
+    mask_pixels[i + 3] = 128;
+  }
+  hierro::TextureDesc mask_desc {
+    2,
+    2,
+    hierro::Format::eR8G8B8A8Unorm,
+    mask_pixels.data(),
+    hierro::TextureFilter::eNearest,
+  };
+  ASSIGN_OR_RETURN(
+    auto mask_handle,
+    renderer->resources().create_texture("canvas_mask", mask_desc)
+  );
+
   const auto target =
     renderer->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
   auto& pass = renderer->graph()
@@ -961,6 +1017,15 @@ hierro::Status run_canvas2d_textures() {
     hierro::TextureDrawOptions tinted;
     tinted.tint = glm::vec4 { 0.5f, 0.25f, 0.75f, 1.f };
     canvas.draw_texture(white_handle, { 6.f, 12.f, 2.f, 2.f }, tinted);
+
+    hierro::TextureDrawOptions straight;
+    straight.premultiplied_source = false;
+    canvas.draw_texture(straight_handle, { 10.f, 12.f, 2.f, 2.f }, straight);
+
+    hierro::TextureDrawOptions masked;
+    masked.tint = glm::vec4 { 0.f, 1.f, 0.f, 1.f };
+    masked.alpha_mask = true;
+    canvas.draw_texture(mask_handle, { 14.f, 12.f, 2.f, 2.f }, masked);
     return canvas.flush(ctx);
   });
   RETURN_IF_ERROR(renderer->render_frame());
@@ -1000,6 +1065,14 @@ hierro::Status run_canvas2d_textures() {
   test::check(
     canvas_color_near(pixel(6, 12), { 128, 64, 191, 255 }, 3),
     "Canvas2D draw_texture applies premultiplied tint"
+  );
+  test::check(
+    canvas_color_near(pixel(10, 12), { 100, 50, 25, 128 }, 3),
+    "Canvas2D draw_texture premultiplies straight-alpha source when requested"
+  );
+  test::check(
+    canvas_color_near(pixel(14, 12), { 0, 128, 0, 128 }, 3),
+    "Canvas2D draw_texture alpha_mask uses texel alpha with tint color"
   );
   return hierro::Ok();
 }

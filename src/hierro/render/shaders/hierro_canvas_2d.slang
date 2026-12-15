@@ -39,6 +39,13 @@ struct Push {
 [[vk::push_constant]]
 Push push;
 
+static const uint kFlagSolid = 1u << 0;
+static const uint kFlagOpaqueAlpha = 1u << 1;
+static const uint kFlagNearest = 1u << 2;
+static const uint kFlagShadow = 1u << 3;
+static const uint kFlagStraightSource = 1u << 4;
+static const uint kFlagAlphaMask = 1u << 5;
+
 struct VSOut {
   float4 pos : SV_Position;
   float2 uv : TEXCOORD0;
@@ -107,24 +114,48 @@ float rounded_box_distance(float2 p, float2 half_size, float4 radii) {
 
 [shader("fragment")]
 float4 fragMain(VSOut input) : SV_Target {
+  const uint flags = input.flags;
   float4 result;
-  if ((input.flags & 1u) != 0u) {
+  if ((flags & kFlagSolid) != 0u) {
     result = float4(input.color.rgb * input.color.a, input.color.a);
   } else {
     float2 uv = input.uv;
-    if ((input.flags & 4u) != 0u) {
+    if ((flags & kFlagNearest) != 0u) {
       uv = (floor(uv * input.tex_size) + 0.5) / input.tex_size;
     }
     float4 texel = hierro_texture(input.tex_index)
                      .Sample(hierro_sampler(input.samp_index), uv);
-    if ((input.flags & 2u) != 0u) {
+    if ((flags & kFlagOpaqueAlpha) != 0u) {
       texel.a = 1.0;
     }
-    // Premultiplied tint: rgb scaled by tint.rgb and tint.a, alpha by tint.a.
-    result = float4(
-      texel.rgb * input.color.rgb * input.color.a,
-      texel.a * input.color.a
-    );
+    if ((flags & kFlagAlphaMask) != 0u) {
+      // Glyph / alpha-mask sampling: vertex color provides the tint.
+      const float a = input.color.a * texel.a;
+      result = float4(input.color.rgb * a, a);
+    } else {
+      if ((flags & kFlagStraightSource) != 0u) {
+        texel.rgb *= texel.a;
+      }
+      // Premultiplied tint: rgb scaled by tint.rgb and tint.a, alpha by tint.a.
+      result = float4(
+        texel.rgb * input.color.rgb * input.color.a,
+        texel.a * input.color.a
+      );
+    }
+  }
+
+  if ((flags & kFlagShadow) != 0u) {
+    // Soft rounded-box drop shadow; border_width carries the softness.
+    const float softness = max(input.border_width, 0.5);
+    const float margin = max(input.border_width, 0.0) + 1.0;
+    const float2 shadow_half = max(input.half_size - float2(margin, margin), float2(0.0));
+    const float dist = rounded_box_distance(input.local_pos, shadow_half, input.corner_radii);
+    const float mask = 1.0 - smoothstep(-softness, softness, dist);
+    if (mask <= 0.0) {
+      discard;
+    }
+    result *= mask;
+    return result;
   }
 
   const bool shaped = input.border_width > 0.0

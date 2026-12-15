@@ -11,7 +11,6 @@ namespace hierro {
 
 struct UiRenderConfig {
   ImageId target = SWAPCHAIN_ID;
-  std::filesystem::path shader_path = "shaders/hierro_ui.spv";
   std::filesystem::path blur_shader_path = "shaders/hierro_ui_blur.spv";
   std::filesystem::path font_path;
   // Optional fallback chain, in search order (e.g. CJK then emoji). Loaded

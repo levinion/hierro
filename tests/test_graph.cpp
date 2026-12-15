@@ -482,7 +482,16 @@ hierro::Status run_msaa_target_and_resolve() {
       )
       .write(depth);
   pass.clear_depth(1.f);
+  hierro::SampleCount observed_samples = hierro::SampleCount::e1;
+  pass.on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+    observed_samples = ctx.target_samples();
+    return hierro::Ok();
+  });
   RETURN_IF_ERROR(renderer->render_frame());
+  test::check(
+    observed_samples == actual,
+    "RenderContext::target_samples reports the primary attachment sample count"
+  );
   return hierro::Ok();
 }
 

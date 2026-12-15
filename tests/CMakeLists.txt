@@ -151,10 +151,8 @@ if(HIERRO_BUILD_UI)
   target_link_libraries(hierro_test_ui PRIVATE hierro::ui)
   hierro_register_test(hierro_test_ui)
   hierro_stage_test_shaders(hierro_stage_ui_test_shaders
-    TARGETS hierro_shader_hierro_ui hierro_shader_hierro_ui_blur
+    TARGETS hierro_shader_hierro_ui_blur
     FILES
-      ${CMAKE_BINARY_DIR}/shaders/hierro_ui.spv
-      ${CMAKE_BINARY_DIR}/shaders/hierro_ui.bindless.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.spv
       ${CMAKE_BINARY_DIR}/shaders/hierro_ui_blur.bindless.spv)
   add_dependencies(hierro_test_ui hierro_stage_ui_test_shaders)

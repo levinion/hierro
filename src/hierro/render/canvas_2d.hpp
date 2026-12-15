@@ -44,6 +44,11 @@ struct TextureDrawOptions {
   std::optional<glm::vec2> pivot {}; // defaults to dst center when unset
   bool nearest = false; // snap UVs to texel centers
   bool opaque_alpha = false; // force sampled alpha = 1.0 (e.g. XRGB/XBGR)
+  // When true the sampled texture is assumed premultiplied; false premultiplies
+  // texel.rgb *= texel.a before tinting.
+  bool premultiplied_source = true;
+  // Treat texel.a as a glyph/mask alpha: out = vec4(tint.rgb * (tint.a * texel.a), tint.a * texel.a).
+  bool alpha_mask = false;
   BlendMode blend = BlendMode::ePremultipliedAlpha;
 };
 
@@ -94,6 +99,22 @@ public:
     Rect2DF dst,
     glm::vec4 radii,
     float thickness,
+    glm::vec4 color,
+    const Draw2DOptions& opts = {}
+  );
+  // Soft drop shadow behind a rounded rect; softness is the blur radius and
+  // the draw automatically expands the quad by softness + 1px.
+  void draw_rect_shadow(
+    Rect2DF dst,
+    float radius,
+    float softness,
+    glm::vec4 color,
+    const Draw2DOptions& opts = {}
+  );
+  void draw_rect_shadow(
+    Rect2DF dst,
+    glm::vec4 radii,
+    float softness,
     glm::vec4 color,
     const Draw2DOptions& opts = {}
   );

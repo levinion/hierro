@@ -50,10 +50,6 @@ if(HIERRO_ENABLE_PCH)
   )
 endif()
 include(${HIERRO_ROOT_DIR}/cmake/HierroSlang.cmake)
-hierro_compile_slang(hierro_ui
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_ui.slang
-  ENTRIES vertMain fragMain
-  TARGET hierro_ui)
 hierro_compile_slang(hierro_ui_blur
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_ui_blur.slang
   ENTRIES vertMain fragMain

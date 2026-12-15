@@ -109,6 +109,7 @@ struct RenderContext::Impl {
   std::unordered_map<ImageId, Image*>* images = nullptr;
   hierro::Format target_format = Format::eUndefined;
   hierro::Rect2D render_area {};
+  hierro::SampleCount target_samples = SampleCount::e1;
 };
 
 struct RenderContextInternal {
@@ -118,7 +119,8 @@ struct RenderContextInternal {
     hierro::Extent2D extent,
     std::unordered_map<ImageId, Image*>& images,
     hierro::Format target_format = Format::eUndefined,
-    hierro::Rect2D render_area = {}
+    hierro::Rect2D render_area = {},
+    hierro::SampleCount target_samples = SampleCount::e1
   );
   static RenderContext::Impl& get(RenderContext& context);
   static const RenderContext::Impl& get(const RenderContext& context);

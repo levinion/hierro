@@ -4,6 +4,7 @@
 #include "hierro/core/assets.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/surface_provider.hpp"
+#include "hierro/render/canvas_2d.hpp"
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
@@ -15,6 +16,7 @@
 #include "hierro_default_font.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <optional>
 #include <system_error>
@@ -28,25 +30,6 @@ namespace detail {
 }
 
 namespace {
-  struct alignas(16) UiPush {
-    GpuAddress verts = 0;
-    GpuAddress indices = 0;
-    glm::vec2 screen_size { 1.f };
-    uint32_t texture = UINT32_MAX;
-    uint32_t sampler = UINT32_MAX;
-    uint32_t flags = 0;
-    int32_t vertex_offset = 0;
-    alignas(16) glm::vec4 rect_bounds { 0.f };
-    glm::vec4 corner_radii { 0.f };
-    glm::vec4 border_color { 0.f };
-    float border_width = 0.f;
-    float shadow_softness = 0.f;
-    float pad0 = 0.f;
-    float pad1 = 0.f;
-  };
-
-  static_assert(sizeof(UiPush) == 112);
-
   struct BlurPush {
     uint32_t src_tex = UINT32_MAX;
     uint32_t src_samp = UINT32_MAX;
@@ -57,9 +40,49 @@ namespace {
 
   static_assert(sizeof(BlurPush) == 24);
 
-  uint32_t pack_rgba(uint32_t rgba) {
-    return ((rgba >> 24) & 0xffu) | (((rgba >> 16) & 0xffu) << 8) | (((rgba >> 8) & 0xffu) << 16)
-      | ((rgba & 0xffu) << 24);
+  float srgb_to_linear(float channel) {
+    return channel <= 0.04045f ? channel / 12.92f
+                               : std::pow((channel + 0.055f) / 1.055f, 2.4f);
+  }
+
+  // Unpacks UiVertex::color (little-endian RGBA8 packed by UiBuilder) into
+  // linear RGBA (pow 2.2 on RGB, matching the old UI shader).
+  glm::vec4 unpack_linear_packed(uint32_t packed) {
+    return glm::vec4 {
+      std::pow(float(packed & 0xffu) / 255.f, 2.2f),
+      std::pow(float((packed >> 8) & 0xffu) / 255.f, 2.2f),
+      std::pow(float((packed >> 16) & 0xffu) / 255.f, 2.2f),
+      float((packed >> 24) & 0xffu) / 255.f,
+    };
+  }
+
+  // Unpacks 0xRRGGBBAA with the same pow(2.2) conversion as UI vertex colors.
+  glm::vec4 unpack_linear_rgba_u32(uint32_t rgba) {
+    return glm::vec4 {
+      std::pow(float((rgba >> 24) & 0xffu) / 255.f, 2.2f),
+      std::pow(float((rgba >> 16) & 0xffu) / 255.f, 2.2f),
+      std::pow(float((rgba >> 8) & 0xffu) / 255.f, 2.2f),
+      float(rgba & 0xffu) / 255.f,
+    };
+  }
+
+  // Unpacks 0xRRGGBBAA with exact sRGB-to-linear conversion (border colors).
+  glm::vec4 unpack_linear_border_rgba_u32(uint32_t rgba) {
+    return glm::vec4 {
+      srgb_to_linear(float((rgba >> 24) & 0xffu) / 255.f),
+      srgb_to_linear(float((rgba >> 16) & 0xffu) / 255.f),
+      srgb_to_linear(float((rgba >> 8) & 0xffu) / 255.f),
+      float(rgba & 0xffu) / 255.f,
+    };
+  }
+
+  glm::vec4 srgb_vec4_to_linear(glm::vec4 color) {
+    return glm::vec4 {
+      srgb_to_linear(color.r),
+      srgb_to_linear(color.g),
+      srgb_to_linear(color.b),
+      color.a,
+    };
   }
 } // namespace
 
@@ -71,6 +94,7 @@ struct UiRenderPlugin::State {
   ImageId blur_src = INVALID_IMAGE_ID;
   ImageId blur_mid_image = INVALID_IMAGE_ID;
   ImageId blur_out = INVALID_IMAGE_ID;
+  std::unique_ptr<Canvas2D> canvas;
 };
 
 UiRenderPlugin::UiRenderPlugin(UiRenderConfig config) :
@@ -243,6 +267,9 @@ hierro::Status UiRenderPlugin::build(App& app) {
     if (!render) {
       return hierro::Ok();
     }
+    if (!this->state_->canvas) {
+      this->state_->canvas = std::make_unique<Canvas2D>(render->get_renderer());
+    }
     auto& graph = render->graph();
     auto* world_ptr = &world;
 
@@ -364,51 +391,18 @@ hierro::Status UiRenderPlugin::build(App& app) {
         pass.read(image.id);
       }
     }
-    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
-      this->config_.shader_path,
-      GraphicsPipelineState {
-        .cull_mode = CullMode::eNone,
-        .depth_test = false,
-        .depth_write = false,
-        .blend = BlendMode::eAlpha,
-        .samples = graph.image_samples(this->config_.target),
-      }
-    ));
-    HIERRO_ASSIGN_OR_RETURN(
-      auto* premultiplied_pipeline,
-      pass.create_pipeline(
-        this->config_.shader_path,
-        GraphicsPipelineState {
-          .cull_mode = CullMode::eNone,
-          .depth_test = false,
-          .depth_write = false,
-          .blend = BlendMode::ePremultipliedAlpha,
-          .samples = graph.image_samples(this->config_.target),
-        }
-      )
-    );
-    auto* alpha_pipeline = pass.pipeline;
     pass.on_execute(
-      [this, world_ptr, alpha_pipeline, premultiplied_pipeline](
-        RenderContext& ctx
-      ) -> hierro::Status {
+      [this, world_ptr](RenderContext& ctx) -> hierro::Status {
         auto& queue = world_ptr->resource<UiDrawQueue>();
         queue.sort();
+        if (!this->state_->canvas) {
+          return hierro::FailedPrecondition("ui_overlay requires Canvas2D");
+        }
+        Canvas2D& canvas = *this->state_->canvas;
         const auto extent = ctx.extent();
         const float screen_width = float(std::max(extent.width, 1u));
         const float screen_height = float(std::max(extent.height, 1u));
-        bool premultiplied_bound = false;
-
-        const auto bind_premultiplied = [&](bool premultiplied) -> hierro::Status {
-          if (premultiplied == premultiplied_bound) {
-            return hierro::Ok();
-          }
-          HIERRO_RETURN_IF_ERROR(
-            ctx.bind_pipeline(premultiplied ? premultiplied_pipeline : alpha_pipeline)
-          );
-          premultiplied_bound = premultiplied;
-          return hierro::Ok();
-        };
+        canvas.begin(extent);
 
         const auto draw_blur_region = [&](const UiBlurRegion& region) -> hierro::Status {
           if (
@@ -418,56 +412,38 @@ hierro::Status UiRenderPlugin::build(App& app) {
             return hierro::Ok();
           }
           HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(this->state_->blur_out));
-          HIERRO_RETURN_IF_ERROR(bind_premultiplied(false));
-          ctx.set_scissor(0, 0, extent.width, extent.height);
-          const float left = float(region.bounds.x);
-          const float top = float(region.bounds.y);
-          const float right = left + float(region.bounds.width);
-          const float bottom = top + float(region.bounds.height);
-          const std::array<UiVertex, 4> vertices {
-            UiVertex { glm::vec2(left, top),
-                       glm::vec2(left / screen_width, top / screen_height),
-                       pack_rgba(region.tint_rgba) },
-            UiVertex { glm::vec2(right, top),
-                       glm::vec2(right / screen_width, top / screen_height),
-                       pack_rgba(region.tint_rgba) },
-            UiVertex { glm::vec2(right, bottom),
-                       glm::vec2(right / screen_width, bottom / screen_height),
-                       pack_rgba(region.tint_rgba) },
-            UiVertex { glm::vec2(left, bottom),
-                       glm::vec2(left / screen_width, bottom / screen_height),
-                       pack_rgba(region.tint_rgba) },
+          canvas.clear_scissors();
+          const Rect2DF dst {
+            float(region.bounds.x),
+            float(region.bounds.y),
+            float(region.bounds.width),
+            float(region.bounds.height),
           };
-          const std::array<uint32_t, 6> indices { 0, 1, 2, 0, 2, 3 };
-          HIERRO_ASSIGN_OR_RETURN(
-            auto vertex_address,
-            ctx.upload_transient(vertices.data(), sizeof(vertices), alignof(UiVertex))
+          const Rect2DF src {
+            dst.x / screen_width,
+            dst.y / screen_height,
+            dst.width / screen_width,
+            dst.height / screen_height,
+          };
+          TextureDrawOptions options;
+          options.src = src;
+          options.tint = unpack_linear_rgba_u32(region.tint_rgba);
+          options.corner_radii = region.corner_radii;
+          options.premultiplied_source = false;
+          canvas.draw_texture(
+            TextureHandles { sampled.image, sampled.sampler },
+            Extent2D { 1, 1 },
+            dst,
+            options
           );
-          HIERRO_ASSIGN_OR_RETURN(
-            auto index_address,
-            ctx.upload_transient(indices.data(), sizeof(indices), alignof(uint32_t))
-          );
-          UiPush push;
-          push.verts = vertex_address;
-          push.indices = index_address;
-          push.screen_size = glm::vec2(screen_width, screen_height);
-          push.texture = sampled.image;
-          push.sampler = sampled.sampler;
-          push.flags = static_cast<uint32_t>(UiDrawFlags::SdfRoundedRect);
-          push.vertex_offset = 0;
-          push.rect_bounds =
-            glm::vec4(left, top, float(region.bounds.width), float(region.bounds.height));
-          push.corner_radii = region.corner_radii;
-          push.border_color = glm::vec4(
-            float((region.border_rgba >> 24) & 0xffu) / 255.f,
-            float((region.border_rgba >> 16) & 0xffu) / 255.f,
-            float((region.border_rgba >> 8) & 0xffu) / 255.f,
-            float(region.border_rgba & 0xffu) / 255.f
-          );
-          push.border_width = region.border_width;
-          push.shadow_softness = 0.f;
-          ctx.push_data(push);
-          ctx.draw(6, 1, 0, 0);
+          if (region.border_width > 0.f) {
+            canvas.draw_rect_border(
+              dst,
+              region.corner_radii,
+              region.border_width,
+              unpack_linear_border_rgba_u32(region.border_rgba)
+            );
+          }
           return hierro::Ok();
         };
 
@@ -504,63 +480,117 @@ hierro::Status UiRenderPlugin::build(App& app) {
           if (list.vertices.empty() || list.indices.empty()) {
             continue;
           }
-          HIERRO_ASSIGN_OR_RETURN(
-            auto vertex_address,
-            ctx.upload_transient(
-              list.vertices.data(),
-              list.vertices.size() * sizeof(UiVertex),
-              alignof(UiVertex)
-            )
-          );
-          HIERRO_ASSIGN_OR_RETURN(
-            auto index_address,
-            ctx.upload_transient(
-              list.indices.data(),
-              list.indices.size() * sizeof(uint32_t),
-              alignof(uint32_t)
-            )
-          );
           for (const auto& command : list.commands) {
-            if (command.index_count == 0) {
+            if (command.index_count < 6 || command.vertex_offset < 0) {
               continue;
             }
-            const bool premultiplied =
-              (command.flags & static_cast<uint32_t>(UiDrawFlags::PremultipliedAlpha)) != 0u;
-            HIERRO_RETURN_IF_ERROR(bind_premultiplied(premultiplied));
+            const size_t vertex_base = static_cast<size_t>(command.vertex_offset);
+            if (vertex_base + 4 > list.vertices.size()) {
+              continue;
+            }
+            const UiVertex& v0 = list.vertices[vertex_base];
+            const UiVertex& v2 = list.vertices[vertex_base + 2];
+            const Rect2DF quad_dst {
+              v0.pos.x,
+              v0.pos.y,
+              v2.pos.x - v0.pos.x,
+              v2.pos.y - v0.pos.y,
+            };
+            const Rect2DF uv_src {
+              v0.uv.x,
+              v0.uv.y,
+              v2.uv.x - v0.uv.x,
+              v2.uv.y - v0.uv.y,
+            };
+            const glm::vec4 linear_color = unpack_linear_packed(v0.color);
+
+            if (command.scissor.width == 0 || command.scissor.height == 0) {
+              canvas.clear_scissors();
+            } else {
+              const std::array<Rect2D, 1> scissors {
+                Rect2D {
+                  command.scissor.x,
+                  command.scissor.y,
+                  command.scissor.width,
+                  command.scissor.height,
+                },
+              };
+              canvas.set_scissors(scissors);
+            }
+
             SampledImage command_texture = command.texture;
             if (command.graph_image != INVALID_IMAGE_ID) {
               HIERRO_ASSIGN_OR_RETURN(command_texture, ctx.sampled(command.graph_image));
             }
-            if (command.scissor.width == 0 || command.scissor.height == 0) {
-              ctx.set_scissor(0, 0, extent.width, extent.height);
-            } else {
-              ctx.set_scissor(
-                command.scissor.x,
-                command.scissor.y,
-                command.scissor.width,
-                command.scissor.height
-              );
-            }
-            ctx.push_data(
-              UiPush {
-                vertex_address,
-                index_address,
-                glm::vec2(screen_width, screen_height),
-                command_texture.image,
-                command_texture.sampler,
-                command.flags,
-                command.vertex_offset,
-                command.rect_bounds,
-                command.corner_radii,
-                command.border_color,
-                command.border_width,
-                command.shadow_softness,
+            const uint32_t flags = command.flags;
+            const bool text_alpha_mask =
+              (flags & static_cast<uint32_t>(UiDrawFlags::TextAlphaMask)) != 0u;
+            const bool sdf_shadow =
+              (flags & static_cast<uint32_t>(UiDrawFlags::SdfShadow)) != 0u;
+            const bool rounded =
+              (flags & static_cast<uint32_t>(UiDrawFlags::SdfRoundedRect)) != 0u;
+            const bool premultiplied =
+              (flags & static_cast<uint32_t>(UiDrawFlags::PremultipliedAlpha)) != 0u;
+            const bool has_texture =
+              command_texture.image != UINT32_MAX && command_texture.sampler != UINT32_MAX;
+
+            if (text_alpha_mask) {
+              if (has_texture) {
+                TextureDrawOptions options;
+                options.src = uv_src;
+                options.tint = linear_color;
+                options.alpha_mask = true;
+                canvas.draw_texture(
+                  TextureHandles { command_texture.image, command_texture.sampler },
+                  Extent2D { 1, 1 },
+                  quad_dst,
+                  options
+                );
+              } else {
+                canvas.draw_rect(quad_dst, linear_color);
               }
-            );
-            ctx.draw(command.index_count, 1, command.index_offset, 0);
+            } else if (sdf_shadow) {
+              canvas.draw_rect_shadow(
+                Rect2DF {
+                  command.rect_bounds.x,
+                  command.rect_bounds.y,
+                  command.rect_bounds.z,
+                  command.rect_bounds.w,
+                },
+                command.corner_radii,
+                command.shadow_softness,
+                linear_color
+              );
+            } else if (has_texture) {
+              TextureDrawOptions options;
+              options.src = uv_src;
+              options.tint = linear_color;
+              options.corner_radii = rounded ? command.corner_radii : glm::vec4 { 0.f };
+              options.premultiplied_source = premultiplied;
+              canvas.draw_texture(
+                TextureHandles { command_texture.image, command_texture.sampler },
+                Extent2D { 1, 1 },
+                quad_dst,
+                options
+              );
+            } else {
+              if (rounded) {
+                canvas.draw_rect_rounded(quad_dst, command.corner_radii, linear_color);
+              } else {
+                canvas.draw_rect(quad_dst, linear_color);
+              }
+              if (rounded && command.border_width > 0.f) {
+                canvas.draw_rect_border(
+                  quad_dst,
+                  command.corner_radii,
+                  command.border_width,
+                  srgb_vec4_to_linear(command.border_color)
+                );
+              }
+            }
           }
         }
-        return hierro::Ok();
+        return canvas.flush(ctx);
       }
     );
     return hierro::Ok();

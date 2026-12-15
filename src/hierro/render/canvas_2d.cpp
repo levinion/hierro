@@ -27,6 +27,9 @@ namespace {
   constexpr uint32_t kFlagSolid = 1u << 0;
   constexpr uint32_t kFlagOpaqueAlpha = 1u << 1;
   constexpr uint32_t kFlagNearest = 1u << 2;
+  constexpr uint32_t kFlagShadow = 1u << 3;
+  constexpr uint32_t kFlagStraightSource = 1u << 4;
+  constexpr uint32_t kFlagAlphaMask = 1u << 5;
 
   // Must stay in sync with Canvas2dInstance in hierro_canvas_2d.slang.
   struct Canvas2dInstance {
@@ -207,6 +210,7 @@ struct Canvas2D::Impl {
   struct CachedPipeline {
     Format format = Format::eUndefined;
     BlendMode blend = BlendMode::ePremultipliedAlpha;
+    SampleCount samples = SampleCount::e1;
     Pipeline* pipeline = nullptr;
   };
 
@@ -280,6 +284,31 @@ struct Canvas2D::Impl {
     this->push_instance(instance, opts.blend);
   }
 
+  void queue_shadow(
+    Rect2DF dst,
+    glm::vec4 radii,
+    float softness,
+    glm::vec4 color,
+    const Draw2DOptions& opts
+  ) {
+    if (dst.width <= 0.f || dst.height <= 0.f) {
+      return;
+    }
+    const float margin = std::max(softness, 0.f) + 1.f;
+    const Rect2DF expanded {
+      dst.x - margin,
+      dst.y - margin,
+      dst.width + 2.f * margin,
+      dst.height + 2.f * margin,
+    };
+    Canvas2dInstance instance =
+      make_quad_instance(expanded, color, opts.rotation, opts.pivot);
+    instance.corner_radii = sanitize_radii(radii);
+    instance.border_width = std::max(softness, 0.f);
+    instance.flags = kFlagSolid | kFlagShadow;
+    this->push_instance(instance, opts.blend);
+  }
+
   void queue_texture(
     TextureHandles handles,
     Extent2D tex_size,
@@ -340,12 +369,23 @@ struct Canvas2D::Impl {
     if (opts.nearest) {
       instance.flags |= kFlagNearest;
     }
+    if (!opts.premultiplied_source) {
+      instance.flags |= kFlagStraightSource;
+    }
+    if (opts.alpha_mask) {
+      instance.flags |= kFlagAlphaMask;
+    }
     this->push_instance(instance, opts.blend);
   }
 
-  hierro::Status pipeline_for(Format format, BlendMode blend, Pipeline*& out) {
+  hierro::Status pipeline_for(
+    Format format,
+    BlendMode blend,
+    SampleCount samples,
+    Pipeline*& out
+  ) {
     for (const auto& entry : this->pipeline_cache) {
-      if (entry.format == format && entry.blend == blend) {
+      if (entry.format == format && entry.blend == blend && entry.samples == samples) {
         out = entry.pipeline;
         return hierro::Ok();
       }
@@ -358,13 +398,14 @@ struct Canvas2D::Impl {
     desc.graphics.depth_test = false;
     desc.graphics.depth_write = false;
     desc.graphics.blend = blend;
+    desc.graphics.samples = samples;
     desc.graphics.vertex_entry = "vertMain";
     desc.graphics.fragment_entry = "fragMain";
     HIERRO_ASSIGN_OR_RETURN(
       auto* pipeline,
       this->renderer->create_pipeline(std::move(desc))
     );
-    this->pipeline_cache.push_back(CachedPipeline { format, blend, pipeline });
+    this->pipeline_cache.push_back(CachedPipeline { format, blend, samples, pipeline });
     out = pipeline;
     return hierro::Ok();
   }
@@ -382,6 +423,7 @@ struct Canvas2D::Impl {
       )
     );
     const Format target_format = context.target_format();
+    const SampleCount target_samples = context.target_samples();
     Pipeline* bound_pipeline = nullptr;
     for (const auto& draw : this->draws) {
       const auto& scissor_state = this->scissor_states[draw.scissor_state];
@@ -400,7 +442,9 @@ struct Canvas2D::Impl {
         continue;
       }
       Pipeline* pipeline = nullptr;
-      HIERRO_RETURN_IF_ERROR(this->pipeline_for(target_format, draw.blend, pipeline));
+      HIERRO_RETURN_IF_ERROR(
+        this->pipeline_for(target_format, draw.blend, target_samples, pipeline)
+      );
       if (pipeline != bound_pipeline) {
         HIERRO_RETURN_IF_ERROR(context.bind_pipeline(pipeline));
         bound_pipeline = pipeline;
@@ -559,6 +603,32 @@ void Canvas2D::draw_rect_border(
     return;
   }
   this->impl_->queue_solid(dst, radii, thickness, color, opts);
+}
+
+void Canvas2D::draw_rect_shadow(
+  Rect2DF dst,
+  float radius,
+  float softness,
+  glm::vec4 color,
+  const Draw2DOptions& opts
+) {
+  this->impl_->queue_shadow(
+    dst,
+    glm::vec4 { radius, radius, radius, radius },
+    softness,
+    color,
+    opts
+  );
+}
+
+void Canvas2D::draw_rect_shadow(
+  Rect2DF dst,
+  glm::vec4 radii,
+  float softness,
+  glm::vec4 color,
+  const Draw2DOptions& opts
+) {
+  this->impl_->queue_shadow(dst, radii, softness, color, opts);
 }
 
 void Canvas2D::draw_texture(

@@ -150,6 +150,38 @@ hierro::Status RenderGraph::Impl::execute(
     }
     return from_vk(RendererInternal::color_format(*this->renderer_));
   };
+  // Sample count reported through RenderContext::target_samples(): mirrors
+  // the primary color attachment selection used for target_format().
+  const auto context_target_samples = [&](const Pass::Impl& impl) -> hierro::SampleCount {
+    if (!impl.is_compute) {
+      std::unordered_set<ImageId> resolve_targets;
+      for (const auto& [target, attachment] : impl.color_attachments) {
+        (void)target;
+        if (attachment.resolve_target != INVALID_IMAGE_ID) {
+          resolve_targets.insert(attachment.resolve_target);
+        }
+      }
+      for (auto id : impl.image_writes) {
+        if (resolve_targets.contains(id)) {
+          continue;
+        }
+        const auto found = table.find(id);
+        if (found == table.end() || found->second == nullptr) {
+          continue;
+        }
+        const vk::Format vk_format = found->second->image_view_info.format;
+        if (id != SWAPCHAIN_ID && is_depth_vk_format(vk_format)) {
+          continue;
+        }
+        const auto registered = this->registered_.find(id);
+        if (registered != this->registered_.end()) {
+          return registered->second.samples;
+        }
+        return SampleCount::e1;
+      }
+    }
+    return SampleCount::e1;
+  };
   for (auto& pass_plan : plan.passes) {
     auto* pass = pass_plan.pass;
     if (!pass_plan.image_barriers.empty() || !pass_plan.buffer_barriers.empty()) {
@@ -241,7 +273,8 @@ hierro::Status RenderGraph::Impl::execute(
         pass_extent,
         table,
         context_target_format(pass_impl),
-        active_render_area
+        active_render_area,
+        context_target_samples(pass_impl)
       );
       auto& rctx = *rctx_ptr;
       if (pass_impl.is_compute) {

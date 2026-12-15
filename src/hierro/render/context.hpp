@@ -36,6 +36,8 @@ public:
   // Format of the active pass's primary color attachment, or the swapchain /
   // external target format when the pass has no color attachment.
   hierro::Format target_format() const;
+  // Sample count of the active pass's primary color attachment (default e1).
+  hierro::SampleCount target_samples() const;
   // Active render area; the full pass extent unless a sub-rect is set.
   hierro::Rect2D render_area() const;
 

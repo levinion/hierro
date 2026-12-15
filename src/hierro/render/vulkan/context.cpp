@@ -13,7 +13,8 @@ std::unique_ptr<RenderContext> RenderContextInternal::create(
   hierro::Extent2D extent,
   std::unordered_map<ImageId, Image*>& images,
   hierro::Format target_format,
-  hierro::Rect2D render_area
+  hierro::Rect2D render_area,
+  hierro::SampleCount target_samples
 ) {
   auto impl = std::make_unique<RenderContext::Impl>();
   impl->cmd = &command_buffer;
@@ -22,6 +23,7 @@ std::unique_ptr<RenderContext> RenderContextInternal::create(
   impl->images = &images;
   impl->target_format = target_format;
   impl->render_area = render_area;
+  impl->target_samples = target_samples;
   return std::unique_ptr<RenderContext>(new RenderContext(std::move(impl)));
 }
 
@@ -66,6 +68,10 @@ float RenderContext::aspect_ratio() const {
 
 hierro::Format RenderContext::target_format() const {
   return this->impl_->target_format;
+}
+
+hierro::SampleCount RenderContext::target_samples() const {
+  return this->impl_->target_samples;
 }
 
 hierro::Rect2D RenderContext::render_area() const {
