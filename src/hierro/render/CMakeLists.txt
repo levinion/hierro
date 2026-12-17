@@ -1,5 +1,6 @@
 file(GLOB_RECURSE RENDER_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/vulkan/*.cpp)
 list(APPEND RENDER_SRC
+  ${CMAKE_CURRENT_SOURCE_DIR}/present_mode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/canvas_2d.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/shader_hot_reload_plugin.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/texture_asset.cpp

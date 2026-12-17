@@ -100,6 +100,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     }
 
     hiz_targets.prev_levels.clear();
+    hiz_targets.prev_passes.clear();
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
       this->state_->hiz_prev[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, 2u << i);
       graph.set_debug_name(
@@ -114,6 +115,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
         hiz_targets.levels[i],
         this->state_->hiz_prev[i]
       );
+      hiz_targets.prev_passes.push_back(copy.id());
       copy.set_phase(render_phases::kGBuffer);
     }
 
@@ -182,6 +184,25 @@ hierro::Status HiZCullingPlugin::build(App& app) {
   })
     .in_set<render_startup_sets::PostMain>()
     .after<HiZPlugin>();
+
+  app
+    .add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
+      auto* render = world.try_resource<RenderDevice>();
+      auto* targets = world.try_resource<HiZTargets>();
+      if (!render || !targets) {
+        return hierro::Ok();
+      }
+      const auto* culling = world.try_resource<scene_internal::GpuCullingState>();
+      const bool enabled = culling && culling->created && culling->hiz_active;
+      auto& graph = render->graph();
+      for (const auto id : targets->prev_passes) {
+        if (auto* pass = graph.pass(id); pass) {
+          pass->set_enabled(enabled);
+        }
+      }
+      return hierro::Ok();
+    })
+    .after<ExtractCullingSet>();
   return hierro::Ok();
 }
 

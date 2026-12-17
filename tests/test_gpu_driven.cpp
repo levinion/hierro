@@ -381,6 +381,129 @@ hierro::Status run_shadow_culling_stats() {
   return hierro::Ok();
 }
 
+struct OpaqueOnlyState {
+  hierro::ImageId color {};
+};
+
+hierro::Status setup_opaque_only_scene(hierro::World& world, bool cast_shadows) {
+  auto* render = world.try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("opaque-only test requires RenderPlugin");
+  }
+  HIERRO_ASSIGN_OR_RETURN(auto cube, hierro::add_mesh(world, hierro::MeshData::cube(), "opaque_only"));
+  auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial opaque;
+  opaque.base_color = { 1.f, 0.f, 0.f, 1.f };
+  opaque.emissive = { 1.f, 0.f, 0.f };
+  const auto material = materials.add(opaque);
+  world.spawn(
+    hierro::Transform { .position = { 0.f, 0.f, 0.f }, .scale = { 0.5f, 0.5f, 0.5f } },
+    hierro::MeshRenderer { cube, material, true }
+  );
+  world.spawn(
+    hierro::Transform::looking_at({ 0.f, 0.f, 6.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+    hierro::Camera {}
+  );
+  world.resource<hierro::Environment>().ambient_intensity = 0.f;
+  world.spawn(
+    hierro::DirectionalLight {
+      .direction = { 0.f, 0.f, -1.f },
+      .intensity = 1.f,
+      .cast_shadows = cast_shadows,
+    }
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_zero_bucket_skip() {
+  constexpr uint32_t W = 32;
+  constexpr uint32_t H = 32;
+
+  {
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>(1.f / 60.f);
+    app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+    const auto color = add_test_color_target(app);
+    app.add_plugin<hierro::ScenePlugin>();
+    app.add_plugin<hierro::TransformPlugin>();
+    hierro::ForwardPbrConfig forward;
+    forward.target = color;
+    forward.hdr_target = false;
+    app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+    app.add_plugin<hierro::FrustumCullingPlugin>();
+    app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+      return setup_opaque_only_scene(world, false);
+    });
+    HIERRO_RETURN_IF_ERROR(app.update());
+    const auto* culling =
+      app.world().try_resource<hierro::scene_internal::GpuCullingState>();
+    const auto& stats = app.world().resource<hierro::CullingStats>();
+    test::check(
+      culling && culling->opaque_count == 1 && culling->mask_count == 0
+        && culling->shadow_mask_count == 0 && stats.mdi_draw_calls == 1,
+      "forward GPU-driven drawing records no empty mask batch"
+    );
+  }
+
+  {
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>(1.f / 60.f);
+    app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+    const auto color = add_test_color_target(app);
+    app.add_plugin<hierro::ScenePlugin>();
+    app.add_plugin<hierro::TransformPlugin>();
+    hierro::CascadedShadowConfig shadow_config;
+    shadow_config.cascade_count = 2;
+    shadow_config.resolution = 128;
+    app.add_plugin<hierro::CascadedShadowPlugin>(shadow_config);
+    hierro::ForwardPbrConfig forward;
+    forward.target = color;
+    forward.hdr_target = false;
+    app.add_plugin<hierro::ForwardPbrPlugin>(forward);
+    app.add_plugin<hierro::FrustumCullingPlugin>();
+    app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+      return setup_opaque_only_scene(world, true);
+    });
+    HIERRO_RETURN_IF_ERROR(app.update());
+    const auto* culling =
+      app.world().try_resource<hierro::scene_internal::GpuCullingState>();
+    const auto& stats = app.world().resource<hierro::CullingStats>();
+    test::check(
+      culling && culling->shadow_cascade_count == 2
+        && culling->shadow_opaque_count == 1 && culling->shadow_mask_count == 0
+        && stats.mdi_draw_calls == 3,
+      "shadow GPU-driven drawing records only each cascade's non-empty batch"
+    );
+  }
+
+  {
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>(1.f / 60.f);
+    app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+    const auto color = add_test_color_target(app);
+    app.add_plugin<hierro::ScenePlugin>();
+    app.add_plugin<hierro::TransformPlugin>();
+    hierro::DeferredPbrConfig deferred;
+    deferred.target = color;
+    deferred.hdr_target = false;
+    app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
+    app.add_plugin<hierro::FrustumCullingPlugin>();
+    app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
+      return setup_opaque_only_scene(world, false);
+    });
+    HIERRO_RETURN_IF_ERROR(app.update());
+    const auto* culling =
+      app.world().try_resource<hierro::scene_internal::GpuCullingState>();
+    const auto& stats = app.world().resource<hierro::CullingStats>();
+    test::check(
+      culling && culling->opaque_count == 1 && culling->mask_count == 0
+        && stats.mdi_draw_calls == 1,
+      "deferred GPU-driven drawing records no empty mask batch"
+    );
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_gpu_driven() {
@@ -388,5 +511,6 @@ int suite_gpu_driven() {
   EXIT_IF_ERROR(run_forward_gpu_driven());
   EXIT_IF_ERROR(run_deferred_gpu_driven());
   EXIT_IF_ERROR(run_shadow_culling_stats());
+  HIERRO_EXIT_IF_ERROR(run_zero_bucket_skip());
   return 0;
 }

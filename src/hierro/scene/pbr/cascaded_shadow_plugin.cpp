@@ -284,8 +284,9 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
           const uint32_t mask_offset =
             gpu_state->max_draws * sizeof(DrawIndirectCommand);
           const auto record_batch = [&](Pipeline* pipeline, uint32_t command_offset,
-                                        uint32_t count_offset) -> hierro::Status {
-            if (!pipeline) {
+                                        uint32_t count_offset,
+                                        uint32_t max_draw_count) -> hierro::Status {
+            if (!pipeline || max_draw_count == 0) {
               return hierro::Ok();
             }
             HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
@@ -295,13 +296,33 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
               command_offset,
               *scope.counts,
               count_offset,
-              gpu_state->max_draws
+              max_draw_count
             );
             scene_internal::record_gpu_mdi_call(*world_ptr, 1u);
             return hierro::Ok();
           };
-          HIERRO_RETURN_IF_ERROR(record_batch(opaque_pipeline, 0u, 0u));
-          HIERRO_RETURN_IF_ERROR(record_batch(mask_pipeline, mask_offset, sizeof(uint32_t)));
+          HIERRO_RETURN_IF_ERROR(record_batch(
+            opaque_pipeline,
+            0u,
+            0u,
+            scene_internal::gpu_cull_batch_limit(
+              *gpu_state,
+              scene_internal::GpuCullPass::eShadow,
+              false,
+              i
+            )
+          ));
+          HIERRO_RETURN_IF_ERROR(record_batch(
+            mask_pipeline,
+            mask_offset,
+            sizeof(uint32_t),
+            scene_internal::gpu_cull_batch_limit(
+              *gpu_state,
+              scene_internal::GpuCullPass::eShadow,
+              true,
+              i
+            )
+          ));
           return hierro::Ok();
         }
         const auto planes = scene_internal::extract_frustum_planes(cascades->view_proj[i]);

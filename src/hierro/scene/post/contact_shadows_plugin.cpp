@@ -41,10 +41,14 @@ namespace {
 
   static_assert(sizeof(ContactShadowsPush) == 24);
 
-  ContactShadowsUbo make_ubo(World& world, const ContactShadows& settings, uint64_t frame_index) {
+  ContactShadowsUbo make_ubo(
+    World& world,
+    const ContactShadows& settings,
+    uint64_t frame_index,
+    Extent2D extent
+  ) {
     const auto& camera = world.resource<FrameCamera>();
     const auto& lights = world.resource<FrameLights>();
-    const auto extent = world.resource<RenderDevice>().get_renderer().get_extent();
     const glm::vec4 light_direction =
       scene_internal::normalized_light_direction(lights.directional_dir);
     ContactShadowsUbo ubo;
@@ -167,7 +171,7 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto* world_ptr = &world;
-    const auto output = graph.add_color_target(this->config_.shadow_format);
+    const auto output = graph.add_color_target_scaled(this->config_.shadow_format, 2);
     shadow_targets.contact_shadow = output;
     graph.set_debug_name(output, "scene.contact_shadows");
 
@@ -191,7 +195,8 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
         }
         HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         HIERRO_ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
-        const auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
+        const auto ubo =
+          make_ubo(*world_ptr, *settings, this->frame_index_, ctx.extent());
         HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           ContactShadowsPush {

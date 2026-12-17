@@ -7,8 +7,11 @@
 
 namespace hierro {
 
-hierro::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(GpuContext& gpu) {
-  auto swapchain = std::make_unique<Swapchain>(gpu);
+hierro::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(
+  GpuContext& gpu,
+  PresentMode present_mode
+) {
+  auto swapchain = std::make_unique<Swapchain>(gpu, present_mode);
   HIERRO_RETURN_IF_ERROR(swapchain->init());
   return swapchain;
 }
@@ -50,7 +53,7 @@ hierro::Status Swapchain::init() {
   );
   HIERRO_ASSIGN_OR_RETURN(this->surface_format, this->choose_surface_format(available_formats));
 
-  auto present_mode = this->choose_present_mode();
+  HIERRO_ASSIGN_OR_RETURN(auto present_mode, this->choose_present_mode());
 
   auto swap_chain_create_info = vk::SwapchainCreateInfoKHR()
                                   .setSurface(*this->gpu_->surface)
@@ -94,8 +97,39 @@ hierro::Status Swapchain::init() {
   return hierro::Ok();
 }
 
-vk::PresentModeKHR Swapchain::choose_present_mode() {
-  return vk::PresentModeKHR::eFifo; // vsync; add Mailbox check if tearing needed
+hierro::StatusOr<vk::PresentModeKHR> Swapchain::choose_present_mode() {
+  VK_ASSIGN_OR_RETURN(
+    auto available_modes,
+    this->gpu_->device->physical_device.getSurfacePresentModesKHR(*this->gpu_->surface)
+  );
+  std::vector<PresentMode> supported;
+  supported.reserve(available_modes.size());
+  for (const auto mode : available_modes) {
+    switch (mode) {
+      case vk::PresentModeKHR::eFifo:
+        supported.push_back(PresentMode::eFifo);
+        break;
+      case vk::PresentModeKHR::eMailbox:
+        supported.push_back(PresentMode::eMailbox);
+        break;
+      case vk::PresentModeKHR::eImmediate:
+        supported.push_back(PresentMode::eImmediate);
+        break;
+      default:
+        break;
+    }
+  }
+  const auto selected = resolve_present_mode(this->requested_present_mode_, supported);
+  switch (selected) {
+    case PresentMode::eMailbox:
+      return vk::PresentModeKHR::eMailbox;
+    case PresentMode::eImmediate:
+      return vk::PresentModeKHR::eImmediate;
+    case PresentMode::eFifo:
+    case PresentMode::eAuto:
+      break;
+  }
+  return vk::PresentModeKHR::eFifo;
 }
 
 vk::Extent2D Swapchain::choose_extent(vk::SurfaceCapabilitiesKHR const& capabilities) {

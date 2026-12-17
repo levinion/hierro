@@ -63,6 +63,74 @@ namespace {
 
 } // namespace
 
+GpuCullBucketCounts count_gpu_cull_buckets(
+  std::span<const GpuCullObject> objects,
+  uint32_t max_draws
+) {
+  GpuCullBucketCounts counts;
+  const size_t count = std::min<size_t>(objects.size(), max_draws);
+  for (size_t i = 0; i < count; ++i) {
+    const auto& object = objects[i];
+    if (object.index_count == 0 || object.bucket > 1u) {
+      continue;
+    }
+    const bool casts_shadows = (object.flags & 2u) != 0u;
+    if (object.bucket == 0u) {
+      ++counts.opaque;
+      if (casts_shadows) {
+        ++counts.shadow_opaque;
+      }
+    } else {
+      ++counts.mask;
+      if (casts_shadows) {
+        ++counts.shadow_mask;
+      }
+    }
+  }
+  return counts;
+}
+
+uint32_t gpu_cull_batch_limit(
+  const GpuCullingState& state,
+  GpuCullPass pass,
+  bool masked,
+  uint32_t cascade
+) {
+  uint32_t count = 0;
+  if (pass == GpuCullPass::eShadow) {
+    if (cascade >= state.shadow.size()) {
+      return 0;
+    }
+    count = masked ? state.shadow_mask_count : state.shadow_opaque_count;
+  } else {
+    count = masked ? state.mask_count : state.opaque_count;
+  }
+  return std::min(count, state.max_draws);
+}
+
+uint32_t gpu_cull_clear_limit(
+  const GpuCullingState& state,
+  GpuCullPass pass,
+  uint32_t cascade
+) {
+  if (!state.fallback_clear_commands) {
+    return 0;
+  }
+  uint32_t opaque = 0;
+  uint32_t mask = 0;
+  if (pass == GpuCullPass::eShadow) {
+    if (cascade >= state.shadow.size()) {
+      return 0;
+    }
+    opaque = state.shadow_opaque_count;
+    mask = state.shadow_mask_count;
+  } else {
+    opaque = state.opaque_count;
+    mask = state.mask_count;
+  }
+  return std::min(std::max(opaque, mask), state.max_draws);
+}
+
 void record_gpu_mdi_call(World& world, uint32_t count) {
   auto* state = world.try_resource<GpuCullingState>();
   if (state && state->created) {
@@ -294,10 +362,13 @@ hierro::Status record_gpu_cull_reset(
   push.counts = scope->counts->address();
   push.stats = reset_stats && state->stats ? state->stats->address() : 0;
   push.max_commands = state->max_draws;
-  push.clear_commands = state->fallback_clear_commands ? 1u : 0u;
+  const uint32_t clear_count = gpu_cull_clear_limit(*state, pass, cascade);
+  push.clear_commands = clear_count;
   push.reset_stats = reset_stats ? 1u : 0u;
   ctx.push_data(push);
-  const uint32_t threads = state->fallback_clear_commands ? state->max_draws : 1u;
+  const uint32_t threads = state->fallback_clear_commands
+    ? std::max<uint32_t>(1u, clear_count)
+    : 1u;
   ctx.dispatch((threads + kCullLocalSize - 1u) / kCullLocalSize);
   return hierro::Ok();
 }
@@ -444,6 +515,10 @@ hierro::Status update_gpu_culling(World& world) {
   }
   state->frame_mdi_calls = 0;
   state->active = false;
+  state->opaque_count = 0;
+  state->mask_count = 0;
+  state->shadow_opaque_count = 0;
+  state->shadow_mask_count = 0;
   auto* draws = world.try_resource<FrameDraws>();
   auto* camera = world.try_resource<FrameCamera>();
   if (state->hiz_available) {
@@ -505,6 +580,12 @@ hierro::Status update_gpu_culling(World& world) {
     }
     state->packed_objects[i] = object;
   }
+  const auto bucket_counts =
+    count_gpu_cull_buckets(state->packed_objects, state->max_draws);
+  state->opaque_count = bucket_counts.opaque;
+  state->mask_count = bucket_counts.mask;
+  state->shadow_opaque_count = bucket_counts.shadow_opaque;
+  state->shadow_mask_count = bucket_counts.shadow_mask;
   state->objects_address = 0;
   state->objects_frame_serial = 0;
   state->active = count > 0;

@@ -241,6 +241,9 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         const bool use_gpu_driven = culling && culling->created && culling->enabled
           && culling->active && culling->max_draws > 0;
         if (use_gpu_driven) {
+          const auto cull_pass = phase2
+            ? scene_internal::GpuCullPass::eMainPhase2
+            : scene_internal::GpuCullPass::eMainPhase1;
           const auto& scope = phase2 ? culling->main_phase2 : culling->main_phase1;
           const Buffer* commands = scope.commands.get();
           const Buffer* counts = scope.counts.get();
@@ -253,8 +256,9 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           const uint32_t opaque_count_offset = 0u;
           const uint32_t mask_count_offset = uint32_t(sizeof(uint32_t));
           const auto record_batch = [&](Pipeline* pipeline, uint32_t command_offset,
-                                        uint32_t count_offset) -> hierro::Status {
-            if (!pipeline) {
+                                        uint32_t count_offset,
+                                        uint32_t max_draw_count) -> hierro::Status {
+            if (!pipeline || max_draw_count == 0) {
               return hierro::Ok();
             }
             HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
@@ -264,7 +268,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
               command_offset,
               *counts,
               count_offset,
-              culling->max_draws
+              max_draw_count
             );
             scene_internal::record_gpu_mdi_call(*world_ptr, 1u);
             return hierro::Ok();
@@ -272,12 +276,14 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           HIERRO_RETURN_IF_ERROR(record_batch(
             phase2 ? gbuffer_phase2_pipeline : gbuffer_pipeline,
             opaque_command_offset,
-            opaque_count_offset
+            opaque_count_offset,
+            scene_internal::gpu_cull_batch_limit(*culling, cull_pass, false)
           ));
           HIERRO_RETURN_IF_ERROR(record_batch(
             phase2 ? gbuffer_phase2_mask_pipeline : gbuffer_mask_pipeline,
             mask_command_offset,
-            mask_count_offset
+            mask_count_offset,
+            scene_internal::gpu_cull_batch_limit(*culling, cull_pass, true)
           ));
           return hierro::Ok();
         }

@@ -241,7 +241,7 @@ void emit_command(uint id, GpuCullObject object, bool phase2, bool record_stats)
       }
     }
   }
-  if (push.clear_commands != 0u && tid < push.max_commands) {
+  if (tid < push.clear_commands && tid < push.max_commands) {
     DrawIndirectCommand zero;
     zero.vertex_count = 0u;
     zero.instance_count = 0u;

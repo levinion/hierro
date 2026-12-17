@@ -147,6 +147,9 @@ hierro::Status draw_forward_pbr(
     && culling->enabled && culling->active && culling->max_draws > 0;
 
   if (use_gpu_driven) {
+    const auto cull_pass = options.gpu_phase2
+      ? GpuCullPass::eMainPhase2
+      : GpuCullPass::eMainPhase1;
     const auto& scope = options.gpu_phase2 ? culling->main_phase2 : culling->main_phase1;
     const Buffer* commands = scope.commands.get();
     const Buffer* counts = scope.counts.get();
@@ -157,8 +160,9 @@ hierro::Status draw_forward_pbr(
       const uint32_t opaque_count_offset = 0u;
       const uint32_t mask_count_offset = uint32_t(sizeof(uint32_t));
       const auto record_batch = [&](Pipeline* pipeline, uint32_t command_offset,
-                                    uint32_t count_offset) -> hierro::Status {
-        if (!pipeline) {
+                                    uint32_t count_offset,
+                                    uint32_t max_draw_count) -> hierro::Status {
+        if (!pipeline || max_draw_count == 0) {
           return hierro::Ok();
         }
         HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
@@ -168,17 +172,23 @@ hierro::Status draw_forward_pbr(
           command_offset,
           *counts,
           count_offset,
-          culling->max_draws
+          max_draw_count
         );
         record_gpu_mdi_call(world, 1u);
         return hierro::Ok();
       };
-      HIERRO_RETURN_IF_ERROR(
-        record_batch(opaque_pipeline, opaque_command_offset, opaque_count_offset)
-      );
-      HIERRO_RETURN_IF_ERROR(
-        record_batch(mask_pipeline, mask_command_offset, mask_count_offset)
-      );
+      HIERRO_RETURN_IF_ERROR(record_batch(
+        opaque_pipeline,
+        opaque_command_offset,
+        opaque_count_offset,
+        gpu_cull_batch_limit(*culling, cull_pass, false)
+      ));
+      HIERRO_RETURN_IF_ERROR(record_batch(
+        mask_pipeline,
+        mask_command_offset,
+        mask_count_offset,
+        gpu_cull_batch_limit(*culling, cull_pass, true)
+      ));
     }
   } else {
     const auto draw_cpu_batch =

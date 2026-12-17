@@ -124,6 +124,7 @@ add_executable(hierro_test_render
   test_render_main.cpp
   test_staging.cpp
   test_readback.cpp
+  test_present_mode.cpp
   test_compute.cpp
   test_graphics.cpp
   test_graph.cpp

@@ -2,6 +2,7 @@
 
 #include <array>
 
+int suite_present_mode();
 int suite_staging();
 int suite_readback();
 int suite_compute();
@@ -19,7 +20,8 @@ int suite_render_plugin_modes();
 int suite_canvas_2d();
 
 int main(int argc, char** argv) {
-  const std::array<test::Suite, 15> suites {{
+  const std::array<test::Suite, 16> suites {{
+    { "present_mode", suite_present_mode },
     { "staging", suite_staging },
     { "readback", suite_readback },
     { "compute", suite_compute },

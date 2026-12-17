@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -29,9 +30,20 @@ struct GpuCullScope {
   PassId cull_pass { };
 };
 
+struct GpuCullBucketCounts {
+  uint32_t opaque = 0;
+  uint32_t mask = 0;
+  uint32_t shadow_opaque = 0;
+  uint32_t shadow_mask = 0;
+};
+
 struct GpuCullingState {
   uint32_t max_draws = 8192;
   uint32_t object_count = 0;
+  uint32_t opaque_count = 0;
+  uint32_t mask_count = 0;
+  uint32_t shadow_opaque_count = 0;
+  uint32_t shadow_mask_count = 0;
   uint32_t shadow_cascade_count = 0;
   bool created = false;
   bool enabled = false;
@@ -62,6 +74,22 @@ struct GpuCullingState {
 struct GpuCullingSystemsMarker {};
 
 enum class GpuCullPass { eMainPhase1, eMainPhase2, eShadow };
+
+GpuCullBucketCounts count_gpu_cull_buckets(
+  std::span<const GpuCullObject> objects,
+  uint32_t max_draws
+);
+uint32_t gpu_cull_batch_limit(
+  const GpuCullingState& state,
+  GpuCullPass pass,
+  bool masked,
+  uint32_t cascade = 0
+);
+uint32_t gpu_cull_clear_limit(
+  const GpuCullingState& state,
+  GpuCullPass pass,
+  uint32_t cascade = 0
+);
 
 void register_gpu_culling_systems(App& app);
 hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets& targets);

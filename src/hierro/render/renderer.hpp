@@ -3,6 +3,7 @@
 #include "hierro/render/geometry.hpp"
 #include "hierro/render/acceleration_structure.hpp"
 #include "hierro/render/pipeline.hpp"
+#include "hierro/render/present_mode.hpp"
 #include "hierro/render/render_graph.hpp"
 #include "hierro/render/resource_id.hpp"
 #include "hierro/render/readback.hpp"
@@ -108,6 +109,11 @@ public:
   hierro::Status wait_serial(uint64_t serial, uint64_t timeout_ns);
 
   hierro::Status recreate_swapchain();
+
+  // Changes the requested presentation mode. Windowed renderers recreate the
+  // swapchain only when the setting changes; headless renderers retain it.
+  // Call outside a recording frame. Unsupported modes fall back to Fifo.
+  hierro::Status set_present_mode(PresentMode mode);
 
   // Rebuilds cached pipelines whose resolved .spv changed on disk. The
   // Pipeline* addresses stay stable; failed rebuilds leave the old pipeline

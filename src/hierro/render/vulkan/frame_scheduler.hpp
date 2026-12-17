@@ -94,6 +94,8 @@ public:
     const ExternalRenderSync& sync = {}
   );
   hierro::Status recreate_swapchain(RenderGraph& graph);
+  void set_initial_present_mode(PresentMode mode);
+  hierro::Status set_present_mode(PresentMode mode, RenderGraph& graph);
   hierro::StatusOr<GpuAddress> alloc_transient(const void* data, size_t size, size_t align);
 
   bool has_surface() const;
@@ -222,6 +224,7 @@ private:
   std::array<uint64_t, kMaxFramesInFlight> submitted_serials_ {};
   std::vector<TimelineRelease> timeline_releases_;
 
+  PresentMode present_mode_ = PresentMode::eFifo;
   uint32_t frame_index_ = 0;
   int last_submitted_frame_ = -1;
   bool recording_ = false;

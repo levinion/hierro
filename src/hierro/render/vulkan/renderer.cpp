@@ -11,6 +11,7 @@
 #include "hierro/render/vertex.hpp"
 #include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <limits>
@@ -64,6 +65,18 @@ namespace {
     return key;
   }
 
+  PresentMode present_mode_from_environment() {
+    const char* value = std::getenv("HIERRO_PRESENT_MODE");
+    if (!value || value[0] == '\0') {
+      return PresentMode::eFifo;
+    }
+    if (const auto parsed = parse_present_mode(value); parsed) {
+      return *parsed;
+    }
+    HIERRO_LOG_WARN("render", "Ignoring invalid HIERRO_PRESENT_MODE; using fifo");
+    return PresentMode::eFifo;
+  }
+
   vk::SamplerCreateInfo sampler_create_info(Sampler::Preset preset) {
     switch (preset) {
       case Sampler::Preset::eLinearClamp:
@@ -97,6 +110,7 @@ Renderer::init(std::shared_ptr<SurfaceProvider> provider) {
   HIERRO_ASSIGN_OR_RETURN(impl.gpu, GpuContext::init(std::move(provider)));
   HIERRO_ASSIGN_OR_RETURN(impl.descriptors, DescriptorBackend::create(*impl.gpu));
   impl.scheduler = std::make_unique<FrameScheduler>(*impl.gpu);
+  impl.scheduler->set_initial_present_mode(present_mode_from_environment());
   HIERRO_RETURN_IF_ERROR(impl.scheduler->init());
   impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
   impl.scheduler->set_transfer(impl.transfer.get());
@@ -354,6 +368,10 @@ void Renderer::wait_idle() {
 
 hierro::Status Renderer::recreate_swapchain() {
   return this->impl_->scheduler->recreate_swapchain(*this->impl_->graph);
+}
+
+hierro::Status Renderer::set_present_mode(PresentMode mode) {
+  return this->impl_->scheduler->set_present_mode(mode, *this->impl_->graph);
 }
 
 hierro::StatusOr<ShaderReloadResult> Renderer::reload_modified_pipelines(bool force) {

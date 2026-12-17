@@ -532,6 +532,65 @@ hierro::Status run_wall_self_occlusion() {
   return hierro::Ok();
 }
 
+hierro::Status run_bucket_count_helpers() {
+  using namespace hierro::scene_internal;
+  std::array<GpuCullObject, 5> objects {};
+  objects[0].index_count = 3;
+  objects[0].bucket = 0;
+  objects[0].flags = 2;
+  objects[1].index_count = 4;
+  objects[1].bucket = 1;
+  objects[1].flags = 2;
+  objects[2].index_count = 5;
+  objects[2].bucket = 2;
+  objects[2].flags = 2;
+  objects[3].index_count = 0;
+  objects[3].bucket = 0;
+  objects[3].flags = 2;
+  objects[4].index_count = 6;
+  objects[4].bucket = 1;
+  objects[4].flags = 0;
+
+  const auto counts = count_gpu_cull_buckets(objects, 8192);
+  test::check(
+    counts.opaque == 1 && counts.mask == 2 && counts.shadow_opaque == 1
+      && counts.shadow_mask == 1,
+    "GPU culling bucket counts classify eligibility and shadow flags"
+  );
+  const auto truncated = count_gpu_cull_buckets(objects, 2);
+  test::check(
+    truncated.opaque == 1 && truncated.mask == 1 && truncated.shadow_opaque == 1
+      && truncated.shadow_mask == 1,
+    "GPU culling bucket counts respect the max-draw prefix"
+  );
+
+  GpuCullingState state;
+  state.max_draws = 2;
+  state.opaque_count = 5;
+  state.mask_count = 0;
+  state.shadow_opaque_count = 3;
+  state.shadow_mask_count = 2;
+  state.fallback_clear_commands = true;
+  test::check(
+    gpu_cull_batch_limit(state, GpuCullPass::eMainPhase1, false) == 2
+      && gpu_cull_batch_limit(state, GpuCullPass::eMainPhase1, true) == 0
+      && gpu_cull_batch_limit(state, GpuCullPass::eMainPhase2, false) == 2
+      && gpu_cull_batch_limit(state, GpuCullPass::eShadow, true, 0) == 2,
+    "GPU culling batch limits clamp counts and preserve empty buckets"
+  );
+  test::check(
+    gpu_cull_clear_limit(state, GpuCullPass::eMainPhase1) == 2
+      && gpu_cull_clear_limit(state, GpuCullPass::eShadow, 0) == 2,
+    "fallback reset clears only the active bucket capacity"
+  );
+  state.fallback_clear_commands = false;
+  test::check(
+    gpu_cull_clear_limit(state, GpuCullPass::eMainPhase1) == 0,
+    "native indirect count does not clear fallback command slots"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_culling() {
@@ -541,6 +600,7 @@ int suite_culling() {
   EXIT_IF_ERROR(run_culling_topology());
   EXIT_IF_ERROR(run_hiz_culling_two_phase());
   EXIT_IF_ERROR(run_hiz_large_projection_culling());
+  HIERRO_EXIT_IF_ERROR(run_bucket_count_helpers());
   EXIT_IF_ERROR(run_wall_self_occlusion());
   return 0;
 }

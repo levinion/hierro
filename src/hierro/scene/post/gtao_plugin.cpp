@@ -52,9 +52,13 @@ namespace {
 
   static_assert(sizeof(GtaoBlurPush) == 32);
 
-  GtaoUbo make_ubo(World& world, const AmbientOcclusion& settings, uint64_t frame_index) {
+  GtaoUbo make_ubo(
+    World& world,
+    const AmbientOcclusion& settings,
+    uint64_t frame_index,
+    Extent2D extent
+  ) {
     const auto& camera = world.resource<FrameCamera>();
-    const auto extent = world.resource<RenderDevice>().get_renderer().get_extent();
     GtaoUbo ubo;
     ubo.view = camera.view;
     ubo.proj = camera.proj;
@@ -179,8 +183,8 @@ hierro::Status GtaoPlugin::build(App& app) {
       return hierro::Ok();
     }
     auto* world_ptr = &world;
-    const auto raw = graph.add_color_target(this->config_.ao_format);
-    const auto filtered = graph.add_color_target(this->config_.ao_format);
+    const auto raw = graph.add_color_target_scaled(this->config_.ao_format, 2);
+    const auto filtered = graph.add_color_target_scaled(this->config_.ao_format, 2);
     gtao_targets.ao_filtered = filtered;
     graph.set_debug_name(raw, "scene.ao.raw");
     graph.set_debug_name(filtered, "scene.ao.filtered");
@@ -205,7 +209,8 @@ hierro::Status GtaoPlugin::build(App& app) {
         }
         HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         HIERRO_ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
-        const auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
+        const auto ubo =
+          make_ubo(*world_ptr, *settings, this->frame_index_, ctx.extent());
         HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(
           GtaoPush {
@@ -246,7 +251,8 @@ hierro::Status GtaoPlugin::build(App& app) {
         HIERRO_ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
         HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         HIERRO_ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
-        auto ubo = make_ubo(*world_ptr, *settings, this->frame_index_);
+        auto ubo =
+          make_ubo(*world_ptr, *settings, this->frame_index_, ctx.extent());
         ubo.params0.w = settings->bilateral_blur ? 1.f : 0.f;
         HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
         ctx.push_data(

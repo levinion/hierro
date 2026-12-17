@@ -273,7 +273,7 @@ void FrameScheduler::reset_swapchain() {
 hierro::Status FrameScheduler::init() {
   auto* surface = this->gpu_->surface_provider.get();
   if (this->gpu_->has_surface() && surface && !surface->is_minimized()) {
-    HIERRO_ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_));
+    HIERRO_ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_, this->present_mode_));
   }
   for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
     HIERRO_ASSIGN_OR_RETURN(
@@ -678,9 +678,35 @@ hierro::Status FrameScheduler::recreate_swapchain(RenderGraph& graph) {
   this->in_flight_fences_.clear();
   this->images_in_flight_.clear();
   this->command_buffers_.clear();
-  HIERRO_ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_));
+  HIERRO_ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_, this->present_mode_));
   HIERRO_RETURN_IF_ERROR(this->create_sync_objects());
   HIERRO_RETURN_IF_ERROR(this->create_command_buffers());
+  return hierro::Ok();
+}
+
+void FrameScheduler::set_initial_present_mode(PresentMode mode) {
+  this->present_mode_ = mode;
+}
+
+hierro::Status FrameScheduler::set_present_mode(PresentMode mode, RenderGraph& graph) {
+  if (mode == this->present_mode_) {
+    return hierro::Ok();
+  }
+  if (this->gpu_->has_surface() && this->recording_) {
+    return hierro::FailedPrecondition(
+      "set_present_mode cannot run while a frame is recording"
+    );
+  }
+  const auto previous = this->present_mode_;
+  this->present_mode_ = mode;
+  if (!this->gpu_->has_surface()) {
+    return hierro::Ok();
+  }
+  auto status = this->recreate_swapchain(graph);
+  if (!status) {
+    this->present_mode_ = previous;
+    return status;
+  }
   return hierro::Ok();
 }
 
