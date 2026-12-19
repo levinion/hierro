@@ -23,10 +23,11 @@ namespace {
     uint32_t src_samp = UINT32_MAX;
     int32_t src_width = 1;
     int32_t src_height = 1;
-    uint32_t base = 0;
+    uint32_t dst_storage[5] {};
   };
 
-  static_assert(sizeof(HizPush) == 20);
+  static_assert(sizeof(HizPush) == 36);
+  static_assert(sizeof(HizPush) <= 128);
 } // namespace
 
 HiZPlugin::HiZPlugin(HizConfig config) : config_(std::move(config)) {}
@@ -59,58 +60,65 @@ hierro::Status HiZPlugin::build(App& app) {
     std::array<ImageId, kHiZLevels> hiz {};
     const std::array<uint32_t, kHiZLevels> divisors { 2, 4, 8, 16, 32, 64 };
     for (uint32_t i = 0; i < hiz.size(); ++i) {
-      hiz[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, divisors[i]);
+      hiz[i] = graph.add_storage_target_scaled(Format::eR32G32Sfloat, divisors[i]);
       graph.set_debug_name(hiz[i], "scene.hiz." + std::to_string(i));
       hiz_targets.levels.push_back(hiz[i]);
     }
 
-    const auto add_hiz_pass = [&](
-                                std::string name,
-                                ImageId source,
-                                ImageId destination,
-                                uint32_t source_divisor,
-                                bool base
-                              ) {
-      auto& pass = graph.add_pass(std::move(name));
-      pass.set_phase(render_phases::kGBuffer);
-      hiz_targets.passes.push_back(pass.id());
-      pass.read(source);
-      pass.write_color(ColorAttachment { destination, LoadOp::eClear, { 1.f, 1.f, 0.f, 1.f } });
-      auto status = pass.attach_pipeline(
-        this->config_.shader_path,
-        GraphicsPipelineState { .cull_mode = CullMode::eNone }
-      );
-      if (!status) {
-        return status;
-      }
-      pass.on_execute(
-        [world_ptr, source, source_divisor, base](RenderContext& ctx) -> hierro::Status {
-          HIERRO_ASSIGN_OR_RETURN(auto sampled_source, ctx.sampled(source));
-          const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
-          const uint32_t source_width = std::max(1u, extent.width / source_divisor);
-          const uint32_t source_height = std::max(1u, extent.height / source_divisor);
-          ctx.push_data(
-            HizPush {
-              sampled_source.image,
-              sampled_source.sampler,
-              static_cast<int32_t>(source_width),
-              static_cast<int32_t>(source_height),
-              base ? 1u : 0u,
-            }
-          );
-          ctx.draw(3);
-          return hierro::Ok();
-        }
-      );
-      return hierro::Ok();
-    };
-
-    HIERRO_RETURN_IF_ERROR(add_hiz_pass("hiz_0", depth, hiz[0], 1, true));
-    for (uint32_t i = 1; i < hiz.size(); ++i) {
-      HIERRO_RETURN_IF_ERROR(
-        add_hiz_pass("hiz_" + std::to_string(i), hiz[i - 1], hiz[i], divisors[i - 1], false)
-      );
+    auto& build = graph.add_pass("hiz_build");
+    build.set_phase(render_phases::kGBuffer);
+    hiz_targets.passes.push_back(build.id());
+    build.read(depth);
+    for (uint32_t i = 0; i < 5; ++i) {
+      build.write(hiz[i]);
     }
+    HIERRO_RETURN_IF_ERROR(
+      build.attach_compute_pipeline(this->config_.shader_path, "buildMain")
+    );
+    build.on_execute([world_ptr, depth, hiz](RenderContext& ctx) -> hierro::Status {
+      const auto extent =
+        world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+      HIERRO_ASSIGN_OR_RETURN(auto source, ctx.sampled(depth));
+      HizPush push;
+      push.src_tex = source.image;
+      push.src_samp = source.sampler;
+      push.src_width = static_cast<int32_t>(extent.width);
+      push.src_height = static_cast<int32_t>(extent.height);
+      for (uint32_t i = 0; i < 5; ++i) {
+        HIERRO_ASSIGN_OR_RETURN(auto destination, ctx.storage(hiz[i]));
+        push.dst_storage[i] = destination;
+      }
+      ctx.push_data(push);
+      const uint32_t width = std::max(1u, extent.width / 2u);
+      const uint32_t height = std::max(1u, extent.height / 2u);
+      return ctx.dispatch_2d(width, height, 16u, 16u);
+    });
+
+    auto& hiz5 = graph.add_pass("hiz_5");
+    hiz5.set_phase(render_phases::kGBuffer);
+    hiz5.after(build);
+    hiz_targets.passes.push_back(hiz5.id());
+    hiz5.read(hiz[4]);
+    hiz5.write(hiz[5]);
+    HIERRO_RETURN_IF_ERROR(
+      hiz5.attach_compute_pipeline(this->config_.shader_path, "downsampleMain")
+    );
+    hiz5.on_execute([world_ptr, hiz](RenderContext& ctx) -> hierro::Status {
+      const auto extent =
+        world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+      HIERRO_ASSIGN_OR_RETURN(auto source, ctx.sampled(hiz[4]));
+      HIERRO_ASSIGN_OR_RETURN(auto destination, ctx.storage(hiz[5]));
+      HizPush push;
+      push.src_tex = source.image;
+      push.src_samp = source.sampler;
+      push.src_width = static_cast<int32_t>(std::max(1u, extent.width / 32u));
+      push.src_height = static_cast<int32_t>(std::max(1u, extent.height / 32u));
+      push.dst_storage[0] = destination;
+      ctx.push_data(push);
+      const uint32_t width = std::max(1u, extent.width / 64u);
+      const uint32_t height = std::max(1u, extent.height / 64u);
+      return ctx.dispatch_2d(width, height, 8u, 8u);
+    });
     return hierro::Ok();
   })
     .in_set<render_startup_sets::PostMain>()

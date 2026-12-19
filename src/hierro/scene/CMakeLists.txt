@@ -98,9 +98,9 @@ hierro_compile_slang(hierro_scene_tonemap
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 hierro_compile_slang(hierro_scene_hiz
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_hiz.slang
-  ENTRIES vertMain fragMain
+  ENTRIES buildMain downsampleMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
+  DEPENDS ${HIERRO_ROOT_DIR}/src/hierro/render/shaders/bindless.slang)
 hierro_compile_slang(hierro_scene_hiz_cull
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_hiz_cull.slang
   ENTRIES compMain resetMain
