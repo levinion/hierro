@@ -63,15 +63,19 @@ void quit_on_escape(hierro::World& world) {
 
 void update_hud(hierro::World& world) {
   auto* hud = world.try_resource<Hud>();
-  auto* time = world.try_resource<hierro::Time>();
-  if (!hud || !time)
+  if (!hud)
     return;
-  if (auto* text = world.registry().try_get<hierro::UiText>(hud->fps); text) {
-    const float fps = time->delta_seconds > 0.00001f ? 1.f / time->delta_seconds : 0.f;
-    char label[32];
-    std::snprintf(label, sizeof(label), "FPS %3.0f", fps);
-    text->text = label;
+  auto* text = world.registry().try_get<hierro::UiText>(hud->fps);
+  if (!text)
+    return;
+  const auto* stats = world.try_resource<hierro::FrameStats>();
+  if (!stats || !stats->has_sample) {
+    text->text = "FPS ---";
+    return;
   }
+  char label[32];
+  std::snprintf(label, sizeof(label), "FPS %3.0f", stats->fps_avg);
+  text->text = label;
 }
 } // namespace
 

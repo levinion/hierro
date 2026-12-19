@@ -80,14 +80,16 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   }
 
   const float2 offset = float2(ubo.params1.z, ubo.params1.w);
-  float3 min_color = float3(1e20, 1e20, 1e20);
-  float3 max_color = float3(-1e20, -1e20, -1e20);
-  for (int y = -1; y <= 1; ++y) {
-    for (int x = -1; x <= 1; ++x) {
-      const float3 neighbor = rgb_to_ycocg(sample_current(input.uv + float2(x, y) * offset));
-      min_color = min(min_color, neighbor);
-      max_color = max(max_color, neighbor);
-    }
+  const float3 center_ycocg = rgb_to_ycocg(current);
+  float3 min_color = center_ycocg;
+  float3 max_color = center_ycocg;
+  for (uint tap_index = 0u; tap_index < 4u; ++tap_index) {
+    const int x = tap_index == 0u ? 1 : (tap_index == 1u ? -1 : 0);
+    const int y = tap_index == 2u ? 1 : (tap_index == 3u ? -1 : 0);
+    const float3 neighbor =
+      rgb_to_ycocg(sample_current(input.uv + float2(x, y) * offset));
+    min_color = min(min_color, neighbor);
+    max_color = max(max_color, neighbor);
   }
   const float3 history_raw = hierro_texture(push.history_tex)
                                .Sample(hierro_sampler(push.history_samp), prev_uv)

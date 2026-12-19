@@ -73,45 +73,46 @@ Push push;
 
   [shader("fragment")] float4 fragMain(FullscreenVSOut input) :
   SV_Target {
-  DeferredLightingUbo ubo = *push.ubo;
-  const float4 albedo_metallic =
-    hierro_texture(push.albedo_tex).Sample(hierro_sampler(push.albedo_samp), input.uv);
-  const float4 normal_roughness =
-    hierro_texture(push.normal_tex).Sample(hierro_sampler(push.normal_samp), input.uv);
   const float4 emissive_mask =
     hierro_texture(push.emissive_tex).Sample(hierro_sampler(push.emissive_samp), input.uv);
   if (emissive_mask.a < 0.5) {
     const float3 clear = sanitize_color(
-      ubo.apply_tonemap != 0u ? aces_filmic(ubo.clear_color.rgb) : ubo.clear_color.rgb
+      push.ubo->apply_tonemap != 0u
+        ? aces_filmic(push.ubo->clear_color.rgb)
+        : push.ubo->clear_color.rgb
     );
     return float4(clear, 1.0);
   }
 
+  const float4 albedo_metallic =
+    hierro_texture(push.albedo_tex).Sample(hierro_sampler(push.albedo_samp), input.uv);
+  const float4 normal_roughness =
+    hierro_texture(push.normal_tex).Sample(hierro_sampler(push.normal_samp), input.uv);
   const float depth =
     hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), input.uv).r;
-  const float3 world_pos = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
+  const float3 world_pos = reconstruct_world(push.ubo->inv_view_proj, input.uv, depth);
 
   const float3 albedo = sanitize_color(albedo_metallic.rgb);
   const float metallic = albedo_metallic.a;
   const float roughness = clamp(normal_roughness.a, 0.04, 1.0);
   const float3 normal = safe_normalize(normal_roughness.xyz, float3(0.0, 1.0, 0.0));
   const float3 view_dir = safe_normalize(
-    ubo.camera_pos.xyz - world_pos,
+    push.ubo->camera_pos.xyz - world_pos,
     float3(0.0, 0.0, 1.0)
   );
   const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
 
   const float3 directional_light_dir = safe_normalize(
-    -ubo.light_dir.xyz,
+    -push.ubo->light_dir.xyz,
     float3(0.0, 1.0, 0.0)
   );
   const float csm_visibility = cascaded_shadow_factor(
-    ubo.cascades,
-    ubo.view,
+    push.ubo->cascades,
+    push.ubo->view,
     world_pos,
     normal,
     directional_light_dir,
-    ubo.shadow_bias
+    push.ubo->shadow_bias
   );
   float contact_shadow_visibility = 1.0;
   if ((push.contact_shadow_flags & 1u) != 0u) {
@@ -127,14 +128,14 @@ Push push;
     normal,
     view_dir,
     directional_light_dir,
-    ubo.light_color.rgb * visibility,
-    ubo.diffuse_model
+    push.ubo->light_color.rgb * visibility,
+    push.ubo->diffuse_model
   );
 
-  const float view_z = -mul(ubo.view, float4(world_pos, 1.0)).z;
+  const float view_z = -mul(push.ubo->view, float4(world_pos, 1.0)).z;
   direct += eval_local_lights(
     &push.ubo->local_lights[0],
-    ubo.local_light_count,
+    push.ubo->local_light_count,
     push.cluster_lights,
     push.cluster_grid,
     push.cluster_light_indices,
@@ -151,11 +152,11 @@ Push push;
     normal,
     view_dir,
     world_pos,
-    ubo.diffuse_model
+    push.ubo->diffuse_model
   );
 
   float3 indirect;
-  if (ubo.env_cubemap_tex != 0xffffffffu) {
+  if (push.ubo->env_cubemap_tex != 0xffffffffu) {
     indirect = ibl_lighting(
       albedo,
       metallic,
@@ -163,19 +164,19 @@ Push push;
       f0,
       normal,
       view_dir,
-      ubo.sh_irradiance,
-      ubo.env_cubemap_tex,
-      ubo.env_cubemap_sampler,
-      ubo.env_max_mip,
-      ubo.env_intensity,
-      ubo.env_rotation
+      push.ubo->sh_irradiance,
+      push.ubo->env_cubemap_tex,
+      push.ubo->env_cubemap_sampler,
+      push.ubo->env_max_mip,
+      push.ubo->env_intensity,
+      push.ubo->env_rotation
     );
   } else {
     indirect = ambient_lighting(
       albedo,
       metallic,
-      ubo.ambient_color.rgb,
-      ubo.ambient_color.a
+      push.ubo->ambient_color.rgb,
+      push.ubo->ambient_color.a
     );
   }
   float ao = 1.0;
@@ -193,9 +194,9 @@ Push push;
   if ((push.contact_shadow_flags & 2u) != 0u) {
     hdr = float3(contact_shadow_visibility, contact_shadow_visibility, contact_shadow_visibility);
   }
-  if (ubo.cascades.debug != 0u && ubo.cascades.count > 0u) {
-    hdr = lerp(hdr, cascade_debug_color(ubo.cascades, ubo.view, world_pos) * 0.6, 0.15);
+  if (push.ubo->cascades.debug != 0u && push.ubo->cascades.count > 0u) {
+    hdr = lerp(hdr, cascade_debug_color(push.ubo->cascades, push.ubo->view, world_pos) * 0.6, 0.15);
   }
-  const float3 color = sanitize_color(ubo.apply_tonemap != 0u ? aces_filmic(hdr) : hdr);
+  const float3 color = sanitize_color(push.ubo->apply_tonemap != 0u ? aces_filmic(hdr) : hdr);
   return float4(color, 1.0);
 }

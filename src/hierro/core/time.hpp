@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <optional>
 
@@ -19,6 +20,25 @@ struct Time {
   bool paused = false;
   uint64_t frame_count = 0;
   std::optional<float> fixed_delta;
+};
+
+struct FrameStats {
+  float fps_avg = 0.f;
+  float fps_min = 0.f;
+  float fps_max = 0.f;
+  float frame_ms = 0.f;
+  bool has_sample = false;
+
+  // Records one frame delta. Repeated calls for the same frame_count are
+  // ignored, and invalid deltas are not sampled.
+  void record(float delta_seconds, uint64_t frame_count);
+
+private:
+  std::deque<float> samples_;
+  float window_duration_seconds_ = 0.f;
+  float refresh_elapsed_ = 0.f;
+  uint64_t last_frame_count_ = 0;
+  bool has_frame_ = false;
 };
 
 enum class TimerMode : uint8_t { Once, Repeating };

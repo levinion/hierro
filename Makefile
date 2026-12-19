@@ -5,14 +5,16 @@ BUILD_DIR  ?= build/$(shell printf '%s' '$(BUILD_TYPE)' | tr '[:upper:]' '[:lowe
 PREFIX     ?= $(HOME)/.local
 JOBS       ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
-# Keep Release and Debug trees independent unless BUILD_DIR is supplied by the
-# caller. Debug targets explicitly select build/debug.
+# Keep Release, Debug and RelWithDebInfo trees independent unless BUILD_DIR is
+# supplied by the caller. Targets explicitly select their build directory.
 ifneq ($(filter command line environment,$(origin BUILD_DIR)),)
-  RELEASE_BUILD_DIR := $(BUILD_DIR)
-  DEBUG_BUILD_DIR   := $(BUILD_DIR)
+  RELEASE_BUILD_DIR        := $(BUILD_DIR)
+  DEBUG_BUILD_DIR          := $(BUILD_DIR)
+  RELWITHDEBINFO_BUILD_DIR := $(BUILD_DIR)
 else
-  RELEASE_BUILD_DIR := build/release
-  DEBUG_BUILD_DIR   := build/debug
+  RELEASE_BUILD_DIR        := build/release
+  DEBUG_BUILD_DIR          := build/debug
+  RELWITHDEBINFO_BUILD_DIR := build/relwithdebinfo
 endif
 
 # Use Ninja when available unless the caller explicitly picks a generator.
@@ -92,9 +94,9 @@ run: assets
 	cd dist && ./scene
 
 run-debug: assets
-	@$(MAKE) BUILD_TYPE=Debug BUILD_DIR=$(DEBUG_BUILD_DIR) build
+	@$(MAKE) BUILD_TYPE=RelWithDebInfo BUILD_DIR=$(RELWITHDEBINFO_BUILD_DIR) build
 	mkdir -p dist
-	install -m 755 $(DEBUG_BUILD_DIR)/examples/scene/scene dist/
+	install -m 755 $(RELWITHDEBINFO_BUILD_DIR)/examples/scene/scene dist/
 	cd dist && ./scene
 
 # ---- test ----------------------------------------------------------------
@@ -168,7 +170,7 @@ help:
 	@echo "  build            configure if needed, then build Release library, tests, and scene"
 	@echo "  debug            same, using build/debug (BUILD_TYPE=Debug)"
 	@echo "  run              fetch assets, build Release scene, and launch ./scene"
-	@echo "  run-debug        same, using build/debug (BUILD_TYPE=Debug)"
+	@echo "  run-debug        same, using build/relwithdebinfo (BUILD_TYPE=RelWithDebInfo)"
 	@echo "  test             build Release, then run ctest"
 	@echo "  install-sdk      install headers, libraries, shaders and pkg-config files"
 	@echo "  test-debug       same, using build/debug (BUILD_TYPE=Debug)"

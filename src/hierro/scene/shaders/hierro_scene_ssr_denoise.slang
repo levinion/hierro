@@ -28,6 +28,14 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 [[vk::push_constant]]
 Push push;
 
+float3 normalize_if_needed(float3 v) {
+  const float len2 = dot(v, v);
+  if (len2 > 0.999 && len2 < 1.001) {
+    return v;
+  }
+  return normalize(v);
+}
+
 [shader("fragment")]
 float4 fragMain(FullscreenVSOut input) : SV_Target {
   const DenoiseUbo ubo = *push.ubo;
@@ -43,43 +51,49 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   if (depth >= 0.99999) {
     return float4(0.0, 0.0, 0.0, 0.0);
   }
+  const bool use_normal = push.normal_tex != 0xffffffffu && ubo.params0.z > 0.5;
   float3 normal = float3(0.0, 1.0, 0.0);
-  if (push.normal_tex != 0xffffffffu && ubo.params0.z > 0.5) {
-    normal = normalize(
+  if (use_normal) {
+    normal = normalize_if_needed(
       hierro_texture(push.normal_tex)
         .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz
     );
   }
-  const float2 tap_step = ubo.params1.zw * 1.5;
-  float3 sum = float3(0.0);
-  float sum_alpha = 0.0;
-  float3 minimum = float3(1e20);
-  float3 maximum = float3(-1e20);
-  float weight_sum = 0.0;
-  for (int y = -1; y <= 1; ++y) {
-    for (int x = -1; x <= 1; ++x) {
-      const float2 uv = input.uv + float2(x, y) * tap_step;
-      const float neighbor_depth = depth_texture.SampleLevel(depth_sampler, uv, 0.0).r;
-      if (abs(neighbor_depth - depth) > max(0.002, (1.0 - depth) * 0.15)) {
-        continue;
-      }
-      float weight = exp(-float(x * x + y * y) * 0.18);
-      if (push.normal_tex != 0xffffffffu && ubo.params0.z > 0.5) {
-        const float3 neighbor_normal = normalize(
-          hierro_texture(push.normal_tex)
-            .SampleLevel(hierro_sampler(push.normal_samp), uv, 0.0).xyz
-        );
-        weight *= pow(saturate(dot(normal, neighbor_normal)), 8.0);
-      }
-      const float4 sample = raw.SampleLevel(raw_sampler, uv, 0.0);
-      minimum = min(minimum, sample.rgb);
-      maximum = max(maximum, sample.rgb);
-      sum += sample.rgb * weight;
-      sum_alpha += sample.a * weight;
-      weight_sum += weight;
-    }
-  }
   const float4 center = raw.SampleLevel(raw_sampler, input.uv, 0.0);
+  const float2 tap_step = ubo.params1.zw * 1.5;
+  const float axis_spatial_weight = exp(-0.18);
+  float3 sum = center.rgb;
+  float sum_alpha = center.a;
+  float3 minimum = center.rgb;
+  float3 maximum = center.rgb;
+  float weight_sum = 1.0;
+  for (uint tap_index = 0u; tap_index < 4u; ++tap_index) {
+    const int x = tap_index == 0u ? 1 : (tap_index == 1u ? -1 : 0);
+    const int y = tap_index == 2u ? 1 : (tap_index == 3u ? -1 : 0);
+    const float2 uv = input.uv + float2(x, y) * tap_step;
+    const float neighbor_depth = depth_texture.SampleLevel(depth_sampler, uv, 0.0).r;
+    if (abs(neighbor_depth - depth) > max(0.002, (1.0 - depth) * 0.15)) {
+      continue;
+    }
+    float weight = axis_spatial_weight;
+    if (use_normal) {
+      const float3 neighbor_normal = normalize_if_needed(
+        hierro_texture(push.normal_tex)
+          .SampleLevel(hierro_sampler(push.normal_samp), uv, 0.0).xyz
+      );
+      float normal_weight = saturate(dot(normal, neighbor_normal));
+      normal_weight *= normal_weight;
+      normal_weight *= normal_weight;
+      normal_weight *= normal_weight;
+      weight *= normal_weight;
+    }
+    const float4 sample = raw.SampleLevel(raw_sampler, uv, 0.0);
+    minimum = min(minimum, sample.rgb);
+    maximum = max(maximum, sample.rgb);
+    sum += sample.rgb * weight;
+    sum_alpha += sample.a * weight;
+    weight_sum += weight;
+  }
   float3 current = weight_sum > 1e-5 ? sum / weight_sum : center.rgb;
   float current_alpha = weight_sum > 1e-5 ? sum_alpha / weight_sum : center.a;
   float4 output = float4(current, current_alpha);

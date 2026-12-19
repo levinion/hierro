@@ -28,6 +28,12 @@ float3 safe_normalize(float3 v, float3 fallback) {
 [[vk::push_constant]]
 Push push;
 
+float3 reconstruct_view(float4x4 inv_proj, float2 uv, float depth) {
+  const float2 ndc = float2(uv.x * 2.0 - 1.0, uv.y * 2.0 - 1.0);
+  const float4 view = mul(inv_proj, float4(ndc, depth, 1.0));
+  return view.xyz / view.w;
+}
+
 [shader("vertex")]
 FullscreenVSOut vertMain(uint vid : SV_VertexID) {
   return fullscreen_triangle(vid);
@@ -47,13 +53,13 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     return float4(1.0, 1.0, 1.0, 1.0);
   }
 
-  const float3 world = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
+  const float4x4 inv_proj = mul(ubo.view, ubo.inv_view_proj);
+  const float3 view_pos = reconstruct_view(inv_proj, input.uv, depth);
   const float3 normal = safe_normalize(
     hierro_texture(push.normal_tex)
       .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz,
     float3(0.0, 1.0, 0.0)
   );
-  const float3 view_pos = mul(ubo.view, float4(world, 1.0)).xyz;
   const float3 view_normal = safe_normalize(
     mul((float3x3)ubo.view, normal),
     float3(0.0, 0.0, 1.0)
@@ -72,7 +78,6 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float noise = ign(input.pos.xy, ubo.params1.z);
   float occlusion = 0.0;
   float weight_sum = 0.0;
-  const float4x4 inv_view_proj = ubo.inv_view_proj;
 
   for (uint slice = 0u; slice < slices; ++slice) {
     const float phi = noise + (float(slice) + 0.5) * 6.28318530718 / float(slices);
@@ -98,8 +103,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       if (scene_depth >= 0.99999) {
         continue;
       }
-      const float3 scene_world = reconstruct_world(inv_view_proj, sample_uv, scene_depth);
-      const float3 scene_view = mul(ubo.view, float4(scene_world, 1.0)).xyz;
+      const float3 scene_view = reconstruct_view(inv_proj, sample_uv, scene_depth);
       const float3 delta = scene_view - view_pos;
       const float delta_length = length(delta);
       if (delta_length <= 1e-4 || delta_length > radius * 1.75) {
@@ -108,9 +112,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       if (abs(scene_view.z - sample_view.z) > radius * 2.0) {
         continue;
       }
-      const float horizon_sin = saturate(dot(view_normal, delta / delta_length));
-      const float horizon_angle = asin(horizon_sin);
-      const float cosine_integral = 0.5 * (1.0 - cos(2.0 * horizon_angle));
+      const float inv_delta_length = 1.0 / delta_length;
+      const float horizon_sin = saturate(dot(view_normal, delta * inv_delta_length));
+      const float cosine_integral = horizon_sin * horizon_sin;
       const float distance_falloff =
         1.0 - smoothstep(radius * 0.35, radius * 1.75, delta_length);
       const float falloff = lerp(1.0, distance_falloff, ubo.params0.w);

@@ -725,11 +725,98 @@ hierro::Status run_easing_curve() {
   return hierro::Ok();
 }
 
+hierro::Status run_frame_stats() {
+  hierro::FrameStats stats;
+  test::check(
+    !stats.has_sample && stats.fps_avg == 0.f && stats.fps_min == 0.f
+      && stats.fps_max == 0.f && stats.frame_ms == 0.f,
+    "FrameStats starts without a sample"
+  );
+
+  stats.record(std::numeric_limits<float>::quiet_NaN(), 1);
+  stats.record(0.f, 2);
+  stats.record(-0.1f, 3);
+  stats.record(1e-5f, 4);
+  test::check(
+    !stats.has_sample && stats.fps_avg == 0.f,
+    "FrameStats ignores non-finite and non-positive deltas"
+  );
+
+  stats.record(0.1f, 5);
+  test::check(
+    stats.has_sample && approx(stats.fps_avg, 10.f) && approx(stats.fps_min, 10.f)
+      && approx(stats.fps_max, 10.f) && approx(stats.frame_ms, 100.f),
+    "FrameStats updates immediately on the first valid sample"
+  );
+  stats.record(0.2f, 6);
+  stats.record(0.05f, 7);
+  test::check(
+    approx(stats.fps_avg, 10.f) && approx(stats.frame_ms, 100.f),
+    "FrameStats holds cached display values until the refresh interval"
+  );
+  stats.record(0.15f, 8);
+  test::check(
+    approx(stats.fps_avg, 8.f) && approx(stats.fps_min, 5.f)
+      && approx(stats.fps_max, 20.f) && approx(stats.frame_ms, 125.f),
+    "FrameStats computes average, min and max FPS over the refresh window"
+  );
+
+  stats.record(0.001f, 8);
+  stats.record(0.4f, 9);
+  test::check(
+    approx(stats.fps_avg, 5.f / 0.9f) && approx(stats.fps_min, 2.5f)
+      && approx(stats.fps_max, 20.f) && approx(stats.frame_ms, 180.f),
+    "FrameStats ignores duplicate frame counts"
+  );
+  stats.record(0.5f, 10);
+  test::check(
+    approx(stats.fps_avg, 2.f / 0.9f) && approx(stats.fps_min, 2.f)
+      && approx(stats.fps_max, 2.5f) && approx(stats.frame_ms, 450.f),
+    "FrameStats evicts old samples beyond the one-second rolling window"
+  );
+
+  hierro::FrameStats single;
+  single.record(1.5f, 1);
+  test::check(
+    single.has_sample && approx(single.fps_avg, 1.f / 1.5f)
+      && approx(single.fps_min, 1.f / 1.5f) && approx(single.fps_max, 1.f / 1.5f)
+      && approx(single.frame_ms, 1500.f),
+    "FrameStats keeps the latest sample even when it exceeds the window"
+  );
+
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.25f);
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  auto& time = app.world().resource<hierro::Time>();
+  time.paused = true;
+  time.time_scale = 0.5f;
+  HIERRO_RETURN_IF_ERROR(app.update());
+  auto& clocked = app.world().resource<hierro::FrameStats>();
+  test::check(
+    time.delta_seconds == 0.f && approx(time.unscaled_delta_seconds, 0.25f)
+      && clocked.has_sample && approx(clocked.fps_avg, 4.f)
+      && approx(clocked.frame_ms, 250.f),
+    "TimePlugin records unscaled frame stats while Time is paused"
+  );
+
+  time.paused = false;
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    approx(time.delta_seconds, 0.125f) && approx(time.unscaled_delta_seconds, 0.25f)
+      && approx(clocked.fps_avg, 4.f) && approx(clocked.fps_min, 4.f)
+      && approx(clocked.fps_max, 4.f) && approx(clocked.frame_ms, 250.f),
+    "TimePlugin frame stats ignore time_scale"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_core_qol() {
   EXIT_IF_ERROR(run_required_components());
-  EXIT_IF_ERROR(run_time_and_timer());
+  HIERRO_EXIT_IF_ERROR(run_time_and_timer());
+  HIERRO_EXIT_IF_ERROR(run_frame_stats());
   EXIT_IF_ERROR(run_state_scoped());
   EXIT_IF_ERROR(run_entity_mut_and_children());
   EXIT_IF_ERROR(run_observers());
