@@ -111,7 +111,50 @@ namespace {
     std::snprintf(buffer, sizeof(buffer), std::string(fmt).c_str(), value);
     return buffer;
   }
+
+  std::string format_fps(float avg, float min, float max) {
+    char buffer[160];
+    std::snprintf(buffer, sizeof(buffer), "FPS: %.0f  (min %.0f / max %.0f)", avg, min, max);
+    return buffer;
+  }
 } // namespace
+
+void DebugOverlayPlugin::FrameStatsTracker::record(float delta_seconds, uint64_t frame_count) {
+  if (this->has_frame && frame_count == this->last_frame_count) {
+    return;
+  }
+  this->has_frame = true;
+  this->last_frame_count = frame_count;
+  if (!std::isfinite(delta_seconds) || delta_seconds <= 1e-5f) {
+    return;
+  }
+
+  this->samples.push_back(delta_seconds);
+  this->window_duration += delta_seconds;
+  while (this->samples.size() > 1 && this->window_duration > 1.0f) {
+    this->window_duration -= this->samples.front();
+    this->samples.pop_front();
+  }
+  this->refresh_elapsed += delta_seconds;
+  if (this->has_display && this->refresh_elapsed < 0.35f) {
+    return;
+  }
+
+  float min_delta = this->samples.front();
+  float max_delta = min_delta;
+  for (const float sample : this->samples) {
+    min_delta = std::min(min_delta, sample);
+    max_delta = std::max(max_delta, sample);
+  }
+  const float sample_count = static_cast<float>(this->samples.size());
+  const float duration = std::max(this->window_duration, 1e-6f);
+  this->display_fps_avg = sample_count / duration;
+  this->display_fps_min = 1.0f / max_delta;
+  this->display_fps_max = 1.0f / min_delta;
+  this->display_frame_ms = (duration / sample_count) * 1000.0f;
+  this->refresh_elapsed = 0.0f;
+  this->has_display = true;
+}
 
 std::string_view DebugOverlayPlugin::name() const {
   return "debug_overlay";
@@ -152,9 +195,14 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
     auto& registry = world.ensure_resource<DebugPanelRegistry>();
     registry.add_panel("Performance & GPU", 0, true, [this](World& world, DebugUi& ui) {
       if (const auto* time = world.try_resource<Time>(); time) {
-        const float fps = time->delta_seconds > 0.00001f ? 1.f / time->delta_seconds : 0.f;
-        ui.text(format("FPS: %.1f", fps));
-        ui.text(format("Frame: %.2f ms", time->delta_seconds * 1000.f));
+        this->frame_stats_.record(time->delta_seconds, time->frame_count);
+        const auto& stats = this->frame_stats_;
+        ui.text(format_fps(
+          stats.display_fps_avg,
+          stats.display_fps_min,
+          stats.display_fps_max
+        ));
+        ui.text(format("Frame: %.2f ms", stats.display_frame_ms));
       }
 
       auto* render = world.try_resource<RenderDevice>();
