@@ -17,6 +17,16 @@ namespace hierro {
 
 struct ExtractCoreSet {};
 
+struct ExtractBaseColorSet {};
+
+struct ExtractSsrSet {};
+
+struct ExtractSsgiSet {};
+
+struct ExtractAntiAliasingSet {};
+
+struct ExtractPostProcessSet {};
+
 struct ExtractCullingSet {};
 
 struct DrawItem {

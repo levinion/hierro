@@ -5,6 +5,7 @@
 namespace hierro {
 
 struct SceneTargets {
+  ImageId base_hdr_color {};
   ImageId hdr_color {};
   ImageId main_depth {};
   ImageId msaa_color {};

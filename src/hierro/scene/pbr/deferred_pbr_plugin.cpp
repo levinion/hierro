@@ -152,6 +152,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
                                           : graph.add_color_target(Format::eR16G16B16A16F);
     ImageId depth =
       external_gbuffer ? targets.main_depth : graph.add_depth_target(Format::eD32Sfloat);
+    targets.base_hdr_color = color_target;
     targets.hdr_color = color_target;
     targets.main_depth = depth;
     gbuffer_targets.albedo = g_albedo;

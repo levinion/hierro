@@ -124,6 +124,7 @@ public:
     bool enabled = true;
     bool culled = false;
     std::vector<ImageId> writes;
+    std::vector<ImageId> reads;
     PassId id = PassId{};
   };
 

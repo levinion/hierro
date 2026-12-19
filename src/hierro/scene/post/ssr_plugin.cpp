@@ -150,7 +150,9 @@ hierro::Status SsrPlugin::build(App& app) {
         return hierro::Ok();
       }
     )
-    .after<ExtractCoreSet>();
+    .in_set<ExtractSsrSet>()
+    .after<ExtractCoreSet>()
+    .after<ExtractBaseColorSet>();
   scene_internal::build_screen_space_trace<SsrTargets>(
     app,
     make_config(this->config_),

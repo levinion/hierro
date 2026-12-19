@@ -42,6 +42,7 @@ struct ScreenSpaceEffectState {
   bool active = false;
   bool registered = false;
   ImageId input_color = ImageId{};
+  ImageId active_input = ImageId{};
   ImageId output_color = ImageId{};
   Extent2D extent {};
   glm::mat4 prev_view_proj { 1.f };
@@ -229,18 +230,27 @@ inline void set_screen_space_active(
   }
   auto& graph = render->graph();
   auto& targets = world.ensure_resource<SceneTargets>();
-  targets.hdr_color = enabled ? state.output_color : state.input_color;
+  state.active_input = targets.hdr_color;
   const auto set_enabled = [&](PassId id, bool value) {
     if (auto* pass = graph.pass(id); pass) {
       pass->set_enabled(value);
     }
   };
+  if (auto* trace = graph.pass(state.trace_pass); trace) {
+    trace->set_dynamic_read(state.active_input);
+  }
+  if (auto* composite = graph.pass(state.composite_pass); composite) {
+    composite->set_dynamic_read(state.active_input);
+  }
   set_enabled(state.trace_pass, enabled);
   set_enabled(state.denoise_pass, enabled);
   set_enabled(state.composite_pass, enabled);
   set_enabled(state.copy_history_pass, enabled);
   const PassId fallback_pass = world.ensure_resource<TargetsT>().rt_fallback_pass;
   set_enabled(fallback_pass, enabled);
+  if (enabled) {
+    targets.hdr_color = state.output_color;
+  }
 }
 
 template <typename TargetsT>
@@ -280,7 +290,8 @@ inline SystemBuilder build_screen_space_trace(
       auto& trace = graph.add_pass(config.pass_prefix + "_trace");
       trace.set_phase(render_phases::kPostLighting);
       state_ptr->trace_pass = trace.id();
-      trace.read(input, depth, hiz);
+      trace.set_dynamic_read(input);
+      trace.read(depth, hiz);
       if (normal != ImageId{}) {
         trace.read(normal);
       }
@@ -290,11 +301,14 @@ inline SystemBuilder build_screen_space_trace(
         GraphicsPipelineState { .cull_mode = CullMode::eNone }
       ));
       trace.on_execute(
-        [world_ptr, state_ptr, params, config, input, depth, hiz, normal](
+        [world_ptr, state_ptr, params, config, depth, hiz, normal](
           RenderContext& ctx
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
-          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(input));
+          const ImageId source = state_ptr->active_input != ImageId{}
+            ? state_ptr->active_input
+            : state_ptr->input_color;
+          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(source));
           HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
           HIERRO_ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(hiz));
           SampledImage normal_image {};
@@ -387,6 +401,7 @@ inline SystemBuilder build_screen_space_resolve(
       const auto output = graph.add_color_target(config.color_format);
       targets.hdr_color = output;
       state_ptr->input_color = input;
+      state_ptr->active_input = input;
       state_ptr->output_color = output;
       state_ptr->registered = true;
 
@@ -456,7 +471,8 @@ inline SystemBuilder build_screen_space_resolve(
       auto& composite = graph.add_pass(config.pass_prefix + "_composite");
       composite.set_phase(render_phases::kPostLighting);
       state_ptr->composite_pass = composite.id();
-      composite.read(input, denoised, depth);
+      composite.set_dynamic_read(input);
+      composite.read(denoised, depth);
       if (normal != ImageId{}) {
         composite.read(normal);
       }
@@ -469,12 +485,15 @@ inline SystemBuilder build_screen_space_resolve(
         GraphicsPipelineState { .cull_mode = CullMode::eNone }
       ));
       composite.on_execute(
-        [world_ptr, params, input, denoised, depth, albedo, normal](
+        [world_ptr, state_ptr, params, denoised, depth, albedo, normal](
           RenderContext& ctx
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
           const auto extent = world_ptr->resource<RenderDevice>().graph().render_extent();
-          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(input));
+          const ImageId source = state_ptr->active_input != ImageId{}
+            ? state_ptr->active_input
+            : state_ptr->input_color;
+          HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(source));
           HIERRO_ASSIGN_OR_RETURN(auto effect_image, ctx.sampled(denoised));
           HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
           SampledImage albedo_image {};

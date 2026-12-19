@@ -118,11 +118,14 @@ hierro::Status TaaPlugin::build(App& app) {
         auto& temporal = world.resource<FrameTemporalCamera>();
         auto& graph = render->graph();
         auto& targets = world.ensure_resource<SceneTargets>();
+        if (this->registered_) {
+          this->active_input_ = targets.hdr_color;
+          if (auto* resolve = graph.pass(this->resolve_pass_); resolve) {
+            resolve->set_dynamic_read(this->active_input_);
+          }
+        }
         if (!settings || !settings->enabled) {
           temporal.history_valid = false;
-          if (this->registered_) {
-            targets.hdr_color = this->input_color_;
-          }
           if (auto* resolve = graph.pass(this->resolve_pass_); resolve) {
             resolve->set_enabled(false);
           }
@@ -133,12 +136,12 @@ hierro::Status TaaPlugin::build(App& app) {
         }
         if (this->registered_) {
           targets.hdr_color = this->output_color_;
-        }
-        if (auto* resolve = graph.pass(this->resolve_pass_); resolve) {
-          resolve->set_enabled(true);
-        }
-        if (auto* history = graph.pass(this->copy_history_pass_); history) {
-          history->set_enabled(true);
+          if (auto* resolve = graph.pass(this->resolve_pass_); resolve) {
+            resolve->set_enabled(true);
+          }
+          if (auto* history = graph.pass(this->copy_history_pass_); history) {
+            history->set_enabled(true);
+          }
         }
         if (temporal.frame_index == 0) {
           temporal.prev_view_proj_unjittered = camera->view_proj_unjittered;
@@ -163,7 +166,9 @@ hierro::Status TaaPlugin::build(App& app) {
         return hierro::Ok();
       }
     )
-    .after<ExtractCoreSet>();
+    .in_set<ExtractAntiAliasingSet>()
+    .after<ExtractCoreSet>()
+    .after<ExtractSsgiSet>();
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
@@ -203,14 +208,15 @@ hierro::Status TaaPlugin::build(App& app) {
     auto& resolve = graph.add_pass("taa_resolve");
     resolve.set_phase(render_phases::kPostLighting);
     this->resolve_pass_ = resolve.id();
-    resolve.read(input_color, depth, taa_history);
+    resolve.set_dynamic_read(input_color);
+    resolve.read(depth, taa_history);
     resolve.write_color(ColorAttachment { taa_output, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(resolve.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
     resolve.on_execute(
-      [world_ptr, input_color, depth, taa_history](RenderContext& ctx) -> hierro::Status {
+      [this, world_ptr, input_color, depth, taa_history](RenderContext& ctx) -> hierro::Status {
         auto& state = world_ptr->resource<TaaState>();
         auto& camera = world_ptr->resource<FrameCamera>();
         auto& temporal = world_ptr->resource<FrameTemporalCamera>();
@@ -226,11 +232,14 @@ hierro::Status TaaPlugin::build(App& app) {
           state.extent = extent;
           state.valid = true;
         }
-        HIERRO_ASSIGN_OR_RETURN(auto current, ctx.sampled(input_color));
+        const ImageId source = this->active_input_ != ImageId{}
+          ? this->active_input_
+          : input_color;
+        HIERRO_ASSIGN_OR_RETURN(auto current, ctx.sampled(source));
         HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
         HIERRO_ASSIGN_OR_RETURN(auto history, ctx.sampled(taa_history));
         TaaUbo ubo;
-        ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
+        ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
         ubo.prev_view_proj = temporal.prev_view_proj_unjittered;
         ubo.params0 = glm::vec4(
           temporal.jitter_ndc.x,

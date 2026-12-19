@@ -115,6 +115,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
     for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
       pass.read(shadow_maps[i]);
     }
+    targets.base_hdr_color = color_target;
     targets.hdr_color = color_target;
     targets.main_depth = depth;
     targets.msaa_color = msaa_color;

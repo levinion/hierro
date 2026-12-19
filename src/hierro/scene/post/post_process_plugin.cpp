@@ -159,7 +159,9 @@ hierro::Status PostProcessPlugin::build(App& app) {
         return hierro::Ok();
       }
     )
-    .after<ExtractCoreSet>();
+    .in_set<ExtractPostProcessSet>()
+    .after<ExtractCoreSet>()
+    .after<ExtractAntiAliasingSet>();
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {

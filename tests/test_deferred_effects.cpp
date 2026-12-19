@@ -432,11 +432,173 @@ hierro::Status run_full_deferred_hiz_effects() {
   return hierro::Ok();
 }
 
+hierro::Status run_hdr_chain_wiring() {
+  constexpr auto scene_color = hierro::ImageId { 1 };
+  constexpr auto output_color = hierro::ImageId { 2 };
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(1.f / 60.f);
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::AssetPlugin>();
+  app.add_plugin<hierro::RenderPlugin>(
+    hierro::RenderConfig { 64, 64, hierro::Format::eR8G8B8A8Unorm }
+  );
+  app.add_plugin<FullGraphTargetsPlugin>();
+
+  hierro::PbrConfig pbr;
+  pbr.renderer = hierro::MainRendererMode::Deferred;
+  pbr.occlusion = hierro::OcclusionCullingMode::HiZ;
+  auto builder = hierro::PbrPlugin::build_group(pbr);
+  hierro::DeferredPbrConfig deferred;
+  deferred.target = scene_color;
+  deferred.hdr_target = false;
+  builder.set<hierro::DeferredPbrPlugin>(deferred);
+  hierro::PostProcessConfig post;
+  post.output_target = output_color;
+  builder.set<hierro::PostProcessPlugin>(post);
+  app.add_plugins(std::move(builder));
+  app.add_plugin<hierro::FreeCameraPlugin>();
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 1.f, 5.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+      hierro::Camera::perspective(60.f, 0.1f, 100.f),
+      hierro::FreeCamera {},
+      hierro::Bloom {},
+      hierro::AmbientOcclusion {},
+      hierro::ContactShadows {},
+      hierro::ScreenSpaceReflections {},
+      hierro::ScreenSpaceGi {},
+      hierro::TemporalAntiAliasing {},
+      hierro::Skybox {}
+    );
+    hierro::DirectionalLight light;
+    light.direction = { -0.4f, -1.f, -0.5f };
+    light.intensity = 3.f;
+    world.spawn(light);
+    return hierro::Ok();
+  });
+  RETURN_IF_ERROR(app.finish());
+
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("HDR chain test requires RenderDevice");
+  }
+  const auto contains = [](const std::vector<hierro::ImageId>& ids, hierro::ImageId id) {
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+  };
+  const auto pass_infos = [&]() { return render->graph().pass_infos(); };
+  const auto find_pass = [](const std::vector<hierro::RenderGraph::PassInfo>& infos,
+                            std::string_view name) -> const hierro::RenderGraph::PassInfo* {
+    const auto found = std::find_if(
+      infos.begin(),
+      infos.end(),
+      [name](const hierro::RenderGraph::PassInfo& info) { return info.name == name; }
+    );
+    return found == infos.end() ? nullptr : &*found;
+  };
+
+  RETURN_IF_ERROR(app.update());
+  auto camera_view = app.world().registry().view<hierro::Camera>();
+  test::check(!camera_view.empty(), "HDR chain test has a camera entity");
+  const auto camera_entity = camera_view.empty() ? entt::null : *camera_view.begin();
+  RETURN_IF_ERROR(app.update());
+  {
+    const auto infos = pass_infos();
+    const auto* taa = find_pass(infos, "taa_resolve");
+    const auto* ssgi = find_pass(infos, "ssgi_composite");
+    const auto* tonemap = find_pass(infos, "post_tonemap");
+    const auto* bloom = find_pass(infos, "bloom_prefilter");
+    test::check(
+      taa && ssgi && tonemap && bloom && !taa->writes.empty() && !ssgi->writes.empty(),
+      "HDR chain passes expose their output targets"
+    );
+    if (taa && ssgi && tonemap && bloom && !taa->writes.empty() && !ssgi->writes.empty()) {
+      const auto taa_output = taa->writes.front();
+      const auto ssgi_output = ssgi->writes.front();
+      const auto& targets = app.world().resource<hierro::SceneTargets>();
+      test::check(
+        targets.hdr_color == taa_output,
+        "HDR chain resolves to TAA output after multiple frames"
+      );
+      test::check(
+        contains(tonemap->reads, taa_output) && !contains(tonemap->reads, ssgi_output),
+        "post_tonemap consumes TAA output rather than raw SSGI output"
+      );
+      test::check(
+        contains(bloom->reads, taa_output),
+        "bloom prefilter consumes TAA output"
+      );
+    }
+  }
+
+  if (camera_entity != entt::null) {
+    app.world().registry().get<hierro::ScreenSpaceReflections>(camera_entity).enabled = false;
+    RETURN_IF_ERROR(app.update());
+    RETURN_IF_ERROR(app.update());
+  }
+  {
+    const auto infos = pass_infos();
+    const auto* ssgi_trace = find_pass(infos, "ssgi_trace");
+    const auto* taa = find_pass(infos, "taa_resolve");
+    const auto* tonemap = find_pass(infos, "post_tonemap");
+    test::check(
+      ssgi_trace && taa && tonemap && !taa->writes.empty(),
+      "HDR chain passes stay scheduled after disabling SSR"
+    );
+    if (ssgi_trace && taa && tonemap && !taa->writes.empty()) {
+      const auto taa_output = taa->writes.front();
+      const auto& targets = app.world().resource<hierro::SceneTargets>();
+      test::check(
+        contains(ssgi_trace->reads, scene_color),
+        "disabling SSR feeds base scene color into SSGI"
+      );
+      test::check(
+        targets.hdr_color == taa_output && contains(tonemap->reads, taa_output),
+        "disabling SSR keeps post_tonemap on TAA output"
+      );
+    }
+  }
+
+  if (camera_entity != entt::null) {
+    app.world().registry().get<hierro::TemporalAntiAliasing>(camera_entity).enabled = false;
+    RETURN_IF_ERROR(app.update());
+  }
+  {
+    const auto& camera = app.world().resource<hierro::FrameCamera>();
+    test::check(
+      matrix_near(camera.proj, camera.proj_unjittered),
+      "disabled TAA leaves the camera projection unjittered"
+    );
+    const auto infos = pass_infos();
+    const auto* ssgi = find_pass(infos, "ssgi_composite");
+    const auto* taa = find_pass(infos, "taa_resolve");
+    const auto* tonemap = find_pass(infos, "post_tonemap");
+    test::check(
+      ssgi && taa && tonemap && !ssgi->writes.empty() && !taa->writes.empty(),
+      "HDR chain passes expose outputs after disabling TAA"
+    );
+    if (ssgi && taa && tonemap && !ssgi->writes.empty() && !taa->writes.empty()) {
+      const auto ssgi_output = ssgi->writes.front();
+      const auto taa_output = taa->writes.front();
+      const auto& targets = app.world().resource<hierro::SceneTargets>();
+      test::check(
+        targets.hdr_color == ssgi_output,
+        "disabling TAA leaves the HDR chain tail at SSGI output"
+      );
+      test::check(
+        contains(tonemap->reads, ssgi_output) && !contains(tonemap->reads, taa_output),
+        "disabling TAA makes post_tonemap consume SSGI output"
+      );
+    }
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_deferred_effects() {
   EXIT_IF_ERROR(run_external_gbuffer_effects());
   EXIT_IF_ERROR(run_full_deferred_hiz_effects());
   EXIT_IF_ERROR(run_camera_effect_opt_in());
+  EXIT_IF_ERROR(run_hdr_chain_wiring());
   return 0;
 }

@@ -143,6 +143,7 @@ std::vector<RenderGraph::PassInfo> RenderGraph::pass_infos() const {
       impl.enabled,
       false,
       impl.image_writes,
+      impl.image_reads,
       pass->id(),
     });
   }

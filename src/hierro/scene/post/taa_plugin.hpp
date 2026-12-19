@@ -41,6 +41,7 @@ public:
 private:
   TaaConfig config_;
   ImageId input_color_ = ImageId{};
+  ImageId active_input_ = ImageId{};
   ImageId output_color_ = ImageId{};
   PassId resolve_pass_ = PassId{};
   PassId copy_history_pass_ = PassId{};

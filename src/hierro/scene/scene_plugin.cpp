@@ -470,6 +470,20 @@ hierro::Status ScenePlugin::build(App& app) {
     )
     .named("scene_extract")
     .in_set<ExtractCoreSet>();
+  app
+    .add_system(
+      Stage::RenderExtract,
+      [](World& world) -> hierro::Status {
+        auto* targets = world.try_resource<SceneTargets>();
+        if (targets && targets->base_hdr_color != ImageId{}) {
+          targets->hdr_color = targets->base_hdr_color;
+        }
+        return hierro::Ok();
+      }
+    )
+    .named("scene_reset_hdr_chain")
+    .in_set<ExtractBaseColorSet>()
+    .after<ExtractCoreSet>();
   return hierro::Ok();
 }
 

@@ -150,7 +150,9 @@ hierro::Status SsgiPlugin::build(App& app) {
         return hierro::Ok();
       }
     )
-    .after<ExtractCoreSet>();
+    .in_set<ExtractSsgiSet>()
+    .after<ExtractCoreSet>()
+    .after<ExtractSsrSet>();
   scene_internal::build_screen_space_trace<SsgiTargets>(
     app,
     make_config(this->config_),

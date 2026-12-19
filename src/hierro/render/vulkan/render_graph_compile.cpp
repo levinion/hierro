@@ -655,6 +655,7 @@ hierro::Status RenderGraph::Impl::ensure_schedule() {
         impl.enabled,
         impl.enabled && !keep[index],
         impl.image_writes,
+        impl.image_reads,
         this->passes_[index]->id(),
       }
     );

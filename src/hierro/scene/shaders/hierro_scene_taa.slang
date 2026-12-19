@@ -59,17 +59,24 @@ float3 ycocg_to_rgb(float3 color) {
 [shader("fragment")]
 float4 fragMain(FullscreenVSOut input) : SV_Target {
   TaaUbo ubo = *push.ubo;
-  const float3 current = sample_current(input.uv);
+  const float2 jitter_uv = ubo.params0.xy * 0.5;
+  const float2 current_uv = clamp(
+    input.uv + jitter_uv,
+    float2(0.0, 0.0),
+    float2(1.0, 1.0)
+  );
+  const float3 current = sample_current(current_uv);
   if (ubo.params1.y > 0.5 || ubo.params0.w < 0.5 || ubo.params1.x < 0.5) {
     return float4(current, 1.0);
   }
 
   const float depth =
     hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), input.uv).r;
-  if (depth >= 0.99999) {
-    return float4(current, 1.0);
-  }
-  const float3 world_pos = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
+  const float3 world_pos = reconstruct_world(
+    ubo.inv_view_proj,
+    input.uv,
+    depth >= 0.99999 ? 1.0 : depth
+  );
   const float4 prev = mul(ubo.prev_view_proj, float4(world_pos, 1.0));
   if (prev.w <= 1e-5) {
     return float4(current, 1.0);
@@ -80,17 +87,29 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   }
 
   const float2 offset = float2(ubo.params1.z, ubo.params1.w);
-  const float3 center_ycocg = rgb_to_ycocg(current);
-  float3 min_color = center_ycocg;
-  float3 max_color = center_ycocg;
-  for (uint tap_index = 0u; tap_index < 4u; ++tap_index) {
-    const int x = tap_index == 0u ? 1 : (tap_index == 1u ? -1 : 0);
-    const int y = tap_index == 2u ? 1 : (tap_index == 3u ? -1 : 0);
-    const float3 neighbor =
-      rgb_to_ycocg(sample_current(input.uv + float2(x, y) * offset));
-    min_color = min(min_color, neighbor);
-    max_color = max(max_color, neighbor);
+  float3 sum_color = float3(0.0, 0.0, 0.0);
+  float3 sum_sq = float3(0.0, 0.0, 0.0);
+  for (int y = -1; y <= 1; ++y) {
+    for (int x = -1; x <= 1; ++x) {
+      const float2 tap_uv = clamp(
+        current_uv + float2(float(x), float(y)) * offset,
+        float2(0.0, 0.0),
+        float2(1.0, 1.0)
+      );
+      const float3 tap = rgb_to_ycocg(sample_current(tap_uv));
+      sum_color += tap;
+      sum_sq += tap * tap;
+    }
   }
+  const float3 mean_color = sum_color / 9.0;
+  const float3 mean_sq = sum_sq / 9.0;
+  const float3 variance = max(
+    mean_sq - mean_color * mean_color,
+    float3(0.0, 0.0, 0.0)
+  );
+  const float3 stddev = sqrt(variance);
+  const float3 min_color = mean_color - 1.25 * stddev;
+  const float3 max_color = mean_color + 1.25 * stddev;
   const float3 history_raw = hierro_texture(push.history_tex)
                                .Sample(hierro_sampler(push.history_samp), prev_uv)
                                .rgb;

@@ -197,6 +197,7 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
     const auto accum = graph.add_storage_target(this->config_.hdr_format);
     const auto output = graph.add_storage_target(this->config_.hdr_format);
     graph.export_image(accum);
+    targets.base_hdr_color = output;
     targets.hdr_color = output;
     auto& outputs = world.ensure_resource<RenderOutputs>();
     outputs.scene_color = output;
