@@ -311,7 +311,7 @@ inline SystemBuilder build_screen_space_trace(
           ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
           ubo.params0 = params_ubo.params0;
           ubo.params1 = params_ubo.params1;
-          const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+          const auto extent = world_ptr->resource<RenderDevice>().graph().render_extent();
           ubo.screen = glm::vec4(
             1.f / float(std::max(extent.width, 1u)),
             1.f / float(std::max(extent.height, 1u)),
@@ -407,7 +407,7 @@ inline SystemBuilder build_screen_space_resolve(
           RenderContext& ctx
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
-          const auto full_extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+          const auto full_extent = world_ptr->resource<RenderDevice>().graph().render_extent();
           const bool history_valid = state_ptr->active && state_ptr->extent == full_extent;
           const auto half_extent = ctx.extent();
           HIERRO_ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
@@ -473,7 +473,7 @@ inline SystemBuilder build_screen_space_resolve(
           RenderContext& ctx
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
-          const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+          const auto extent = world_ptr->resource<RenderDevice>().graph().render_extent();
           HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(input));
           HIERRO_ASSIGN_OR_RETURN(auto effect_image, ctx.sampled(denoised));
           HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));

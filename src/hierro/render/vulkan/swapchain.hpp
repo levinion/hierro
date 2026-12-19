@@ -39,5 +39,7 @@ private:
   uint32_t choose_min_image_count(vk::SurfaceCapabilitiesKHR const& surface_capabilities);
 
   PresentMode requested_present_mode_ = PresentMode::eFifo;
+  std::vector<vk::PresentModeKHR> available_present_modes_;
+  vk::PresentModeKHR selected_present_mode_ = vk::PresentModeKHR::eFifo;
 };
 } // namespace hierro

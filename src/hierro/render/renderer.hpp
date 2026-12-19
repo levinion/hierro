@@ -114,6 +114,7 @@ public:
   // swapchain only when the setting changes; headless renderers retain it.
   // Call outside a recording frame. Unsupported modes fall back to Fifo.
   hierro::Status set_present_mode(PresentMode mode);
+  PresentMode present_mode() const;
 
   // Rebuilds cached pipelines whose resolved .spv changed on disk. The
   // Pipeline* addresses stay stable; failed rebuilds leave the old pipeline

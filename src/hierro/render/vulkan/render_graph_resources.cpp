@@ -208,8 +208,12 @@ ImageId RenderGraph::Impl::add_texture(std::string_view name, Texture& texture) 
   return id;
 }
 
+hierro::Extent2D RenderGraph::Impl::render_extent() const {
+  return this->render_extent_ ? *this->render_extent_ : this->renderer_->get_extent();
+}
+
 ImageId RenderGraph::Impl::add_target(vk::Format vk_fmt, vk::ImageUsageFlags usage) {
-  hierro::Extent2D ext = this->renderer_->get_extent();
+  hierro::Extent2D ext = this->render_extent();
   return this->register_owned(
     vk::ImageCreateInfo()
       .setImageType(vk::ImageType::e2D)
@@ -267,7 +271,7 @@ ImageId RenderGraph::Impl::add_color_target_scaled(Format format, uint32_t divis
   ImageId id = this->add_color_target(format);
   auto& target = (*this->registered_.at(id.id));
   target.extent_divisor = divisor == 0 ? 1u : divisor;
-  const auto base = this->renderer_->get_extent();
+  const auto base = this->render_extent();
   target.info.setExtent(
     {
       std::max(1u, base.width / target.extent_divisor),
@@ -294,7 +298,7 @@ ImageId RenderGraph::Impl::add_storage_target_scaled(Format format, uint32_t div
   ImageId id = this->add_storage_target(format);
   auto& target = (*this->registered_.at(id.id));
   target.extent_divisor = divisor == 0 ? 1u : divisor;
-  const auto base = this->renderer_->get_extent();
+  const auto base = this->render_extent();
   target.info.setExtent(
     {
       std::max(1u, base.width / target.extent_divisor),

@@ -1,4 +1,5 @@
 #include "hierro/render/renderer.hpp"
+#include "hierro/render/render_resolution.hpp"
 #include "hierro/render/vulkan/format.hpp"
 #include "hierro/render/vulkan/frame_scheduler.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
@@ -77,6 +78,23 @@ namespace {
     return PresentMode::eFifo;
   }
 
+  std::optional<Extent2D> render_resolution_from_environment() {
+    const char* value = std::getenv("HIERRO_RENDER_RESOLUTION");
+    if (!value || value[0] == '\0') {
+      return std::nullopt;
+    }
+    const auto parsed = parse_render_resolution(value);
+    if (!parsed.valid) {
+      HIERRO_LOG_WARN(
+        "render",
+        "Ignoring invalid HIERRO_RENDER_RESOLUTION '{}'; using native resolution",
+        value
+      );
+      return std::nullopt;
+    }
+    return parsed.extent;
+  }
+
   vk::SamplerCreateInfo sampler_create_info(Sampler::Preset preset) {
     switch (preset) {
       case Sampler::Preset::eLinearClamp:
@@ -115,6 +133,7 @@ Renderer::init(std::shared_ptr<SurfaceProvider> provider) {
   impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
   impl.scheduler->set_transfer(impl.transfer.get());
   impl.graph = std::make_unique<RenderGraph>(*renderer);
+  impl.graph->set_render_extent(render_resolution_from_environment());
   impl.resources =
     ResourceManagerInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors, *impl.scheduler);
   return renderer;
@@ -140,6 +159,7 @@ RendererInternal::init_headless(const GpuHeadlessDesc& desc) {
   impl.transfer = std::make_unique<TransferManager>(*impl.gpu);
   impl.scheduler->set_transfer(impl.transfer.get());
   impl.graph = std::make_unique<RenderGraph>(*renderer);
+  impl.graph->set_render_extent(render_resolution_from_environment());
   impl.resources =
     ResourceManagerInternal::create(*impl.gpu, *impl.transfer, *impl.descriptors, *impl.scheduler);
   return renderer;
@@ -372,6 +392,12 @@ hierro::Status Renderer::recreate_swapchain() {
 
 hierro::Status Renderer::set_present_mode(PresentMode mode) {
   return this->impl_->scheduler->set_present_mode(mode, *this->impl_->graph);
+}
+
+PresentMode Renderer::present_mode() const {
+  return this->impl_ && this->impl_->scheduler
+    ? this->impl_->scheduler->present_mode()
+    : PresentMode::eFifo;
 }
 
 hierro::StatusOr<ShaderReloadResult> Renderer::reload_modified_pipelines(bool force) {

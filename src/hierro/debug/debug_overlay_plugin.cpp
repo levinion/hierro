@@ -8,6 +8,7 @@
 #include "hierro/ui/ui_render_plugin.hpp"
 #include "hierro/ui/ui_widgets.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -117,6 +118,20 @@ namespace {
     std::snprintf(buffer, sizeof(buffer), "FPS: %.0f  (min %.0f / max %.0f)", avg, min, max);
     return buffer;
   }
+
+  std::string format_extents(Extent2D display, Extent2D render) {
+    char buffer[128];
+    std::snprintf(
+      buffer,
+      sizeof(buffer),
+      "Display: %ux%u | Render: %ux%u",
+      display.width,
+      display.height,
+      render.width,
+      render.height
+    );
+    return buffer;
+  }
 } // namespace
 
 std::string_view DebugOverlayPlugin::name() const {
@@ -171,6 +186,64 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         return;
       }
       auto& renderer = render->get_renderer();
+      auto& graph = render->graph();
+      ui.text(format_extents(renderer.get_extent(), graph.render_extent()));
+
+      static constexpr std::array<std::string_view, 5> kResolutionLabels {
+        "Native",
+        "2560x1440",
+        "1920x1080",
+        "1600x900",
+        "1280x720",
+      };
+      static constexpr std::array<Extent2D, 5> kResolutionValues {
+        Extent2D { 0, 0 },
+        Extent2D { 2560, 1440 },
+        Extent2D { 1920, 1080 },
+        Extent2D { 1600, 900 },
+        Extent2D { 1280, 720 },
+      };
+      const auto explicit_extent = graph.explicit_render_extent();
+      int resolution_index = explicit_extent ? -1 : 0;
+      if (explicit_extent) {
+        for (size_t i = 1; i < kResolutionValues.size(); ++i) {
+          if (kResolutionValues[i] == *explicit_extent) {
+            resolution_index = static_cast<int>(i);
+            break;
+          }
+        }
+      }
+      if (ui.combo("Render Resolution", resolution_index, kResolutionLabels)) {
+        if (resolution_index >= 0 && size_t(resolution_index) < kResolutionValues.size()) {
+          const auto selected = kResolutionValues[size_t(resolution_index)];
+          graph.set_render_extent(
+            selected.width == 0 || selected.height == 0
+              ? std::nullopt
+              : std::optional<Extent2D> { selected }
+          );
+        }
+      }
+
+      static constexpr std::array<std::string_view, 3> kPresentModeLabels {
+        "Fifo",
+        "Immediate",
+        "Mailbox",
+      };
+      const auto current_present_mode = renderer.present_mode();
+      int present_mode_index = current_present_mode == PresentMode::eFifo ? 0
+        : current_present_mode == PresentMode::eImmediate               ? 1
+        : current_present_mode == PresentMode::eMailbox                 ? 2
+                                                                        : -1;
+      if (ui.combo("Present Mode", present_mode_index, kPresentModeLabels)) {
+        if (present_mode_index >= 0 && size_t(present_mode_index) < kPresentModeLabels.size()) {
+          (void)renderer.set_present_mode(
+            present_mode_index == 0 ? PresentMode::eFifo
+            : present_mode_index == 1 ? PresentMode::eImmediate
+                                      : PresentMode::eMailbox
+          );
+        }
+      }
+
       const auto stats = render->resources().stats();
       ui.text(
         "GPU Resources: " + std::to_string(stats.meshes) + " meshes, "

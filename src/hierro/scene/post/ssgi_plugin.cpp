@@ -53,7 +53,7 @@ namespace {
     };
     params.denoise = [](World& world, const scene_internal::ScreenSpaceFrameInfo& info) {
       const auto& settings = active_gi(world);
-      const auto extent = world.resource<RenderDevice>().get_renderer().get_extent();
+      const auto extent = world.resource<RenderDevice>().graph().render_extent();
       return scene_internal::ScreenSpaceUboPair {
         glm::vec4(
           settings.temporal_blend,

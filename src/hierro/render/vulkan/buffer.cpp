@@ -37,6 +37,13 @@ BufferInternal::init(GpuContext& gpu, vk::BufferCreateInfo info, HostAccess acce
 
   buffer->buffer = vk::Buffer(vk_buffer);
   buffer->size_ = info.size;
+  if ((info.usage & vk::BufferUsageFlagBits::eShaderDeviceAddress) != vk::BufferUsageFlags {}) {
+    buffer->address_ = static_cast<GpuAddress>(
+      gpu.device->device.getBufferAddress(
+        vk::BufferDeviceAddressInfo().setBuffer(buffer->buffer)
+      )
+    );
+  }
 
   return buffer;
 }
@@ -106,6 +113,13 @@ BufferInternal::init_device_local(GpuContext& gpu, vk::BufferCreateInfo info) {
   }
   buffer->buffer = vk::Buffer(vk_buffer);
   buffer->size_ = info.size;
+  if ((info.usage & vk::BufferUsageFlagBits::eShaderDeviceAddress) != vk::BufferUsageFlags {}) {
+    buffer->address_ = static_cast<GpuAddress>(
+      gpu.device->device.getBufferAddress(
+        vk::BufferDeviceAddressInfo().setBuffer(buffer->buffer)
+      )
+    );
+  }
   return buffer;
 }
 
@@ -129,8 +143,7 @@ hierro::Status BufferInternal::flush(size_t offset, size_t size) {
 }
 
 GpuAddress BufferInternal::get_address() const {
-  auto address_info = vk::BufferDeviceAddressInfo().setBuffer(this->buffer);
-  return static_cast<GpuAddress>(this->gpu_->device->device.getBufferAddress(address_info));
+  return this->address_;
 }
 
 vk::DeviceSize BufferInternal::size() const {

@@ -319,6 +319,25 @@ hierro::Status run_external_interop() {
     }
   );
 
+  graph.set_render_extent(hierro::Extent2D { W / 2u, H / 2u });
+  const auto internal_target = graph.add_color_target(hierro::Format::eB8G8R8A8Unorm);
+  graph.export_image(internal_target);
+  hierro::Extent2D internal_pass_extent {};
+  auto& internal_pass = graph.add_pass("external_internal_render_extent");
+  internal_pass.write_color(
+    hierro::ColorAttachment {
+      internal_target,
+      hierro::LoadOp::eClear,
+      { 0.f, 1.f, 0.f, 1.f },
+    }
+  );
+  internal_pass.on_execute(
+    [&internal_pass_extent](hierro::RenderContext& ctx) -> hierro::Status {
+      internal_pass_extent = ctx.extent();
+      return hierro::Ok();
+    }
+  );
+
   hierro::native::vulkan::ExternalRenderTargetDesc target;
   target.image = external_target.image;
   target.image_view = external_target.view;
@@ -424,6 +443,10 @@ hierro::Status run_external_interop() {
   test::check(
     introspection.area == hierro::Rect2D { 0, 0, W, H },
     "RenderContext::render_area is the full extent without a sub-rect"
+  );
+  test::check(
+    internal_pass_extent == hierro::Extent2D { W / 2u, H / 2u },
+    "dynamic targets use the explicit render extent while the external target stays at display extent"
   );
   test::check(
     all_pixels_equal(read_pixels(), yellow_bgra),

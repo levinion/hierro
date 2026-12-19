@@ -1,4 +1,5 @@
 #include "hierro/hierro.hpp"
+#include "hierro/render/render_resolution.hpp"
 #include "check.hpp"
 #include <algorithm>
 #include <string>
@@ -871,6 +872,430 @@ hierro::Status run_pass_toggle_across_frames() {
   return hierro::Ok();
 }
 
+hierro::Status run_barrier_plan_precision() {
+  constexpr uint64_t kColorOutputStage = 0x00000400ULL;
+  constexpr uint64_t kComputeStage = 0x00000800ULL;
+  constexpr uint64_t kGraphicsBufferStage = 0x0000008AULL;
+  constexpr uint64_t kShaderReadAccess = 0x00000020ULL;
+  constexpr uint64_t kGraphicsBufferReadAccess = 0x00000021ULL;
+  constexpr uint64_t kShaderWriteAccess = 0x00000040ULL;
+  constexpr uint64_t kColorWriteAccess = 0x00000100ULL;
+  constexpr uint64_t kAllCommandsStage = 0x00010000ULL;
+  constexpr uint64_t kMemoryWriteAccess = 0x00010000ULL;
+  constexpr uint32_t kShaderReadLayout = 5;
+  const auto noop = [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); };
+
+  {
+    HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+    auto& graph = renderer->graph();
+    const auto target = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 16, 16 });
+    const auto first_out = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 16, 16 });
+    const auto compute_out = graph.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
+
+    graph.add_pass("barrier_writer")
+      .write_color(hierro::ColorAttachment { target, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } })
+      .on_execute(noop);
+    graph.add_pass("barrier_reader_first")
+      .read(target)
+      .write_color(hierro::ColorAttachment { first_out, hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } })
+      .on_execute(noop);
+    graph.add_pass("barrier_reader_second")
+      .compute()
+      .read(target)
+      .write(compute_out)
+      .on_execute(noop);
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+
+    const auto barriers = graph.last_compiled_barriers();
+    const auto is_rar = [&](const hierro::RenderGraph::FramePlanBarrierInfo& barrier) {
+      return barrier.pass == "barrier_reader_second"
+        && barrier.kind == hierro::RenderGraph::FramePlanBarrierInfo::Kind::eImage
+        && barrier.src_stage_mask == kColorOutputStage
+        && barrier.src_access_mask == kColorWriteAccess
+        && barrier.dst_stage_mask == kComputeStage
+        && barrier.dst_access_mask == kShaderReadAccess;
+    };
+    test::check(
+      std::ranges::any_of(barriers, is_rar)
+        && !std::ranges::any_of(barriers, [&](const auto& barrier) {
+          return barrier.pass == "barrier_reader_second"
+            && barrier.kind == hierro::RenderGraph::FramePlanBarrierInfo::Kind::eImage
+            && barrier.src_stage_mask == kAllCommandsStage
+            && barrier.src_access_mask == kMemoryWriteAccess;
+        }),
+      "cross-stage read-after-read uses the last writer's exact stage and write access"
+    );
+  }
+
+  {
+    HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+    auto& graph = renderer->graph();
+    hierro::BufferDesc desc;
+    desc.size = 64;
+    desc.usage = hierro::BufferUsage::eStorage;
+    desc.host_visible = false;
+    HIERRO_ASSIGN_OR_RETURN(auto buffer, hierro::Buffer::create(*renderer, desc));
+    const auto id = graph.add_buffer("barrier_buffer", *buffer);
+    const auto out = graph.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
+
+    graph.add_pass("barrier_buffer_writer").compute().write_buffer(id).on_execute(noop);
+    graph.add_pass("barrier_buffer_reader_first").compute().read_buffer(id).write(out).on_execute(noop);
+    graph.add_pass("barrier_buffer_reader_second").read_buffer(id).on_execute(noop);
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+
+    const auto barriers = graph.last_compiled_barriers();
+    test::check(
+      std::ranges::any_of(barriers, [&](const auto& barrier) {
+        return barrier.pass == "barrier_buffer_reader_second"
+          && barrier.kind == hierro::RenderGraph::FramePlanBarrierInfo::Kind::eBuffer
+          && barrier.src_stage_mask == kComputeStage
+          && barrier.src_access_mask == kShaderWriteAccess
+          && barrier.dst_stage_mask == kGraphicsBufferStage
+          && barrier.dst_access_mask == kGraphicsBufferReadAccess;
+      }),
+      "cross-stage buffer read-after-read uses the last writer's exact stage and write access"
+    );
+  }
+
+  {
+    HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+    std::vector<uint8_t> pixels(8u * 8u * 4u, 255u);
+    hierro::TextureDesc desc {
+      8,
+      8,
+      hierro::Format::eR8G8B8A8Unorm,
+      pixels.data(),
+    };
+    HIERRO_ASSIGN_OR_RETURN(auto texture, renderer->resources().create_texture("imported_rar", desc));
+    const auto imported = renderer->graph().add_texture(
+      "imported_rar",
+      *renderer->resources().get(texture)
+    );
+    auto& graph = renderer->graph();
+    const auto first_out = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
+    const auto second_out = graph.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
+    graph.add_pass("imported_reader_first")
+      .read(imported)
+      .write_color(hierro::ColorAttachment { first_out, hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } })
+      .on_execute(noop);
+    graph.add_pass("imported_reader_second")
+      .compute()
+      .read(imported)
+      .write(second_out)
+      .on_execute(noop);
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+
+    const auto barriers = graph.last_compiled_barriers();
+    test::check(
+      !std::ranges::any_of(barriers, [&](const auto& barrier) {
+        return barrier.pass == "imported_reader_second"
+          && barrier.kind == hierro::RenderGraph::FramePlanBarrierInfo::Kind::eImage
+          && barrier.old_layout == kShaderReadLayout
+          && barrier.new_layout == kShaderReadLayout;
+      }),
+      "an imported never-written texture needs no barrier for a later read scope"
+    );
+  }
+  return hierro::Ok();
+}
+
+hierro::Status run_alias_plan_edge_cases() {
+  constexpr uint32_t W = 16;
+  constexpr uint32_t H = 16;
+  const auto noop = [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); };
+
+  {
+    HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+    auto& graph = renderer->graph();
+    const auto a = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+    const auto b = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+    const auto out_a = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+    const auto out_b = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+    graph.export_image(out_a);
+    graph.export_image(out_b);
+    graph.add_pass("alias_recompile_a")
+      .write_color(hierro::ColorAttachment { a, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } })
+      .on_execute(noop);
+    graph.add_copy_pass("alias_recompile_copy_a", a, out_a);
+    graph.add_pass("alias_recompile_b")
+      .write_color(hierro::ColorAttachment { b, hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } })
+      .on_execute(noop);
+    graph.add_copy_pass("alias_recompile_copy_b", b, out_b);
+
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    test::check(
+      graph.aliased_image_count() >= 2,
+      "aliasing test creates a shared image slot"
+    );
+    const auto memory_barrier_count = [&]() {
+      size_t count = 0;
+      for (const auto& barrier : graph.last_compiled_barriers()) {
+        count += barrier.kind == hierro::RenderGraph::FramePlanBarrierInfo::Kind::eMemory ? 1u : 0u;
+      }
+      return count;
+    };
+    const size_t first_count = memory_barrier_count();
+    test::check(first_count > 0, "aliased images record predecessor memory barriers");
+
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    constexpr uint64_t kColorWriteAccess = 0x00000100ULL;
+    size_t scoped_count = 0;
+    bool all_scoped_to_writer = true;
+    for (const auto& barrier : graph.last_compiled_barriers()) {
+      if (barrier.kind != hierro::RenderGraph::FramePlanBarrierInfo::Kind::eMemory) {
+        continue;
+      }
+      ++scoped_count;
+      all_scoped_to_writer = all_scoped_to_writer
+        && barrier.src_access_mask == kColorWriteAccess;
+    }
+    test::check(
+      scoped_count == first_count && all_scoped_to_writer,
+      "aliased memory barriers use the previous slot owner's write access"
+    );
+
+    const auto compiled_before = graph.plan_compile_count();
+    graph.add_pass("alias_recompile_trailing").on_execute(noop);
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    test::check(
+      graph.plan_compile_count() > compiled_before
+        && memory_barrier_count() == first_count,
+      "frame-plan recompilation does not accumulate duplicate memory barriers"
+    );
+  }
+
+  {
+    HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+    auto& graph = renderer->graph();
+    const auto single = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+    const auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
+    graph.export_image(output);
+    graph.add_pass("single_slot_writer")
+      .write_color(hierro::ColorAttachment { single, hierro::LoadOp::eClear, { 0.f, 1.f, 0.f, 1.f } })
+      .on_execute(noop);
+    graph.add_pass("single_slot_consumer")
+      .read(single)
+      .write_color(hierro::ColorAttachment { output, hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } })
+      .on_execute(noop);
+
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    test::check(
+      graph.aliased_image_count() == 0 && graph.transient_memory_bytes() == 0,
+      "a single transient image slot stays dedicated instead of aliasing itself"
+    );
+  }
+  return hierro::Ok();
+}
+
+hierro::Status run_render_extent() {
+  {
+    const auto native = hierro::parse_render_resolution("native");
+    const auto upper_native = hierro::parse_render_resolution("NATIVE");
+    const auto hd = hierro::parse_render_resolution("1920x1080");
+    const auto upper_x = hierro::parse_render_resolution(" 1280X720 ");
+    test::check(
+      native.valid && !native.extent.has_value() && upper_native.valid
+        && !upper_native.extent.has_value(),
+      "render resolution parser accepts native case-insensitively"
+    );
+    test::check(
+      hd.valid && hd.extent == hierro::Extent2D { 1920, 1080 }
+        && upper_x.valid && upper_x.extent == hierro::Extent2D { 1280, 720 },
+      "render resolution parser accepts WxH with x or X separators"
+    );
+    bool invalid_rejected = true;
+    for (const std::string_view value : {
+           std::string_view {},
+           std::string_view { "0x720" },
+           std::string_view { "1920x0" },
+           std::string_view { "1920*1080" },
+           std::string_view { "1920x1080x2" },
+           std::string_view { "abcx1080" },
+           std::string_view { "-1x720" },
+           std::string_view { "1920x" },
+         }) {
+      invalid_rejected = invalid_rejected && !hierro::parse_render_resolution(value).valid;
+    }
+    test::check(invalid_rejected, "render resolution parser rejects malformed values");
+  }
+
+  {
+    HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 1920, 1080 }));
+    auto& graph = renderer->graph();
+    graph.set_render_extent(hierro::Extent2D { 1280, 720 });
+    test::check(
+      graph.render_extent() == hierro::Extent2D { 1280, 720 }
+        && graph.explicit_render_extent() == hierro::Extent2D { 1280, 720 },
+      "explicit render extent overrides the native display extent"
+    );
+    const auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    const auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat);
+    const auto storage = graph.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
+    const auto scaled_color =
+      graph.add_color_target_scaled(hierro::Format::eR8G8B8A8Unorm, 2);
+    const auto scaled_storage =
+      graph.add_storage_target_scaled(hierro::Format::eR8G8B8A8Unorm, 4);
+    const auto fixed = graph.add_color_target(
+      hierro::Format::eR8G8B8A8Unorm,
+      hierro::Extent2D { 96, 54 }
+    );
+    hierro::Extent2D color_extent {};
+    hierro::Extent2D depth_extent {};
+    hierro::Extent2D scaled_extent {};
+    hierro::Extent2D fixed_extent {};
+    const auto noop = [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); };
+    graph.add_pass("render_extent_color")
+      .write_color(hierro::ColorAttachment {
+        color,
+        hierro::LoadOp::eClear,
+        { 0.f, 0.f, 0.f, 1.f },
+      })
+      .on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+        color_extent = ctx.extent();
+        return hierro::Ok();
+      });
+    graph.add_pass("render_extent_depth")
+      .write_depth(hierro::DepthAttachment { depth, hierro::LoadOp::eClear, 1.f, 0 })
+      .on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+        depth_extent = ctx.extent();
+        return hierro::Ok();
+      });
+    graph.add_pass("render_extent_storage")
+      .compute()
+      .write(storage, scaled_storage)
+      .on_execute(noop);
+    graph.add_pass("render_extent_scaled")
+      .write_color(hierro::ColorAttachment {
+        scaled_color,
+        hierro::LoadOp::eClear,
+        { 0.f, 0.f, 0.f, 1.f },
+      })
+      .on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+        scaled_extent = ctx.extent();
+        return hierro::Ok();
+      });
+    graph.add_pass("render_extent_fixed")
+      .write_color(hierro::ColorAttachment {
+        fixed,
+        hierro::LoadOp::eClear,
+        { 0.f, 0.f, 0.f, 1.f },
+      })
+      .on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+        fixed_extent = ctx.extent();
+        return hierro::Ok();
+      });
+
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    test::check(
+      color_extent == hierro::Extent2D { 1280, 720 }
+        && depth_extent == hierro::Extent2D { 1280, 720 },
+      "dynamic color and depth targets use the explicit internal render extent"
+    );
+    test::check(
+      scaled_extent == hierro::Extent2D { 640, 360 }
+        && fixed_extent == hierro::Extent2D { 96, 54 },
+      "scaled targets follow the render extent while fixed targets stay fixed"
+    );
+    HIERRO_ASSIGN_OR_RETURN(auto color_image, renderer->readback_image(color));
+    HIERRO_ASSIGN_OR_RETURN(auto storage_image, renderer->readback_image(storage));
+    HIERRO_ASSIGN_OR_RETURN(auto scaled_image, renderer->readback_image(scaled_color));
+    HIERRO_ASSIGN_OR_RETURN(auto scaled_storage_image, renderer->readback_image(scaled_storage));
+    test::check(
+      color_image.width == 1280 && color_image.height == 720
+        && storage_image.width == 1280 && storage_image.height == 720,
+      "unscaled dynamic size and storage targets allocate at the explicit extent"
+    );
+    test::check(
+      scaled_image.width == 640 && scaled_image.height == 360
+        && scaled_storage_image.width == 320 && scaled_storage_image.height == 180,
+      "scaled color and storage targets divide the explicit extent"
+    );
+  }
+
+  {
+    HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 1600, 900 }));
+    auto& graph = renderer->graph();
+    graph.set_render_extent(hierro::Extent2D { 0, 0 });
+    test::check(
+      !graph.explicit_render_extent().has_value()
+        && graph.render_extent() == hierro::Extent2D { 1600, 900 },
+      "zero render extent is treated as native display resolution"
+    );
+    graph.set_render_extent(hierro::Extent2D { 800, 450 });
+    const auto a = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    const auto b = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    const auto out_a = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    const auto out_b = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    graph.export_image(out_a);
+    graph.export_image(out_b);
+    hierro::Extent2D pass_extent {};
+    const auto noop = [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); };
+    graph.add_pass("render_extent_resize_a")
+      .write_color(
+        hierro::ColorAttachment { a, hierro::LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } }
+      )
+      .on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
+        pass_extent = ctx.extent();
+        return hierro::Ok();
+      });
+    graph.add_copy_pass("render_extent_copy_a", a, out_a);
+    graph.add_pass("render_extent_resize_b")
+      .write_color(
+        hierro::ColorAttachment { b, hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } }
+      )
+      .on_execute(noop);
+    graph.add_copy_pass("render_extent_copy_b", b, out_b);
+
+    for (uint32_t frame = 0; frame < 3; ++frame) {
+      HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    }
+    test::check(
+      graph.aliased_image_count() >= 2 && pass_extent == hierro::Extent2D { 800, 450 },
+      "dynamic alias targets follow the explicit render extent"
+    );
+    const uint64_t compiled_before_noop = graph.plan_compile_count();
+    graph.set_render_extent(hierro::Extent2D { 800, 450 });
+    test::check(
+      graph.plan_compile_count() == compiled_before_noop,
+      "setting the same render extent does not invalidate work"
+    );
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    test::check(
+      graph.last_frame_used_cached_plan(),
+      "setting the same render extent preserves the cached frame plan"
+    );
+
+    const uint64_t compiled_before_change = graph.plan_compile_count();
+    graph.set_render_extent(hierro::Extent2D { 640, 360 });
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    test::check(
+      !graph.last_frame_used_cached_plan()
+        && graph.plan_compile_count() > compiled_before_change
+        && pass_extent == hierro::Extent2D { 640, 360 }
+        && graph.aliased_image_count() >= 2,
+      "changing render extent reallocates alias-backed targets and recompiles the plan"
+    );
+    HIERRO_ASSIGN_OR_RETURN(auto resized_output, renderer->readback_image(out_a));
+    test::check(
+      resized_output.width == 640 && resized_output.height == 360,
+      "runtime render extent change resizes exported targets"
+    );
+
+    graph.set_render_extent(std::nullopt);
+    test::check(
+      !graph.explicit_render_extent().has_value()
+        && graph.render_extent() == hierro::Extent2D { 1600, 900 },
+      "clearing the explicit render extent restores native display resolution"
+    );
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    test::check(
+      pass_extent == hierro::Extent2D { 1600, 900 },
+      "native resolution is restored on the next frame"
+    );
+  }
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_graph() {
@@ -893,6 +1318,9 @@ int suite_graph() {
   EXIT_IF_ERROR(run_resource_cycle_diagnostics());
   EXIT_IF_ERROR(run_phase_ordering());
   EXIT_IF_ERROR(run_phase_explicit_ordering());
+  HIERRO_EXIT_IF_ERROR(run_render_extent());
+  HIERRO_EXIT_IF_ERROR(run_barrier_plan_precision());
+  HIERRO_EXIT_IF_ERROR(run_alias_plan_edge_cases());
   EXIT_IF_ERROR(run_transient_aliasing());
   EXIT_IF_ERROR(run_preserve_not_aliased());
   EXIT_IF_ERROR(run_frame_plan_cache());

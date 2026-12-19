@@ -95,6 +95,7 @@ public:
   );
   hierro::Status recreate_swapchain(RenderGraph& graph);
   void set_initial_present_mode(PresentMode mode);
+  PresentMode present_mode() const;
   hierro::Status set_present_mode(PresentMode mode, RenderGraph& graph);
   hierro::StatusOr<GpuAddress> alloc_transient(const void* data, size_t size, size_t align);
 

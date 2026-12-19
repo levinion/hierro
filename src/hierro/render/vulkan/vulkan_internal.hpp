@@ -90,6 +90,7 @@ private:
   VmaAllocation allocation_ = nullptr;
   VmaAllocationInfo alloc_info_;
   vk::DeviceSize size_ = 0;
+  GpuAddress address_ = 0;
 };
 
 struct Buffer::Impl {

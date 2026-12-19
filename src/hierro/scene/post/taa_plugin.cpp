@@ -148,9 +148,12 @@ hierro::Status TaaPlugin::build(App& app) {
         const float jitter_y = halton(sample_index, 3) - 0.5f;
         glm::vec2 viewport(800.f, 600.f);
         if (auto* render = world.try_resource<RenderDevice>(); render) {
-          const auto extent = render->get_renderer().get_extent();
+          const auto extent = render->graph().render_extent();
           if (extent.width > 0 && extent.height > 0) {
             viewport = glm::vec2(float(extent.width), float(extent.height));
+            if (state.valid && state.extent != extent) {
+              temporal.history_valid = false;
+            }
           }
         }
         temporal.jitter_ndc = glm::vec2(jitter_x * 2.f / viewport.x, jitter_y * 2.f / viewport.y);

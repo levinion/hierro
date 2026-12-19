@@ -320,8 +320,12 @@ hierro::Status PickingPlugin::build(App& app) {
     if (!render) {
       return;
     }
-    auto extent = render->get_renderer().get_extent();
-    if (extent.width == 0 || extent.height == 0) {
+    const auto display_extent = render->get_renderer().get_extent();
+    const auto target_extent = render->graph().render_extent();
+    if (
+      display_extent.width == 0 || display_extent.height == 0 || target_extent.width == 0
+      || target_extent.height == 0
+    ) {
       return;
     }
     float content_scale = 1.f;
@@ -330,11 +334,16 @@ hierro::Status PickingPlugin::build(App& app) {
     ) {
       content_scale = std::max((*surface)->content_scale(), 0.0001f);
     }
-    const auto logical_extent = Extent2D {
-      static_cast<uint32_t>(std::max(1.f, float(extent.width) / content_scale)),
-      static_cast<uint32_t>(std::max(1.f, float(extent.height) / content_scale)),
-    };
-    const auto ray = screen_point_to_ray(*camera, input->mouse_position(), logical_extent);
+    const auto display_logical_extent = glm::vec2(
+      std::max(1.f, float(display_extent.width) / content_scale),
+      std::max(1.f, float(display_extent.height) / content_scale)
+    );
+    const glm::vec2 target_cursor = input->mouse_position()
+      * glm::vec2(
+        float(target_extent.width) / display_logical_extent.x,
+        float(target_extent.height) / display_logical_extent.y
+      );
+    const auto ray = screen_point_to_ray(*camera, target_cursor, target_extent);
     state->hovered = raycast_scene(world, ray, camera->layers);
     if (input->just_pressed(MouseButton::Left)) {
       state->selected = state->hovered;

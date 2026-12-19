@@ -317,7 +317,7 @@ hierro::Status UiRenderPlugin::build(App& app) {
         blur.on_execute(
           [world_ptr, source, source_divisor, mode](RenderContext& ctx) -> hierro::Status {
             HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(source));
-            const auto extent = world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+            const auto extent = world_ptr->resource<RenderDevice>().graph().render_extent();
             BlurPush push;
             push.src_tex = sampled.image;
             push.src_samp = sampled.sampler;

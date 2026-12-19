@@ -488,10 +488,10 @@ uint32_t FrameScheduler::begin_gpu_pass(
     return UINT32_MAX;
   }
   const uint32_t index = this->current_pass_count_++;
+  (void)compute;
+  (void)transfer;
   cb.writeTimestamp(
-    transfer    ? vk::PipelineStageFlagBits::eTransfer
-      : compute ? vk::PipelineStageFlagBits::eComputeShader
-                : vk::PipelineStageFlagBits::eTopOfPipe,
+    vk::PipelineStageFlagBits::eBottomOfPipe,
     *this->timestamp_pools_[this->frame_index_],
     2u * index
   );
@@ -508,10 +508,10 @@ void FrameScheduler::end_gpu_pass(
   if (!this->gpu_timings_supported() || index == UINT32_MAX) {
     return;
   }
+  (void)compute;
+  (void)transfer;
   cb.writeTimestamp(
-    transfer    ? vk::PipelineStageFlagBits::eTransfer
-      : compute ? vk::PipelineStageFlagBits::eComputeShader
-                : vk::PipelineStageFlagBits::eBottomOfPipe,
+    vk::PipelineStageFlagBits::eBottomOfPipe,
     *this->timestamp_pools_[this->frame_index_],
     2u * index + 1u
   );
@@ -686,6 +686,10 @@ hierro::Status FrameScheduler::recreate_swapchain(RenderGraph& graph) {
 
 void FrameScheduler::set_initial_present_mode(PresentMode mode) {
   this->present_mode_ = mode;
+}
+
+PresentMode FrameScheduler::present_mode() const {
+  return this->present_mode_;
 }
 
 hierro::Status FrameScheduler::set_present_mode(PresentMode mode, RenderGraph& graph) {

@@ -1,11 +1,29 @@
 #include "hierro/render/vulkan/swapchain.hpp"
 #include "hierro/render/vulkan/gpu_context.hpp"
+#include "hierro/core/log.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include <algorithm>
 #include <limits>
+#include <string>
 
 namespace hierro {
+
+namespace {
+  const char* present_mode_name(PresentMode mode) {
+    switch (mode) {
+      case PresentMode::eFifo:
+        return "fifo";
+      case PresentMode::eMailbox:
+        return "mailbox";
+      case PresentMode::eImmediate:
+        return "immediate";
+      case PresentMode::eAuto:
+        return "auto";
+    }
+    return "fifo";
+  }
+} // namespace
 
 hierro::StatusOr<std::unique_ptr<Swapchain>> Swapchain::init(
   GpuContext& gpu,
@@ -94,6 +112,25 @@ hierro::Status Swapchain::init() {
     this->gpu_->device->set_name(this->images[index]->image, "swapchain:" + std::to_string(index));
   }
 
+  std::string available_modes;
+  for (const auto mode : this->available_present_modes_) {
+    if (!available_modes.empty()) {
+      available_modes += ", ";
+    }
+    available_modes += vk::to_string(mode);
+  }
+  hierro::log::info(
+    "render",
+    "swapchain {}x{} images={} format={} requested={} available=[{}] selected={}",
+    this->extent.width,
+    this->extent.height,
+    this->images.size(),
+    vk::to_string(this->surface_format.format),
+    present_mode_name(this->requested_present_mode_),
+    available_modes,
+    vk::to_string(this->selected_present_mode_)
+  );
+
   return hierro::Ok();
 }
 
@@ -119,17 +156,21 @@ hierro::StatusOr<vk::PresentModeKHR> Swapchain::choose_present_mode() {
         break;
     }
   }
+  this->available_present_modes_ = std::move(available_modes);
   const auto selected = resolve_present_mode(this->requested_present_mode_, supported);
   switch (selected) {
     case PresentMode::eMailbox:
-      return vk::PresentModeKHR::eMailbox;
+      this->selected_present_mode_ = vk::PresentModeKHR::eMailbox;
+      break;
     case PresentMode::eImmediate:
-      return vk::PresentModeKHR::eImmediate;
+      this->selected_present_mode_ = vk::PresentModeKHR::eImmediate;
+      break;
     case PresentMode::eFifo:
     case PresentMode::eAuto:
+      this->selected_present_mode_ = vk::PresentModeKHR::eFifo;
       break;
   }
-  return vk::PresentModeKHR::eFifo;
+  return this->selected_present_mode_;
 }
 
 vk::Extent2D Swapchain::choose_extent(vk::SurfaceCapabilitiesKHR const& capabilities) {

@@ -5,6 +5,7 @@
 #include "hierro/render/resource_id.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,7 +42,13 @@ public:
   ImageId add_color_target(Format format, hierro::Extent2D extent);
   ImageId add_color_target(Format format, SampleCount samples);
   ImageId add_depth_target(Format format, SampleCount samples);
-  // Dynamic target whose size follows the swapchain/headless extent divided by
+  // Explicit internal 3D render resolution. std::nullopt (or {0, 0}) means
+  // Native display resolution. Swapchain/UI remain at display resolution.
+  void set_render_extent(std::optional<Extent2D> extent);
+  Extent2D render_extent() const;
+  std::optional<Extent2D> explicit_render_extent() const;
+
+  // Dynamic target whose size follows the internal render extent divided by
   // divisor (clamped to at least one pixel).
   ImageId add_color_target_scaled(Format format, uint32_t divisor);
   ImageId add_storage_target(Format format = Format::eR16G16B16A16F);
@@ -96,6 +103,21 @@ public:
   bool last_frame_used_cached_plan() const;
 
   std::string describe(ImageId id) const;
+
+  // Read-only view of the barriers in the most recently compiled plan.
+  struct FramePlanBarrierInfo {
+    enum class Kind : uint8_t { eMemory, eImage, eBuffer };
+
+    std::string pass;
+    Kind kind = Kind::eMemory;
+    uint64_t src_stage_mask = 0;
+    uint64_t src_access_mask = 0;
+    uint64_t dst_stage_mask = 0;
+    uint64_t dst_access_mask = 0;
+    uint32_t old_layout = 0;
+    uint32_t new_layout = 0;
+  };
+  std::vector<FramePlanBarrierInfo> last_compiled_barriers() const;
 
   struct PassInfo {
     std::string name;

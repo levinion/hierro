@@ -50,11 +50,15 @@ struct RenderGraph::Impl {
     vk::PipelineStageFlags2 stage = vk::PipelineStageFlagBits2::eNone;
     vk::AccessFlags2 access = vk::AccessFlagBits2::eNone;
     vk::ImageLayout layout = vk::ImageLayout::eUndefined;
+    vk::PipelineStageFlags2 last_write_stage = vk::PipelineStageFlagBits2::eNone;
+    vk::AccessFlags2 last_write_access = vk::AccessFlagBits2::eNone;
   };
 
   struct BufferTracingState {
     vk::PipelineStageFlags2 stage = vk::PipelineStageFlagBits2::eNone;
     vk::AccessFlags2 access = vk::AccessFlagBits2::eNone;
+    vk::PipelineStageFlags2 last_write_stage = vk::PipelineStageFlagBits2::eNone;
+    vk::AccessFlags2 last_write_access = vk::AccessFlagBits2::eNone;
   };
 
   struct FramePlan {
@@ -79,6 +83,7 @@ struct RenderGraph::Impl {
     // Frame-input key.
     vk::Image swapchain_image = nullptr;
     hierro::Extent2D extent {};
+    hierro::Extent2D render_extent {};
     bool external = false;
     vk::ImageLayout external_initial_layout = vk::ImageLayout::eUndefined;
     vk::ImageLayout external_final_layout = vk::ImageLayout::eGeneral;
@@ -141,6 +146,8 @@ struct RenderGraph::Impl {
     this->clear_frame_plan_cache();
   }
 
+  hierro::Extent2D render_extent() const;
+
   Pass& add_pass(std::string name);
   Pass* pass(PassId id);
   const Pass* pass(PassId id) const;
@@ -182,7 +189,8 @@ struct RenderGraph::Impl {
   hierro::StatusOr<hierro::Extent2D> resolve_pass_extent(
     const Pass& pass,
     std::span<Image*> table,
-    hierro::Extent2D fallback
+    hierro::Extent2D display_extent,
+    hierro::Extent2D render_extent
   ) const;
 
   static std::optional<vk::ImageMemoryBarrier2> transition_barrier(
@@ -210,6 +218,7 @@ struct RenderGraph::Impl {
   // Declared before registered_ so images are destroyed before their shared
   // memory blocks during RenderGraph teardown.
   std::vector<std::unique_ptr<AliasedAllocationBlock>> aliased_blocks_;
+  std::vector<ImageId> alias_slot_last_;
   std::vector<std::optional<RegisteredImage>> registered_;
   uint32_t next_image_id_ = 1;
   std::vector<ImageTracingState> current_image_states_;
@@ -229,6 +238,8 @@ struct RenderGraph::Impl {
   uint64_t plan_compile_count_ = 0;
   bool last_frame_used_cached_plan_ = false;
   std::optional<hierro::Extent2D> last_frame_extent_;
+  std::optional<hierro::Extent2D> last_frame_render_extent_;
+  std::optional<hierro::Extent2D> render_extent_;
   std::vector<Image*> image_table_;
   std::vector<std::string> diagnostics_;
   std::vector<RenderGraph::PassInfo> pass_infos_;

@@ -24,13 +24,17 @@ hierro::Status RenderGraph::Impl::execute(
   const std::function<hierro::Status(vk::CommandBuffer)>& pre_record,
   const std::function<hierro::Status(vk::CommandBuffer)>& post_record
 ) {
-  hierro::Extent2D ext = external ? external->extent : this->renderer_->get_extent();
+  const hierro::Extent2D display_ext =
+    external ? external->extent : this->renderer_->get_extent();
+  const hierro::Extent2D render_ext =
+    this->render_extent_ ? *this->render_extent_ : display_ext;
   this->last_frame_used_cached_plan_ = false;
   if (
-    !this->last_frame_extent_ || this->last_frame_extent_->width != ext.width
-    || this->last_frame_extent_->height != ext.height
+    !this->last_frame_extent_ || *this->last_frame_extent_ != display_ext
+    || !this->last_frame_render_extent_ || *this->last_frame_render_extent_ != render_ext
   ) {
-    this->last_frame_extent_ = ext;
+    this->last_frame_extent_ = display_ext;
+    this->last_frame_render_extent_ = render_ext;
     this->clear_frame_plan_cache();
   }
   HIERRO_RETURN_IF_ERROR(this->ensure_schedule());
@@ -55,8 +59,8 @@ hierro::Status RenderGraph::Impl::execute(
     auto& info = entry.info;
     const uint32_t divisor = std::max(1u, entry.extent_divisor);
     const vk::Extent3D cur_ext {
-      std::max(1u, ext.width / divisor),
-      std::max(1u, ext.height / divisor),
+      std::max(1u, render_ext.width / divisor),
+      std::max(1u, render_ext.height / divisor),
       1,
     };
     if (entry.aliased) {
@@ -131,8 +135,8 @@ hierro::Status RenderGraph::Impl::execute(
     auto& info = entry.info;
     const uint32_t divisor = std::max(1u, entry.extent_divisor);
     const vk::Extent3D cur_ext {
-      std::max(1u, ext.width / divisor),
-      std::max(1u, ext.height / divisor),
+      std::max(1u, render_ext.width / divisor),
+      std::max(1u, render_ext.height / divisor),
       1,
     };
     if (!entry.fixed_extent) {
@@ -185,14 +189,17 @@ hierro::Status RenderGraph::Impl::execute(
     }
   }
   const auto same_image_state = [](const ImageTracingState& a, const ImageTracingState& b) {
-    return a.stage == b.stage && a.access == b.access && a.layout == b.layout;
+    return a.stage == b.stage && a.access == b.access && a.layout == b.layout
+      && a.last_write_stage == b.last_write_stage && a.last_write_access == b.last_write_access;
   };
   const auto same_buffer_state = [](const BufferTracingState& a, const BufferTracingState& b) {
-    return a.stage == b.stage && a.access == b.access;
+    return a.stage == b.stage && a.access == b.access
+      && a.last_write_stage == b.last_write_stage && a.last_write_access == b.last_write_access;
   };
   const auto same_key = [&](const FramePlanCacheEntry& entry) {
     return entry.swapchain_image == swapchain_handle
-      && entry.extent.width == ext.width && entry.extent.height == ext.height
+      && entry.extent == display_ext
+      && entry.render_extent == render_ext
       && entry.external == has_external
       && entry.external_initial_layout == external_initial_layout
       && entry.external_final_layout == external_final_layout
@@ -236,7 +243,8 @@ hierro::Status RenderGraph::Impl::execute(
     ++this->plan_compile_count_;
     FramePlanCacheEntry new_entry;
     new_entry.swapchain_image = swapchain_handle;
-    new_entry.extent = ext;
+    new_entry.extent = display_ext;
+    new_entry.render_extent = render_ext;
     new_entry.external = has_external;
     new_entry.external_initial_layout = external_initial_layout;
     new_entry.external_final_layout = external_final_layout;
@@ -367,7 +375,7 @@ hierro::Status RenderGraph::Impl::execute(
     const bool is_copy = pass_impl.is_copy;
     const uint32_t timing_index = RendererInternal::scheduler(*this->renderer_)
                                     .begin_gpu_pass(cb, pass->name, is_compute, is_copy);
-    const hierro::Extent2D pass_extent = is_compute ? ext : pass_plan.extent;
+    const hierro::Extent2D pass_extent = is_compute ? render_ext : pass_plan.extent;
     if (is_copy) {
       const auto* src_entry = this->find(pass_impl.copy_src);
       const auto* dst_entry = this->find(pass_impl.copy_dst);
@@ -678,6 +686,71 @@ void RenderGraph::export_buffer(BufferId id) {
 
 bool RenderGraph::is_initialized(ImageId id) const {
   return this->impl_->is_initialized(id);
+}
+
+void RenderGraph::set_render_extent(std::optional<Extent2D> extent) {
+  if (extent && extent->width == 0 && extent->height == 0) {
+    extent.reset();
+  }
+  if (this->impl_->render_extent_ == extent) {
+    return;
+  }
+  this->impl_->render_extent_ = extent;
+  this->impl_->clear_frame_plan_cache();
+}
+
+Extent2D RenderGraph::render_extent() const {
+  return this->impl_->render_extent();
+}
+
+std::optional<Extent2D> RenderGraph::explicit_render_extent() const {
+  return this->impl_->render_extent_;
+}
+
+std::vector<RenderGraph::FramePlanBarrierInfo> RenderGraph::last_compiled_barriers() const {
+  std::vector<FramePlanBarrierInfo> result;
+  for (const auto& pass_plan : this->impl_->frame_plan_.passes) {
+    if (!pass_plan.pass) {
+      continue;
+    }
+    for (const auto& barrier : pass_plan.memory_barriers) {
+      result.push_back(FramePlanBarrierInfo {
+        pass_plan.pass->name,
+        FramePlanBarrierInfo::Kind::eMemory,
+        static_cast<uint64_t>(barrier.srcStageMask),
+        static_cast<uint64_t>(barrier.srcAccessMask),
+        static_cast<uint64_t>(barrier.dstStageMask),
+        static_cast<uint64_t>(barrier.dstAccessMask),
+        0,
+        0,
+      });
+    }
+    for (const auto& barrier : pass_plan.image_barriers) {
+      result.push_back(FramePlanBarrierInfo {
+        pass_plan.pass->name,
+        FramePlanBarrierInfo::Kind::eImage,
+        static_cast<uint64_t>(barrier.srcStageMask),
+        static_cast<uint64_t>(barrier.srcAccessMask),
+        static_cast<uint64_t>(barrier.dstStageMask),
+        static_cast<uint64_t>(barrier.dstAccessMask),
+        static_cast<uint32_t>(barrier.oldLayout),
+        static_cast<uint32_t>(barrier.newLayout),
+      });
+    }
+    for (const auto& barrier : pass_plan.buffer_barriers) {
+      result.push_back(FramePlanBarrierInfo {
+        pass_plan.pass->name,
+        FramePlanBarrierInfo::Kind::eBuffer,
+        static_cast<uint64_t>(barrier.srcStageMask),
+        static_cast<uint64_t>(barrier.srcAccessMask),
+        static_cast<uint64_t>(barrier.dstStageMask),
+        static_cast<uint64_t>(barrier.dstAccessMask),
+        0,
+        0,
+      });
+    }
+  }
+  return result;
 }
 
 size_t RenderGraph::aliased_image_count() const {

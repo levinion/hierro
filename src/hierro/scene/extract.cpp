@@ -246,6 +246,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   } else {
     frame_draws.revision = 1u;
   }
+  const auto* mesh_assets = registry.ctx().find<Assets<MeshAsset>>();
   auto view = registry.view<const GlobalTransform, const MeshRenderer>();
   for (auto entity : view) {
     const auto& world = registry.get<GlobalTransform>(entity);
@@ -253,7 +254,6 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     if (!renderer.visible || !entity_visible(entity)) {
       continue;
     }
-    const auto* mesh_assets = registry.ctx().find<Assets<MeshAsset>>();
     const auto* mesh_asset = mesh_assets ? mesh_assets->get(renderer.mesh) : nullptr;
     const auto mesh_handle = mesh_asset ? mesh_asset->handle : MeshHandle {};
     auto* mesh = resources.get(mesh_handle);

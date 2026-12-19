@@ -76,8 +76,7 @@ hierro::Status HiZPlugin::build(App& app) {
       build.attach_compute_pipeline(this->config_.shader_path, "buildMain")
     );
     build.on_execute([world_ptr, depth, hiz](RenderContext& ctx) -> hierro::Status {
-      const auto extent =
-        world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+      const auto extent = world_ptr->resource<RenderDevice>().graph().render_extent();
       HIERRO_ASSIGN_OR_RETURN(auto source, ctx.sampled(depth));
       HizPush push;
       push.src_tex = source.image;
@@ -104,8 +103,7 @@ hierro::Status HiZPlugin::build(App& app) {
       hiz5.attach_compute_pipeline(this->config_.shader_path, "downsampleMain")
     );
     hiz5.on_execute([world_ptr, hiz](RenderContext& ctx) -> hierro::Status {
-      const auto extent =
-        world_ptr->resource<RenderDevice>().get_renderer().get_extent();
+      const auto extent = world_ptr->resource<RenderDevice>().graph().render_extent();
       HIERRO_ASSIGN_OR_RETURN(auto source, ctx.sampled(hiz[4]));
       HIERRO_ASSIGN_OR_RETURN(auto destination, ctx.storage(hiz[5]));
       HizPush push;

@@ -29,6 +29,11 @@ namespace {
       != vk::AccessFlagBits2::eNone;
   }
 
+  vk::AccessFlags2 write_bits_only(vk::AccessFlags2 a) {
+    return a
+      & (vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eShaderWrite | vk::AccessFlagBits2::eTransferWrite | vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eHostWrite);
+  }
+
   bool is_read_access(vk::AccessFlags2 a) {
     return (
              a
@@ -76,27 +81,49 @@ std::optional<vk::ImageMemoryBarrier2> RenderGraph::Impl::transition_barrier(
   vk::ImageSubresourceRange range,
   vk::PipelineStageFlags2 fallback_src_stage
 ) {
-  bool RAW = is_write_access(cur.access) && is_read_access(exp.access);
-  bool WAR = is_read_access(cur.access) && is_write_access(exp.access);
-  bool WAW = is_write_access(cur.access) && is_write_access(exp.access);
+  const bool RAW = is_write_access(cur.access) && is_read_access(exp.access);
+  const bool WAR = !is_write_access(cur.access) && is_read_access(cur.access)
+    && is_write_access(exp.access);
+  const bool WAW = is_write_access(cur.access) && is_write_access(exp.access);
   // A write published to one reader may not be visible to a later read scope.
-  bool new_read_scope = is_read_access(cur.access) && !is_write_access(cur.access)
+  const bool new_read_scope = is_read_access(cur.access) && !is_write_access(cur.access)
     && is_read_access(exp.access) && !is_write_access(exp.access)
     && ((cur.stage & exp.stage) != exp.stage || (cur.access & exp.access) != exp.access);
   if (cur.layout == exp.layout && !RAW && !WAR && !WAW && !new_read_scope) {
     return std::nullopt;
   }
+  if (
+    new_read_scope
+    && (cur.last_write_stage == vk::PipelineStageFlagBits2::eNone
+        || cur.last_write_access == vk::AccessFlagBits2::eNone)
+    && cur.layout == exp.layout
+  ) {
+    return std::nullopt;
+  }
+
+  vk::PipelineStageFlags2 src_stage = cur.stage;
+  vk::AccessFlags2 src_access = cur.access;
+  if (new_read_scope) {
+    if (cur.last_write_stage != vk::PipelineStageFlagBits2::eNone) {
+      src_stage = cur.last_write_stage;
+    } else if (src_stage == vk::PipelineStageFlagBits2::eNone) {
+      src_stage = fallback_src_stage;
+    }
+    src_access = cur.last_write_access;
+  } else {
+    if (src_stage == vk::PipelineStageFlagBits2::eNone) {
+      src_stage = fallback_src_stage;
+    }
+    if (WAR) {
+      src_access = vk::AccessFlagBits2::eNone;
+    }
+  }
+
   return vk::ImageMemoryBarrier2()
     .setImage(image)
-    .setSrcStageMask(
-      new_read_scope
-        ? vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eAllCommands)
-        : (cur.stage == vk::PipelineStageFlagBits2::eNone ? fallback_src_stage : cur.stage)
-    )
+    .setSrcStageMask(src_stage)
     .setDstStageMask(exp.stage)
-    .setSrcAccessMask(
-      new_read_scope ? vk::AccessFlags2(vk::AccessFlagBits2::eMemoryWrite) : cur.access
-    )
+    .setSrcAccessMask(src_access)
     .setDstAccessMask(exp.access)
     .setOldLayout(cur.layout)
     .setNewLayout(exp.layout)
@@ -108,23 +135,36 @@ std::optional<vk::BufferMemoryBarrier2> transition_buffer_barrier(
   const RenderGraph::Impl::BufferTracingState& exp,
   vk::Buffer buffer
 ) {
-  bool RAW = is_write_access(cur.access) && is_read_access(exp.access);
-  bool WAR = is_read_access(cur.access) && is_write_access(exp.access);
-  bool WAW = is_write_access(cur.access) && is_write_access(exp.access);
-  bool new_read_scope = is_read_access(cur.access) && !is_write_access(cur.access)
+  const bool RAW = is_write_access(cur.access) && is_read_access(exp.access);
+  const bool WAR = !is_write_access(cur.access) && is_read_access(cur.access)
+    && is_write_access(exp.access);
+  const bool WAW = is_write_access(cur.access) && is_write_access(exp.access);
+  const bool new_read_scope = is_read_access(cur.access) && !is_write_access(cur.access)
     && is_read_access(exp.access) && !is_write_access(exp.access)
     && ((cur.stage & exp.stage) != exp.stage || (cur.access & exp.access) != exp.access);
   if (!RAW && !WAR && !WAW && !new_read_scope) {
     return std::nullopt;
   }
+  if (
+    new_read_scope
+    && (cur.last_write_stage == vk::PipelineStageFlagBits2::eNone
+        || cur.last_write_access == vk::AccessFlagBits2::eNone)
+  ) {
+    return std::nullopt;
+  }
+
+  vk::PipelineStageFlags2 src_stage = cur.stage;
+  vk::AccessFlags2 src_access = cur.access;
+  if (new_read_scope) {
+    src_stage = cur.last_write_stage;
+    src_access = cur.last_write_access;
+  } else if (WAR) {
+    src_access = vk::AccessFlagBits2::eNone;
+  }
   return vk::BufferMemoryBarrier2()
-    .setSrcStageMask(
-      new_read_scope ? vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eAllCommands) : cur.stage
-    )
+    .setSrcStageMask(src_stage)
     .setDstStageMask(exp.stage)
-    .setSrcAccessMask(
-      new_read_scope ? vk::AccessFlags2(vk::AccessFlagBits2::eMemoryWrite) : cur.access
-    )
+    .setSrcAccessMask(src_access)
     .setDstAccessMask(exp.access)
     .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
     .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
@@ -658,6 +698,7 @@ void RenderGraph::Impl::retire_alias_plan() {
   }
   std::vector<std::unique_ptr<AliasedAllocationBlock>> old_blocks;
   old_blocks.swap(this->aliased_blocks_);
+  this->alias_slot_last_.clear();
   this->aliased_image_count_ = 0;
   this->transient_memory_bytes_ = 0;
   if (old_images.empty() && old_blocks.empty()) {
@@ -678,6 +719,7 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
   if (gpu.device->portability_subset_enabled) {
     // Portability subsets cannot guarantee aliased image memory behavior.
     // Keep every target independently allocated.
+    this->alias_slot_last_.clear();
     this->aliased_image_count_ = 0;
     this->transient_memory_bytes_ = 0;
     this->alias_plan_dirty_ = false;
@@ -687,6 +729,7 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
     // Offscreen graphs without exported roots have no way to tell which
     // intermediate targets the caller will inspect via readback, so keep
     // every target independently addressable.
+    this->alias_slot_last_.clear();
     this->aliased_image_count_ = 0;
     this->transient_memory_bytes_ = 0;
     this->alias_plan_dirty_ = false;
@@ -793,6 +836,7 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
     candidates.push_back(candidate);
   }
   if (candidates.empty()) {
+    this->alias_slot_last_.clear();
     this->aliased_image_count_ = 0;
     this->transient_memory_bytes_ = 0;
     this->alias_plan_dirty_ = false;
@@ -849,6 +893,37 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
       slot.last_image = candidate.id;
     }
   }
+
+  std::vector<uint32_t> slot_uses(slots.size(), 0);
+  for (const auto& candidate : candidates) {
+    ++slot_uses[candidate.slot];
+  }
+  std::vector<Slot> shared_slots;
+  std::vector<uint32_t> slot_remap(slots.size(), UINT32_MAX);
+  for (size_t i = 0; i < slots.size(); ++i) {
+    if (slot_uses[i] >= 2) {
+      slot_remap[i] = static_cast<uint32_t>(shared_slots.size());
+      shared_slots.push_back(slots[i]);
+    }
+  }
+  std::vector<Candidate> shared_candidates;
+  shared_candidates.reserve(candidates.size());
+  for (auto candidate : candidates) {
+    if (slot_uses[candidate.slot] < 2) {
+      continue;
+    }
+    candidate.slot = slot_remap[candidate.slot];
+    shared_candidates.push_back(candidate);
+  }
+  if (shared_candidates.empty()) {
+    this->alias_slot_last_.clear();
+    this->aliased_image_count_ = 0;
+    this->transient_memory_bytes_ = 0;
+    this->alias_plan_dirty_ = false;
+    return hierro::Ok();
+  }
+  candidates = std::move(shared_candidates);
+  slots = std::move(shared_slots);
 
   std::vector<std::unique_ptr<AliasedAllocationBlock>> new_blocks;
   new_blocks.reserve(slots.size());
@@ -919,6 +994,7 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
       }
     }
     new_blocks.clear();
+    this->alias_slot_last_.clear();
     this->aliased_image_count_ = 0;
     this->transient_memory_bytes_ = 0;
     this->alias_plan_dirty_ = true;
@@ -958,6 +1034,11 @@ hierro::Status RenderGraph::Impl::rebuild_alias_plan() {
   }
 
   this->aliased_blocks_ = std::move(new_blocks);
+  this->alias_slot_last_.clear();
+  this->alias_slot_last_.reserve(slots.size());
+  for (const auto& slot : slots) {
+    this->alias_slot_last_.push_back(slot.last_image);
+  }
   this->aliased_image_count_ = candidates.size();
   VkDeviceSize total_bytes = 0;
   for (const auto& slot : slots) {
@@ -974,8 +1055,10 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
 ) {
   HIERRO_RETURN_IF_ERROR(this->ensure_schedule());
 
-  const hierro::Extent2D fallback_extent =
+  const hierro::Extent2D display_extent =
     external ? external->extent : this->renderer_->get_extent();
+  const hierro::Extent2D render_extent =
+    this->render_extent_ ? *this->render_extent_ : display_extent;
   auto& plan = this->frame_plan_;
   plan.present_barrier.reset();
   plan.swapchain_acquire_barrier.reset();
@@ -1070,11 +1153,12 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
     pass_plan.pass = pass;
     pass_plan.image_barriers.clear();
     pass_plan.buffer_barriers.clear();
+    pass_plan.memory_barriers.clear();
     auto& pass_impl = PassInternal::get(*pass);
     if (!pass_impl.is_compute) {
       HIERRO_ASSIGN_OR_RETURN(
         pass_plan.extent,
-        this->resolve_pass_extent(*pass, table, fallback_extent)
+        this->resolve_pass_extent(*pass, table, display_extent, render_extent)
       );
     }
 
@@ -1292,7 +1376,15 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
         ) {
           pass_plan.image_barriers.push_back(*barrier);
         }
+        const auto last_write_stage = cur.last_write_stage;
+        const auto last_write_access = cur.last_write_access;
         cur = exp;
+        cur.last_write_stage = last_write_stage;
+        cur.last_write_access = last_write_access;
+        if (is_write_access(exp.access)) {
+          cur.last_write_stage = exp.stage;
+          cur.last_write_access = write_bits_only(exp.access);
+        }
         continue;
       }
 
@@ -1313,32 +1405,46 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
       }
       auto& cur = plan.next_image_states[id.id];
       if (entry->aliased && static_cast<int32_t>(pass_index) == entry->alias_first_pass) {
-        cur.layout = vk::ImageLayout::eUndefined;
-        cur.access = vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eMemoryRead;
-        vk::PipelineStageFlags2 predecessor_stage = vk::PipelineStageFlagBits2::eAllCommands;
+        const ImageTracingState* predecessor_state = nullptr;
         if (
           entry->alias_predecessor != ImageId{}
           && entry->alias_predecessor.id < plan.next_image_states.size()
         ) {
-          const auto& predecessor_state = plan.next_image_states[entry->alias_predecessor.id];
-          if (predecessor_state.stage != vk::PipelineStageFlagBits2::eNone) {
-            predecessor_stage = predecessor_state.stage;
+          predecessor_state = &plan.next_image_states[entry->alias_predecessor.id];
+        } else if (entry->alias_slot < this->alias_slot_last_.size()) {
+          const auto last_id = this->alias_slot_last_[entry->alias_slot];
+          if (last_id.id < this->current_image_states_.size()) {
+            predecessor_state = &this->current_image_states_[last_id.id];
           }
         }
+        vk::PipelineStageFlags2 predecessor_stage = vk::PipelineStageFlagBits2::eAllCommands;
+        vk::AccessFlags2 predecessor_access = vk::AccessFlagBits2::eMemoryWrite;
+        if (
+          predecessor_state
+          && (
+            predecessor_state->stage != vk::PipelineStageFlagBits2::eNone
+            || predecessor_state->last_write_stage != vk::PipelineStageFlagBits2::eNone
+          )
+        ) {
+          predecessor_stage = predecessor_state->stage | predecessor_state->last_write_stage;
+          predecessor_access = predecessor_state->last_write_access;
+        }
+        cur.stage = predecessor_stage;
+        cur.access = vk::AccessFlagBits2::eNone;
+        cur.layout = vk::ImageLayout::eUndefined;
         pass_plan.memory_barriers.push_back(
           vk::MemoryBarrier2()
             .setSrcStageMask(predecessor_stage)
-            .setSrcAccessMask(
-              vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eMemoryRead
-            )
+            .setSrcAccessMask(predecessor_access)
             .setDstStageMask(exp.stage)
             .setDstAccessMask(exp.access)
         );
-        cur.stage = predecessor_stage;
       }
       bool read_only_pair = cur.layout == exp.layout && is_read_access(cur.access)
         && !is_write_access(cur.access) && is_read_access(exp.access)
         && !is_write_access(exp.access);
+      const auto previous_last_write_stage = cur.last_write_stage;
+      const auto previous_last_write_access = cur.last_write_access;
       if (
         auto barrier =
           transition_barrier(cur, exp, image->image, range, vk::PipelineStageFlagBits2::eTopOfPipe)
@@ -1348,8 +1454,16 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
       if (read_only_pair) {
         cur.stage |= exp.stage;
         cur.access |= exp.access;
+        cur.last_write_stage = previous_last_write_stage;
+        cur.last_write_access = previous_last_write_access;
       } else {
         cur = exp;
+        cur.last_write_stage = previous_last_write_stage;
+        cur.last_write_access = previous_last_write_access;
+      }
+      if (is_write_access(exp.access)) {
+        cur.last_write_stage = exp.stage;
+        cur.last_write_access = write_bits_only(exp.access);
       }
     }
 
@@ -1410,14 +1524,24 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
       auto& cur = plan.next_buffer_states[id.id];
       bool read_only_pair = is_read_access(cur.access) && !is_write_access(cur.access)
         && is_read_access(exp.access) && !is_write_access(exp.access);
+      const auto previous_last_write_stage = cur.last_write_stage;
+      const auto previous_last_write_access = cur.last_write_access;
       if (auto barrier = transition_buffer_barrier(cur, exp, entry->buffer)) {
         pass_plan.buffer_barriers.push_back(*barrier);
       }
       if (read_only_pair) {
         cur.stage |= exp.stage;
         cur.access |= exp.access;
+        cur.last_write_stage = previous_last_write_stage;
+        cur.last_write_access = previous_last_write_access;
       } else {
         cur = exp;
+        cur.last_write_stage = previous_last_write_stage;
+        cur.last_write_access = previous_last_write_access;
+      }
+      if (is_write_access(exp.access)) {
+        cur.last_write_stage = exp.stage;
+        cur.last_write_access = write_bits_only(exp.access);
       }
     }
 
@@ -1470,12 +1594,15 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
 hierro::StatusOr<hierro::Extent2D> RenderGraph::Impl::resolve_pass_extent(
   const Pass& pass,
   std::span<Image*> table,
-  hierro::Extent2D fallback
+  hierro::Extent2D display_extent,
+  hierro::Extent2D render_extent
 ) const {
   std::optional<hierro::Extent2D> extent;
   for (auto id : PassInternal::get(pass).image_writes) {
-    hierro::Extent2D current = fallback;
-    if (id != ImageId::swapchain()) {
+    hierro::Extent2D current = render_extent;
+    if (id == ImageId::swapchain()) {
+      current = display_extent;
+    } else {
       if (id.id >= table.size() || table[id.id] == nullptr) {
         return hierro::Internal("missing image for pass extent: " + this->describe(id));
       }
@@ -1488,8 +1615,8 @@ hierro::StatusOr<hierro::Extent2D> RenderGraph::Impl::resolve_pass_extent(
       } else {
         const uint32_t divisor = std::max(1u, entry->extent_divisor);
         current = {
-          std::max(1u, fallback.width / divisor),
-          std::max(1u, fallback.height / divisor),
+          std::max(1u, render_extent.width / divisor),
+          std::max(1u, render_extent.height / divisor),
         };
       }
     }
@@ -1513,7 +1640,7 @@ hierro::StatusOr<hierro::Extent2D> RenderGraph::Impl::resolve_pass_extent(
       );
     }
   }
-  return extent.value_or(fallback);
+  return extent.value_or(render_extent);
 }
 
 } // namespace hierro
