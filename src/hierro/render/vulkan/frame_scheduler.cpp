@@ -95,7 +95,8 @@ uint64_t FrameScheduler::completed_serial() const {
   if (result != vk::Result::eSuccess) {
     return this->fallback_completed_serial_;
   }
-  return value;
+  this->fallback_completed_serial_ = std::max(this->fallback_completed_serial_, value);
+  return this->fallback_completed_serial_;
 }
 
 void FrameScheduler::note_submitted_serial(uint64_t serial, uint32_t slot) {
@@ -1027,6 +1028,7 @@ hierro::Status FrameScheduler::render_frame_to_external(
       return std::unexpected(wait_status.error());
     }
     this->fallback_completed_serial_ = std::max(this->fallback_completed_serial_, serial);
+    (void)this->collect_released();
     if (this->occlusion_capacity_ != 0) {
       this->collect_occlusion_results(this->frame_index_);
     }

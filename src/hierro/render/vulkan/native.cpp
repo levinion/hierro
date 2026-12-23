@@ -234,10 +234,18 @@ hierro::Status update_external_image(
       descriptors.update_image(target.cached_texture_handle, *replacement_impl.image)
     );
   }
+  auto old_image = std::move(target.image);
   target.image = std::move(replacement_impl.image);
   target.info = replacement_impl.info;
   target.sampler_info = replacement_impl.sampler_info;
   target.tracked_layout = replacement_impl.tracked_layout;
+  if (old_image) {
+    auto& scheduler = RendererInternal::scheduler(renderer);
+    scheduler.defer_release_at(
+      scheduler.next_submit_serial(),
+      [image = std::move(old_image)]() mutable { image.reset(); }
+    );
+  }
   return hierro::Ok();
 }
 

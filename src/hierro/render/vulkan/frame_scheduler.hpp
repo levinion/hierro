@@ -218,10 +218,9 @@ private:
   vk::raii::Semaphore timeline_semaphore_ = nullptr;
   uint64_t next_submit_serial_ = 1;
   uint64_t last_submitted_serial_ = 0;
-  // Highest serial known complete from fence waits; only consulted when the
-  // device has no timeline semaphore (completed_serial() otherwise queries
-  // the semaphore directly).
-  uint64_t fallback_completed_serial_ = 0;
+  // Highest serial known complete from fence waits or timeline queries;
+  // returned if no timeline semaphore exists or a counter query fails.
+  mutable uint64_t fallback_completed_serial_ = 0;
   std::array<uint64_t, kMaxFramesInFlight> submitted_serials_ {};
   std::vector<TimelineRelease> timeline_releases_;
 

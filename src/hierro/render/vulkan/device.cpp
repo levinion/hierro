@@ -126,7 +126,7 @@ query_device_support(vk::raii::PhysicalDevice& device, bool headless, VkSurfaceK
   }
 
   support.portability_subset_extension =
-    support.has_extension(vk::KHRPortabilitySubsetExtensionName);
+    support.has_extension("VK_KHR_portability_subset");
   support.device_fault_extension = support.has_extension(vk::EXTDeviceFaultExtensionName);
   support.acceleration_structure_extension =
     support.has_extension(vk::KHRAccelerationStructureExtensionName);
@@ -473,7 +473,7 @@ hierro::Status Device::create_logical_device() {
     enabled_extensions.push_back(extension);
   }
   if (support.portability_subset_extension) {
-    enabled_extensions.push_back(vk::KHRPortabilitySubsetExtensionName);
+    enabled_extensions.push_back("VK_KHR_portability_subset");
   }
   if (support.extended_dynamic_state_extension) {
     enabled_extensions.push_back(vk::EXTExtendedDynamicStateExtensionName);
