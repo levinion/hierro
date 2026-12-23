@@ -62,7 +62,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float3 world = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
   const float3 origin =
     world + normal * max(ubo.params0.y, 0.001) + light_direction * max(ubo.params0.y, 0.001);
-  const float jitter = ign(input.pos.xy, ubo.params1.y);
+  // Contact shadows have no temporal accumulation pass; keep IGN jitter
+  // frame-stable so edges do not flicker when the camera is stationary.
+  const float jitter = ign(input.pos.xy, 0.0);
   const uint steps = (uint)clamp(ubo.params1.x, 16.0, 64.0);
   const float max_distance = max(ubo.light_dir.w, 0.01);
   float visibility = 1.0;
@@ -84,6 +86,8 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     const float scene_depth =
       depth_texture.SampleLevel(depth_sampler, sample_uv, 0.0).r;
     if (scene_depth >= 0.99999) {
+      previous_ray_linear = -1.0;
+      previous_scene_linear = -1.0;
       continue;
     }
     const float ray_depth = clip.z / clip.w;

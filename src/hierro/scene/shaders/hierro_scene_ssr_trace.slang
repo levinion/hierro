@@ -64,7 +64,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   if (roughness > ubo.params0.z) {
     return float4(0.0, 0.0, 0.0, 0.0);
   }
-  const float jitter = ign(input.pos.xy, ubo.params0.w);
+  // Keep IGN jitter temporally stable so 1-spp SSR does not shimmer on
+  // stationary cameras.
+  const float jitter = ign(input.pos.xy, 0.0);
   const float3 reflection = reflect(-view_dir, normal);
   const SsTraceHit hit = trace_screen_ray(
     world + normal * 0.02,

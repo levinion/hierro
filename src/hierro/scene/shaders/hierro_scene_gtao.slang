@@ -75,7 +75,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   const uint slices = (uint)clamp(ubo.params1.x, 1.0, 4.0);
   const uint steps = (uint)clamp(ubo.params1.y, 2.0, 6.0);
   const float radius = max(ubo.params0.x, 0.01);
-  const float noise = ign(input.pos.xy, ubo.params1.z);
+  // GTAO has no temporal accumulation pass; use a spatially-dithered,
+  // frame-stable IGN rotation so stationary views do not crawl or flicker.
+  const float noise = ign(input.pos.xy, 0.0) * (6.28318530718 / float(slices));
   float occlusion = 0.0;
   float weight_sum = 0.0;
 

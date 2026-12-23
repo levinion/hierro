@@ -59,7 +59,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       ubo.camera_pos.xyz
     );
   }
-  const float random = ign(input.pos.xy, ubo.params0.z);
+  // Keep IGN sampling temporally stable so 1-spp SSGI does not flicker on
+  // stationary cameras.
+  const float random = ign(input.pos.xy, 0.0);
   const float angle = random * 6.28318530718;
   const float radial = sqrt(random);
   const float z = sqrt(max(1.0 - random, 0.0));
