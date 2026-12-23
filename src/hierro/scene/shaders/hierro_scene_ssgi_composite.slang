@@ -54,7 +54,8 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   }
   const float4 gi = hierro_texture(push.gi_tex)
                        .SampleLevel(hierro_sampler(push.gi_samp), input.uv, 0.0);
-  const float3 diffuse = gi.rgb * albedo * (1.0 - metallic) * ubo.params0.x;
+  const float3 raw_diffuse = gi.rgb * albedo * (1.0 - metallic) * ubo.params0.x;
+  const float3 diffuse = all(isfinite(raw_diffuse)) ? max(raw_diffuse, 0.0) : float3(0.0);
   if (ubo.params0.y > 0.5) {
     return float4(diffuse, 1.0);
   }

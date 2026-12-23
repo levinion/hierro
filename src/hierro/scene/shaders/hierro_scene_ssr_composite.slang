@@ -85,8 +85,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float3 view_dir = normalize(ubo.camera_pos.xyz - world);
   const float ndotv = saturate(dot(normal, view_dir));
   const float3 f0 = lerp(float3(0.04), albedo, metallic);
-  const float3 specular = reflection.rgb
+  const float3 raw_specular = reflection.rgb
     * fresnel_schlick_roughness(f0, roughness, ndotv) * reflection.a * ubo.params0.x;
+  const float3 specular = all(isfinite(raw_specular)) ? max(raw_specular, 0.0) : float3(0.0);
   if (ubo.params0.z > 0.5) {
     return float4(specular, 1.0);
   }

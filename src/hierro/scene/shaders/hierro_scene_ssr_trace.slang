@@ -87,5 +87,8 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   }
   const float2 edge = smoothstep(float2(0.0), float2(0.08), hit.uv)
     * smoothstep(float2(0.0), float2(0.08), 1.0 - hit.uv);
-  return float4(hit.color, edge.x * edge.y);
+  const float max_roughness = max(ubo.params0.z, 0.05);
+  const float roughness_fade =
+    1.0 - smoothstep(max_roughness * 0.6, max_roughness, roughness);
+  return float4(hit.color, edge.x * edge.y * roughness_fade);
 }
