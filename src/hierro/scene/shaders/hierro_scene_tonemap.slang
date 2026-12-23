@@ -31,16 +31,22 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 }
 
 float3 sample_hdr(float2 uv, bool has_bloom, float bloom_intensity) {
-  float3 hdr = hierro_texture(push.scene_tex)
-                 .Sample(hierro_sampler(push.scene_samp), uv)
-                 .rgb;
+  float3 raw_hdr = hierro_texture(push.scene_tex)
+                     .Sample(hierro_sampler(push.scene_samp), uv)
+                     .rgb;
+  float3 hdr = all(isfinite(raw_hdr)) ? max(raw_hdr, 0.0) : float3(0.0);
   if (has_bloom) {
-    const float3 bloom = hierro_texture(push.bloom_tex)
-                           .Sample(hierro_sampler(push.bloom_samp), uv)
-                           .rgb;
+    const float3 raw_bloom = hierro_texture(push.bloom_tex)
+                               .Sample(hierro_sampler(push.bloom_samp), uv)
+                               .rgb;
+    const float3 bloom = all(isfinite(raw_bloom)) ? max(raw_bloom, 0.0) : float3(0.0);
     hdr += bloom * bloom_intensity;
   }
   return hdr;
+}
+
+float tonemap_ign(float2 pixel) {
+  return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
 }
 
 [shader("fragment")]
@@ -75,5 +81,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       * saturate(push.vignette_strength);
     color = lerp(color, float3(push.vignette_r, push.vignette_g, push.vignette_b), mask);
   }
-  return float4(color, 1.0);
+  // Subtle triangular/IGN dither reduces banding in dark gradients (UE/Bevy style).
+  const float dither = (tonemap_ign(input.pos.xy) - 0.5) / 255.0;
+  return float4(saturate(color + dither), 1.0);
 }
