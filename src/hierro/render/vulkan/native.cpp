@@ -97,7 +97,11 @@ hierro::Status render_frame_to_external(
       continue;
     }
     seen_images.push_back(image);
-    if (texture_impl.tracked_layout == vk::ImageLayout::eShaderReadOnlyOptimal) {
+    const uint32_t dst_queue_family = RendererInternal::gpu(renderer).device->queue_index;
+    const bool transfer_queue =
+      sync.external_read_src_queue_family != VK_QUEUE_FAMILY_IGNORED
+      && sync.external_read_src_queue_family != dst_queue_family;
+    if (texture_impl.tracked_layout == vk::ImageLayout::eShaderReadOnlyOptimal && !transfer_queue) {
       continue;
     }
     const bool from_undefined = texture_impl.tracked_layout == vk::ImageLayout::eUndefined;
@@ -107,7 +111,7 @@ hierro::Status render_frame_to_external(
     const vk::AccessFlags2 src_access = from_undefined
       ? vk::AccessFlags2 {}
       : vk::AccessFlags2(vk::AccessFlagBits2::eMemoryWrite);
-    image_barriers.push_back(
+    auto barrier =
       vk::ImageMemoryBarrier2()
         .setSrcStageMask(src_stage)
         .setSrcAccessMask(src_access)
@@ -121,8 +125,12 @@ hierro::Status render_frame_to_external(
         .setOldLayout(texture_impl.tracked_layout)
         .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
         .setImage(image)
-        .setSubresourceRange(texture_impl.image->image_view_info.subresourceRange)
-    );
+        .setSubresourceRange(texture_impl.image->image_view_info.subresourceRange);
+    if (transfer_queue) {
+      barrier.setSrcQueueFamilyIndex(sync.external_read_src_queue_family)
+        .setDstQueueFamilyIndex(dst_queue_family);
+    }
+    image_barriers.push_back(barrier);
   }
 
   const ExternalRenderTarget scheduler_target {
@@ -264,6 +272,27 @@ hierro::Status set_external_image_layout(
   }
   TextureInternal::get(*texture).tracked_layout = layout;
   return hierro::Ok();
+}
+
+void defer_destroy_semaphores(
+  Renderer& renderer,
+  uint64_t serial,
+  std::vector<vk::Semaphore> semaphores
+) {
+  if (semaphores.empty()) {
+    return;
+  }
+  const vk::Device vk_device = *RendererInternal::gpu(renderer).device->device;
+  RendererInternal::scheduler(renderer).defer_release_at(
+    serial,
+    [vk_device, list = std::move(semaphores)]() mutable {
+      for (auto semaphore : list) {
+        if (semaphore) {
+          vk_device.destroySemaphore(semaphore);
+        }
+      }
+    }
+  );
 }
 
 vk::CommandBuffer command_buffer(RenderContext& context) {

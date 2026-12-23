@@ -59,6 +59,10 @@ namespace native::vulkan {
     // batched ImageMemoryBarrier2 transitions to eShaderReadOnlyOptimal for any
     // texture whose tracked layout differs, then updates its tracked layout.
     std::span<const TextureHandle> external_read_textures {};
+    // Optional source queue family for acquiring ownership of
+    // external_read_textures during the pre-render barrier. Ignored when set
+    // to VK_QUEUE_FAMILY_IGNORED or equal to hierro's queue family.
+    uint32_t external_read_src_queue_family = VK_QUEUE_FAMILY_IGNORED;
     // Recorded after the render graph finishes (and target reaches final_layout),
     // before the command buffer ends and submits.
     std::function<hierro::Status(vk::CommandBuffer)> post_render {};
@@ -126,6 +130,12 @@ namespace native::vulkan {
     ResourceManager& resources,
     TextureHandle handle,
     vk::ImageLayout layout
+  );
+  // Destroys temporary Vulkan semaphores once `serial` completes on the GPU.
+  void defer_destroy_semaphores(
+    Renderer& renderer,
+    uint64_t serial,
+    std::vector<vk::Semaphore> semaphores
   );
 
   vk::CommandBuffer command_buffer(RenderContext& context);
