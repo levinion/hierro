@@ -124,8 +124,9 @@ Push push;
   );
   float contact_shadow_visibility = 1.0;
   if ((push.contact_shadow_flags & 1u) != 0u) {
-    contact_shadow_visibility = hierro_texture(push.contact_shadow_tex)
-                       .SampleLevel(hierro_sampler(push.contact_shadow_samp), input.uv, 0.0).r;
+    const float raw_cs = hierro_texture(push.contact_shadow_tex)
+                           .SampleLevel(hierro_sampler(push.contact_shadow_samp), input.uv, 0.0).r;
+    contact_shadow_visibility = isfinite(raw_cs) ? saturate(raw_cs) : 1.0;
   }
   const float visibility = min(csm_visibility, contact_shadow_visibility);
   float3 direct = eval_pbr_light(
@@ -190,8 +191,9 @@ Push push;
   float ao = 1.0;
   float3 ao_rgb = float3(1.0, 1.0, 1.0);
   if ((push.ao_flags & 1u) != 0u) {
-    ao = hierro_texture(push.ao_tex)
-           .SampleLevel(hierro_sampler(push.ao_samp), input.uv, 0.0).r;
+    const float raw_ao = hierro_texture(push.ao_tex)
+                           .SampleLevel(hierro_sampler(push.ao_samp), input.uv, 0.0).r;
+    ao = isfinite(raw_ao) ? saturate(raw_ao) : 1.0;
     ao_rgb = (push.ao_flags & 2u) != 0u ? gtao_multi_bounce(ao, albedo) : float3(ao, ao, ao);
     indirect *= ao_rgb;
   }
