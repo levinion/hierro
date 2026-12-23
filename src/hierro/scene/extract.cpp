@@ -16,6 +16,38 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace hierro {
+namespace {
+  bool same_sampled_image(const SampledImage& a, const SampledImage& b) {
+    return a.image == b.image && a.sampler == b.sampler;
+  }
+
+  bool same_draw_item(const DrawItem& a, const DrawItem& b) {
+    return a.model == b.model && a.normal_matrix == b.normal_matrix
+      && a.base_color == b.base_color && a.metallic == b.metallic
+      && a.roughness == b.roughness && a.emissive == b.emissive
+      && a.color_tint == b.color_tint && a.emissive_add == b.emissive_add
+      && a.mesh.verts == b.mesh.verts && a.mesh.indices == b.mesh.indices
+      && a.mesh.index_count == b.mesh.index_count
+      && a.mesh.skin_weights == b.mesh.skin_weights && a.mesh_handle == b.mesh_handle
+      && a.joint_matrices == b.joint_matrices && a.entity_id == b.entity_id
+      && a.local_bounds.aabb_min == b.local_bounds.aabb_min
+      && a.local_bounds.aabb_max == b.local_bounds.aabb_max
+      && a.local_bounds.sphere_center == b.local_bounds.sphere_center
+      && a.local_bounds.sphere_radius == b.local_bounds.sphere_radius
+      && a.local_bounds.valid == b.local_bounds.valid
+      && a.world_sphere_center == b.world_sphere_center
+      && a.world_sphere_radius == b.world_sphere_radius
+      && same_sampled_image(a.albedo, b.albedo)
+      && same_sampled_image(a.metallic_roughness, b.metallic_roughness)
+      && same_sampled_image(a.normal_map, b.normal_map)
+      && a.normal_scale == b.normal_scale && a.alpha_cutoff == b.alpha_cutoff
+      && a.alpha_mode == b.alpha_mode && a.layers.mask == b.layers.mask;
+  }
+
+  bool same_draw_items(const std::vector<DrawItem>& a, const std::vector<DrawItem>& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), same_draw_item);
+  }
+} // namespace
 
 FrameEnvironmentMap
 resolve_environment_map(entt::registry& registry, ResourceManager& resources, entt::entity entity) {
@@ -241,11 +273,6 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   };
 
   FrameDraws frame_draws;
-  if (const auto* previous = registry.ctx().find<FrameDraws>(); previous) {
-    frame_draws.revision = previous->revision + 1u;
-  } else {
-    frame_draws.revision = 1u;
-  }
   const auto* mesh_assets = registry.ctx().find<Assets<MeshAsset>>();
   auto view = registry.view<const GlobalTransform, const MeshRenderer>();
   for (auto entity : view) {
@@ -313,6 +340,13 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   }
 
   const size_t draw_count = frame_draws.items.size();
+  const auto* previous = registry.ctx().find<FrameDraws>();
+  const bool changed = !previous || previous->revision == 0u
+    || !same_draw_items(previous->items, frame_draws.items)
+    || !same_draw_items(previous->all_items, frame_draws.all_items);
+  frame_draws.revision = previous
+    ? (changed ? previous->revision + 1u : previous->revision)
+    : 1u;
   registry.ctx().insert_or_assign<FrameDraws>(std::move(frame_draws));
 
   VisibleDraws visible;

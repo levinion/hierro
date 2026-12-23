@@ -177,11 +177,16 @@ hierro::Status ClusteredLightPlugin::build(App& app) {
         cluster_data->valid = false;
         return hierro::Ok();
       }
-      const uint32_t slot = this->state_->frame_slot++ % kLightBufferCount;
-      std::array<LocalLightData, FrameLights::kMaxLocalLights> packed {};
       const uint32_t count = static_cast<uint32_t>(
         std::min<size_t>(lights->local_lights.size(), FrameLights::kMaxLocalLights)
       );
+      if (count == 0u) {
+        cluster_data->light_count = 0u;
+        cluster_data->valid = false;
+        return hierro::Ok();
+      }
+      const uint32_t slot = this->state_->frame_slot++ % kLightBufferCount;
+      std::array<LocalLightData, FrameLights::kMaxLocalLights> packed {};
       for (uint32_t i = 0; i < count; ++i) {
         packed[i] = lights->local_lights[i];
       }

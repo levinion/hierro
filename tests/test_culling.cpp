@@ -334,6 +334,23 @@ hierro::Status run_hiz_culling_two_phase() {
   );
   const auto& stats = world.resource<hierro::CullingStats>();
   test::check(stats.occlusion_culled >= 1, "two-phase Hi-Z culls the object behind the wall");
+  const auto targets = world.resource<hierro::SceneTargets>();
+  bool phase2_reads_hiz = false;
+  for (const auto& info : hiz_render->graph().pass_infos()) {
+    if (info.id != targets.main_phase2_pass) {
+      continue;
+    }
+    for (const auto image : hiz_targets.levels) {
+      phase2_reads_hiz = phase2_reads_hiz || std::ranges::contains(info.reads, image);
+    }
+    for (const auto image : hiz_targets.prev_levels) {
+      phase2_reads_hiz = phase2_reads_hiz || std::ranges::contains(info.reads, image);
+    }
+  }
+  test::check(
+    !phase2_reads_hiz,
+    "main phase-two graphics pass does not read sole-consumer Hi-Z images"
+  );
 
   world.registry().get<hierro::MeshRenderer>(world.resource<HiZSceneState>().wall).visible = false;
   RETURN_IF_ERROR(app.update());

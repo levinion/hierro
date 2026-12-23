@@ -37,7 +37,7 @@ struct Push {
   uint max_commands;
   uint clear_commands;
   uint reset_stats;
-  uint flags;
+  uint flags; // bit 0: report culling stats
   uint hiz_tex[6];
   uint hiz_samp[6];
 };
@@ -154,7 +154,7 @@ void emit_command(uint id, GpuCullObject object, bool phase2, bool record_stats)
   if (object.bucket == 0u) {
     InterlockedAdd(push.counts[0], 1u, slot);
     push.opaque_commands[slot] = command;
-    if (record_stats) {
+    if (record_stats && (push.flags & 1u) != 0u) {
       if (phase2) {
         InterlockedAdd(push.stats[6], 1u);
       } else {
@@ -164,7 +164,7 @@ void emit_command(uint id, GpuCullObject object, bool phase2, bool record_stats)
   } else {
     InterlockedAdd(push.counts[1], 1u, slot);
     push.mask_commands[slot] = command;
-    if (record_stats) {
+    if (record_stats && (push.flags & 1u) != 0u) {
       if (phase2) {
         InterlockedAdd(push.stats[7], 1u);
       } else {
@@ -206,23 +206,32 @@ void emit_command(uint id, GpuCullObject object, bool phase2, bool record_stats)
     return;
   }
 
+  const bool report_stats = (push.flags & 1u) != 0u;
   if (mode == 2u) {
     if (push.visibility[id] != 2u) {
       return;
     }
     if (aabb_occluded(id)) {
-      InterlockedAdd(push.stats[2], 1u);
+      if (report_stats) {
+        InterlockedAdd(push.stats[2], 1u);
+      }
       return;
     }
-    InterlockedAdd(push.stats[1], 1u);
+    if (report_stats) {
+      InterlockedAdd(push.stats[1], 1u);
+    }
     push.visibility[id] = 1u;
     emit_command(id, object, true, true);
     return;
   }
 
-  InterlockedAdd(push.stats[3], 1u);
+  if (report_stats) {
+    InterlockedAdd(push.stats[3], 1u);
+  }
   if (mode == 1u && aabb_occluded(id)) {
-    InterlockedAdd(push.stats[0], 1u);
+    if (report_stats) {
+      InterlockedAdd(push.stats[0], 1u);
+    }
     push.visibility[id] = 2u;
     return;
   }

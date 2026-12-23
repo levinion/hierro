@@ -108,7 +108,6 @@ hierro::Status HiZCullingPlugin::build(App& app) {
         "scene.hiz.prev." + std::to_string(i)
       );
       hiz_targets.prev_levels.push_back(this->state_->hiz_prev[i]);
-      graph.export_image(this->state_->hiz_prev[i]);
       gpu_state->hiz_prev[i] = this->state_->hiz_prev[i];
       auto& copy = graph.add_copy_pass(
         "hiz_copy_prev_" + std::to_string(i),
@@ -149,9 +148,6 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     auto* main_phase2 = graph.pass(targets.main_phase2_pass);
     auto* phase2_cull = graph.pass(gpu_state->main_phase2.cull_pass);
     if (main_phase2) {
-      if (targets.hdr_color != ImageId{} && targets.hdr_color != ImageId::swapchain()) {
-        graph.export_image(targets.hdr_color);
-      }
       main_phase2->set_enabled(true);
       main_phase2->read_buffer(
         gpu_state->main_phase2.commands_id,
@@ -159,14 +155,6 @@ hierro::Status HiZCullingPlugin::build(App& app) {
       );
       if (phase2_cull) {
         main_phase2->after(*phase2_cull);
-      }
-      for (const auto image : gpu_state->hiz) {
-        main_phase2->read(image);
-      }
-      for (const auto id : hiz_targets.passes) {
-        if (auto* level = graph.pass(id); level) {
-          main_phase2->after(*level);
-        }
       }
       if (auto* skybox = graph.pass(targets.skybox_pass); skybox && !hiz_targets.passes.empty()) {
         if (auto* hiz0 = graph.pass(hiz_targets.passes[0]); hiz0) {

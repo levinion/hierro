@@ -96,7 +96,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
         float2(0.0, 0.0),
         float2(1.0, 1.0)
       );
-      const float3 tap = rgb_to_ycocg(sample_current(tap_uv));
+      const float3 tap = (x == 0 && y == 0)
+        ? rgb_to_ycocg(current)
+        : rgb_to_ycocg(sample_current(tap_uv));
       sum_color += tap;
       sum_sq += tap * tap;
     }

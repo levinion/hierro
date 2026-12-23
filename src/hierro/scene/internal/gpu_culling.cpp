@@ -41,7 +41,7 @@ namespace {
     uint32_t max_commands = 0;
     uint32_t clear_commands = 0;
     uint32_t reset_stats = 0;
-    uint32_t flags = 0;
+    uint32_t flags = 0; // bit 0: report culling stats
     uint32_t hiz_tex[6] {};
     uint32_t hiz_samp[6] {};
   };
@@ -364,7 +364,7 @@ hierro::Status record_gpu_cull_reset(
   push.max_commands = state->max_draws;
   const uint32_t clear_count = gpu_cull_clear_limit(*state, pass, cascade);
   push.clear_commands = clear_count;
-  push.reset_stats = reset_stats ? 1u : 0u;
+  push.reset_stats = reset_stats && state->stats ? 1u : 0u;
   ctx.push_data(push);
   const uint32_t threads = state->fallback_clear_commands
     ? std::max<uint32_t>(1u, clear_count)
@@ -382,7 +382,7 @@ hierro::Status record_gpu_cull(
   auto* state = world.try_resource<GpuCullingState>();
   if (
     !state || !state->created || !state->enabled || !state->active
-    || state->object_count == 0 || state->packed_objects.empty() || !state->stats
+    || state->object_count == 0 || state->packed_objects.empty()
   ) {
     return hierro::Ok();
   }
@@ -486,9 +486,11 @@ hierro::Status record_gpu_cull(
     scope->commands->address() + state->max_draws * sizeof(DrawIndirectCommand);
   push.counts = scope->counts->address();
   push.visibility = state->visibility ? state->visibility->address() : 0;
-  push.stats = state->stats->address();
+  push.stats = state->stats ? state->stats->address() : 0;
   push.ubo = ubo_address;
   push.max_commands = state->max_draws;
+  const bool report_stats = pass != GpuCullPass::eShadow && state->stats != nullptr;
+  push.flags = report_stats ? 1u : 0u;
   if (use_hiz_prev || use_hiz_current) {
     const auto& images = use_hiz_prev ? state->hiz_prev : state->hiz;
     for (uint32_t i = 0; i < images.size(); ++i) {
@@ -586,6 +588,8 @@ hierro::Status update_gpu_culling(World& world) {
   state->mask_count = bucket_counts.mask;
   state->shadow_opaque_count = bucket_counts.shadow_opaque;
   state->shadow_mask_count = bucket_counts.shadow_mask;
+  // Transient upload slots reset offsets on reuse every kMaxFramesInFlight
+  // frames, so cached object addresses cannot safely outlive their frame.
   state->objects_address = 0;
   state->objects_frame_serial = 0;
   state->active = count > 0;

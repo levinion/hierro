@@ -73,6 +73,17 @@ Push push;
 
   [shader("fragment")] float4 fragMain(FullscreenVSOut input) :
   SV_Target {
+  const float depth =
+    hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), input.uv).r;
+  if (depth >= 0.99999) {
+    const float3 clear = sanitize_color(
+      push.ubo->apply_tonemap != 0u
+        ? aces_filmic(push.ubo->clear_color.rgb)
+        : push.ubo->clear_color.rgb
+    );
+    return float4(clear, 1.0);
+  }
+
   const float4 emissive_mask =
     hierro_texture(push.emissive_tex).Sample(hierro_sampler(push.emissive_samp), input.uv);
   if (emissive_mask.a < 0.5) {
@@ -83,13 +94,10 @@ Push push;
     );
     return float4(clear, 1.0);
   }
-
   const float4 albedo_metallic =
     hierro_texture(push.albedo_tex).Sample(hierro_sampler(push.albedo_samp), input.uv);
   const float4 normal_roughness =
     hierro_texture(push.normal_tex).Sample(hierro_sampler(push.normal_samp), input.uv);
-  const float depth =
-    hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), input.uv).r;
   const float3 world_pos = reconstruct_world(push.ubo->inv_view_proj, input.uv, depth);
 
   const float3 albedo = sanitize_color(albedo_metallic.rgb);

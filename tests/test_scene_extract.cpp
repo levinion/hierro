@@ -436,6 +436,55 @@ hierro::Status run_visibility() {
   return hierro::Ok();
 }
 
+hierro::Status run_extract_revision_cache() {
+  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  hierro::World scene;
+  auto& resources = renderer->resources();
+  ASSIGN_OR_RETURN(
+    auto mesh,
+    make_mesh_asset(scene, resources, "revision_mesh", make_triangle())
+  );
+  auto& materials = scene.registry().ctx().emplace<hierro::Assets<hierro::StandardMaterial>>();
+  hierro::StandardMaterial material;
+  material.base_color = { 0.8f, 0.2f, 0.1f, 1.f };
+  const auto material_handle = materials.add(material);
+  const auto camera = create_entity(scene, "camera");
+  scene.registry().emplace<hierro::Camera>(camera);
+  scene.registry().get<hierro::Transform>(camera).position = { 0.f, 0.f, 2.f };
+  const auto entity = create_entity(scene, "draw");
+  scene.registry().emplace<hierro::MeshRenderer>(
+    entity,
+    hierro::MeshRenderer { mesh, material_handle, true }
+  );
+
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  const uint64_t first_revision =
+    scene.registry().ctx().get<hierro::FrameDraws>().revision;
+  test::check(first_revision != 0, "initial extraction publishes a draw revision");
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  test::check(
+    scene.registry().ctx().get<hierro::FrameDraws>().revision == first_revision,
+    "unchanged extraction keeps the draw revision stable"
+  );
+
+  scene.registry().get<hierro::Transform>(entity).position.x = 0.25f;
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  const uint64_t moved_revision =
+    scene.registry().ctx().get<hierro::FrameDraws>().revision;
+  test::check(
+    moved_revision > first_revision,
+    "changed draw transforms bump the draw revision"
+  );
+
+  scene.registry().get<hierro::MeshRenderer>(entity).visible = false;
+  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  test::check(
+    scene.registry().ctx().get<hierro::FrameDraws>().revision > moved_revision,
+    "changed visibility bumps the draw revision"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_render_layers() {
   ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
@@ -1892,6 +1941,7 @@ int suite_scene_extract() {
   EXIT_IF_ERROR(run_procedural_meshes());
   EXIT_IF_ERROR(run_incremental_transform());
   EXIT_IF_ERROR(run_visibility());
+  EXIT_IF_ERROR(run_extract_revision_cache());
   EXIT_IF_ERROR(run_render_layers());
   EXIT_IF_ERROR(run_extract_filtering());
   EXIT_IF_ERROR(run_end_to_end());

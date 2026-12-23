@@ -1542,6 +1542,50 @@ hierro::Status run_screen_space_headless(bool ssr, bool ssgi) {
   return hierro::Ok();
 }
 
+hierro::Status run_clustered_light_empty_fast_path() {
+  constexpr uint32_t W = 16, H = 16;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::ClusteredLightPlugin>();
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    world.spawn(
+      hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
+      hierro::Camera {}
+    );
+    return hierro::Ok();
+  });
+
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    !app.world().resource<hierro::FrameClusteredLights>().valid
+      && app.world().resource<hierro::FrameClusteredLights>().light_count == 0,
+    "clustered culling stays empty when no local lights exist"
+  );
+
+  const auto light = app.world().spawn(
+    hierro::Transform { .position = { 0.f, 1.f, 0.f } },
+    hierro::PointLight { .intensity = 2.f, .range = 8.f }
+  );
+  RETURN_IF_ERROR(app.update());
+  const auto& clustered = app.world().resource<hierro::FrameClusteredLights>();
+  test::check(
+    clustered.valid && clustered.light_count == 1 && clustered.lights_buffer != 0,
+    "adding a local light re-enables clustered culling on that frame"
+  );
+
+  app.world().despawn(light);
+  RETURN_IF_ERROR(app.update());
+  test::check(
+    !app.world().resource<hierro::FrameClusteredLights>().valid
+      && app.world().resource<hierro::FrameClusteredLights>().light_count == 0,
+    "removing the final local light disables clustered culling again"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_clustered_transparent_topology() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
@@ -2395,6 +2439,7 @@ int suite_render_plugins() {
   EXIT_IF_ERROR(run_shader_hot_reload());
   EXIT_IF_ERROR(run_rt_fallback_combinations());
   EXIT_IF_ERROR(run_missing_ssr_fallback_prerequisite());
+  EXIT_IF_ERROR(run_clustered_light_empty_fast_path());
   EXIT_IF_ERROR(run_clustered_transparent_topology());
   EXIT_IF_ERROR(run_transparent_forward_msaa());
   EXIT_IF_ERROR(run_transparent_headless());
