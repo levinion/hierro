@@ -27,8 +27,9 @@ float3 reconstruct_world(float4x4 inv_view_proj, float2 uv, float depth) {
 }
 
 float linearize_depth(float depth, float near_plane, float far_plane) {
-  return (near_plane * far_plane)
-    / max(far_plane - depth * (far_plane - near_plane), 1e-5);
+  (void)far_plane;
+  // Infinite Reversed-Z: depth = near_plane / (-view_z)
+  return near_plane / max(depth, 1e-6);
 }
 
 float3 reconstruct_depth_normal(

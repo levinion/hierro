@@ -87,7 +87,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float3 world_pos = reconstruct_world(
     ubo.inv_view_proj,
     input.uv,
-    depth >= 0.99999 ? 1.0 : depth
+    depth <= 1e-5 ? 1e-5 : depth
   );
   const float4 prev = mul(ubo.prev_view_proj, float4(world_pos, 1.0));
   if (prev.w <= 1e-5) {

@@ -93,7 +93,7 @@ struct ExternalGBufferUpstream final: hierro::Plugin {
         material[pixel * 4 + 2] = 0;
         material[pixel * 4 + 3] = 255; // valid geometry
         const float linear = near_half ? kNearDepth : kFarDepth;
-        depth[pixel] = kFarPlane * (linear - kNearPlane) / (linear * (kFarPlane - kNearPlane));
+        depth[pixel] = kNearPlane / linear;
       }
     }
 

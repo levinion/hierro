@@ -258,7 +258,7 @@ public:
         pass.write_color(ColorAttachment { hdr, LoadOp::eLoad, {} });
       }
       if (depth != ImageId{}) {
-        pass.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
+        pass.write_depth(DepthAttachment { depth, LoadOp::eLoad, 0.f, 0 });
       }
       const bool has_depth = depth != ImageId{};
       auto* pass_ptr = &pass;
@@ -297,7 +297,7 @@ public:
             } else {
               GraphicsPipelineState pipeline_state {
                 .cull_mode = cull,
-                .depth_compare = CompareOp::eLessOrEqual,
+                .depth_compare = CompareOp::eGreaterOrEqual,
                 .depth_test = has_depth,
                 .depth_write = has_depth && write_depth,
                 .blend = alpha == AlphaMode::Blend ? BlendMode::eAlpha : BlendMode::eNone,

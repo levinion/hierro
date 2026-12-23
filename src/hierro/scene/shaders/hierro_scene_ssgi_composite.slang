@@ -41,7 +41,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   }
   const float depth = hierro_texture(push.depth_tex)
                         .SampleLevel(hierro_sampler(push.depth_samp), input.uv, 0.0).r;
-  if (depth >= 0.99999) {
+  if (depth <= 1e-5) {
     return float4(scene, 1.0);
   }
   float3 albedo = scene;

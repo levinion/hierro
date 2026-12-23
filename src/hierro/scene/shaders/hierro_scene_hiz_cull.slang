@@ -85,7 +85,7 @@ bool aabb_occluded(uint id) {
 
   float2 rect_min = float2(1e20, 1e20);
   float2 rect_max = float2(-1e20, -1e20);
-  float min_z = 1e20;
+  float max_z = 0.0;
   for (uint corner = 0u; corner < 8u; ++corner) {
     const float3 point = float3(
       (corner & 1u) != 0u ? object.aabb_max.x : object.aabb_min.x,
@@ -97,10 +97,10 @@ bool aabb_occluded(uint id) {
       return false;
     }
     const float3 ndc = clip.xyz / clip.w;
-    if (ndc.z < 0.0) {
+    if (ndc.z > 1.0) {
       return false;
     }
-    min_z = min(min_z, ndc.z);
+    max_z = max(max_z, ndc.z);
     const float2 uv = ndc.xy * 0.5 + 0.5;
     rect_min = min(rect_min, uv);
     rect_max = max(rect_max, uv);
@@ -135,13 +135,13 @@ bool aabb_occluded(uint id) {
   }
 
   Texture2D<float4> hiz = hierro_texture(push.hiz_tex[mip]);
-  float occluder_z = 0.0;
+  float occluder_z = 1.0;
   for (int y = coord_min.y; y <= coord_max.y; ++y) {
     for (int x = coord_min.x; x <= coord_max.x; ++x) {
-      occluder_z = max(occluder_z, hiz.Load(int3(x, y, 0)).g);
+      occluder_z = min(occluder_z, hiz.Load(int3(x, y, 0)).r);
     }
   }
-  return min_z > occluder_z + 0.0001;
+  return max_z < occluder_z - 0.0001;
 }
 
 void emit_command(uint id, GpuCullObject object, bool phase2, bool record_stats) {

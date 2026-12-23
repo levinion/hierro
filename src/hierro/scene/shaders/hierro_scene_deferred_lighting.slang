@@ -75,7 +75,7 @@ Push push;
   SV_Target {
   const float depth =
     hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), input.uv).r;
-  if (depth >= 0.99999) {
+  if (depth <= 1e-5) {
     const float3 clear = sanitize_color(
       push.ubo->apply_tonemap != 0u
         ? aces_filmic(push.ubo->clear_color.rgb)

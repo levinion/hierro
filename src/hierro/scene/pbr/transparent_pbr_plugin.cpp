@@ -87,7 +87,7 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
     pass.set_phase(render_phases::kTransparent);
     pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
     if (depth_target != ImageId{}) {
-      pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
+      pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 0.f, 0 });
     }
     for (uint32_t i = 0; i < shadow_count; ++i) {
       pass.read(shadow_maps[i]);
@@ -110,7 +110,7 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
-        .depth_compare = CompareOp::eLessOrEqual,
+        .depth_compare = CompareOp::eGreaterOrEqual,
         .depth_test = depth_target != ImageId{},
         .depth_write = false,
         .blend = BlendMode::eAlpha,

@@ -48,7 +48,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   Texture2D<float4> depth_texture = hierro_texture(push.depth_tex);
   SamplerState depth_sampler = hierro_sampler(push.depth_samp);
   const float depth = depth_texture.SampleLevel(depth_sampler, input.uv, 0.0).r;
-  if (depth >= 0.99999) {
+  if (depth <= 1e-5) {
     return float4(0.0, 0.0, 0.0, 0.0);
   }
   const bool use_normal = push.normal_tex != 0xffffffffu && ubo.params0.z > 0.5;
@@ -78,7 +78,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     const int y = tap_index == 2u ? 1 : (tap_index == 3u ? -1 : 0);
     const float2 uv = input.uv + float2(x, y) * tap_step;
     const float neighbor_depth = depth_texture.SampleLevel(depth_sampler, uv, 0.0).r;
-    if (abs(neighbor_depth - depth) > max(0.002, (1.0 - depth) * 0.15)) {
+    if (abs(neighbor_depth - depth) > max(0.002, depth * 0.15)) {
       continue;
     }
     float weight = axis_spatial_weight;
@@ -113,7 +113,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   float3 current = weight_sum > 1e-5 ? sum / weight_sum : center_rgb;
   float current_alpha = weight_sum > 1e-5 ? sum_alpha / weight_sum : center_alpha;
   float4 output = float4(current, current_alpha);
-  if (ubo.params0.y > 0.5 && depth < 0.99999) {
+  if (ubo.params0.y > 0.5 && depth > 1e-5) {
     const float3 world = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
     const float4 previous = mul(ubo.prev_view_proj, float4(world, 1.0));
     if (previous.w > 0.0001) {

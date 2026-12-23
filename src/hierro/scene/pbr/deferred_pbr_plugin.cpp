@@ -169,11 +169,12 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         .write_color(ColorAttachment { g_normal, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_emissive, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } })
         .write(depth)
-        .clear_depth(1.f);
+        .clear_depth(0.f);
       HIERRO_RETURN_IF_ERROR(gbuffer.attach_pipeline(
         this->config_.gbuffer_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
+          .depth_compare = CompareOp::eGreaterOrEqual,
           .fragment_entry = "fragMain",
         }
       ));
@@ -183,6 +184,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           this->config_.gbuffer_shader_path,
           GraphicsPipelineState {
             .cull_mode = CullMode::eBack,
+            .depth_compare = CompareOp::eGreaterOrEqual,
             .fragment_entry = "fragMaskMain",
           }
         )
@@ -194,11 +196,12 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
         .write_color(ColorAttachment { g_albedo, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_normal, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
         .write_color(ColorAttachment { g_emissive, LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } })
-        .write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
+        .write_depth(DepthAttachment { depth, LoadOp::eLoad, 0.f, 0 });
       HIERRO_RETURN_IF_ERROR(gbuffer_phase2.attach_pipeline(
         this->config_.gbuffer_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
+          .depth_compare = CompareOp::eGreaterOrEqual,
           .fragment_entry = "fragMain",
         }
       ));
@@ -208,6 +211,7 @@ hierro::Status DeferredPbrPlugin::build(App& app) {
           this->config_.gbuffer_shader_path,
           GraphicsPipelineState {
             .cull_mode = CullMode::eBack,
+            .depth_compare = CompareOp::eGreaterOrEqual,
             .fragment_entry = "fragMaskMain",
           }
         )

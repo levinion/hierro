@@ -58,7 +58,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   Texture2D<float4> normal_texture = hierro_texture(push.normal_tex);
   SamplerState normal_sampler = hierro_sampler(push.normal_samp);
   const float center_depth = depth_texture.SampleLevel(depth_sampler, input.uv, 0.0).r;
-  if (center_depth >= 0.99999) {
+  if (center_depth <= 1e-5) {
     return float4(center.r, center.r, center.r, 1.0);
   }
   const float center_linear =
@@ -76,7 +76,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     const int y = tap_index == 2u ? 1 : (tap_index == 3u ? -1 : 0);
     const float2 uv = input.uv + float2(x, y) * tap;
     const float neighbor_depth = depth_texture.SampleLevel(depth_sampler, uv, 0.0).r;
-    if (neighbor_depth >= 0.99999) {
+    if (neighbor_depth <= 1e-5) {
       continue;
     }
     const float neighbor_linear =

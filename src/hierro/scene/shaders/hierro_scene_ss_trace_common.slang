@@ -81,7 +81,7 @@ SsTraceHit trace_screen_ray(
     const float scene_depth = hiz_tex.SampleLevel(hiz_sampler, uv, 0.0).r;
     const float ray_depth = lerp(start_z, end_z, t);
     const float linear_ray = linearize_depth(ray_depth, near_plane, far_plane);
-    if (scene_depth >= 0.99999) {
+    if (scene_depth <= 1e-5) {
       previous_t = t;
       previous_ray = linear_ray;
       previous_scene = far_plane;
@@ -108,7 +108,7 @@ SsTraceHit trace_screen_ray(
     const float middle = (low + high) * 0.5;
     const float2 uv = lerp(start_uv, end_uv, middle);
     const float scene_depth = hiz_tex.SampleLevel(hiz_sampler, uv, 0.0).r;
-    if (scene_depth >= 0.99999) {
+    if (scene_depth <= 1e-5) {
       low = middle;
       continue;
     }

@@ -135,13 +135,13 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
     } else {
       pass.write_color(ColorAttachment { color_target, LoadOp::eLoad, {} });
     }
-    pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
+    pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 0.f, 0 });
     HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
         .topology = PrimitiveTopology::eLineList,
-        .depth_compare = CompareOp::eLessOrEqual,
+        .depth_compare = CompareOp::eGreaterOrEqual,
         .depth_test = true,
         .depth_write = false,
         .blend = BlendMode::eAlpha,

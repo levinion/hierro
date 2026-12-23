@@ -97,11 +97,11 @@ hierro::Status SkyboxPlugin::build(App& app) {
       skybox.write_color(ColorAttachment { color_target, LoadOp::eLoad, {} });
     }
     if (depth_target != ImageId{}) {
-      skybox.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
+      skybox.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 0.f, 0 });
     }
     GraphicsPipelineState state {
       .cull_mode = CullMode::eNone,
-      .depth_compare = CompareOp::eLessOrEqual,
+      .depth_compare = CompareOp::eGreaterOrEqual,
       .depth_test = depth_target != ImageId{},
       .depth_write = false,
       .samples = msaa_color != ImageId{} ? graph.image_samples(msaa_color) : SampleCount::e1,

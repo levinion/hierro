@@ -529,11 +529,11 @@ hierro::Status Effects3dPlugin::build(App& app) {
     this->pass_ = pass.id();
     pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
     if (depth_target != ImageId{}) {
-      pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 1.f, 0 });
+      pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 0.f, 0 });
     }
     const GraphicsPipelineState base_state {
       .cull_mode = CullMode::eNone,
-      .depth_compare = CompareOp::eLessOrEqual,
+      .depth_compare = CompareOp::eGreaterOrEqual,
       .depth_test = depth_target != ImageId{},
       .depth_write = false,
       .blend = BlendMode::eAlpha,
@@ -548,7 +548,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
         "shaders/hierro_scene_particle3d.spv",
         GraphicsPipelineState {
           .cull_mode = CullMode::eNone,
-          .depth_compare = CompareOp::eLessOrEqual,
+          .depth_compare = CompareOp::eGreaterOrEqual,
           .depth_test = depth_target != ImageId{},
           .depth_write = false,
           .blend = BlendMode::eAdditive,
@@ -565,7 +565,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
         "shaders/hierro_scene_ribbon3d.spv",
         GraphicsPipelineState {
           .cull_mode = CullMode::eNone,
-          .depth_compare = CompareOp::eLessOrEqual,
+          .depth_compare = CompareOp::eGreaterOrEqual,
           .depth_test = depth_target != ImageId{},
           .depth_write = false,
           .blend = BlendMode::eAdditive,

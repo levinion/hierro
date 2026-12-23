@@ -120,7 +120,7 @@ float3 ssgi_direction(float2 pixel, float frame, float3 normal) {
     output[dispatch_id.xy] = raw;
     return;
   }
-  if (depth >= 0.99999) {
+  if (depth <= 1e-5) {
     output[dispatch_id.xy] = debug_mask ? float4(0.0, 0.2, 1.0, 1.0) : raw;
     return;
   }

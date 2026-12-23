@@ -113,8 +113,15 @@ struct Camera {
       proj[1][1] *= -1.f; // Vulkan clip-space Y points down.
       return proj;
     }
-    auto proj = glm::perspective(glm::radians(fov_y_deg), safe_aspect, near_plane, far_plane);
-    proj[1][1] *= -1.f; // Vulkan clip-space Y points down.
+    // Infinite Reversed-Z (near -> 1.0, far -> 0.0) matching Bevy/UE for uniform
+    // far-field depth precision.
+    const float f = 1.f / std::tan(glm::radians(fov_y_deg) * 0.5f);
+    glm::mat4 proj(0.f);
+    proj[0][0] = f / safe_aspect;
+    proj[1][1] = -f; // Vulkan clip-space Y points down.
+    proj[2][2] = 0.f;
+    proj[2][3] = -1.f;
+    proj[3][2] = near_plane;
     return proj;
   }
 

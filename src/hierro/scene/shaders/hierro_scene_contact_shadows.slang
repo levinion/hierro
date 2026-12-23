@@ -42,7 +42,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   Texture2D<float4> depth_texture = hierro_texture(push.depth_tex);
   SamplerState depth_sampler = hierro_sampler(push.depth_samp);
   const float depth = depth_texture.SampleLevel(depth_sampler, input.uv, 0.0).r;
-  if (depth >= 0.99999) {
+  if (depth <= 1e-5) {
     return float4(1.0, 1.0, 1.0, 1.0);
   }
   const float3 normal = safe_normalize(
@@ -85,7 +85,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     }
     const float scene_depth =
       depth_texture.SampleLevel(depth_sampler, sample_uv, 0.0).r;
-    if (scene_depth >= 0.99999) {
+    if (scene_depth <= 1e-5) {
       previous_ray_linear = -1.0;
       previous_scene_linear = -1.0;
       continue;

@@ -174,17 +174,17 @@ hierro::Status OcclusionCullingPlugin::build(App& app) {
     auto* world_ptr = &world;
     auto& pass = graph.add_pass("occlusion_query");
     pass.set_phase(render_phases::kMainOpaque);
-    pass.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
+    pass.write_depth(DepthAttachment { depth, LoadOp::eLoad, 0.f, 0 });
     HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eNone,
-        .depth_compare = CompareOp::eLessOrEqual,
+        .depth_compare = CompareOp::eGreaterOrEqual,
         .depth_test = true,
         .depth_write = false,
         .depth_bias = true,
-        .depth_bias_constant = -2.0f,
-        .depth_bias_slope = -1.0f,
+        .depth_bias_constant = 2.0f,
+        .depth_bias_slope = 1.0f,
         .samples = graph.image_samples(depth),
         .fragment_entry = "",
       }

@@ -110,7 +110,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       }
     );
     if (depth != ImageId{}) {
-      pass.write(depth);
+      pass.write(depth).clear_depth(0.f);
     }
     for (uint32_t i = 0; i < shadow_cascade_count; ++i) {
       pass.read(shadow_maps[i]);
@@ -126,6 +126,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eBack,
+        .depth_compare = CompareOp::eGreaterOrEqual,
         .samples = actual_samples,
         .fragment_entry = "fragMain",
       }
@@ -136,6 +137,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         this->config_.shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
+          .depth_compare = CompareOp::eGreaterOrEqual,
           .samples = actual_samples,
           .fragment_entry = "fragMaskMain",
         }
@@ -154,12 +156,13 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
       }
     );
     if (depth != ImageId{}) {
-      phase2.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
+      phase2.write_depth(DepthAttachment { depth, LoadOp::eLoad, 0.f, 0 });
     }
     HIERRO_RETURN_IF_ERROR(phase2.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState {
         .cull_mode = CullMode::eBack,
+        .depth_compare = CompareOp::eGreaterOrEqual,
         .samples = actual_samples,
         .fragment_entry = "fragMain",
       }
@@ -170,6 +173,7 @@ hierro::Status ForwardPbrPlugin::build(App& app) {
         this->config_.shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
+          .depth_compare = CompareOp::eGreaterOrEqual,
           .samples = actual_samples,
           .fragment_entry = "fragMaskMain",
         }

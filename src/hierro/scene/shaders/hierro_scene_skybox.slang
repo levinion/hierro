@@ -28,7 +28,7 @@ float3 rotate_sky_y(float3 direction, float4 rotation) {
 [shader("vertex")]
 FullscreenVSOut vertMain(uint vid : SV_VertexID) {
   FullscreenVSOut out = fullscreen_triangle(vid);
-  out.pos.z = 1.0;
+  out.pos.z = 0.0;
   return out;
 }
 
@@ -37,8 +37,8 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   SkyUbo ubo = *push.ubo;
   float3 color = ubo.background_color.rgb;
   if (ubo.env_cubemap_tex != 0xffffffffu) {
-    const float3 near_world = reconstruct_world(ubo.inv_view_proj, input.uv, 0.0);
-    const float3 far_world = reconstruct_world(ubo.inv_view_proj, input.uv, 1.0);
+    const float3 near_world = reconstruct_world(ubo.inv_view_proj, input.uv, 1.0);
+    const float3 far_world = reconstruct_world(ubo.inv_view_proj, input.uv, 0.5);
     const float3 direction = rotate_sky_y(normalize(far_world - near_world), ubo.env_rotation);
     color = hierro_texture_cube(ubo.env_cubemap_tex)
               .SampleLevel(hierro_sampler(ubo.env_cubemap_sampler), direction, 0.0)

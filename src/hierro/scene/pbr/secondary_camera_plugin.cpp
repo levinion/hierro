@@ -78,11 +78,12 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
         pass.read(shadow_maps[i]);
       }
       pass.write_color(ColorAttachment { color, LoadOp::eClear, { 0.04f, 0.05f, 0.08f, 1.f } });
-      pass.write_depth(DepthAttachment { depth, LoadOp::eClear, 1.f, 0 });
+      pass.write_depth(DepthAttachment { depth, LoadOp::eClear, 0.f, 0 });
       HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
         this->config_.mesh_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eBack,
+          .depth_compare = CompareOp::eGreaterOrEqual,
           .fragment_entry = "fragMain",
         }
       ));
@@ -92,6 +93,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
           this->config_.mesh_shader_path,
           GraphicsPipelineState {
             .cull_mode = CullMode::eBack,
+            .depth_compare = CompareOp::eGreaterOrEqual,
             .fragment_entry = "fragMaskMain",
           }
         )
@@ -102,7 +104,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
           this->config_.mesh_shader_path,
           GraphicsPipelineState {
             .cull_mode = CullMode::eNone,
-            .depth_compare = CompareOp::eLessOrEqual,
+            .depth_compare = CompareOp::eGreaterOrEqual,
             .depth_write = false,
             .blend = BlendMode::eAlpha,
             .fragment_entry = "fragMain",
@@ -160,12 +162,12 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       auto& skybox = graph.add_pass("secondary_sky_" + spec.image_name);
       skybox.set_phase(render_phases::kSkybox);
       skybox.write_color(ColorAttachment { color, LoadOp::eLoad, {} });
-      skybox.write_depth(DepthAttachment { depth, LoadOp::eLoad, 1.f, 0 });
+      skybox.write_depth(DepthAttachment { depth, LoadOp::eLoad, 0.f, 0 });
       HIERRO_RETURN_IF_ERROR(skybox.attach_pipeline(
         this->config_.skybox_shader_path,
         GraphicsPipelineState {
           .cull_mode = CullMode::eNone,
-          .depth_compare = CompareOp::eLessOrEqual,
+          .depth_compare = CompareOp::eGreaterOrEqual,
           .depth_test = true,
           .depth_write = false,
         }
