@@ -40,13 +40,22 @@ float sample_cascade_pcf(
   const float2 uv = float2(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
   Texture2D<float4> shadow_map = hierro_texture(cascades.shadow_tex[cascade]);
   SamplerState shadow_sampler = hierro_sampler(cascades.shadow_samp[cascade]);
+  // 9-tap Vogel disk PCF (same cost as 3x3 grid, isotropic soft edges) using a
+  // stable spatial hash rotation so shadows do not shimmer when stationary.
+  const float angle = frac(sin(dot(floor(world_pos * 128.0), float3(12.9898, 78.233, 37.719))) * 43758.5453)
+    * 6.28318530718;
+  const float ca = cos(angle);
+  const float sa = sin(angle);
+  const float2x2 rot = float2x2(ca, -sa, sa, ca);
+  const float radius = cascades.inv_resolution[cascade] * 2.0;
   float visibility = 0.0;
-  for (int y = -1; y <= 1; ++y) {
-    for (int x = -1; x <= 1; ++x) {
-      const float2 offset = float2(x, y) * cascades.inv_resolution[cascade] * 1.5;
-      const float depth = shadow_map.Sample(shadow_sampler, uv + offset).r;
-      visibility += (projected.z - slope_bias > depth) ? 0.0 : 1.0;
-    }
+  [unroll]
+  for (int i = 0; i < 9; ++i) {
+    const float r = sqrt((float(i) + 0.5) / 9.0);
+    const float theta = float(i) * 2.39996322973; // golden angle
+    const float2 disk = mul(rot, float2(cos(theta), sin(theta)) * r);
+    const float depth = shadow_map.SampleLevel(shadow_sampler, uv + disk * radius, 0.0).r;
+    visibility += (projected.z - slope_bias > depth) ? 0.0 : 1.0;
   }
   const float fade = smoothstep(0.85, 1.0, edge);
   return lerp(visibility / 9.0, 1.0, fade);
