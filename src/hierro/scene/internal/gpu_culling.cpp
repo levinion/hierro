@@ -153,6 +153,29 @@ void register_gpu_culling_systems(App& app) {
   app.add_system(Stage::Last, [](World& world) -> hierro::Status {
     return publish_gpu_culling_stats(world);
   });
+  app.add_system(Stage::Shutdown, [](World& world) -> hierro::Status {
+    auto* state = world.try_resource<GpuCullingState>();
+    if (!state) {
+      return hierro::Ok();
+    }
+    if (auto* render = world.try_resource<RenderDevice>(); render && render->renderer) {
+      render->renderer->wait_idle();
+    }
+    auto reset_scope = [](GpuCullScope& scope) {
+      scope.commands.reset();
+      scope.counts.reset();
+    };
+    state->visibility.reset();
+    state->stats.reset();
+    reset_scope(state->main_phase1);
+    reset_scope(state->main_phase2);
+    for (auto& scope : state->shadow) {
+      reset_scope(scope);
+    }
+    state->created = false;
+    state->active = false;
+    return hierro::Ok();
+  });
 }
 
 hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets& targets) {
