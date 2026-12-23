@@ -154,6 +154,14 @@ GBufferOut shade_fragment(GpuSceneDraw draw, VSOut input, float4 albedo) {
   }
   roughness = clamp(roughness, 0.04, 1.0);
   const float3 normal = apply_normal_map(draw, input, normalize(input.normal));
+  // Geometric specular anti-aliasing (Tokuyoshi/Kaplanyan, used by UE/Filament/Bevy):
+  // widen roughness from screen-space normal variance to suppress sub-pixel fireflies.
+  const float3 dndx = ddx(normal);
+  const float3 dndy = ddy(normal);
+  const float normal_variance = min(0.25 * (dot(dndx, dndx) + dot(dndy, dndy)), 0.18);
+  const float alpha = roughness * roughness;
+  const float filtered_alpha = sqrt(clamp(alpha * alpha + normal_variance, 0.0, 1.0));
+  roughness = clamp(sqrt(filtered_alpha), 0.04, 1.0);
 
   GBufferOut output;
   output.albedo_metallic = float4(albedo.rgb, metallic);
