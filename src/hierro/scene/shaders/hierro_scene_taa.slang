@@ -56,6 +56,18 @@ float3 ycocg_to_rgb(float3 color) {
   );
 }
 
+// Reversible Reinhard compression (Karis/UE/Bevy style) keeps HDR specular
+// spikes from inflating neighborhood variance and causing firefly flicker.
+float3 tonemap_reinhard(float3 c) {
+  const float luma = max(dot(c, float3(0.2126, 0.7152, 0.0722)), 0.0);
+  return c / (1.0 + luma);
+}
+
+float3 inverse_reinhard(float3 c) {
+  const float luma = clamp(dot(c, float3(0.2126, 0.7152, 0.0722)), 0.0, 0.999);
+  return c / max(1.0 - luma, 1e-4);
+}
+
 [shader("fragment")]
 float4 fragMain(FullscreenVSOut input) : SV_Target {
   TaaUbo ubo = *push.ubo;
@@ -71,7 +83,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   }
 
   const float depth =
-    hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), input.uv).r;
+    hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), current_uv).r;
   const float3 world_pos = reconstruct_world(
     ubo.inv_view_proj,
     input.uv,
@@ -87,6 +99,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   }
 
   const float2 offset = float2(ubo.params1.z, ubo.params1.w);
+  const float3 current_tm = tonemap_reinhard(current);
   float3 sum_color = float3(0.0, 0.0, 0.0);
   float3 sum_sq = float3(0.0, 0.0, 0.0);
   for (int y = -1; y <= 1; ++y) {
@@ -97,8 +110,8 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
         float2(1.0, 1.0)
       );
       const float3 tap = (x == 0 && y == 0)
-        ? rgb_to_ycocg(current)
-        : rgb_to_ycocg(sample_current(tap_uv));
+        ? rgb_to_ycocg(current_tm)
+        : rgb_to_ycocg(tonemap_reinhard(sample_current(tap_uv)));
       sum_color += tap;
       sum_sq += tap * tap;
     }
@@ -116,10 +129,11 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
                                .Sample(hierro_sampler(push.history_samp), prev_uv)
                                .rgb;
   const float3 history = all(isfinite(history_raw)) ? max(history_raw, 0.0) : current;
-  const float3 history_ycocg = clamp(rgb_to_ycocg(history), min_color, max_color);
-  const float3 filtered = ycocg_to_rgb(history_ycocg);
+  const float3 history_ycocg = clamp(rgb_to_ycocg(tonemap_reinhard(history)), min_color, max_color);
+  const float3 filtered_tm = max(ycocg_to_rgb(history_ycocg), float3(0.0));
+  const float3 resolved_tm = lerp(filtered_tm, current_tm, saturate(ubo.params0.z));
   return float4(
-    sanitize_color(lerp(filtered, current, saturate(ubo.params0.z))),
+    sanitize_color(inverse_reinhard(resolved_tm)),
     1.0
   );
 }

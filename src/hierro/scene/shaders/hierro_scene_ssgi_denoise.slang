@@ -59,14 +59,20 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
         .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz
     );
   }
-  const float4 center = raw.SampleLevel(raw_sampler, input.uv, 0.0);
+  const float4 center_raw = raw.SampleLevel(raw_sampler, input.uv, 0.0);
+  const float3 center_rgb = all(isfinite(center_raw.rgb)) ? max(center_raw.rgb, 0.0) : float3(0.0);
+  const float center_alpha = isfinite(center_raw.a) ? saturate(center_raw.a) : 0.0;
   const float2 tap_step = ubo.params1.zw * 1.5;
   const float axis_spatial_weight = exp(-0.18);
-  float3 sum = center.rgb;
-  float sum_alpha = center.a;
-  float3 minimum = center.rgb;
-  float3 maximum = center.rgb;
-  float weight_sum = 1.0;
+  const float center_luma = dot(center_rgb, float3(0.2126, 0.7152, 0.0722));
+  // Karis luma weighting suppresses isolated HDR fireflies during spatial filtering.
+  const float center_weight = 1.0 / (1.0 + center_luma);
+  float3 sum = center_rgb * center_weight;
+  float sum_alpha = center_alpha * center_weight;
+  float3 mean = center_rgb;
+  float3 mean_sq = center_rgb * center_rgb;
+  float sample_count = 1.0;
+  float weight_sum = center_weight;
   for (uint tap_index = 0u; tap_index < 4u; ++tap_index) {
     const int x = tap_index == 0u ? 1 : (tap_index == 1u ? -1 : 0);
     const int y = tap_index == 2u ? 1 : (tap_index == 3u ? -1 : 0);
@@ -87,15 +93,25 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       normal_weight *= normal_weight;
       weight *= normal_weight;
     }
-    const float4 sample = raw.SampleLevel(raw_sampler, uv, 0.0);
-    minimum = min(minimum, sample.rgb);
-    maximum = max(maximum, sample.rgb);
-    sum += sample.rgb * weight;
-    sum_alpha += sample.a * weight;
+    const float4 sample_raw = raw.SampleLevel(raw_sampler, uv, 0.0);
+    const float3 sample_rgb = all(isfinite(sample_raw.rgb)) ? max(sample_raw.rgb, 0.0) : float3(0.0);
+    const float sample_alpha = isfinite(sample_raw.a) ? saturate(sample_raw.a) : 0.0;
+    const float sample_luma = dot(sample_rgb, float3(0.2126, 0.7152, 0.0722));
+    weight /= (1.0 + sample_luma);
+    mean += sample_rgb;
+    mean_sq += sample_rgb * sample_rgb;
+    sample_count += 1.0;
+    sum += sample_rgb * weight;
+    sum_alpha += sample_alpha * weight;
     weight_sum += weight;
   }
-  float3 current = weight_sum > 1e-5 ? sum / weight_sum : center.rgb;
-  float current_alpha = weight_sum > 1e-5 ? sum_alpha / weight_sum : center.a;
+  const float3 avg = mean / sample_count;
+  const float3 variance = max(mean_sq / sample_count - avg * avg, float3(0.0));
+  const float3 stddev = sqrt(variance);
+  const float3 minimum = max(avg - 1.5 * stddev, float3(0.0));
+  const float3 maximum = avg + 1.5 * stddev;
+  float3 current = weight_sum > 1e-5 ? sum / weight_sum : center_rgb;
+  float current_alpha = weight_sum > 1e-5 ? sum_alpha / weight_sum : center_alpha;
   float4 output = float4(current, current_alpha);
   if (ubo.params0.y > 0.5 && depth < 0.99999) {
     const float3 world = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
@@ -103,12 +119,18 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     if (previous.w > 0.0001) {
       const float2 previous_uv = previous.xy / previous.w * 0.5 + 0.5;
       if (all(previous_uv >= 0.0) && all(previous_uv <= 1.0)) {
-        const float4 history = hierro_texture(push.history_tex)
-                                 .SampleLevel(hierro_sampler(push.history_samp), previous_uv, 0.0);
+        const float4 history_raw = hierro_texture(push.history_tex)
+                                     .SampleLevel(hierro_sampler(push.history_samp), previous_uv, 0.0);
+        const float3 history_rgb = all(isfinite(history_raw.rgb))
+          ? max(history_raw.rgb, 0.0)
+          : current;
+        const float history_alpha = isfinite(history_raw.a)
+          ? saturate(history_raw.a)
+          : current_alpha;
         const float blend = saturate(ubo.params0.x);
         output = float4(
-          lerp(clamp(history.rgb, minimum, maximum), current, blend),
-          lerp(history.a, current_alpha, blend)
+          lerp(clamp(history_rgb, minimum, maximum), current, blend),
+          lerp(history_alpha, current_alpha, blend)
         );
       }
     }

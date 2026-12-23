@@ -79,12 +79,14 @@ SsTraceHit trace_screen_ray(
       break;
     }
     const float scene_depth = hiz_tex.SampleLevel(hiz_sampler, uv, 0.0).r;
-    if (scene_depth >= 0.99999) {
-      previous_t = t;
-      continue;
-    }
     const float ray_depth = lerp(start_z, end_z, t);
     const float linear_ray = linearize_depth(ray_depth, near_plane, far_plane);
+    if (scene_depth >= 0.99999) {
+      previous_t = t;
+      previous_ray = linear_ray;
+      previous_scene = far_plane;
+      continue;
+    }
     const float linear_scene = linearize_depth(scene_depth, near_plane, far_plane);
     const bool crossed = previous_ray <= previous_scene && linear_ray > linear_scene;
     if (linear_ray > linear_scene && (linear_ray - linear_scene < thickness || crossed)) {
@@ -122,7 +124,12 @@ SsTraceHit trace_screen_ray(
   if (any(hit_uv < 0.0) || any(hit_uv > 1.0)) {
     return result;
   }
-  result.color = color_tex.SampleLevel(color_sampler, hit_uv, 0.0).rgb;
+  const float3 raw_color = color_tex.SampleLevel(color_sampler, hit_uv, 0.0).rgb;
+  // Clamp extreme HDR spikes before temporal accumulation to prevent fireflies.
+  const float3 safe_color = all(isfinite(raw_color)) ? max(raw_color, 0.0) : float3(0.0);
+  const float luma = dot(safe_color, float3(0.2126, 0.7152, 0.0722));
+  const float max_luma = 8.0;
+  result.color = luma > max_luma ? safe_color * (max_luma / luma) : safe_color;
   result.uv = hit_uv;
   result.hit = true;
   return result;
