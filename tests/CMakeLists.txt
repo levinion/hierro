@@ -173,6 +173,12 @@ if(HIERRO_BUILD_WINDOW)
   hierro_register_test(hierro_test_window)
 endif()
 
+if(TARGET hierro::debug)
+  add_executable(hierro_test_debug_ui test_debug_ui.cpp)
+  target_link_libraries(hierro_test_debug_ui PRIVATE hierro::debug)
+  hierro_register_test(hierro_test_debug_ui)
+endif()
+
 if(HIERRO_BUILD_UI)
   add_executable(hierro_test_ui test_ui_main.cpp test_ui.cpp test_asset_loaders.cpp)
   target_link_libraries(hierro_test_ui PRIVATE hierro::ui)
@@ -307,6 +313,7 @@ if(TARGET hierro_test_ipc)
 endif()
 foreach(_test_target
   hierro_test_window
+  hierro_test_debug_ui
   hierro_test_ui
   hierro_test_scene2d
   hierro_test_physics2d

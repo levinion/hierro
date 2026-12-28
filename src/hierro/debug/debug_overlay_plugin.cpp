@@ -6,7 +6,6 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
-#include "hierro/ui/ui_widgets.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,96 +16,6 @@
 
 namespace hierro {
 namespace {
-  class NativeDebugUi final: public DebugUi {
-  public:
-    NativeDebugUi(World& world, UiScope& ui) : world_(world), ui_(ui) {}
-
-    void text(std::string_view str) override {
-      this->ui_.text(str);
-    }
-
-    void text_muted(std::string_view str) override {
-      this->ui_.text_muted(str);
-    }
-
-    void separator() override {
-      this->ui_.separator();
-    }
-
-    bool checkbox(std::string_view label, bool& value) override {
-      return this->ui_.checkbox(label, value);
-    }
-
-    bool slider_float(
-      std::string_view label,
-      float& value,
-      float min_v,
-      float max_v,
-      std::string_view fmt
-    ) override {
-      return this->ui_.slider(label, value, min_v, max_v, fmt);
-    }
-
-    bool slider_int(std::string_view label, int& value, int min_v, int max_v) override {
-      return this->ui_.slider(label, value, min_v, max_v);
-    }
-
-    bool drag_float(
-      std::string_view label,
-      float& value,
-      float speed,
-      float min_v,
-      float max_v
-    ) override {
-      return this->ui_.drag(label, value, speed, min_v, max_v);
-    }
-
-    bool
-    combo(std::string_view label, int& current, std::span<const std::string_view> items) override {
-      return this->ui_.combo(label, current, items);
-    }
-
-    bool button(std::string_view label) override {
-      return this->ui_.button(label);
-    }
-
-    bool collapsing_header(std::string_view label, bool default_open = false) override {
-      return this->ui_.collapsing_header(label, default_open);
-    }
-
-    void progress_bar(float fraction, std::string_view label = {}) override {
-      this->ui_.progress_bar(fraction, label);
-    }
-
-    void graph_image(std::string_view name, uint32_t width, uint32_t height) override {
-      auto* render = this->world_.try_resource<RenderDevice>();
-      if (!render) {
-        return;
-      }
-      const auto images = render->graph().debug_images();
-      const auto found = std::find_if(
-        images.begin(),
-        images.end(),
-        [name](const RenderGraph::DebugImageEntry& entry) { return entry.name == name; }
-      );
-      if (found != images.end()) {
-        this->ui_.graph_image(found->id, width, height);
-      }
-    }
-
-    void push_id(std::string_view id) override {
-      this->ui_.push_id(id);
-    }
-
-    void pop_id() override {
-      this->ui_.pop_id();
-    }
-
-  private:
-    World& world_;
-    UiScope& ui_;
-  };
-
   std::string format(std::string_view fmt, double value) {
     char buffer[160];
     std::snprintf(buffer, sizeof(buffer), std::string(fmt).c_str(), value);
@@ -404,22 +313,13 @@ void draw_graph_inspector_panel(
   ui.pop_id();
 }
 
-void render_debug_overlay_window(World& world, UiWidgetState& ui_state) {
+void render_debug_overlay_window(World& world, DebugUiTree& ui_tree) {
   auto& state = world.ensure_resource<DebugOverlayState>();
-  if (!state.visible) {
-    return;
+  if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
+    ui_tree.render(world, registry->panels(), state.visible);
+  } else {
+    ui_tree.render(world, {}, state.visible);
   }
-  UiPanel panel(world, ui_state);
-  panel.window("Hierro Debug", { 16.f, 16.f }, { 400.f, 540.f }, &state.visible, [&](UiScope& w) {
-    if (auto* registry = world.try_resource<DebugPanelRegistry>(); registry) {
-      for (const auto& entry : registry->panels()) {
-        w.section(entry.title, entry.default_open, [&](UiScope& section) {
-          NativeDebugUi panel_ui(world, section);
-          entry.draw(world, panel_ui);
-        });
-      }
-    }
-  });
 }
 
 } // namespace
@@ -433,7 +333,7 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
       auto& state = world.ensure_resource<DebugOverlayState>();
       state.visible = !state.visible;
     }
-    render_debug_overlay_window(world, this->ui_state_);
+    render_debug_overlay_window(world, this->ui_tree_);
     return hierro::Ok();
   });
 
