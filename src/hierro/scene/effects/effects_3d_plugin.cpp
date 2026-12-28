@@ -329,181 +329,225 @@ void Ribbon3dQueue::append_vertices(
   }
 }
 
+namespace {
+
+struct Effects3dPipelines {
+  Pipeline* particle_alpha = nullptr;
+  Pipeline* particle_additive = nullptr;
+  Pipeline* ribbon_alpha = nullptr;
+  Pipeline* ribbon_additive = nullptr;
+};
+
+GraphicsPipelineState make_effects_pipeline_state(
+  bool depth_test,
+  SampleCount samples,
+  BlendMode blend
+) {
+  return GraphicsPipelineState {
+    .cull_mode = CullMode::eNone,
+    .depth_compare = CompareOp::eGreaterOrEqual,
+    .depth_test = depth_test,
+    .depth_write = false,
+    .blend = blend,
+    .samples = samples,
+    .fragment_entry = "fragMain",
+  };
+}
+
+void draw_effects_debug_panel(World& world, DebugUi& ui) {
+  const auto* stats = world.try_resource<Effects3dStats>();
+  if (!stats) {
+    return;
+  }
+  ui.text("Active particles: " + std::to_string(stats->active_particles));
+  ui.text("Ribbon vertices: " + std::to_string(stats->ribbon_vertices));
+  ui.text("Draw calls: " + std::to_string(stats->particle_draws + stats->ribbon_draws));
+}
+
+void update_effects_3d(World& world) {
+  const auto* time = world.try_resource<Time>();
+  const float delta = time ? std::max(time->delta_seconds, 0.f) : 0.f;
+  auto& particles = world.ensure_resource<Particle3dQueue>();
+  auto& ribbons = world.ensure_resource<Ribbon3dQueue>();
+  particles.update(delta);
+  ribbons.update(delta);
+
+  auto& registry = world.registry();
+  for (auto [entity, emitter] : registry.view<Particle3dEmitter>().each()) {
+    if (!emitter.active) {
+      emitter.pending_burst = 0;
+      continue;
+    }
+    if (emitter.pending_burst == 0u && emitter.emit_rate <= 0.f) {
+      continue;
+    }
+    auto* runtime = registry.try_get<Particle3dEmitterRuntime>(entity);
+    if (!runtime) {
+      runtime = &registry.emplace<Particle3dEmitterRuntime>(entity);
+    }
+    uint32_t spawn_count = emitter.pending_burst;
+    emitter.pending_burst = 0;
+    if (emitter.active && emitter.emit_rate > 0.f && delta > 0.f) {
+      runtime->spawn_accumulator += emitter.emit_rate * delta;
+      const auto continuous = static_cast<uint32_t>(runtime->spawn_accumulator);
+      runtime->spawn_accumulator -= float(continuous);
+      spawn_count += continuous;
+    }
+    spawn_count = std::min(spawn_count, emitter.max_particles);
+    if (spawn_count == 0u) {
+      continue;
+    }
+    glm::vec3 position { 0.f };
+    if (
+      const auto* world_transform = registry.try_get<GlobalTransform>(entity); world_transform
+    ) {
+      position = glm::vec3(world_transform->matrix[3]);
+    } else if (const auto* transform = registry.try_get<Transform>(entity); transform) {
+      position = transform->position;
+    } else {
+      continue;
+    }
+    Particle3dBurstDesc desc;
+    desc.count = spawn_count;
+    desc.position = position;
+    desc.direction = emitter.direction;
+    desc.spread_rad = emitter.spread_rad;
+    desc.speed_min = emitter.speed_min;
+    desc.speed_max = emitter.speed_max;
+    desc.lifetime_min = emitter.lifetime_min;
+    desc.lifetime_max = emitter.lifetime_max;
+    desc.size = emitter.size;
+    desc.stretch = emitter.stretch;
+    desc.color = emitter.color_start;
+    desc.shape = emitter.shape;
+    desc.gravity = emitter.gravity;
+    desc.drag = emitter.drag;
+    desc.additive = emitter.additive;
+    particles.burst(desc);
+  }
+}
+
+hierro::Status draw_particle_batch(
+  RenderContext& ctx,
+  GpuAddress frame_address,
+  const std::vector<Effects3dParticleGpu>& particles,
+  Pipeline* pipeline
+) {
+  if (particles.empty() || !pipeline) {
+    return hierro::Ok();
+  }
+  HIERRO_ASSIGN_OR_RETURN(
+    auto particle_address,
+    ctx.upload_transient(
+      particles.data(),
+      particles.size() * sizeof(Effects3dParticleGpu),
+      16
+    )
+  );
+  HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+  ctx.push_data(Effects3dParticlePush { particle_address, frame_address });
+  ctx.draw(6, static_cast<uint32_t>(particles.size()));
+  return hierro::Ok();
+}
+
+hierro::Status draw_ribbon_batch(
+  RenderContext& ctx,
+  GpuAddress frame_address,
+  const std::vector<Ribbon3dVertex>& ribbons,
+  Pipeline* pipeline
+) {
+  if (ribbons.empty() || !pipeline) {
+    return hierro::Ok();
+  }
+  HIERRO_ASSIGN_OR_RETURN(
+    auto ribbon_address,
+    ctx.upload_transient(ribbons.data(), ribbons.size() * sizeof(Ribbon3dVertex), 16)
+  );
+  HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
+  ctx.push_data(Effects3dRibbonPush { ribbon_address, frame_address });
+  ctx.draw(static_cast<uint32_t>(ribbons.size()));
+  return hierro::Ok();
+}
+
+} // namespace
+
 struct Effects3dPlugin::State {
   std::vector<Effects3dParticleGpu> additive_particles;
   std::vector<Effects3dParticleGpu> alpha_particles;
   std::vector<Ribbon3dVertex> additive_ribbons;
   std::vector<Ribbon3dVertex> alpha_ribbons;
-};
+  Effects3dPipelines pipelines;
 
-Effects3dPlugin::Effects3dPlugin() : state_(std::make_unique<State>()) {}
-
-Effects3dPlugin::~Effects3dPlugin() = default;
-
-std::string_view Effects3dPlugin::name() const {
-  return "effects_3d";
-}
-
-std::vector<PluginId> Effects3dPlugin::requires_plugins() const {
-  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
-
-
-hierro::Status Effects3dPlugin::build(App& app) {
-  app.world().register_required<Particle3dEmitter, Transform>();
-  app.world().ensure_resource<Particle3dQueue>();
-  app.world().ensure_resource<Ribbon3dQueue>();
-  app.world().ensure_resource<Effects3dStats>();
-
-  app.add_system(Stage::Startup, [](World& world) {
-    register_debug_panel_if_present(world, "Effects 3D", 230, false, [](World& w, DebugUi& ui) {
-      const auto* stats = w.try_resource<Effects3dStats>();
-      if (!stats) {
-        return;
-      }
-      ui.text("Active particles: " + std::to_string(stats->active_particles));
-      ui.text("Ribbon vertices: " + std::to_string(stats->ribbon_vertices));
-      ui.text("Draw calls: " + std::to_string(stats->particle_draws + stats->ribbon_draws));
-    });
-  });
-
-  app.add_system(Stage::Update, [](World& world) {
-    const auto* time = world.try_resource<Time>();
-    const float delta = time ? std::max(time->delta_seconds, 0.f) : 0.f;
+  hierro::Status extract_frame(World& world, PassId pass_id) {
+    this->additive_particles.clear();
+    this->alpha_particles.clear();
+    this->additive_ribbons.clear();
+    this->alpha_ribbons.clear();
+    auto& stats = world.ensure_resource<Effects3dStats>();
+    stats = {};
     auto& particles = world.ensure_resource<Particle3dQueue>();
     auto& ribbons = world.ensure_resource<Ribbon3dQueue>();
-    particles.update(delta);
-    ribbons.update(delta);
-
-    auto& registry = world.registry();
-    for (auto [entity, emitter] : registry.view<Particle3dEmitter>().each()) {
-      if (!emitter.active) {
-        emitter.pending_burst = 0;
-        continue;
+    const auto* camera = world.try_resource<FrameCamera>();
+    if (!camera || !camera->valid) {
+      ribbons.clear_transient();
+      if (auto* render = world.try_resource<RenderDevice>(); render) {
+        if (auto* pass = render->graph().pass(pass_id); pass) {
+          pass->set_enabled(false);
+        }
       }
-      if (emitter.pending_burst == 0u && emitter.emit_rate <= 0.f) {
-        continue;
-      }
-      auto* runtime = registry.try_get<Particle3dEmitterRuntime>(entity);
-      if (!runtime) {
-        runtime = &registry.emplace<Particle3dEmitterRuntime>(entity);
-      }
-      uint32_t spawn_count = emitter.pending_burst;
-      emitter.pending_burst = 0;
-      if (emitter.active && emitter.emit_rate > 0.f && delta > 0.f) {
-        runtime->spawn_accumulator += emitter.emit_rate * delta;
-        const auto continuous = static_cast<uint32_t>(runtime->spawn_accumulator);
-        runtime->spawn_accumulator -= float(continuous);
-        spawn_count += continuous;
-      }
-      spawn_count = std::min(spawn_count, emitter.max_particles);
-      if (spawn_count == 0u) {
-        continue;
-      }
-      glm::vec3 position { 0.f };
-      if (
-        const auto* world_transform = registry.try_get<GlobalTransform>(entity); world_transform
-      ) {
-        position = glm::vec3(world_transform->matrix[3]);
-      } else if (const auto* transform = registry.try_get<Transform>(entity); transform) {
-        position = transform->position;
-      } else {
-        continue;
-      }
-      Particle3dBurstDesc desc;
-      desc.count = spawn_count;
-      desc.position = position;
-      desc.direction = emitter.direction;
-      desc.spread_rad = emitter.spread_rad;
-      desc.speed_min = emitter.speed_min;
-      desc.speed_max = emitter.speed_max;
-      desc.lifetime_min = emitter.lifetime_min;
-      desc.lifetime_max = emitter.lifetime_max;
-      desc.size = emitter.size;
-      desc.stretch = emitter.stretch;
-      desc.color = emitter.color_start;
-      desc.shape = emitter.shape;
-      desc.gravity = emitter.gravity;
-      desc.drag = emitter.drag;
-      desc.additive = emitter.additive;
-      particles.burst(desc);
+      return hierro::Ok();
     }
-  });
-
-  app
-    .add_system(
-      Stage::RenderExtract,
-      [this](World& world) -> hierro::Status {
-        auto& state = *this->state_;
-        state.additive_particles.clear();
-        state.alpha_particles.clear();
-        state.additive_ribbons.clear();
-        state.alpha_ribbons.clear();
-        auto& stats = world.ensure_resource<Effects3dStats>();
-        stats = {};
-        auto& particles = world.ensure_resource<Particle3dQueue>();
-        auto& ribbons = world.ensure_resource<Ribbon3dQueue>();
-        const auto* camera = world.try_resource<FrameCamera>();
-        if (!camera || !camera->valid) {
-          ribbons.clear_transient();
-          if (auto* render = world.try_resource<RenderDevice>(); render) {
-            if (auto* pass = render->graph().pass(this->pass_); pass) {
-              pass->set_enabled(false);
-            }
-          }
-          return hierro::Ok();
-        }
-        for (const auto& particle : particles.particles) {
-          if (particle.age >= particle.lifetime) {
-            continue;
-          }
-          const float life = particle.lifetime > 0.f ? particle.age / particle.lifetime : 1.f;
-          const float fade = glm::clamp(1.f - life, 0.f, 1.f);
-          if (fade <= 0.0001f) {
-            continue;
-          }
-          Effects3dParticleGpu gpu;
-          gpu.position_size = glm::vec4(particle.position, std::max(particle.size, 0.f));
-          gpu.color = particle.color;
-          gpu.color.a *= fade;
-          gpu.velocity_stretch = glm::vec4(particle.velocity, std::max(particle.stretch, 0.f));
-          gpu.params = glm::vec4(static_cast<float>(particle.shape), fade, life, 0.f);
-          (particle.additive ? state.additive_particles : state.alpha_particles).push_back(gpu);
-        }
-        std::stable_sort(
-          state.alpha_particles.begin(),
-          state.alpha_particles.end(),
-          [&camera](const Effects3dParticleGpu& a, const Effects3dParticleGpu& b) {
-            const glm::vec3 da = glm::vec3(a.position_size) - camera->camera_pos;
-            const glm::vec3 db = glm::vec3(b.position_size) - camera->camera_pos;
-            return glm::dot(da, da) > glm::dot(db, db);
-          }
-        );
-        ribbons.build_all(camera->camera_pos, false, state.alpha_ribbons);
-        ribbons.build_all(camera->camera_pos, true, state.additive_ribbons);
-        ribbons.clear_transient();
-
-        stats.active_particles = static_cast<uint32_t>(particles.active_count());
-        stats.ribbon_vertices =
-          static_cast<uint32_t>(state.alpha_ribbons.size() + state.additive_ribbons.size());
-        stats.particle_draws =
-          (state.alpha_particles.empty() ? 0u : 1u) + (state.additive_particles.empty() ? 0u : 1u);
-        stats.ribbon_draws =
-          (state.alpha_ribbons.empty() ? 0u : 1u) + (state.additive_ribbons.empty() ? 0u : 1u);
-        if (auto* render = world.try_resource<RenderDevice>(); render) {
-          if (auto* pass = render->graph().pass(this->pass_); pass) {
-            pass->set_enabled(
-              !state.alpha_particles.empty() || !state.additive_particles.empty()
-              || !state.alpha_ribbons.empty() || !state.additive_ribbons.empty()
-            );
-          }
-        }
-        return hierro::Ok();
+    for (const auto& particle : particles.particles) {
+      if (particle.age >= particle.lifetime) {
+        continue;
       }
-    )
-    .after<ExtractCoreSet>();
+      const float life = particle.lifetime > 0.f ? particle.age / particle.lifetime : 1.f;
+      const float fade = glm::clamp(1.f - life, 0.f, 1.f);
+      if (fade <= 0.0001f) {
+        continue;
+      }
+      Effects3dParticleGpu gpu;
+      gpu.position_size = glm::vec4(particle.position, std::max(particle.size, 0.f));
+      gpu.color = particle.color;
+      gpu.color.a *= fade;
+      gpu.velocity_stretch = glm::vec4(particle.velocity, std::max(particle.stretch, 0.f));
+      gpu.params = glm::vec4(static_cast<float>(particle.shape), fade, life, 0.f);
+      (particle.additive ? this->additive_particles : this->alpha_particles).push_back(gpu);
+    }
+    std::stable_sort(
+      this->alpha_particles.begin(),
+      this->alpha_particles.end(),
+      [&camera](const Effects3dParticleGpu& a, const Effects3dParticleGpu& b) {
+        const glm::vec3 da = glm::vec3(a.position_size) - camera->camera_pos;
+        const glm::vec3 db = glm::vec3(b.position_size) - camera->camera_pos;
+        return glm::dot(da, da) > glm::dot(db, db);
+      }
+    );
+    ribbons.build_all(camera->camera_pos, false, this->alpha_ribbons);
+    ribbons.build_all(camera->camera_pos, true, this->additive_ribbons);
+    ribbons.clear_transient();
 
-  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+    stats.active_particles = static_cast<uint32_t>(particles.active_count());
+    stats.ribbon_vertices =
+      static_cast<uint32_t>(this->alpha_ribbons.size() + this->additive_ribbons.size());
+    stats.particle_draws =
+      (this->alpha_particles.empty() ? 0u : 1u)
+      + (this->additive_particles.empty() ? 0u : 1u);
+    stats.ribbon_draws =
+      (this->alpha_ribbons.empty() ? 0u : 1u)
+      + (this->additive_ribbons.empty() ? 0u : 1u);
+    if (auto* render = world.try_resource<RenderDevice>(); render) {
+      if (auto* pass = render->graph().pass(pass_id); pass) {
+        pass->set_enabled(
+          !this->alpha_particles.empty() || !this->additive_particles.empty()
+          || !this->alpha_ribbons.empty() || !this->additive_ribbons.empty()
+        );
+      }
+    }
+    return hierro::Ok();
+  }
+
+  hierro::Status setup_pass(World& world, PassId& out_pass) {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
       return hierro::Ok();
@@ -526,125 +570,138 @@ hierro::Status Effects3dPlugin::build(App& app) {
 
     auto& pass = graph.add_pass("effects_3d");
     pass.set_phase(render_phases::kTransparent);
-    this->pass_ = pass.id();
+    out_pass = pass.id();
     pass.write_color(ColorAttachment { color_attachment, LoadOp::eLoad, {}, resolve_target });
     if (depth_target != ImageId{}) {
       pass.write_depth(DepthAttachment { depth_target, LoadOp::eLoad, 0.f, 0 });
     }
-    const GraphicsPipelineState base_state {
-      .cull_mode = CullMode::eNone,
-      .depth_compare = CompareOp::eGreaterOrEqual,
-      .depth_test = depth_target != ImageId{},
-      .depth_write = false,
-      .blend = BlendMode::eAlpha,
-      .samples = samples,
-      .fragment_entry = "fragMain",
-    };
-    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/hierro_scene_particle3d.spv", base_state));
-    Pipeline* particle_alpha = pass.pipeline;
+    const bool depth_test = depth_target != ImageId{};
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
+      "shaders/hierro_scene_particle3d.spv",
+      make_effects_pipeline_state(depth_test, samples, BlendMode::eAlpha)
+    ));
+    this->pipelines.particle_alpha = pass.pipeline;
     HIERRO_ASSIGN_OR_RETURN(
       auto* particle_additive,
       pass.create_pipeline(
         "shaders/hierro_scene_particle3d.spv",
-        GraphicsPipelineState {
-          .cull_mode = CullMode::eNone,
-          .depth_compare = CompareOp::eGreaterOrEqual,
-          .depth_test = depth_target != ImageId{},
-          .depth_write = false,
-          .blend = BlendMode::eAdditive,
-          .samples = samples,
-          .fragment_entry = "fragMain",
-        }
+        make_effects_pipeline_state(depth_test, samples, BlendMode::eAdditive)
       )
     );
-    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/hierro_scene_ribbon3d.spv", base_state));
-    Pipeline* ribbon_alpha = pass.pipeline;
+    this->pipelines.particle_additive = particle_additive;
+    HIERRO_RETURN_IF_ERROR(pass.attach_pipeline(
+      "shaders/hierro_scene_ribbon3d.spv",
+      make_effects_pipeline_state(depth_test, samples, BlendMode::eAlpha)
+    ));
+    this->pipelines.ribbon_alpha = pass.pipeline;
     HIERRO_ASSIGN_OR_RETURN(
       auto* ribbon_additive,
       pass.create_pipeline(
         "shaders/hierro_scene_ribbon3d.spv",
-        GraphicsPipelineState {
-          .cull_mode = CullMode::eNone,
-          .depth_compare = CompareOp::eGreaterOrEqual,
-          .depth_test = depth_target != ImageId{},
-          .depth_write = false,
-          .blend = BlendMode::eAdditive,
-          .samples = samples,
-          .fragment_entry = "fragMain",
-        }
+        make_effects_pipeline_state(depth_test, samples, BlendMode::eAdditive)
       )
     );
+    this->pipelines.ribbon_additive = ribbon_additive;
 
-    auto* world_ptr = &world;
-    auto* state_ptr = this->state_.get();
+    World* world_ptr = &world;
+    State* state_ptr = this;
     pass.on_execute(
-      [world_ptr, state_ptr, particle_alpha, particle_additive, ribbon_alpha, ribbon_additive](
-        RenderContext& ctx
-      ) -> hierro::Status {
-        auto& state = *state_ptr;
-        const auto& camera = world_ptr->resource<FrameCamera>();
-        if (!camera.valid) {
-          return hierro::Ok();
-        }
-        const auto extent = ctx.extent();
-        Effects3dFrameUbo frame;
-        frame.view_proj = camera.proj * camera.view;
-        const glm::vec3 camera_right = glm::normalize(glm::vec3(camera.camera_world[0]));
-        const glm::vec3 camera_up = glm::normalize(glm::vec3(camera.camera_world[1]));
-        frame.camera_right = glm::vec4(camera_right, 0.f);
-        frame.camera_up = glm::vec4(camera_up, 0.f);
-        frame.camera_pos = glm::vec4(camera.camera_pos, 1.f);
-        frame.viewport = glm::vec4(
-          float(std::max(extent.width, 1u)),
-          float(std::max(extent.height, 1u)),
-          0.f,
-          0.f
-        );
-        HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
-
-        const auto draw_particles = [&](
-                                      const std::vector<Effects3dParticleGpu>& particles,
-                                      Pipeline* pipeline
-                                    ) -> hierro::Status {
-          if (particles.empty() || !pipeline) {
-            return hierro::Ok();
-          }
-          HIERRO_ASSIGN_OR_RETURN(
-            auto particle_address,
-            ctx.upload_transient(
-              particles.data(),
-              particles.size() * sizeof(Effects3dParticleGpu),
-              16
-            )
-          );
-          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
-          ctx.push_data(Effects3dParticlePush { particle_address, frame_address });
-          ctx.draw(6, static_cast<uint32_t>(particles.size()));
-          return hierro::Ok();
-        };
-        const auto draw_ribbons =
-          [&](const std::vector<Ribbon3dVertex>& ribbons, Pipeline* pipeline) -> hierro::Status {
-          if (ribbons.empty() || !pipeline) {
-            return hierro::Ok();
-          }
-          HIERRO_ASSIGN_OR_RETURN(
-            auto ribbon_address,
-            ctx.upload_transient(ribbons.data(), ribbons.size() * sizeof(Ribbon3dVertex), 16)
-          );
-          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(pipeline));
-          ctx.push_data(Effects3dRibbonPush { ribbon_address, frame_address });
-          ctx.draw(static_cast<uint32_t>(ribbons.size()));
-          return hierro::Ok();
-        };
-
-        HIERRO_RETURN_IF_ERROR(draw_ribbons(state.alpha_ribbons, ribbon_alpha));
-        HIERRO_RETURN_IF_ERROR(draw_particles(state.alpha_particles, particle_alpha));
-        HIERRO_RETURN_IF_ERROR(draw_ribbons(state.additive_ribbons, ribbon_additive));
-        HIERRO_RETURN_IF_ERROR(draw_particles(state.additive_particles, particle_additive));
-        return hierro::Ok();
+      [world_ptr, state_ptr](RenderContext& ctx) -> hierro::Status {
+        return state_ptr->render_pass(*world_ptr, ctx);
       }
     );
     return hierro::Ok();
+  }
+
+  hierro::Status render_pass(World& world, RenderContext& ctx) const {
+    const auto& camera = world.resource<FrameCamera>();
+    if (!camera.valid) {
+      return hierro::Ok();
+    }
+    const auto extent = ctx.extent();
+    Effects3dFrameUbo frame;
+    frame.view_proj = camera.proj * camera.view;
+    const glm::vec3 camera_right = glm::normalize(glm::vec3(camera.camera_world[0]));
+    const glm::vec3 camera_up = glm::normalize(glm::vec3(camera.camera_world[1]));
+    frame.camera_right = glm::vec4(camera_right, 0.f);
+    frame.camera_up = glm::vec4(camera_up, 0.f);
+    frame.camera_pos = glm::vec4(camera.camera_pos, 1.f);
+    frame.viewport = glm::vec4(
+      float(std::max(extent.width, 1u)),
+      float(std::max(extent.height, 1u)),
+      0.f,
+      0.f
+    );
+    HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
+
+    HIERRO_RETURN_IF_ERROR(draw_ribbon_batch(
+      ctx,
+      frame_address,
+      this->alpha_ribbons,
+      this->pipelines.ribbon_alpha
+    ));
+    HIERRO_RETURN_IF_ERROR(draw_particle_batch(
+      ctx,
+      frame_address,
+      this->alpha_particles,
+      this->pipelines.particle_alpha
+    ));
+    HIERRO_RETURN_IF_ERROR(draw_ribbon_batch(
+      ctx,
+      frame_address,
+      this->additive_ribbons,
+      this->pipelines.ribbon_additive
+    ));
+    HIERRO_RETURN_IF_ERROR(draw_particle_batch(
+      ctx,
+      frame_address,
+      this->additive_particles,
+      this->pipelines.particle_additive
+    ));
+    return hierro::Ok();
+  }
+};
+
+Effects3dPlugin::Effects3dPlugin() : state_(std::make_unique<State>()) {}
+
+Effects3dPlugin::~Effects3dPlugin() = default;
+
+std::string_view Effects3dPlugin::name() const {
+  return "effects_3d";
+}
+
+std::vector<PluginId> Effects3dPlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
+}
+
+hierro::Status Effects3dPlugin::build(App& app) {
+  app.world().register_required<Particle3dEmitter, Transform>();
+  app.world().ensure_resource<Particle3dQueue>();
+  app.world().ensure_resource<Ribbon3dQueue>();
+  app.world().ensure_resource<Effects3dStats>();
+
+  app.add_system(Stage::Startup, [](World& world) {
+    register_debug_panel_if_present(
+      world,
+      "Effects 3D",
+      230,
+      false,
+      draw_effects_debug_panel
+    );
+  });
+
+  app.add_system(Stage::Update, [](World& world) {
+    update_effects_3d(world);
+  });
+
+  app
+    .add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
+      return this->state_->extract_frame(world, this->pass_);
+    })
+    .after<ExtractCoreSet>();
+
+  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+    return this->state_->setup_pass(world, this->pass_);
   }).in_set<render_startup_sets::Effects>();
   return hierro::Ok();
 }
