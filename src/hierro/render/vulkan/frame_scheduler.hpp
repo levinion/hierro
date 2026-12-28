@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -104,41 +105,6 @@ public:
   void wait_idle();
   void reset_swapchain();
 
-  struct DeferredAction {
-    struct Concept {
-      virtual ~Concept() = default;
-      virtual void run() = 0;
-    };
-
-    template<typename F>
-    struct Model final: Concept {
-      F fn;
-
-      explicit Model(F&& f) : fn(std::move(f)) {}
-
-      void run() override {
-        fn();
-      }
-    };
-
-    std::unique_ptr<Concept> ptr;
-
-    template<typename F>
-    explicit DeferredAction(F&& f) :
-      ptr(std::make_unique<Model<std::decay_t<F>>>(std::forward<F>(f))) {}
-
-    DeferredAction(DeferredAction&&) noexcept = default;
-    DeferredAction& operator=(DeferredAction&&) noexcept = default;
-    DeferredAction(const DeferredAction&) = delete;
-    DeferredAction& operator=(const DeferredAction&) = delete;
-
-    void run() {
-      if (this->ptr) {
-        this->ptr->run();
-      }
-    }
-  };
-
   template<typename F>
   void defer_release(F&& fn) {
     // During recording, the resource can only be referenced by the command
@@ -149,7 +115,9 @@ public:
     const uint32_t slot = this->recording_ || this->last_submitted_frame_ < 0
       ? this->frame_index_
       : static_cast<uint32_t>(this->last_submitted_frame_);
-    this->deferred_deletions_[slot].emplace_back(std::forward<F>(fn));
+    this->deferred_deletions_[slot].emplace_back(
+      MoveOnlyFunction<void()>(std::forward<F>(fn))
+    );
   }
 
   void flush_frame_deletions(uint32_t slot);
@@ -193,6 +161,18 @@ private:
     std::span<const vk::SemaphoreSubmitInfo> wait_semaphores,
     std::span<const vk::SemaphoreSubmitInfo> signal_semaphores
   );
+  hierro::Status ensure_usable() const;
+  hierro::StatusOr<uint64_t> reset_fence_and_submit(
+    std::string_view failure_message,
+    std::span<const vk::SemaphoreSubmitInfo> wait_semaphores,
+    std::span<const vk::SemaphoreSubmitInfo> signal_semaphores,
+    std::vector<std::unique_ptr<BufferInternal>>& retired_stagings
+  );
+  hierro::Status wait_submitted_frame(
+    uint64_t serial,
+    std::string_view what,
+    bool collect_timeline_releases
+  );
   void drain_timeline_releases();
   hierro::Status begin_frame(std::string_view what);
   hierro::Status present_frame(RenderGraph& graph);
@@ -233,7 +213,7 @@ private:
 
   std::vector<std::unique_ptr<BufferInternal>> transient_buffers_;
   std::vector<size_t> transient_offsets_;
-  std::array<std::vector<DeferredAction>, kMaxFramesInFlight> deferred_deletions_;
+  std::array<std::vector<MoveOnlyFunction<void()>>, kMaxFramesInFlight> deferred_deletions_;
 
   uint32_t occlusion_capacity_ = 0;
   std::vector<vk::raii::QueryPool> occlusion_pools_;

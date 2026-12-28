@@ -57,10 +57,12 @@ void FrameScheduler::flush_frame_deletions(uint32_t slot) {
   if (slot >= this->deferred_deletions_.size()) {
     return;
   }
-  std::vector<DeferredAction> pending;
+  std::vector<MoveOnlyFunction<void()>> pending;
   pending.swap(this->deferred_deletions_[slot]);
   for (auto& action : pending) {
-    action.run();
+    if (action) {
+      action();
+    }
   }
 }
 
@@ -161,6 +163,61 @@ hierro::StatusOr<uint64_t> FrameScheduler::submit_frame_commands(
   }
   this->note_submitted_serial(serial, slot);
   return serial;
+}
+
+hierro::StatusOr<uint64_t> FrameScheduler::reset_fence_and_submit(
+  std::string_view failure_message,
+  std::span<const vk::SemaphoreSubmitInfo> wait_semaphores,
+  std::span<const vk::SemaphoreSubmitInfo> signal_semaphores,
+  std::vector<std::unique_ptr<BufferInternal>>& retired_stagings
+) {
+  const auto reset_result =
+    this->gpu_->device->device.resetFences(*this->in_flight_fences_[this->frame_index_]);
+  if (reset_result != vk::Result::eSuccess) {
+    this->mark_unusable("failed to reset frame fence: " + vk::to_string(reset_result));
+    return hierro::DeviceError(this->unusable_reason_);
+  }
+  HIERRO_ASSIGN_OR_RETURN(
+    auto serial,
+    this->submit_frame_commands(
+      failure_message,
+      wait_semaphores,
+      signal_semaphores
+    )
+  );
+  if (!retired_stagings.empty()) {
+    this->defer_release_at(
+      serial,
+      [stagings = std::move(retired_stagings)]() mutable { stagings.clear(); }
+    );
+  }
+  this->recording_ = false;
+  this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
+  return serial;
+}
+
+hierro::Status FrameScheduler::wait_submitted_frame(
+  uint64_t serial,
+  std::string_view what,
+  bool collect_timeline_releases
+) {
+  auto wait_status =
+    this->gpu_->wait_for_fence(*this->in_flight_fences_[this->frame_index_], what);
+  if (!wait_status) {
+    this->mark_unusable(wait_status.error().message);
+    return std::unexpected(wait_status.error());
+  }
+  this->fallback_completed_serial_ = std::max(this->fallback_completed_serial_, serial);
+  if (collect_timeline_releases) {
+    (void)this->collect_released();
+  }
+  if (this->occlusion_capacity_ != 0) {
+    this->collect_occlusion_results(this->frame_index_);
+  }
+  if (this->gpu_timings_supported()) {
+    this->collect_gpu_timings(this->frame_index_);
+  }
+  return hierro::Ok();
 }
 
 void FrameScheduler::defer_release_at(uint64_t serial, MoveOnlyFunction<void()> action) {
@@ -319,6 +376,15 @@ hierro::Status FrameScheduler::init() {
 void FrameScheduler::mark_unusable(std::string_view reason) {
   this->unusable_ = true;
   this->unusable_reason_ = std::string(reason);
+}
+
+hierro::Status FrameScheduler::ensure_usable() const {
+  if (this->unusable_) {
+    return hierro::FailedPrecondition(
+      "renderer cannot continue after a failed frame: " + this->unusable_reason_
+    );
+  }
+  return hierro::Ok();
 }
 
 hierro::Status FrameScheduler::enable_occlusion_queries(uint32_t capacity) {
@@ -578,11 +644,7 @@ void FrameScheduler::collect_gpu_timings(uint32_t slot) {
 }
 
 hierro::Status FrameScheduler::begin_frame(std::string_view what) {
-  if (this->unusable_) {
-    return hierro::FailedPrecondition(
-      "renderer cannot continue after a failed frame: " + this->unusable_reason_
-    );
-  }
+  HIERRO_RETURN_IF_ERROR(this->ensure_usable());
   auto status = this->gpu_->wait_for_fence(*this->in_flight_fences_[this->frame_index_], what);
   if (!status) {
     this->mark_unusable(status.error().message);
@@ -716,11 +778,7 @@ hierro::Status FrameScheduler::set_present_mode(PresentMode mode, RenderGraph& g
 }
 
 hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
-  if (this->unusable_) {
-    return hierro::FailedPrecondition(
-      "renderer cannot continue after a failed frame: " + this->unusable_reason_
-    );
-  }
+  HIERRO_RETURN_IF_ERROR(this->ensure_usable());
   if (this->gpu_->is_headless()) {
     return hierro::FailedPrecondition(
       "present_frame() requires a windowed renderer; "
@@ -796,13 +854,6 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
     return std::unexpected(execute_status.error());
   }
 
-  auto reset_result =
-    this->gpu_->device->device.resetFences(*this->in_flight_fences_[this->frame_index_]);
-  if (reset_result != vk::Result::eSuccess) {
-    this->mark_unusable("failed to reset frame fence: " + vk::to_string(reset_result));
-    return hierro::DeviceError(this->unusable_reason_);
-  }
-
   const auto wait_info = vk::SemaphoreSubmitInfo()
                            .setSemaphore(*this->present_complete_semaphores_[this->frame_index_])
                            .setStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput);
@@ -812,20 +863,14 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
       .setStageMask(vk::PipelineStageFlagBits2::eBottomOfPipe);
   HIERRO_ASSIGN_OR_RETURN(
     auto serial,
-    this->submit_frame_commands(
+    this->reset_fence_and_submit(
       "failed to submit frame",
       std::span<const vk::SemaphoreSubmitInfo>(&wait_info, 1),
-      std::span<const vk::SemaphoreSubmitInfo>(&render_finished_info, 1)
+      std::span<const vk::SemaphoreSubmitInfo>(&render_finished_info, 1),
+      retired_stagings
     )
   );
-  if (!retired_stagings.empty()) {
-    this->defer_release_at(
-      serial,
-      [stagings = std::move(retired_stagings)]() mutable { stagings.clear(); }
-    );
-  }
-  this->recording_ = false;
-  this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
+  (void)serial;
   this->images_in_flight_[image_index] = *this->in_flight_fences_[this->frame_index_];
 
   auto present_info = vk::PresentInfoKHR()
@@ -856,11 +901,7 @@ hierro::Status FrameScheduler::present_frame(RenderGraph& graph) {
 }
 
 hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
-  if (this->unusable_) {
-    return hierro::FailedPrecondition(
-      "renderer cannot continue after a failed frame: " + this->unusable_reason_
-    );
-  }
+  HIERRO_RETURN_IF_ERROR(this->ensure_usable());
   if (this->command_buffers_.empty() || this->in_flight_fences_.empty()) {
     return hierro::NotInitialized("render_once: renderer not initialized");
   }
@@ -878,45 +919,23 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
   auto execute_status =
     RenderGraphInternal::get(graph).execute(command_buffer, nullptr, nullptr, pre_record);
   if (!execute_status) {
+    this->recording_ = false;
     return std::unexpected(execute_status.error());
-  }
-  auto reset_result =
-    this->gpu_->device->device.resetFences(*this->in_flight_fences_[this->frame_index_]);
-  if (reset_result != vk::Result::eSuccess) {
-    this->mark_unusable("failed to reset frame fence: " + vk::to_string(reset_result));
-    return hierro::DeviceError(this->unusable_reason_);
   }
   HIERRO_ASSIGN_OR_RETURN(
     auto serial,
-    this->submit_frame_commands(
+    this->reset_fence_and_submit(
       "failed to submit frame",
       std::span<const vk::SemaphoreSubmitInfo> {},
-      std::span<const vk::SemaphoreSubmitInfo> {}
+      std::span<const vk::SemaphoreSubmitInfo> {},
+      retired_stagings
     )
   );
-  if (!retired_stagings.empty()) {
-    this->defer_release_at(
-      serial,
-      [stagings = std::move(retired_stagings)]() mutable { stagings.clear(); }
-    );
-  }
-  this->recording_ = false;
-  this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
-  auto wait_status =
-    this->gpu_->wait_for_fence(*this->in_flight_fences_[this->frame_index_], "render_once: submit");
-  if (!wait_status) {
-    this->mark_unusable(wait_status.error().message);
-    return std::unexpected(wait_status.error());
-  }
-  this->fallback_completed_serial_ = std::max(this->fallback_completed_serial_, serial);
   // Headless rendering waits on the submission fence immediately; publish
   // query availability one frame earlier so RenderExtract can consume it.
-  if (this->occlusion_capacity_ != 0) {
-    this->collect_occlusion_results(this->frame_index_);
-  }
-  if (this->gpu_timings_supported()) {
-    this->collect_gpu_timings(this->frame_index_);
-  }
+  HIERRO_RETURN_IF_ERROR(
+    this->wait_submitted_frame(serial, "render_once: submit", false)
+  );
   this->frame_index_ = (this->frame_index_ + 1) % kMaxFramesInFlight;
   return hierro::Ok();
 }
@@ -926,11 +945,7 @@ hierro::Status FrameScheduler::render_frame_to_external(
   const ExternalRenderTarget& target,
   const ExternalRenderSync& sync
 ) {
-  if (this->unusable_) {
-    return hierro::FailedPrecondition(
-      "renderer cannot continue after a failed frame: " + this->unusable_reason_
-    );
-  }
+  HIERRO_RETURN_IF_ERROR(this->ensure_usable());
   if (
     !target.image || !target.image_view || target.format == vk::Format::eUndefined
     || target.extent.width == 0 || target.extent.height == 0
@@ -993,48 +1008,22 @@ hierro::Status FrameScheduler::render_frame_to_external(
     return std::unexpected(execute_status.error());
   }
 
-  auto reset_result =
-    this->gpu_->device->device.resetFences(*this->in_flight_fences_[this->frame_index_]);
-  if (reset_result != vk::Result::eSuccess) {
-    this->mark_unusable("failed to reset frame fence: " + vk::to_string(reset_result));
-    return hierro::DeviceError(this->unusable_reason_);
-  }
   HIERRO_ASSIGN_OR_RETURN(
     auto serial,
-    this->submit_frame_commands(
+    this->reset_fence_and_submit(
       "failed to submit external frame",
       sync.wait_semaphores,
-      sync.signal_semaphores
+      sync.signal_semaphores,
+      retired_stagings
     )
   );
-  if (!retired_stagings.empty()) {
-    this->defer_release_at(
-      serial,
-      [stagings = std::move(retired_stagings)]() mutable { stagings.clear(); }
-    );
-  }
   if (sync.out_submit_serial != nullptr) {
     *sync.out_submit_serial = serial;
   }
-  this->recording_ = false;
-  this->last_submitted_frame_ = static_cast<int>(this->frame_index_);
   if (sync.wait_idle) {
-    auto wait_status = this->gpu_->wait_for_fence(
-      *this->in_flight_fences_[this->frame_index_],
-      "render_frame_to_external: submit"
+    HIERRO_RETURN_IF_ERROR(
+      this->wait_submitted_frame(serial, "render_frame_to_external: submit", true)
     );
-    if (!wait_status) {
-      this->mark_unusable(wait_status.error().message);
-      return std::unexpected(wait_status.error());
-    }
-    this->fallback_completed_serial_ = std::max(this->fallback_completed_serial_, serial);
-    (void)this->collect_released();
-    if (this->occlusion_capacity_ != 0) {
-      this->collect_occlusion_results(this->frame_index_);
-    }
-    if (this->gpu_timings_supported()) {
-      this->collect_gpu_timings(this->frame_index_);
-    }
   }
   this->frame_index_ = (this->frame_index_ + 1) % kMaxFramesInFlight;
   return hierro::Ok();
