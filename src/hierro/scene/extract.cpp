@@ -83,17 +83,48 @@ resolve_environment_map(entt::registry& registry, ResourceManager& resources, en
   return result;
 }
 
-hierro::Status
-extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio) {
-  const bool has_transform_tracker =
-    registry.ctx().contains<std::unique_ptr<ChangeTracker<Transform>>>();
-  const auto missing_global_transforms = registry.view<Transform>(entt::exclude<GlobalTransform>);
-  if (
-    !has_transform_tracker || missing_global_transforms.begin() != missing_global_transforms.end()
-  ) {
-    update_world_transforms(registry);
-  }
+namespace {
 
+struct PrimaryCameraInfo {
+  entt::entity entity = entt::null;
+  RenderLayers layers {};
+};
+
+bool is_entity_visible(const entt::registry& registry, entt::entity entity) {
+  if (const auto* inherited = registry.try_get<InheritedVisibility>(entity); inherited) {
+    return inherited->visible;
+  }
+  if (const auto* visibility = registry.try_get<Visibility>(entity); visibility) {
+    return *visibility != Visibility::Hidden;
+  }
+  return true;
+}
+
+hierro::StatusOr<SampledImage> resolve_material_texture(
+  const Assets<TextureAsset>* texture_assets,
+  ResourceManager& resources,
+  Handle<TextureAsset> handle
+) {
+  if (!handle.valid()) {
+    return SampledImage {};
+  }
+  const auto* asset = texture_assets ? texture_assets->get(handle) : nullptr;
+  const auto texture_handle = asset ? asset->handle : TextureHandle {};
+  if (!texture_handle.valid()) {
+    return SampledImage {};
+  }
+  auto* texture = resources.get(texture_handle);
+  if (!texture) {
+    return SampledImage {};
+  }
+  HIERRO_ASSIGN_OR_RETURN(auto handles, texture->handles());
+  return SampledImage { handles.texture, handles.sampler };
+}
+
+hierro::StatusOr<PrimaryCameraInfo> extract_frame_views(
+  entt::registry& registry,
+  float aspect_ratio
+) {
   std::optional<entt::entity> primary_camera;
   int32_t primary_order = 0;
   for (auto entity : registry.view<const Camera>()) {
@@ -164,24 +195,13 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   auto primary_camera_frame = *primary_frame;
   registry.ctx().insert_or_assign<FrameCamera>(std::move(primary_camera_frame));
   registry.ctx().insert_or_assign<FrameViews>(std::move(frame_views));
+  return PrimaryCameraInfo { camera_entity, primary_layers };
+}
 
-  registry.ctx().insert_or_assign<FrameEnvironmentMap>(
-    resolve_environment_map(registry, resources, camera_entity)
-  );
-
-  const auto entity_visible = [&](entt::entity entity) {
-    if (const auto* inherited = registry.try_get<InheritedVisibility>(entity); inherited) {
-      return inherited->visible;
-    }
-    if (const auto* visibility = registry.try_get<Visibility>(entity); visibility) {
-      return *visibility != Visibility::Hidden;
-    }
-    return true;
-  };
-
+FrameLights extract_frame_lights(entt::registry& registry) {
   FrameLights frame_lights;
   for (auto entity : registry.view<const DirectionalLight>()) {
-    if (!entity_visible(entity)) {
+    if (!is_entity_visible(registry, entity)) {
       continue;
     }
     const auto& light = registry.get<DirectionalLight>(entity);
@@ -203,7 +223,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   }
   frame_lights.local_lights.reserve(FrameLights::kMaxLocalLights);
   for (auto entity : registry.view<const GlobalTransform, const PointLight>()) {
-    if (!entity_visible(entity)) {
+    if (!is_entity_visible(registry, entity)) {
       continue;
     }
     if (frame_lights.local_lights.size() >= FrameLights::kMaxLocalLights) {
@@ -222,7 +242,7 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     );
   }
   for (auto entity : registry.view<const GlobalTransform, const SpotLight>()) {
-    if (!entity_visible(entity)) {
+    if (!is_entity_visible(registry, entity)) {
       continue;
     }
     if (frame_lights.local_lights.size() >= FrameLights::kMaxLocalLights) {
@@ -248,37 +268,88 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
       }
     );
   }
-  registry.ctx().insert_or_assign<FrameLights>(std::move(frame_lights));
+  return frame_lights;
+}
 
+hierro::StatusOr<DrawItem> build_draw_item(
+  const entt::registry& registry,
+  ResourceManager& resources,
+  const Assets<StandardMaterial>* materials,
+  const Assets<TextureAsset>* texture_assets,
+  entt::entity entity,
+  const GlobalTransform& world,
+  const MeshRenderer& renderer,
+  MeshHandle mesh_handle,
+  Geometry& mesh
+) {
+  DrawItem item;
+  item.model = world.matrix;
+  item.normal_matrix = glm::transpose(glm::inverse(item.model));
+  item.mesh = mesh.address();
+  item.mesh_handle = mesh_handle;
+  if (const auto* skinned = registry.try_get<SkinnedMesh>(entity); skinned) {
+    item.joint_matrices = skinned->joint_matrices;
+  }
+  item.entity_id = static_cast<uint32_t>(entt::to_integral(entity));
+  HIERRO_ASSIGN_OR_RETURN(item.local_bounds, resources.mesh_bounds(mesh_handle));
+  item.world_sphere_center =
+    glm::vec3(item.model * glm::vec4(item.local_bounds.sphere_center, 1.f));
+  const float max_scale = std::max(
+    { glm::length(glm::vec3(item.model[0])),
+      glm::length(glm::vec3(item.model[1])),
+      glm::length(glm::vec3(item.model[2])) }
+  );
+  item.world_sphere_radius = item.local_bounds.sphere_radius * max_scale;
+
+  const StandardMaterial fallback {};
+  const StandardMaterial* material = materials ? materials->get(renderer.material) : nullptr;
+  const auto& resolved = material ? *material : fallback;
+  item.base_color = resolved.base_color;
+  item.metallic = resolved.metallic;
+  item.roughness = resolved.roughness;
+  item.emissive = resolved.emissive;
+  if (const auto* tint = registry.try_get<MaterialTint>(entity); tint) {
+    item.color_tint = tint->color_tint;
+    item.emissive_add = tint->emissive_add;
+  }
+  HIERRO_ASSIGN_OR_RETURN(
+    item.albedo,
+    resolve_material_texture(texture_assets, resources, resolved.albedo_texture)
+  );
+  HIERRO_ASSIGN_OR_RETURN(
+    item.metallic_roughness,
+    resolve_material_texture(texture_assets, resources, resolved.metallic_roughness_texture)
+  );
+  HIERRO_ASSIGN_OR_RETURN(
+    item.normal_map,
+    resolve_material_texture(texture_assets, resources, resolved.normal_texture)
+  );
+  item.normal_scale = resolved.normal_scale;
+  item.alpha_cutoff = resolved.alpha_cutoff;
+  item.alpha_mode = resolved.alpha_mode;
+  if (item.alpha_mode == AlphaMode::Opaque && item.alpha_cutoff > 0.f) {
+    item.alpha_mode = AlphaMode::Mask;
+  }
+  if (const auto* layers = registry.try_get<RenderLayers>(entity); layers) {
+    item.layers = *layers;
+  }
+  return item;
+}
+
+hierro::StatusOr<FrameDraws> extract_frame_draws(
+  entt::registry& registry,
+  ResourceManager& resources,
+  RenderLayers primary_layers
+) {
   const auto* materials = registry.ctx().find<Assets<StandardMaterial>>();
   const auto* texture_assets = registry.ctx().find<Assets<TextureAsset>>();
-  const auto resolve_texture = [&](TextureHandle handle) -> hierro::StatusOr<SampledImage> {
-    if (!handle.valid()) {
-      return SampledImage {};
-    }
-    auto* texture = resources.get(handle);
-    if (!texture) {
-      return SampledImage {};
-    }
-    HIERRO_ASSIGN_OR_RETURN(auto handles, texture->handles());
-    return SampledImage { handles.texture, handles.sampler };
-  };
-  const auto resolve_material_texture =
-    [&](Handle<TextureAsset> handle) -> hierro::StatusOr<SampledImage> {
-    if (!handle.valid()) {
-      return SampledImage {};
-    }
-    const auto* asset = texture_assets ? texture_assets->get(handle) : nullptr;
-    return resolve_texture(asset ? asset->handle : TextureHandle {});
-  };
-
-  FrameDraws frame_draws;
   const auto* mesh_assets = registry.ctx().find<Assets<MeshAsset>>();
+  FrameDraws frame_draws;
   auto view = registry.view<const GlobalTransform, const MeshRenderer>();
   for (auto entity : view) {
     const auto& world = registry.get<GlobalTransform>(entity);
     const auto& renderer = registry.get<MeshRenderer>(entity);
-    if (!renderer.visible || !entity_visible(entity)) {
+    if (!renderer.visible || !is_entity_visible(registry, entity)) {
       continue;
     }
     const auto* mesh_asset = mesh_assets ? mesh_assets->get(renderer.mesh) : nullptr;
@@ -287,58 +358,29 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
     if (!mesh) {
       continue;
     }
-
-    DrawItem item;
-    item.model = world.matrix;
-    item.normal_matrix = glm::transpose(glm::inverse(item.model));
-    item.mesh = mesh->address();
-    item.mesh_handle = mesh_handle;
-    if (const auto* skinned = registry.try_get<SkinnedMesh>(entity); skinned) {
-      item.joint_matrices = skinned->joint_matrices;
-    }
-    item.entity_id = static_cast<uint32_t>(entt::to_integral(entity));
-    HIERRO_ASSIGN_OR_RETURN(item.local_bounds, resources.mesh_bounds(mesh_handle));
-    item.world_sphere_center =
-      glm::vec3(item.model * glm::vec4(item.local_bounds.sphere_center, 1.f));
-    const float max_scale = std::max(
-      { glm::length(glm::vec3(item.model[0])),
-        glm::length(glm::vec3(item.model[1])),
-        glm::length(glm::vec3(item.model[2])) }
-    );
-    item.world_sphere_radius = item.local_bounds.sphere_radius * max_scale;
-
-    const StandardMaterial fallback {};
-    const StandardMaterial* material = materials ? materials->get(renderer.material) : nullptr;
-    const auto& resolved = material ? *material : fallback;
-    item.base_color = resolved.base_color;
-    item.metallic = resolved.metallic;
-    item.roughness = resolved.roughness;
-    item.emissive = resolved.emissive;
-    if (const auto* tint = registry.try_get<MaterialTint>(entity); tint) {
-      item.color_tint = tint->color_tint;
-      item.emissive_add = tint->emissive_add;
-    }
-    HIERRO_ASSIGN_OR_RETURN(item.albedo, resolve_material_texture(resolved.albedo_texture));
     HIERRO_ASSIGN_OR_RETURN(
-      item.metallic_roughness,
-      resolve_material_texture(resolved.metallic_roughness_texture)
+      auto item,
+      build_draw_item(
+        registry,
+        resources,
+        materials,
+        texture_assets,
+        entity,
+        world,
+        renderer,
+        mesh_handle,
+        *mesh
+      )
     );
-    HIERRO_ASSIGN_OR_RETURN(item.normal_map, resolve_material_texture(resolved.normal_texture));
-    item.normal_scale = resolved.normal_scale;
-    item.alpha_cutoff = resolved.alpha_cutoff;
-    item.alpha_mode = resolved.alpha_mode;
-    if (item.alpha_mode == AlphaMode::Opaque && item.alpha_cutoff > 0.f) {
-      item.alpha_mode = AlphaMode::Mask;
-    }
-    if (const auto* layers = registry.try_get<RenderLayers>(entity); layers) {
-      item.layers = *layers;
-    }
     frame_draws.all_items.push_back(item);
     if (item.layers.intersects(primary_layers)) {
       frame_draws.items.push_back(std::move(item));
     }
   }
+  return frame_draws;
+}
 
+void commit_frame_draws(entt::registry& registry, FrameDraws frame_draws) {
   const size_t draw_count = frame_draws.items.size();
   const auto* previous = registry.ctx().find<FrameDraws>();
   const bool changed = !previous || previous->revision == 0u
@@ -354,6 +396,35 @@ extract_scene(entt::registry& registry, ResourceManager& resources, float aspect
   std::iota(visible.visible.begin(), visible.visible.end(), 0u);
   visible.occlusion_candidates = visible.visible;
   registry.ctx().insert_or_assign<VisibleDraws>(std::move(visible));
+}
+
+} // namespace
+
+hierro::Status
+extract_scene(entt::registry& registry, ResourceManager& resources, float aspect_ratio) {
+  const bool has_transform_tracker =
+    registry.ctx().contains<std::unique_ptr<ChangeTracker<Transform>>>();
+  const auto missing_global_transforms = registry.view<Transform>(entt::exclude<GlobalTransform>);
+  if (
+    !has_transform_tracker || missing_global_transforms.begin() != missing_global_transforms.end()
+  ) {
+    update_world_transforms(registry);
+  }
+
+  HIERRO_ASSIGN_OR_RETURN(
+    auto primary_camera,
+    extract_frame_views(registry, aspect_ratio)
+  );
+  registry.ctx().insert_or_assign<FrameEnvironmentMap>(
+    resolve_environment_map(registry, resources, primary_camera.entity)
+  );
+  FrameLights frame_lights = extract_frame_lights(registry);
+  registry.ctx().insert_or_assign<FrameLights>(std::move(frame_lights));
+  HIERRO_ASSIGN_OR_RETURN(
+    auto frame_draws,
+    extract_frame_draws(registry, resources, primary_camera.layers)
+  );
+  commit_frame_draws(registry, std::move(frame_draws));
   return hierro::Ok();
 }
 
