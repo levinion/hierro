@@ -1,13 +1,128 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/plugin_group.hpp"
+#include "hierro/core/topo_sort.hpp"
 #include <algorithm>
-#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 namespace hierro {
+namespace {
+  template<typename PendingPlugins>
+  hierro::Status expand_plugin_groups(
+    App& app,
+    PendingPlugins& plugins,
+    const std::optional<hierro::Error>& init_error
+  ) {
+    // Groups may append more plugins (including more groups) while expanding.
+    for (size_t i = 0; i < plugins.size(); ++i) {
+      auto* entry = &plugins[i];
+      if (entry->expanded || !entry->plugin || !entry->plugin->is_group()) {
+        continue;
+      }
+      entry->expanded = true;
+      auto* group = entry->plugin.get();
+      const auto status = group->build(app);
+      if (!status) {
+        return status;
+      }
+      if (init_error) {
+        return std::unexpected(*init_error);
+      }
+    }
+    return hierro::Ok();
+  }
+
+  template<typename PendingPlugins>
+  std::vector<size_t> collect_concrete_plugins(const PendingPlugins& plugins) {
+    std::vector<size_t> concrete;
+    concrete.reserve(plugins.size());
+    for (size_t i = 0; i < plugins.size(); ++i) {
+      if (plugins[i].plugin && !plugins[i].plugin->is_group()) {
+        concrete.push_back(i);
+      }
+    }
+    return concrete;
+  }
+
+  template<typename PendingPlugins>
+  hierro::StatusOr<std::vector<size_t>> plan_plugin_build_order(
+    const PendingPlugins& plugins,
+    const std::vector<size_t>& concrete
+  ) {
+    std::unordered_set<PluginId> concrete_ids;
+    concrete_ids.reserve(concrete.size());
+    std::unordered_map<PluginId, size_t> index_by_id;
+    index_by_id.reserve(concrete.size());
+    for (size_t i = 0; i < concrete.size(); ++i) {
+      const auto id = plugins[concrete[i]].id;
+      concrete_ids.insert(id);
+      index_by_id.emplace(id, i);
+    }
+
+    // Strong dependencies must name a registered concrete plugin.
+    for (size_t i = 0; i < concrete.size(); ++i) {
+      const auto& plugin = *plugins[concrete[i]].plugin;
+      for (const auto dependency : plugin.requires_plugins()) {
+        if (!concrete_ids.contains(dependency)) {
+          return std::unexpected(hierro::Error {
+            hierro::Code::FailedPrecondition,
+            "plugin '" + std::string(plugin.name()) + "' requires an unregistered plugin",
+          });
+        }
+      }
+    }
+
+    DirectedGraph graph(concrete.size());
+    for (size_t i = 0; i < concrete.size(); ++i) {
+      const auto& plugin = *plugins[concrete[i]].plugin;
+      for (const auto dependency : plugin.requires_plugins()) {
+        const auto found = index_by_id.find(dependency);
+        if (found != index_by_id.end()) {
+          graph.add_edge(found->second, i);
+        }
+      }
+      for (const auto dependency : plugin.after_plugins()) {
+        const auto found = index_by_id.find(dependency);
+        if (found != index_by_id.end()) {
+          graph.add_edge(found->second, i);
+        }
+      }
+    }
+
+    // Stable Kahn ordering: registration index breaks ties.
+    auto order = deterministic_topo_sort(concrete.size(), graph.outgoing, graph.indegree);
+    if (!order) {
+      return std::unexpected(hierro::Error {
+        hierro::Code::InvalidArgument,
+        "plugin dependency cycle detected",
+      });
+    }
+    return std::move(*order);
+  }
+
+  template<typename PendingPlugins>
+  hierro::Status build_plugins_in_order(
+    App& app,
+    PendingPlugins& plugins,
+    const std::vector<size_t>& concrete,
+    const std::vector<size_t>& order,
+    const std::optional<hierro::Error>& init_error
+  ) {
+    for (const auto index : order) {
+      auto* plugin = plugins[concrete[index]].plugin.get();
+      const auto status = plugin->build(app);
+      if (!status) {
+        return status;
+      }
+      if (init_error) {
+        return std::unexpected(*init_error);
+      }
+    }
+    return hierro::Ok();
+  }
+} // namespace
 
 App::App() {
   this->add_event<AppExit>();
@@ -67,30 +182,12 @@ hierro::Status App::finish() {
     return std::unexpected(*this->init_error_);
   };
 
-  // Groups may append more plugins (including more groups) while expanding.
-  for (size_t i = 0; i < this->plugins_.size(); ++i) {
-    PendingPlugin* entry = &this->plugins_[i];
-    if (entry->expanded || !entry->plugin || !entry->plugin->is_group()) {
-      continue;
-    }
-    entry->expanded = true;
-    Plugin* group = entry->plugin.get();
-    const auto status = group->build(*this);
-    if (!status) {
-      return fail(status.error());
-    }
-    if (this->init_error_) {
-      return fail(*this->init_error_);
-    }
+  const auto expand_status = expand_plugin_groups(*this, this->plugins_, this->init_error_);
+  if (!expand_status) {
+    return fail(expand_status.error());
   }
 
-  std::vector<size_t> concrete;
-  concrete.reserve(this->plugins_.size());
-  for (size_t i = 0; i < this->plugins_.size(); ++i) {
-    if (this->plugins_[i].plugin && !this->plugins_[i].plugin->is_group()) {
-      concrete.push_back(i);
-    }
-  }
+  const auto concrete = collect_concrete_plugins(this->plugins_);
   if (concrete.empty()) {
     const auto compile_status = this->schedule_.compile();
     if (!compile_status) {
@@ -100,99 +197,18 @@ hierro::Status App::finish() {
     return hierro::Ok();
   }
 
-  std::unordered_set<PluginId> concrete_ids;
-  concrete_ids.reserve(concrete.size());
-  std::unordered_map<PluginId, size_t> index_by_id;
-  index_by_id.reserve(concrete.size());
-  for (size_t i = 0; i < concrete.size(); ++i) {
-    const auto id = this->plugins_[concrete[i]].id;
-    concrete_ids.insert(id);
-    index_by_id.emplace(id, i);
-  }
-
-  // Strong dependencies must name a registered concrete plugin.
-  for (size_t i = 0; i < concrete.size(); ++i) {
-    const auto& plugin = *this->plugins_[concrete[i]].plugin;
-    for (const auto dependency : plugin.requires_plugins()) {
-      if (!concrete_ids.contains(dependency)) {
-        return fail(
-          hierro::Error {
-            hierro::Code::FailedPrecondition,
-            "plugin '" + std::string(plugin.name()) + "' requires an unregistered plugin",
-          }
-        );
-      }
-    }
-  }
-
-  std::vector<std::unordered_set<size_t>> outgoing(concrete.size());
-  std::vector<size_t> indegree(concrete.size(), 0);
-  const auto add_edge = [&](size_t from, size_t to) {
-    if (from == to) {
-      return;
-    }
-    if (outgoing[from].insert(to).second) {
-      ++indegree[to];
-    }
-  };
-  for (size_t i = 0; i < concrete.size(); ++i) {
-    const auto& plugin = *this->plugins_[concrete[i]].plugin;
-    for (const auto dependency : plugin.requires_plugins()) {
-      const auto found = index_by_id.find(dependency);
-      if (found != index_by_id.end()) {
-        add_edge(found->second, i);
-      }
-    }
-    for (const auto dependency : plugin.after_plugins()) {
-      const auto found = index_by_id.find(dependency);
-      if (found != index_by_id.end()) {
-        add_edge(found->second, i);
-      }
-    }
-  }
-
-  // Stable Kahn ordering: registration index breaks ties.
-  std::set<size_t> ready;
-  for (size_t i = 0; i < concrete.size(); ++i) {
-    if (indegree[i] == 0) {
-      ready.insert(i);
-    }
-  }
-  std::vector<size_t> order;
-  order.reserve(concrete.size());
-  while (!ready.empty()) {
-    const size_t current = *ready.begin();
-    ready.erase(ready.begin());
-    order.push_back(current);
-    for (const auto next : outgoing[current]) {
-      if (--indegree[next] == 0) {
-        ready.insert(next);
-      }
-    }
-  }
-  if (order.size() != concrete.size()) {
-    return fail(
-      hierro::Error {
-        hierro::Code::InvalidArgument,
-        "plugin dependency cycle detected",
-      }
-    );
+  auto order = plan_plugin_build_order(this->plugins_, concrete);
+  if (!order) {
+    return fail(order.error());
   }
 
   this->building_ = true;
-  for (const auto index : order) {
-    auto* plugin = this->plugins_[concrete[index]].plugin.get();
-    const auto status = plugin->build(*this);
-    if (!status) {
-      this->building_ = false;
-      return fail(status.error());
-    }
-    if (this->init_error_) {
-      this->building_ = false;
-      return fail(*this->init_error_);
-    }
-  }
+  const auto build_status =
+    build_plugins_in_order(*this, this->plugins_, concrete, *order, this->init_error_);
   this->building_ = false;
+  if (!build_status) {
+    return fail(build_status.error());
+  }
   const auto compile_status = this->schedule_.compile();
   if (!compile_status) {
     return fail(compile_status.error());

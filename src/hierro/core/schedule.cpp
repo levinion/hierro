@@ -1,8 +1,8 @@
 #include "hierro/core/schedule.hpp"
 #include "hierro/core/time.hpp"
+#include "hierro/core/topo_sort.hpp"
 #include <algorithm>
 #include <cmath>
-#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -10,6 +10,142 @@ namespace hierro {
 namespace {
   bool valid_stage(Stage stage) {
     return static_cast<size_t>(stage) < static_cast<size_t>(Stage::Count);
+  }
+
+  template<typename SetsMap>
+  hierro::Status validate_set_hierarchy(const SetsMap& sets) {
+    std::unordered_map<SystemSetId, uint8_t> visit_state;
+    const auto visit_set = [&](auto&& self, SystemSetId set) -> bool {
+      auto& state = visit_state[set];
+      if (state == 1) {
+        return false;
+      }
+      if (state == 2) {
+        return true;
+      }
+      state = 1;
+      if (const auto found = sets.find(set); found != sets.end()) {
+        for (const auto parent : found->second.parent_sets) {
+          if (!self(self, parent)) {
+            return false;
+          }
+        }
+      }
+      state = 2;
+      return true;
+    };
+    for (const auto& [set, config] : sets) {
+      (void)config;
+      if (!visit_set(visit_set, set)) {
+        return hierro::InvalidArgument("system set hierarchy cycle detected");
+      }
+    }
+    return hierro::Ok();
+  }
+
+  template<typename Nodes>
+  void build_set_members(
+    const Nodes& nodes,
+    const std::unordered_map<SystemSetId, std::vector<SystemSetId>>& set_parents,
+    std::vector<std::vector<SystemSetId>>& effective_sets,
+    std::unordered_map<SystemSetId, std::vector<size_t>>& set_members
+  ) {
+    const size_t count = nodes.size();
+    effective_sets.assign(count, {});
+    set_members.clear();
+    const auto collect_set_closure =
+      [&](const std::vector<SystemSetId>& direct_sets) -> std::vector<SystemSetId> {
+      std::vector<SystemSetId> effective;
+      std::unordered_set<SystemSetId> seen;
+      std::vector<SystemSetId> stack;
+      for (const auto set : direct_sets) {
+        stack.push_back(set);
+      }
+      while (!stack.empty()) {
+        const auto set = stack.back();
+        stack.pop_back();
+        if (!seen.insert(set).second) {
+          continue;
+        }
+        effective.push_back(set);
+        if (const auto found = set_parents.find(set); found != set_parents.end()) {
+          for (const auto parent : found->second) {
+            stack.push_back(parent);
+          }
+        }
+      }
+      return effective;
+    };
+    for (size_t i = 0; i < count; ++i) {
+      effective_sets[i] = collect_set_closure(nodes[i].sets);
+      for (const auto set : effective_sets[i]) {
+        set_members[set].push_back(i);
+      }
+    }
+  }
+
+  template<typename Nodes, typename SetsMap>
+  DirectedGraph build_dependency_graph(
+    const Nodes& nodes,
+    const std::unordered_map<SystemSetId, std::vector<size_t>>& set_members,
+    const SetsMap* sets
+  ) {
+    const size_t count = nodes.size();
+    DirectedGraph graph(count);
+    for (size_t i = 0; i < count; ++i) {
+      const auto& node = nodes[i];
+      for (const auto target : node.before_nodes) {
+        if (target < count) {
+          graph.add_edge(i, target);
+        }
+      }
+      for (const auto target : node.after_nodes) {
+        if (target < count) {
+          graph.add_edge(target, i);
+        }
+      }
+      for (const auto set : node.before_sets) {
+        if (const auto found = set_members.find(set); found != set_members.end()) {
+          for (const auto other : found->second) {
+            graph.add_edge(i, other);
+          }
+        }
+      }
+      for (const auto set : node.after_sets) {
+        if (const auto found = set_members.find(set); found != set_members.end()) {
+          for (const auto other : found->second) {
+            graph.add_edge(other, i);
+          }
+        }
+      }
+    }
+    if (sets) {
+      for (const auto& [set, config] : *sets) {
+        const auto members = set_members.find(set);
+        if (members == set_members.end()) {
+          continue;
+        }
+        for (const auto other_set : config.before) {
+          if (const auto others = set_members.find(other_set); others != set_members.end()) {
+            for (const auto member : members->second) {
+              for (const auto other : others->second) {
+                graph.add_edge(member, other);
+              }
+            }
+          }
+        }
+        for (const auto other_set : config.after) {
+          if (const auto others = set_members.find(other_set); others != set_members.end()) {
+            for (const auto member : members->second) {
+              for (const auto other : others->second) {
+                graph.add_edge(other, member);
+              }
+            }
+          }
+        }
+      }
+    }
+    return graph;
   }
 } // namespace
 
@@ -43,169 +179,36 @@ hierro::Status Schedule::compile_schedule(ScheduleId id) {
   auto* nodes = storage_it != this->schedules_.end() ? &storage_it->second.systems : nullptr;
   auto* compiled = storage_it != this->schedules_.end() ? &storage_it->second.compiled : nullptr;
   const size_t count = nodes ? nodes->size() : 0;
+  const auto* sets = sets_it != this->sets_.end() ? &sets_it->second : nullptr;
 
+  if (sets) {
+    HIERRO_RETURN_IF_ERROR(validate_set_hierarchy(*sets));
+  }
   std::unordered_map<SystemSetId, std::vector<SystemSetId>> set_parents;
-  if (sets_it != this->sets_.end()) {
-    for (const auto& [set, config] : sets_it->second) {
+  if (sets) {
+    for (const auto& [set, config] : *sets) {
       if (!config.parent_sets.empty()) {
         set_parents[set] = config.parent_sets;
       }
     }
   }
 
-  std::unordered_map<SystemSetId, uint8_t> visit_state;
-  const auto visit_set = [&](auto&& self, SystemSetId set) -> bool {
-    auto& state = visit_state[set];
-    if (state == 1) {
-      return false;
-    }
-    if (state == 2) {
-      return true;
-    }
-    state = 1;
-    if (const auto found = set_parents.find(set); found != set_parents.end()) {
-      for (const auto parent : found->second) {
-        if (!self(self, parent)) {
-          return false;
-        }
-      }
-    }
-    state = 2;
-    return true;
-  };
-  if (sets_it != this->sets_.end()) {
-    for (const auto& [set, config] : sets_it->second) {
-      if (!visit_set(visit_set, set)) {
-        return hierro::InvalidArgument("system set hierarchy cycle detected");
-      }
-    }
-  }
-
-  const auto collect_set_closure =
-    [&](const std::vector<SystemSetId>& direct_sets) -> std::vector<SystemSetId> {
-    std::vector<SystemSetId> effective;
-    std::unordered_set<SystemSetId> seen;
-    std::vector<SystemSetId> stack;
-    for (const auto set : direct_sets) {
-      stack.push_back(set);
-    }
-    while (!stack.empty()) {
-      const auto set = stack.back();
-      stack.pop_back();
-      if (!seen.insert(set).second) {
-        continue;
-      }
-      effective.push_back(set);
-      if (const auto found = set_parents.find(set); found != set_parents.end()) {
-        for (const auto parent : found->second) {
-          stack.push_back(parent);
-        }
-      }
-    }
-    return effective;
-  };
-
-  std::vector<std::vector<SystemSetId>> effective_sets(count);
+  std::vector<std::vector<SystemSetId>> effective_sets;
   std::unordered_map<SystemSetId, std::vector<size_t>> set_members;
-  for (size_t i = 0; i < count; ++i) {
-    effective_sets[i] = collect_set_closure((*nodes)[i].sets);
-    for (const auto set : effective_sets[i]) {
-      set_members[set].push_back(i);
-    }
+  if (nodes) {
+    build_set_members(*nodes, set_parents, effective_sets, set_members);
   }
 
-  std::vector<std::unordered_set<size_t>> outgoing(count);
-  std::vector<size_t> indegree(count, 0);
-  const auto add_edge = [&](size_t from, size_t to) {
-    if (from == to) {
-      return;
-    }
-    if (outgoing[from].insert(to).second) {
-      ++indegree[to];
-    }
-  };
-
-  for (size_t i = 0; i < count; ++i) {
-    const auto& node = (*nodes)[i];
-    for (const auto target : node.before_nodes) {
-      if (target < count) {
-        add_edge(i, target);
-      }
-    }
-    for (const auto target : node.after_nodes) {
-      if (target < count) {
-        add_edge(target, i);
-      }
-    }
-    for (const auto set : node.before_sets) {
-      if (const auto found = set_members.find(set); found != set_members.end()) {
-        for (const auto other : found->second) {
-          add_edge(i, other);
-        }
-      }
-    }
-    for (const auto set : node.after_sets) {
-      if (const auto found = set_members.find(set); found != set_members.end()) {
-        for (const auto other : found->second) {
-          add_edge(other, i);
-        }
-      }
-    }
+  DirectedGraph graph(count);
+  if (nodes) {
+    graph = build_dependency_graph(*nodes, set_members, sets);
   }
-
-  // SystemSet configuration edges for this schedule.
-  if (sets_it != this->sets_.end()) {
-    for (const auto& [set, config] : sets_it->second) {
-      const auto members = set_members.find(set);
-      if (members == set_members.end()) {
-        continue;
-      }
-      for (const auto other_set : config.before) {
-        if (const auto others = set_members.find(other_set); others != set_members.end()) {
-          for (const auto member : members->second) {
-            for (const auto other : others->second) {
-              add_edge(member, other);
-            }
-          }
-        }
-      }
-      for (const auto other_set : config.after) {
-        if (const auto others = set_members.find(other_set); others != set_members.end()) {
-          for (const auto member : members->second) {
-            for (const auto other : others->second) {
-              add_edge(other, member);
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // Deterministic Kahn ordering: registration index breaks ties so unconstrained
-  // systems execute in exact registration order.
-  std::set<size_t> ready;
-  for (size_t i = 0; i < count; ++i) {
-    if (indegree[i] == 0) {
-      ready.insert(i);
-    }
-  }
-  std::vector<size_t> order;
-  order.reserve(count);
-  while (!ready.empty()) {
-    const size_t current = *ready.begin();
-    ready.erase(ready.begin());
-    order.push_back(current);
-    for (const auto next : outgoing[current]) {
-      if (--indegree[next] == 0) {
-        ready.insert(next);
-      }
-    }
-  }
-  if (order.size() != count) {
+  auto order = deterministic_topo_sort(count, graph.outgoing, graph.indegree);
+  if (!order) {
     return hierro::InvalidArgument("system dependency cycle detected");
   }
   if (compiled) {
-    compiled->order = std::move(order);
+    compiled->order = std::move(*order);
     compiled->effective_sets = std::move(effective_sets);
     compiled->valid = true;
   }
