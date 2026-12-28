@@ -511,6 +511,255 @@ hierro::Status TransferManager::upload_buffer_to_image(
   );
 }
 
+namespace {
+
+struct CubemapFaceCopy {
+  vk::DeviceSize offset = 0;
+  uint32_t level = 0;
+  uint32_t face = 0;
+  uint32_t extent = 0;
+  std::span<const uint8_t> data;
+};
+
+struct CubemapUploadPlan {
+  std::vector<CubemapFaceCopy> copies;
+  vk::DeviceSize total_size = 0;
+};
+
+uint32_t cubemap_mip_extent(uint32_t face_size, uint32_t level) {
+  return std::max(1u, face_size >> level);
+}
+
+std::span<const uint8_t> cubemap_face_data(
+  std::span<const std::span<const uint8_t>> mip_face_data,
+  uint32_t level,
+  uint32_t face
+) {
+  const size_t index = size_t(level) * 6u + face;
+  return index < mip_face_data.size() ? mip_face_data[index] : std::span<const uint8_t> {};
+}
+
+bool cubemap_has_upload_data(
+  std::span<const std::span<const uint8_t>> mip_face_data,
+  uint32_t mip_levels
+) {
+  for (uint32_t level = 0; level < mip_levels; ++level) {
+    for (uint32_t face = 0; face < 6u; ++face) {
+      if (!cubemap_face_data(mip_face_data, level, face).empty()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+hierro::StatusOr<CubemapUploadPlan> plan_cubemap_upload(
+  uint32_t face_size,
+  uint32_t mip_levels,
+  uint32_t texel_bytes,
+  std::span<const std::span<const uint8_t>> mip_face_data
+) {
+  uint32_t max_mips = 1;
+  for (uint32_t size = face_size; size > 1; size >>= 1) {
+    ++max_mips;
+  }
+  if (mip_levels > max_mips) {
+    return hierro::InvalidArgument(
+      "upload_cubemap_image: too many mip levels for face size"
+    );
+  }
+  const size_t expected_slots = size_t(mip_levels) * 6u;
+  if (mip_face_data.size() > expected_slots) {
+    return hierro::InvalidArgument(
+      "upload_cubemap_image: mip_face_data has more than mip_levels * 6 entries"
+    );
+  }
+
+  CubemapUploadPlan plan;
+  plan.copies.reserve(mip_face_data.size());
+  const auto max_size = std::numeric_limits<vk::DeviceSize>::max();
+  for (uint32_t level = 0; level < mip_levels; ++level) {
+    const uint32_t extent = cubemap_mip_extent(face_size, level);
+    HIERRO_ASSIGN_OR_RETURN(
+      auto expected_size,
+      texture_data::data_size(extent, extent, texel_bytes)
+    );
+    for (uint32_t face = 0; face < 6u; ++face) {
+      const auto data = cubemap_face_data(mip_face_data, level, face);
+      if (data.empty()) {
+        continue;
+      }
+      if (data.size() != expected_size) {
+        return hierro::InvalidArgument(
+          "upload_cubemap_image: face data size does not match its mip dimensions"
+        );
+      }
+      if (plan.total_size > max_size - 3u) {
+        return hierro::ResourceExhausted("upload_cubemap_image: staging size overflow");
+      }
+      const vk::DeviceSize aligned = (plan.total_size + 3u) & ~vk::DeviceSize(3u);
+      if (data.size() > max_size - aligned) {
+        return hierro::ResourceExhausted("upload_cubemap_image: staging size overflow");
+      }
+      plan.copies.push_back(CubemapFaceCopy { aligned, level, face, extent, data });
+      plan.total_size = aligned + vk::DeviceSize(data.size());
+    }
+  }
+  return plan;
+}
+
+void blit_missing_cubemap_mips(
+  vk::raii::CommandBuffer& command_buffer,
+  vk::Image image,
+  vk::ImageSubresourceRange full_range,
+  uint32_t face_size,
+  uint32_t mip_levels,
+  std::span<const std::span<const uint8_t>> mip_face_data,
+  bool linear_blit
+) {
+  if (!cubemap_has_upload_data(mip_face_data, mip_levels)) {
+    return;
+  }
+  for (uint32_t level = 1; level < mip_levels; ++level) {
+    bool has_missing_face = false;
+    for (uint32_t face = 0; face < 6u; ++face) {
+      if (cubemap_face_data(mip_face_data, level, face).empty()) {
+        has_missing_face = true;
+        break;
+      }
+    }
+    if (!has_missing_face) {
+      continue;
+    }
+    emit_image_barrier(
+      command_buffer,
+      make_image_barrier(
+        image,
+        full_range,
+        vk::ImageLayout::eGeneral,
+        vk::ImageLayout::eGeneral,
+        vk::PipelineStageFlagBits2::eTransfer,
+        vk::AccessFlagBits2::eTransferWrite,
+        vk::PipelineStageFlagBits2::eTransfer,
+        vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eTransferWrite
+      )
+    );
+    const uint32_t previous_extent = cubemap_mip_extent(face_size, level - 1);
+    const uint32_t current_extent = cubemap_mip_extent(face_size, level);
+    for (uint32_t face = 0; face < 6u; ++face) {
+      if (!cubemap_face_data(mip_face_data, level, face).empty()) {
+        continue;
+      }
+      vk::ArrayWrapper1D<vk::Offset3D, 2> src_offsets, dst_offsets;
+      src_offsets[0] = vk::Offset3D(0, 0, 0);
+      src_offsets[1] = vk::Offset3D(
+        static_cast<int32_t>(previous_extent),
+        static_cast<int32_t>(previous_extent),
+        1
+      );
+      dst_offsets[0] = vk::Offset3D(0, 0, 0);
+      dst_offsets[1] = vk::Offset3D(
+        static_cast<int32_t>(current_extent),
+        static_cast<int32_t>(current_extent),
+        1
+      );
+      vk::ImageBlit blit = { {}, src_offsets, {}, dst_offsets };
+      blit.srcSubresource =
+        vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, level - 1, face, 1);
+      blit.dstSubresource =
+        vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, level, face, 1);
+      command_buffer.blitImage(
+        image,
+        vk::ImageLayout::eGeneral,
+        image,
+        vk::ImageLayout::eGeneral,
+        { blit },
+        linear_blit ? vk::Filter::eLinear : vk::Filter::eNearest
+      );
+    }
+  }
+}
+
+void record_cubemap_upload(
+  vk::raii::CommandBuffer& command_buffer,
+  vk::Image image,
+  vk::Buffer staging_buffer,
+  uint32_t face_size,
+  uint32_t mip_levels,
+  std::span<const std::span<const uint8_t>> mip_face_data,
+  const CubemapUploadPlan& plan,
+  bool linear_blit
+) {
+  const auto full_range =
+    vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 6);
+  const auto initialize = make_image_barrier(
+    image,
+    full_range,
+    vk::ImageLayout::eUndefined,
+    vk::ImageLayout::eGeneral,
+    vk::PipelineStageFlagBits2::eTopOfPipe,
+    {},
+    vk::PipelineStageFlagBits2::eTransfer,
+    vk::AccessFlagBits2::eTransferWrite
+  );
+  emit_image_barrier(command_buffer, initialize);
+
+  const vk::ClearColorValue clear {};
+  const std::array<vk::ImageSubresourceRange, 1> full_ranges { full_range };
+  command_buffer.clearColorImage(
+    image,
+    vk::ImageLayout::eGeneral,
+    clear,
+    full_ranges
+  );
+
+  std::vector<vk::BufferImageCopy> regions;
+  regions.reserve(plan.copies.size());
+  for (const auto& copy : plan.copies) {
+    regions.push_back(make_buffer_image_copy(
+      copy.offset,
+      copy.level,
+      copy.face,
+      vk::Offset3D(0, 0, 0),
+      vk::Extent3D(copy.extent, copy.extent, 1)
+    ));
+  }
+  if (!regions.empty()) {
+    command_buffer.copyBufferToImage(
+      staging_buffer,
+      image,
+      vk::ImageLayout::eGeneral,
+      regions
+    );
+  }
+
+  if (!plan.copies.empty()) {
+    blit_missing_cubemap_mips(
+      command_buffer,
+      image,
+      full_range,
+      face_size,
+      mip_levels,
+      mip_face_data,
+      linear_blit
+    );
+  }
+
+  const auto release = make_image_barrier(
+    image,
+    full_range,
+    vk::ImageLayout::eGeneral,
+    vk::ImageLayout::eShaderReadOnlyOptimal,
+    vk::PipelineStageFlagBits2::eTransfer,
+    vk::AccessFlagBits2::eTransferWrite,
+    vk::PipelineStageFlagBits2::eAllCommands,
+    vk::AccessFlagBits2::eShaderRead
+  );
+  emit_image_barrier(command_buffer, release);
+}
+
+} // namespace
+
 hierro::Status TransferManager::upload_cubemap_image(
   vk::Image image,
   uint32_t face_size,
@@ -525,73 +774,18 @@ hierro::Status TransferManager::upload_cubemap_image(
   if (!texel_bytes) {
     return hierro::InvalidArgument("upload_cubemap_image: unsupported format");
   }
-
-  uint32_t max_mips = 1;
-  for (uint32_t size = face_size; size > 1; size >>= 1) {
-    ++max_mips;
-  }
-  if (mip_levels > max_mips) {
-    return hierro::InvalidArgument("upload_cubemap_image: too many mip levels for face size");
-  }
-  const size_t expected_slots = size_t(mip_levels) * 6u;
-  if (mip_face_data.size() > expected_slots) {
-    return hierro::InvalidArgument(
-      "upload_cubemap_image: mip_face_data has more than mip_levels * 6 entries"
-    );
-  }
-
-  const auto mip_extent = [face_size](uint32_t level) {
-    return std::max(1u, face_size >> level);
-  };
-  const auto face_data = [&](uint32_t level, uint32_t face) -> std::span<const uint8_t> {
-    const size_t index = size_t(level) * 6u + face;
-    return index < mip_face_data.size() ? mip_face_data[index] : std::span<const uint8_t> {};
-  };
-
-  struct Copy {
-    vk::DeviceSize offset = 0;
-    uint32_t level = 0;
-    uint32_t face = 0;
-    uint32_t extent = 0;
-    std::span<const uint8_t> data;
-  };
-
-  std::vector<Copy> copies;
-  copies.reserve(mip_face_data.size());
-  vk::DeviceSize total_size = 0;
-  const auto max_size = std::numeric_limits<vk::DeviceSize>::max();
-  for (uint32_t level = 0; level < mip_levels; ++level) {
-    const uint32_t extent = mip_extent(level);
-    HIERRO_ASSIGN_OR_RETURN(
-      auto expected_size,
-      texture_data::data_size(extent, extent, *texel_bytes)
-    );
-    for (uint32_t face = 0; face < 6u; ++face) {
-      const auto data = face_data(level, face);
-      if (data.empty()) {
-        continue;
-      }
-      if (data.size() != expected_size) {
-        return hierro::InvalidArgument(
-          "upload_cubemap_image: face data size does not match its mip dimensions"
-        );
-      }
-      if (total_size > max_size - 3u) {
-        return hierro::ResourceExhausted("upload_cubemap_image: staging size overflow");
-      }
-      const vk::DeviceSize aligned = (total_size + 3u) & ~vk::DeviceSize(3u);
-      if (data.size() > max_size - aligned) {
-        return hierro::ResourceExhausted("upload_cubemap_image: staging size overflow");
-      }
-      copies.push_back(Copy { aligned, level, face, extent, data });
-      total_size = aligned + vk::DeviceSize(data.size());
-    }
-  }
+  HIERRO_ASSIGN_OR_RETURN(
+    auto plan,
+    plan_cubemap_upload(face_size, mip_levels, *texel_bytes, mip_face_data)
+  );
 
   StagingBuffer staging;
-  if (total_size > 0) {
-    HIERRO_ASSIGN_OR_RETURN(staging, this->staging_buffer(total_size, StagingPurpose::eUpload));
-    for (const auto& copy : copies) {
+  if (plan.total_size > 0) {
+    HIERRO_ASSIGN_OR_RETURN(
+      staging,
+      this->staging_buffer(plan.total_size, StagingPurpose::eUpload)
+    );
+    for (const auto& copy : plan.copies) {
       HIERRO_RETURN_IF_ERROR(
         staging.buffer->write(copy.offset, copy.data.data(), copy.data.size())
       );
@@ -605,130 +799,22 @@ hierro::Status TransferManager::upload_cubemap_image(
 
   return this->gpu_->submit_immediate(
     [&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
-      const auto full_range =
-        vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, mip_levels, 0, 6);
-      const auto initialize = make_image_barrier(
+      const vk::Buffer staging_buffer =
+        staging.buffer ? staging.buffer->buffer : vk::Buffer {};
+      record_cubemap_upload(
+        command_buffer,
         image,
-        full_range,
-        vk::ImageLayout::eUndefined,
-        vk::ImageLayout::eGeneral,
-        vk::PipelineStageFlagBits2::eTopOfPipe,
-        {},
-        vk::PipelineStageFlagBits2::eTransfer,
-        vk::AccessFlagBits2::eTransferWrite
+        staging_buffer,
+        face_size,
+        mip_levels,
+        mip_face_data,
+        plan,
+        linear_blit
       );
-      emit_image_barrier(command_buffer, initialize);
-
-      const vk::ClearColorValue clear {};
-      const std::array<vk::ImageSubresourceRange, 1> full_ranges { full_range };
-      command_buffer.clearColorImage(
-        image,
-        vk::ImageLayout::eGeneral,
-        clear,
-        full_ranges
-      );
-
-      std::vector<vk::BufferImageCopy> regions;
-      regions.reserve(copies.size());
-      for (const auto& copy : copies) {
-        regions.push_back(make_buffer_image_copy(
-          copy.offset,
-          copy.level,
-          copy.face,
-          vk::Offset3D(0, 0, 0),
-          vk::Extent3D(copy.extent, copy.extent, 1)
-        ));
-      }
-      if (!regions.empty()) {
-        command_buffer.copyBufferToImage(
-          staging.buffer->buffer,
-          image,
-          vk::ImageLayout::eGeneral,
-          regions
-        );
-      }
-
-      const auto generation_barrier = [&]() {
-        emit_image_barrier(
-          command_buffer,
-          make_image_barrier(
-            image,
-            full_range,
-            vk::ImageLayout::eGeneral,
-            vk::ImageLayout::eGeneral,
-            vk::PipelineStageFlagBits2::eTransfer,
-            vk::AccessFlagBits2::eTransferWrite,
-            vk::PipelineStageFlagBits2::eTransfer,
-            vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eTransferWrite
-          )
-        );
-      };
-
-      if (!copies.empty()) {
-        for (uint32_t level = 1; level < mip_levels; ++level) {
-          bool has_missing_face = false;
-          for (uint32_t face = 0; face < 6u; ++face) {
-            if (face_data(level, face).empty()) {
-              has_missing_face = true;
-              break;
-            }
-          }
-          if (!has_missing_face) {
-            continue;
-          }
-          generation_barrier();
-          const uint32_t previous_extent = mip_extent(level - 1);
-          const uint32_t current_extent = mip_extent(level);
-          for (uint32_t face = 0; face < 6u; ++face) {
-            if (!face_data(level, face).empty()) {
-              continue;
-            }
-            vk::ArrayWrapper1D<vk::Offset3D, 2> src_offsets, dst_offsets;
-            src_offsets[0] = vk::Offset3D(0, 0, 0);
-            src_offsets[1] = vk::Offset3D(
-              static_cast<int32_t>(previous_extent),
-              static_cast<int32_t>(previous_extent),
-              1
-            );
-            dst_offsets[0] = vk::Offset3D(0, 0, 0);
-            dst_offsets[1] = vk::Offset3D(
-              static_cast<int32_t>(current_extent),
-              static_cast<int32_t>(current_extent),
-              1
-            );
-            vk::ImageBlit blit = { {}, src_offsets, {}, dst_offsets };
-            blit.srcSubresource =
-              vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, level - 1, face, 1);
-            blit.dstSubresource =
-              vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, level, face, 1);
-            command_buffer.blitImage(
-              image,
-              vk::ImageLayout::eGeneral,
-              image,
-              vk::ImageLayout::eGeneral,
-              { blit },
-              linear_blit ? vk::Filter::eLinear : vk::Filter::eNearest
-            );
-          }
-        }
-      }
-
-      const auto release = make_image_barrier(
-        image,
-        full_range,
-        vk::ImageLayout::eGeneral,
-        vk::ImageLayout::eShaderReadOnlyOptimal,
-        vk::PipelineStageFlagBits2::eTransfer,
-        vk::AccessFlagBits2::eTransferWrite,
-        vk::PipelineStageFlagBits2::eAllCommands,
-        vk::AccessFlagBits2::eShaderRead
-      );
-      emit_image_barrier(command_buffer, release);
       return hierro::Ok();
     }
   );
 }
-
 hierro::Status TransferManager::update_texture(Texture& texture, vk::Buffer staging_buffer) {
   HIERRO_RETURN_IF_ERROR(this->flush_pending_uploads());
   HIERRO_RETURN_IF_ERROR(validate_texture_region_update(texture, "update_texture"));
@@ -1053,7 +1139,10 @@ TransferManager::upload_textures(std::span<const TextureUpload> uploads, RenderG
   return hierro::Ok();
 }
 
-hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
+
+namespace {
+
+hierro::Status validate_mesh_data(const MeshData& parsed) {
   if (parsed.vertices.empty() || parsed.indices.empty()) {
     return hierro::InvalidArgument("create_geometry: vertices and indices must be non-empty");
   }
@@ -1076,38 +1165,125 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
   ) {
     return hierro::ResourceExhausted("create_geometry: skin buffer size overflows VkDeviceSize");
   }
+  return hierro::Ok();
+}
 
+MeshBounds compute_mesh_bounds(std::span<const Vertex> vertices) {
   MeshBounds bounds;
-  bounds.aabb_min = parsed.vertices.front().pos;
-  bounds.aabb_max = parsed.vertices.front().pos;
-  for (const auto& vertex : parsed.vertices) {
+  bounds.aabb_min = vertices.front().pos;
+  bounds.aabb_max = vertices.front().pos;
+  for (const auto& vertex : vertices) {
     bounds.aabb_min = glm::min(bounds.aabb_min, vertex.pos);
     bounds.aabb_max = glm::max(bounds.aabb_max, vertex.pos);
   }
   bounds.sphere_center = (bounds.aabb_min + bounds.aabb_max) * 0.5f;
   float radius_sq = 0.f;
-  for (const auto& vertex : parsed.vertices) {
+  for (const auto& vertex : vertices) {
     const glm::vec3 offset = vertex.pos - bounds.sphere_center;
     radius_sq = std::max(radius_sq, glm::dot(offset, offset));
   }
   bounds.sphere_radius = std::sqrt(radius_sq);
   bounds.valid = true;
+  return bounds;
+}
 
+struct GeometryStagingLayout {
+  vk::DeviceSize vertex_size = 0;
+  vk::DeviceSize index_offset = 0;
+  vk::DeviceSize index_size = 0;
+  vk::DeviceSize skin_offset = 0;
+  vk::DeviceSize skin_size = 0;
+  vk::DeviceSize total_size = 0;
+};
+
+hierro::StatusOr<GeometryStagingLayout> compute_geometry_staging_layout(
+  const MeshData& parsed
+) {
   const vk::DeviceSize vertex_size = vk::DeviceSize(sizeof(Vertex)) * parsed.vertices.size();
   const vk::DeviceSize index_size = vk::DeviceSize(sizeof(uint32_t)) * parsed.indices.size();
-  const vk::DeviceSize skin_size = vk::DeviceSize(sizeof(SkinVertex)) * parsed.skin_weights.size();
+  const vk::DeviceSize skin_size =
+    vk::DeviceSize(sizeof(SkinVertex)) * parsed.skin_weights.size();
   if (vertex_size > std::numeric_limits<vk::DeviceSize>::max() - 15) {
-    return hierro::ResourceExhausted("create_geometry: aligned vertex size overflows VkDeviceSize");
+    return hierro::ResourceExhausted(
+      "create_geometry: aligned vertex size overflows VkDeviceSize"
+    );
   }
   const vk::DeviceSize index_offset = (vertex_size + 3) & ~vk::DeviceSize(3);
   if (index_offset > std::numeric_limits<vk::DeviceSize>::max() - index_size - 15) {
-    return hierro::ResourceExhausted("create_geometry: staging buffer size overflows VkDeviceSize");
+    return hierro::ResourceExhausted(
+      "create_geometry: staging buffer size overflows VkDeviceSize"
+    );
   }
   const vk::DeviceSize skin_offset = (index_offset + index_size + 15) & ~vk::DeviceSize(15);
   if (skin_offset > std::numeric_limits<vk::DeviceSize>::max() - skin_size) {
-    return hierro::ResourceExhausted("create_geometry: staging buffer size overflows VkDeviceSize");
+    return hierro::ResourceExhausted(
+      "create_geometry: staging buffer size overflows VkDeviceSize"
+    );
   }
-  const vk::DeviceSize staging_size = skin_offset + skin_size;
+  return GeometryStagingLayout {
+    vertex_size,
+    index_offset,
+    index_size,
+    skin_offset,
+    skin_size,
+    skin_offset + skin_size,
+  };
+}
+
+void record_geometry_upload(
+  vk::raii::CommandBuffer& command_buffer,
+  vk::Buffer staging_buffer,
+  const GeometryStagingLayout& layout,
+  vk::Buffer vertex_buffer,
+  vk::Buffer index_buffer,
+  vk::Buffer skin_weights_buffer,
+  bool ray_query_enabled
+) {
+  command_buffer.copyBuffer(
+    staging_buffer,
+    vertex_buffer,
+    vk::BufferCopy().setSrcOffset(0).setDstOffset(0).setSize(layout.vertex_size)
+  );
+  command_buffer.copyBuffer(
+    staging_buffer,
+    index_buffer,
+    vk::BufferCopy()
+      .setSrcOffset(layout.index_offset)
+      .setDstOffset(0)
+      .setSize(layout.index_size)
+  );
+  if (skin_weights_buffer) {
+    command_buffer.copyBuffer(
+      staging_buffer,
+      skin_weights_buffer,
+      vk::BufferCopy()
+        .setSrcOffset(layout.skin_offset)
+        .setDstOffset(0)
+        .setSize(layout.skin_size)
+    );
+  }
+
+  vk::PipelineStageFlags2 dst_stages =
+    vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader;
+  vk::AccessFlags2 dst_access = vk::AccessFlagBits2::eShaderRead;
+  if (ray_query_enabled) {
+    dst_stages |= vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR;
+    dst_access |= vk::AccessFlagBits2::eAccelerationStructureReadKHR;
+  }
+  const auto uploaded = vk::MemoryBarrier2()
+                          .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                          .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                          .setDstStageMask(dst_stages)
+                          .setDstAccessMask(dst_access);
+  command_buffer.pipelineBarrier2(vk::DependencyInfo().setMemoryBarriers(uploaded));
+}
+
+} // namespace
+
+hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
+  HIERRO_RETURN_IF_ERROR(validate_mesh_data(parsed));
+  const MeshBounds bounds = compute_mesh_bounds(parsed.vertices);
+  HIERRO_ASSIGN_OR_RETURN(auto layout, compute_geometry_staging_layout(parsed));
 
   vk::BufferUsageFlags usage =
     vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
@@ -1119,13 +1295,19 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
     auto staging,
     BufferInternal::init(
       *this->gpu_,
-      vk::BufferCreateInfo().setSize(staging_size).setUsage(vk::BufferUsageFlagBits::eTransferSrc)
+      vk::BufferCreateInfo()
+        .setSize(layout.total_size)
+        .setUsage(vk::BufferUsageFlagBits::eTransferSrc)
     )
   );
-  HIERRO_RETURN_IF_ERROR(staging->write(parsed.vertices.data(), vertex_size));
-  HIERRO_RETURN_IF_ERROR(staging->write(index_offset, parsed.indices.data(), index_size));
-  if (skin_size > 0) {
-    HIERRO_RETURN_IF_ERROR(staging->write(skin_offset, parsed.skin_weights.data(), skin_size));
+  HIERRO_RETURN_IF_ERROR(staging->write(parsed.vertices.data(), layout.vertex_size));
+  HIERRO_RETURN_IF_ERROR(
+    staging->write(layout.index_offset, parsed.indices.data(), layout.index_size)
+  );
+  if (layout.skin_size > 0) {
+    HIERRO_RETURN_IF_ERROR(
+      staging->write(layout.skin_offset, parsed.skin_weights.data(), layout.skin_size)
+    );
   }
 
   HIERRO_ASSIGN_OR_RETURN(
@@ -1133,7 +1315,7 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
     BufferInternal::init_device_local(
       *this->gpu_,
       vk::BufferCreateInfo()
-        .setSize(vertex_size)
+        .setSize(layout.vertex_size)
         .setUsage(usage | vk::BufferUsageFlagBits::eTransferDst)
     )
   );
@@ -1142,56 +1324,36 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
     BufferInternal::init_device_local(
       *this->gpu_,
       vk::BufferCreateInfo()
-        .setSize(index_size)
+        .setSize(layout.index_size)
         .setUsage(usage | vk::BufferUsageFlagBits::eTransferDst)
     )
   );
   std::unique_ptr<BufferInternal> skin_weights_buffer;
-  if (skin_size > 0) {
+  if (layout.skin_size > 0) {
     HIERRO_ASSIGN_OR_RETURN(
       skin_weights_buffer,
       BufferInternal::init_device_local(
         *this->gpu_,
-        vk::BufferCreateInfo().setSize(skin_size).setUsage(
+        vk::BufferCreateInfo().setSize(layout.skin_size).setUsage(
           usage | vk::BufferUsageFlagBits::eTransferDst
         )
       )
     );
   }
+  const vk::Buffer skin_buffer =
+    skin_weights_buffer ? skin_weights_buffer->buffer : vk::Buffer {};
 
   HIERRO_RETURN_IF_ERROR(
     this->gpu_->submit_immediate([&](vk::raii::CommandBuffer& command_buffer) -> hierro::Status {
-      command_buffer.copyBuffer(
+      record_geometry_upload(
+        command_buffer,
         staging->buffer,
+        layout,
         vertex_buffer->buffer,
-        vk::BufferCopy().setSrcOffset(0).setDstOffset(0).setSize(vertex_size)
-      );
-      command_buffer.copyBuffer(
-        staging->buffer,
         index_buffer->buffer,
-        vk::BufferCopy().setSrcOffset(index_offset).setDstOffset(0).setSize(index_size)
+        skin_buffer,
+        this->gpu_->device->ray_query_enabled
       );
-      if (skin_weights_buffer) {
-        command_buffer.copyBuffer(
-          staging->buffer,
-          skin_weights_buffer->buffer,
-          vk::BufferCopy().setSrcOffset(skin_offset).setDstOffset(0).setSize(skin_size)
-        );
-      }
-
-      vk::PipelineStageFlags2 dst_stages =
-        vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader;
-      vk::AccessFlags2 dst_access = vk::AccessFlagBits2::eShaderRead;
-      if (this->gpu_->device->ray_query_enabled) {
-        dst_stages |= vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR;
-        dst_access |= vk::AccessFlagBits2::eAccelerationStructureReadKHR;
-      }
-      const auto uploaded = vk::MemoryBarrier2()
-                              .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
-                              .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
-                              .setDstStageMask(dst_stages)
-                              .setDstAccessMask(dst_access);
-      command_buffer.pipelineBarrier2(vk::DependencyInfo().setMemoryBarriers(uploaded));
       return hierro::Ok();
     })
   );
