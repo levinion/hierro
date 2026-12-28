@@ -6,33 +6,28 @@
 
 namespace hierro {
 
-WindowPlugin::WindowPlugin(WindowConfig config) : config_(std::move(config)) {}
-
-std::string_view WindowPlugin::name() const {
-  return "window";
-}
-
-hierro::Status WindowPlugin::build(App& app) {
-  HIERRO_ASSIGN_OR_RETURN(auto window, Window::create(this->config_));
-  this->last_extent_ = window.extent();
-  auto provider = window.surface_provider();
-  app.insert_resource<Window>(std::move(window));
-  app.insert_resource<std::shared_ptr<SurfaceProvider>>(std::move(provider));
-  auto* world_ptr = &app.world();
-  auto& clipboard = app.world().ensure_resource<Clipboard>();
-  clipboard.get_text = [world_ptr] {
-    auto* window = world_ptr->try_resource<Window>();
+namespace {
+  std::string read_window_clipboard(World* world) {
+    auto* window = world->try_resource<Window>();
     return window ? window->clipboard_text() : std::string {};
-  };
-  clipboard.set_text = [world_ptr](std::string_view text) {
-    if (auto* window = world_ptr->try_resource<Window>(); window) {
+  }
+
+  void write_window_clipboard(World* world, std::string_view text) {
+    if (auto* window = world->try_resource<Window>(); window) {
       window->set_clipboard_text(text);
     }
-  };
-  app.add_event<WindowResized>();
-  app.world().ensure_resource<Events<FileDropEvent>>();
+  }
 
-  app.add_system(Stage::First, [this](World& world) -> hierro::Status {
+  void install_window_clipboard(World& world) {
+    auto* world_ptr = &world;
+    auto& clipboard = world.ensure_resource<Clipboard>();
+    clipboard.get_text = [world_ptr] { return read_window_clipboard(world_ptr); };
+    clipboard.set_text = [world_ptr](std::string_view text) {
+      write_window_clipboard(world_ptr, text);
+    };
+  }
+
+  hierro::Status sync_window_events(World& world, Extent2D& last_extent) {
     auto* window = world.try_resource<Window>();
     if (!window) {
       return hierro::Ok();
@@ -44,8 +39,8 @@ hierro::Status WindowPlugin::build(App& app) {
       return hierro::Ok();
     }
     const auto extent = window->extent();
-    if (extent != this->last_extent_) {
-      this->last_extent_ = extent;
+    if (extent != last_extent) {
+      last_extent = extent;
       if (auto* events = world.try_resource<Events<WindowResized>>()) {
         events->send(WindowResized { extent.width, extent.height });
       }
@@ -84,8 +79,9 @@ hierro::Status WindowPlugin::build(App& app) {
       }
     }
     return hierro::Ok();
-  });
-  app.add_system(Stage::Update, [](World& world) {
+  }
+
+  void poll_window_gamepads(World& world) {
     auto* window = world.try_resource<Window>();
     auto* input = world.try_resource<Input>();
     if (!window || !input) {
@@ -103,14 +99,37 @@ hierro::Status WindowPlugin::build(App& app) {
       }
       current = std::move(next);
     }
-  });
-  app.add_system(Stage::PostUpdate, [](World& world) {
+  }
+
+  void apply_window_cursor_lock(World& world) {
     auto* window = world.try_resource<Window>();
     auto* options = world.try_resource<CursorOptions>();
     if (window && options) {
       window->set_cursor_locked(options->locked);
     }
+  }
+} // namespace
+
+WindowPlugin::WindowPlugin(WindowConfig config) : config_(std::move(config)) {}
+
+std::string_view WindowPlugin::name() const {
+  return "window";
+}
+
+hierro::Status WindowPlugin::build(App& app) {
+  HIERRO_ASSIGN_OR_RETURN(auto window, Window::create(this->config_));
+  this->last_extent_ = window.extent();
+  auto provider = window.surface_provider();
+  app.insert_resource<Window>(std::move(window));
+  app.insert_resource<std::shared_ptr<SurfaceProvider>>(std::move(provider));
+  install_window_clipboard(app.world());
+  app.add_event<WindowResized>();
+  app.world().ensure_resource<Events<FileDropEvent>>();
+  app.add_system(Stage::First, [this](World& world) -> hierro::Status {
+    return sync_window_events(world, this->last_extent_);
   });
+  app.add_system(Stage::Update, poll_window_gamepads);
+  app.add_system(Stage::PostUpdate, apply_window_cursor_lock);
   return hierro::Ok();
 }
 
