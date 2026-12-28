@@ -1,9 +1,13 @@
 #include "hierro/core.hpp"
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "check.hpp"
@@ -622,6 +626,148 @@ hierro::Status run_entity_mut_facade() {
   return hierro::Ok();
 }
 
+hierro::Status run_entity_ref() {
+  hierro::World world;
+  const auto entity = world.spawn(FacadePosition { 4 }, FacadeVelocity { 6 });
+  const hierro::World& const_world = world;
+
+  const hierro::EntityRef ref = const_world.entity(entity);
+  test::check(ref.id() == entity, "const World::entity returns an EntityRef for the entity");
+  test::check(ref.valid(), "EntityRef::valid reports live entities");
+  test::check(static_cast<bool>(ref), "EntityRef converts to true when valid");
+  test::check(ref.has<FacadePosition>(), "EntityRef::has checks components");
+  test::check(
+    ref.has<FacadePosition, FacadeVelocity>(),
+    "EntityRef::has checks several components"
+  );
+  test::check(!ref.has<int>(), "EntityRef::has rejects missing components");
+  test::check(ref.get<FacadePosition>().x == 4, "EntityRef::get reads components");
+  const FacadePosition* const_position = ref.try_get<FacadePosition>();
+  test::check(
+    const_position != nullptr && const_position->x == 4,
+    "EntityRef::try_get reads components"
+  );
+  test::check(
+    ref.try_get<int>() == nullptr,
+    "EntityRef::try_get is null for missing components"
+  );
+
+  bool if_ref_resolved = false;
+  if (auto live_ref = const_world.entity(entity)) {
+    if_ref_resolved =
+      live_ref.id() == entity && live_ref.get<FacadePosition>().x == 4
+      && live_ref.has<FacadeVelocity>();
+  }
+  test::check(
+    if_ref_resolved,
+    "EntityRef supports if (auto ref = const_world.entity(entity))"
+  );
+
+  hierro::EntityRef converted = world.entity(entity);
+  test::check(
+    converted.valid() && converted.get<FacadePosition>().x == 4,
+    "EntityMut implicitly converts to EntityRef"
+  );
+  test::check(
+    static_cast<bool>(world.entity(entity)),
+    "EntityMut converts explicitly to bool"
+  );
+
+  hierro::EntityMut default_mut;
+  test::check(!static_cast<bool>(default_mut), "default EntityMut converts to false");
+  hierro::EntityRef default_ref;
+  test::check(!default_ref.valid(), "default EntityRef is invalid");
+  test::check(!static_cast<bool>(default_ref), "default EntityRef converts to false");
+  test::check(!default_ref.has<FacadePosition>(), "default EntityRef::has is false");
+  test::check(
+    default_ref.try_get<FacadePosition>() == nullptr,
+    "default EntityRef::try_get is null"
+  );
+
+  world.despawn(entity);
+  test::check(!ref.valid(), "EntityRef::valid rejects despawned entities");
+  test::check(!static_cast<bool>(ref), "EntityRef converts to false after despawn");
+  test::check(!ref.has<FacadePosition>(), "EntityRef::has is false for despawned entities");
+  test::check(
+    ref.try_get<FacadePosition>() == nullptr,
+    "EntityRef::try_get is null for despawned entities"
+  );
+  bool dead_if_ref_resolved = false;
+  if (auto dead_ref = const_world.entity(entity)) {
+    dead_if_ref_resolved = true;
+  }
+  test::check(
+    !dead_if_ref_resolved,
+    "if (auto ref = const_world.entity(entity)) is false after despawn"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_entity_ids() {
+  hierro::World world;
+  const auto entity = world.spawn();
+  const auto id = hierro::entity_to_id(entity);
+  test::check(
+    hierro::entity_from_id(id) == entity,
+    "entity_to_id/entity_from_id round-trip a live entity"
+  );
+
+  const auto null_id = hierro::entity_to_id(entt::null);
+  test::check(
+    hierro::entity_from_id(null_id) == entt::null,
+    "entity_to_id/entity_from_id round-trip entt::null"
+  );
+  const auto null_entity = entt::entity(entt::null);
+  test::check(
+    entt::to_integral(hierro::entity_from_id(null_id)) == entt::to_integral(null_entity),
+    "entity_from_id preserves the exact entt::null representation"
+  );
+  test::check(id != null_id, "a live entity id differs from entt::null");
+  return hierro::Ok();
+}
+
+hierro::Status run_read_to_string() {
+  const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  const auto base = std::filesystem::temp_directory_path();
+  const auto text_path = base / ("hierro_read_to_string_" + unique + ".txt");
+  const auto empty_path = base / ("hierro_read_to_string_empty_" + unique + ".txt");
+  const auto missing_path = base / ("hierro_read_to_string_missing_" + unique + ".txt");
+
+  std::string payload = "line one\n\r\nembedded";
+  payload.push_back('\0');
+  payload += "nul\n";
+  bool written = false;
+  {
+    std::ofstream text(text_path, std::ios::binary | std::ios::trunc);
+    text.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    std::ofstream empty(empty_path, std::ios::binary | std::ios::trunc);
+    written = static_cast<bool>(text) && static_cast<bool>(empty);
+  }
+  test::check(written, "read_to_string fixtures were written");
+
+  const auto contents = hierro::read_to_string(text_path);
+  test::check(
+    contents.has_value() && *contents == payload,
+    "read_to_string reads a file's bytes verbatim"
+  );
+  const auto empty_contents = hierro::read_to_string(empty_path);
+  test::check(
+    empty_contents.has_value() && empty_contents->empty(),
+    "read_to_string accepts an empty file"
+  );
+  const auto missing_contents = hierro::read_to_string(missing_path);
+  test::check(
+    !missing_contents && missing_contents.error().code == hierro::Code::IoError,
+    "read_to_string returns IoError for a missing file"
+  );
+
+  std::error_code remove_error;
+  std::filesystem::remove(text_path, remove_error);
+  std::filesystem::remove(empty_path, remove_error);
+  std::filesystem::remove(missing_path, remove_error);
+  return hierro::Ok();
+}
+
 hierro::Status run_easing_curve() {
   const auto linear = hierro::EasingCurve::linear();
   test::check(approx(linear.sample(0.f), 0.f), "EasingCurve::linear starts at zero");
@@ -822,6 +968,9 @@ int suite_core_qol() {
   EXIT_IF_ERROR(run_observers());
   EXIT_IF_ERROR(run_world_facade());
   EXIT_IF_ERROR(run_entity_mut_facade());
+  HIERRO_EXIT_IF_ERROR(run_entity_ref());
+  HIERRO_EXIT_IF_ERROR(run_entity_ids());
+  HIERRO_EXIT_IF_ERROR(run_read_to_string());
   EXIT_IF_ERROR(run_easing_curve());
   return 0;
 }

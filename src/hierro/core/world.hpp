@@ -22,6 +22,7 @@ namespace hierro {
 
 class World;
 class EntityMut;
+class EntityRef;
 class ChildBuilder;
 
 template<typename Component, typename Required>
@@ -66,6 +67,7 @@ public:
   }
 
   EntityMut entity(entt::entity entity);
+  EntityRef entity(entt::entity entity) const;
   EntityMut spawn_empty();
 
   entt::entity spawn() {
@@ -441,6 +443,10 @@ public:
     return this->world_ != nullptr && this->world_->valid(this->entity_);
   }
 
+  explicit operator bool() const {
+    return this->valid();
+  }
+
   template<typename... Components>
   bool has() const {
     return this->valid() && this->world_->has<Components...>(this->entity_);
@@ -520,7 +526,52 @@ public:
   }
 
 private:
+  friend class EntityRef;
+
   World* world_ = nullptr;
+  entt::entity entity_ = entt::null;
+};
+
+// Lightweight, non-owning read-only entity view. It only stores a const World
+// pointer and an entity id, so read-only code can inspect entities without
+// mutable access.
+class EntityRef {
+public:
+  EntityRef() = default;
+
+  EntityRef(const World* world, entt::entity entity) : world_(world), entity_(entity) {}
+
+  EntityRef(const EntityMut& entity) : world_(entity.world_), entity_(entity.entity_) {}
+
+  entt::entity id() const {
+    return this->entity_;
+  }
+
+  bool valid() const {
+    return this->world_ != nullptr && this->world_->valid(this->entity_);
+  }
+
+  explicit operator bool() const {
+    return this->valid();
+  }
+
+  template<typename... Components>
+  bool has() const {
+    return this->valid() && this->world_->has<Components...>(this->entity_);
+  }
+
+  template<typename T>
+  const T& get() const {
+    return this->world_->get<T>(this->entity_);
+  }
+
+  template<typename T>
+  const T* try_get() const {
+    return this->valid() ? this->world_->try_get<T>(this->entity_) : nullptr;
+  }
+
+private:
+  const World* world_ = nullptr;
   entt::entity entity_ = entt::null;
 };
 
@@ -568,6 +619,10 @@ inline EntityMut World::entity(entt::entity entity) {
   return EntityMut(this, entity);
 }
 
+inline EntityRef World::entity(entt::entity entity) const {
+  return EntityRef(this, entity);
+}
+
 inline EntityMut World::spawn_empty() {
   return EntityMut(this, this->spawn());
 }
@@ -579,6 +634,17 @@ EntityMut& EntityMut::with_children(Fn&& fn) {
     std::invoke(std::forward<Fn>(fn), parent);
   }
   return *this;
+}
+
+// Crosses script/IPC boundaries as a plain integer. The full integral
+// representation (including EnTT's version bits) is preserved, so entt::null
+// round-trips unchanged.
+inline uint64_t entity_to_id(entt::entity entity) {
+  return static_cast<uint64_t>(entt::to_integral(entity));
+}
+
+inline entt::entity entity_from_id(uint64_t id) {
+  return static_cast<entt::entity>(id);
 }
 
 } // namespace hierro
