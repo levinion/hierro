@@ -77,6 +77,7 @@ hierro::Status run_debug_ui_tree() {
     bool drag_changed = false;
     int choice = 0;
     bool combo_changed = false;
+    int temp_choice = 0;
   } state;
 
   panels.add_panel(
@@ -104,6 +105,9 @@ hierro::Status run_debug_ui_tree() {
       if (ui.combo("Choice", state.choice, items)) {
         state.combo_changed = true;
       }
+      const std::vector<std::string> temp_labels { "Temp A", "Temp B" };
+      const std::array<std::string_view, 2> temp_items { temp_labels[0], temp_labels[1] };
+      ui.combo("TempChoice", state.temp_choice, temp_items);
       ui.push_id("section");
       if (ui.collapsing_header("Section", false)) {
         ui.text("Inside Section");
@@ -254,14 +258,32 @@ hierro::Status run_debug_ui_tree() {
   }
 
   tick();
+  auto temp_combo = find_text_rect(world, "TempChoice");
+  if (temp_combo) {
+    click_at(center_of(*temp_combo));
+    tick();
+    auto temp_b = find_text_rect(world, "Temp B");
+    if (temp_b) {
+      click_at(center_of(*temp_b));
+    }
+    test::check(state.temp_choice == 1, "combo keeps copied temporary item labels alive");
+  }
+
+  tick();
   const size_t before_section = world.registry().view<hierro::UiNode>().size();
   auto section = find_text_rect(world, "Section");
   if (section) {
     click_at(center_of(*section));
   }
+  const auto inside_section = find_text_rect(world, "Inside Section");
   test::check(
-    find_text_rect(world, "Inside Section").has_value(),
+    inside_section.has_value(),
     "collapsing header opens and lays out its body"
+  );
+  const auto hello = find_text_rect(world, "Hello");
+  test::check(
+    inside_section && hello && inside_section->x == hello->x + 12,
+    "open collapsing header indents its body"
   );
   auto section_open = find_text_rect(world, "Section");
   if (section_open) {
