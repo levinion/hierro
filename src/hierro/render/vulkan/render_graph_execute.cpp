@@ -17,37 +17,22 @@
 
 namespace hierro {
 
-hierro::Status RenderGraph::Impl::execute(
-  vk::raii::CommandBuffer& cb,
-  Image* swapchain_image,
-  const RenderGraphExternalTarget* external,
-  const std::function<hierro::Status(vk::CommandBuffer)>& pre_record,
-  const std::function<hierro::Status(vk::CommandBuffer)>& post_record
+namespace {
+
+hierro::Status reconcile_render_targets(
+  RenderGraph::Impl& self,
+  hierro::Extent2D render_ext
 ) {
-  const hierro::Extent2D display_ext =
-    external ? external->extent : this->renderer_->get_extent();
-  const hierro::Extent2D render_ext =
-    this->render_extent_ ? *this->render_extent_ : display_ext;
-  this->last_frame_used_cached_plan_ = false;
-  if (
-    !this->last_frame_extent_ || *this->last_frame_extent_ != display_ext
-    || !this->last_frame_render_extent_ || *this->last_frame_render_extent_ != render_ext
-  ) {
-    this->last_frame_extent_ = display_ext;
-    this->last_frame_render_extent_ = render_ext;
-    this->clear_frame_plan_cache();
-  }
-  HIERRO_RETURN_IF_ERROR(this->ensure_schedule());
-  bool alias_rebuild = this->alias_plan_dirty_;
+  bool alias_rebuild = self.alias_plan_dirty_;
   bool waited_idle = false;
   const auto wait_idle = [&]() {
     if (!waited_idle) {
-      RendererInternal::scheduler(*this->renderer_).wait_idle();
+      RendererInternal::scheduler(*self.renderer_).wait_idle();
       waited_idle = true;
     }
   };
-  for (size_t index = 1; index < this->registered_.size(); ++index) {
-    auto& slot = this->registered_[index];
+  for (size_t index = 1; index < self.registered_.size(); ++index) {
+    auto& slot = self.registered_[index];
     if (!slot) {
       continue;
     }
@@ -97,13 +82,13 @@ hierro::Status RenderGraph::Impl::execute(
       }
       if (need_realloc) {
         wait_idle();
-        hierro::log::debug("render", "realloc {} reason: {}", this->describe(id), reason);
+        hierro::log::debug("render", "realloc {} reason: {}", self.describe(id), reason);
         auto retired = std::move(entry.owned);
-        RendererInternal::scheduler(*this->renderer_)
+        RendererInternal::scheduler(*self.renderer_)
           .defer_release([image = std::move(retired)]() mutable { image.reset(); });
-        this->current_image_states_[id.id] = {};
-        this->initialized_images_[id.id] = 0;
-        this->clear_frame_plan_cache();
+        self.current_image_states_[id.id] = {};
+        self.initialized_images_[id.id] = 0;
+        self.clear_frame_plan_cache();
       }
     }
     if (!entry.owned) {
@@ -118,12 +103,12 @@ hierro::Status RenderGraph::Impl::execute(
 
   if (alias_rebuild) {
     wait_idle();
-    this->retire_alias_plan();
-    HIERRO_RETURN_IF_ERROR(this->rebuild_alias_plan());
+    self.retire_alias_plan();
+    HIERRO_RETURN_IF_ERROR(self.rebuild_alias_plan());
   }
 
-  for (size_t index = 1; index < this->registered_.size(); ++index) {
-    auto& slot = this->registered_[index];
+  for (size_t index = 1; index < self.registered_.size(); ++index) {
+    auto& slot = self.registered_[index];
     if (!slot) {
       continue;
     }
@@ -142,29 +127,43 @@ hierro::Status RenderGraph::Impl::execute(
     if (!entry.fixed_extent) {
       info.setExtent(cur_ext);
     }
-    this->clear_frame_plan_cache();
-    hierro::log::debug("render", "allocating {} format {}", this->describe(id), (int)info.format);
-    HIERRO_ASSIGN_OR_RETURN(entry.owned, Image::init(RendererInternal::gpu(*this->renderer_), info));
-    RendererInternal::gpu(*this->renderer_)
+    self.clear_frame_plan_cache();
+    hierro::log::debug("render", "allocating {} format {}", self.describe(id), (int)info.format);
+    HIERRO_ASSIGN_OR_RETURN(
+      entry.owned,
+      Image::init(RendererInternal::gpu(*self.renderer_), info)
+    );
+    RendererInternal::gpu(*self.renderer_)
       .device->set_name(entry.owned->image, "rt:" + entry.name);
-    RendererInternal::gpu(*this->renderer_)
+    RendererInternal::gpu(*self.renderer_)
       .device->set_name(*entry.owned->image_view, "rt:" + entry.name + ".view");
-    HIERRO_RETURN_IF_ERROR(RendererInternal::refresh_desc(*this->renderer_, id, *entry.owned));
+    HIERRO_RETURN_IF_ERROR(RendererInternal::refresh_desc(*self.renderer_, id, *entry.owned));
   }
+  return hierro::Ok();
+}
 
-  this->image_table_.assign(std::max<size_t>(this->registered_.size(), 1), nullptr);
+void populate_image_table(RenderGraph::Impl& self, Image* swapchain_image) {
+  self.image_table_.assign(std::max<size_t>(self.registered_.size(), 1), nullptr);
   if (swapchain_image) {
-    this->image_table_[ImageId::swapchain().id] = swapchain_image;
+    self.image_table_[ImageId::swapchain().id] = swapchain_image;
   }
-  for (size_t index = 1; index < this->registered_.size(); ++index) {
-    auto& slot = this->registered_[index];
+  for (size_t index = 1; index < self.registered_.size(); ++index) {
+    auto& slot = self.registered_[index];
     if (!slot) {
       continue;
     }
     auto& entry = *slot;
-    this->image_table_[index] = entry.borrowed ? entry.borrowed : entry.owned.get();
+    self.image_table_[index] = entry.borrowed ? entry.borrowed : entry.owned.get();
   }
+}
 
+hierro::StatusOr<const RenderGraph::Impl::FramePlan*> acquire_frame_plan(
+  RenderGraph::Impl& self,
+  Image* swapchain_image,
+  const RenderGraphExternalTarget* external,
+  hierro::Extent2D display_ext,
+  hierro::Extent2D render_ext
+) {
   const vk::Image swapchain_handle = swapchain_image ? swapchain_image->image : vk::Image {};
   const bool has_external = external != nullptr;
   const vk::ImageLayout external_initial_layout =
@@ -173,30 +172,36 @@ hierro::Status RenderGraph::Impl::execute(
     external ? external->final_layout : vk::ImageLayout::eGeneral;
   const uint32_t foreign_queue_family =
     external ? external->foreign_queue_family : VK_QUEUE_FAMILY_IGNORED;
-  ImageTracingState active_swapchain_state {};
+  RenderGraph::Impl::ImageTracingState active_swapchain_state {};
   if (external && swapchain_image) {
-    active_swapchain_state = ImageTracingState {
+    active_swapchain_state = RenderGraph::Impl::ImageTracingState {
       vk::PipelineStageFlagBits2::eTopOfPipe,
       vk::AccessFlagBits2::eNone,
       external->initial_layout,
     };
   } else if (swapchain_image) {
-    for (const auto& [image, state] : this->swapchain_states_) {
+    for (const auto& [image, state] : self.swapchain_states_) {
       if (image == swapchain_image->image) {
         active_swapchain_state = state;
         break;
       }
     }
   }
-  const auto same_image_state = [](const ImageTracingState& a, const ImageTracingState& b) {
+  const auto same_image_state = [](
+                                  const RenderGraph::Impl::ImageTracingState& a,
+                                  const RenderGraph::Impl::ImageTracingState& b
+                                ) {
     return a.stage == b.stage && a.access == b.access && a.layout == b.layout
       && a.last_write_stage == b.last_write_stage && a.last_write_access == b.last_write_access;
   };
-  const auto same_buffer_state = [](const BufferTracingState& a, const BufferTracingState& b) {
+  const auto same_buffer_state = [](
+                                   const RenderGraph::Impl::BufferTracingState& a,
+                                   const RenderGraph::Impl::BufferTracingState& b
+                                 ) {
     return a.stage == b.stage && a.access == b.access
       && a.last_write_stage == b.last_write_stage && a.last_write_access == b.last_write_access;
   };
-  const auto same_key = [&](const FramePlanCacheEntry& entry) {
+  const auto same_key = [&](const RenderGraph::Impl::FramePlanCacheEntry& entry) {
     return entry.swapchain_image == swapchain_handle
       && entry.extent == display_ext
       && entry.render_extent == render_ext
@@ -205,28 +210,28 @@ hierro::Status RenderGraph::Impl::execute(
       && entry.external_final_layout == external_final_layout
       && entry.foreign_queue_family == foreign_queue_family;
   };
-  FramePlanCacheEntry* cached_entry = nullptr;
-  for (auto& entry : this->frame_plan_cache_) {
+  RenderGraph::Impl::FramePlanCacheEntry* cached_entry = nullptr;
+  for (auto& entry : self.frame_plan_cache_) {
     if (!same_key(entry)) {
       continue;
     }
     if (
-      entry.entry_image_states.size() != this->current_image_states_.size()
-      || entry.entry_buffer_states.size() != this->current_buffer_states_.size()
-      || entry.entry_initialized_images.size() != this->initialized_images_.size()
+      entry.entry_image_states.size() != self.current_image_states_.size()
+      || entry.entry_buffer_states.size() != self.current_buffer_states_.size()
+      || entry.entry_initialized_images.size() != self.initialized_images_.size()
       || !same_image_state(entry.entry_swapchain_state, active_swapchain_state)
     ) {
       continue;
     }
     bool matches = true;
     for (size_t i = 0; matches && i < entry.entry_image_states.size(); ++i) {
-      matches = same_image_state(entry.entry_image_states[i], this->current_image_states_[i]);
+      matches = same_image_state(entry.entry_image_states[i], self.current_image_states_[i]);
     }
     for (size_t i = 0; matches && i < entry.entry_buffer_states.size(); ++i) {
-      matches = same_buffer_state(entry.entry_buffer_states[i], this->current_buffer_states_[i]);
+      matches = same_buffer_state(entry.entry_buffer_states[i], self.current_buffer_states_[i]);
     }
     for (size_t i = 0; matches && i < entry.entry_initialized_images.size(); ++i) {
-      matches = entry.entry_initialized_images[i] == this->initialized_images_[i];
+      matches = entry.entry_initialized_images[i] == self.initialized_images_[i];
     }
     if (matches) {
       cached_entry = &entry;
@@ -234,39 +239,294 @@ hierro::Status RenderGraph::Impl::execute(
     }
   }
 
-  const FramePlan* plan_ptr = nullptr;
   if (cached_entry) {
-    this->last_frame_used_cached_plan_ = true;
-    plan_ptr = &cached_entry->plan;
-  } else {
-    HIERRO_RETURN_IF_ERROR(this->build_frame_plan(swapchain_image, external));
-    ++this->plan_compile_count_;
-    FramePlanCacheEntry new_entry;
-    new_entry.swapchain_image = swapchain_handle;
-    new_entry.extent = display_ext;
-    new_entry.render_extent = render_ext;
-    new_entry.external = has_external;
-    new_entry.external_initial_layout = external_initial_layout;
-    new_entry.external_final_layout = external_final_layout;
-    new_entry.foreign_queue_family = foreign_queue_family;
-    new_entry.entry_image_states = this->current_image_states_;
-    new_entry.entry_buffer_states = this->current_buffer_states_;
-    new_entry.entry_swapchain_state = active_swapchain_state;
-    new_entry.entry_initialized_images = this->initialized_images_;
-    new_entry.plan = this->frame_plan_;
-    bool replaced = false;
-    for (auto& entry : this->frame_plan_cache_) {
-      if (same_key(entry)) {
-        entry = std::move(new_entry);
-        replaced = true;
+    self.last_frame_used_cached_plan_ = true;
+    return &cached_entry->plan;
+  }
+  HIERRO_RETURN_IF_ERROR(self.build_frame_plan(swapchain_image, external));
+  ++self.plan_compile_count_;
+  RenderGraph::Impl::FramePlanCacheEntry new_entry;
+  new_entry.swapchain_image = swapchain_handle;
+  new_entry.extent = display_ext;
+  new_entry.render_extent = render_ext;
+  new_entry.external = has_external;
+  new_entry.external_initial_layout = external_initial_layout;
+  new_entry.external_final_layout = external_final_layout;
+  new_entry.foreign_queue_family = foreign_queue_family;
+  new_entry.entry_image_states = self.current_image_states_;
+  new_entry.entry_buffer_states = self.current_buffer_states_;
+  new_entry.entry_swapchain_state = active_swapchain_state;
+  new_entry.entry_initialized_images = self.initialized_images_;
+  new_entry.plan = self.frame_plan_;
+  bool replaced = false;
+  for (auto& entry : self.frame_plan_cache_) {
+    if (same_key(entry)) {
+      entry = std::move(new_entry);
+      replaced = true;
+      break;
+    }
+  }
+  if (!replaced) {
+    self.frame_plan_cache_.push_back(std::move(new_entry));
+  }
+  return &self.frame_plan_;
+}
+
+ImageId find_primary_color_target(
+  RenderGraph::Impl& self,
+  const Pass::Impl& impl
+) {
+  if (!impl.is_compute) {
+    auto& resolve_targets = self.resolve_targets_scratch_;
+    resolve_targets.clear();
+    for (const auto& [target, attachment] : impl.color_attachments) {
+      (void)target;
+      if (attachment.resolve_target != ImageId{}) {
+        resolve_targets.push_back(attachment.resolve_target);
+      }
+    }
+    for (auto id : impl.image_writes) {
+      if (std::ranges::contains(resolve_targets, id)) {
+        continue;
+      }
+      if (id.id >= self.image_table_.size() || self.image_table_[id.id] == nullptr) {
+        continue;
+      }
+      const vk::Format vk_format = self.image_table_[id.id]->image_view_info.format;
+      if (id != ImageId::swapchain() && is_depth_vk_format(vk_format)) {
+        continue;
+      }
+      return id;
+    }
+  }
+  return ImageId {};
+}
+
+Format resolve_context_target_format(
+  RenderGraph::Impl& self,
+  const Pass::Impl& impl,
+  Image* swapchain_image
+) {
+  const auto primary = find_primary_color_target(self, impl);
+  if (primary != ImageId{}) {
+    return from_vk(self.image_table_[primary.id]->image_view_info.format);
+  }
+  if (swapchain_image != nullptr) {
+    return from_vk(swapchain_image->image_view_info.format);
+  }
+  return from_vk(RendererInternal::color_format(*self.renderer_));
+}
+
+SampleCount resolve_context_target_samples(
+  RenderGraph::Impl& self,
+  const Pass::Impl& impl
+) {
+  const auto primary = find_primary_color_target(self, impl);
+  if (primary != ImageId{}) {
+    if (primary.id < self.registered_.size() && self.registered_[primary.id]) {
+      return self.registered_[primary.id]->samples;
+    }
+    return SampleCount::e1;
+  }
+  return SampleCount::e1;
+}
+
+hierro::Status record_copy_pass(
+  RenderGraph::Impl& self,
+  const Pass& pass,
+  const Pass::Impl& pass_impl,
+  vk::raii::CommandBuffer& cb
+) {
+  const auto* src_entry = self.find(pass_impl.copy_src);
+  const auto* dst_entry = self.find(pass_impl.copy_dst);
+  if (
+    !src_entry || !dst_entry || pass_impl.copy_src.id >= self.image_table_.size()
+    || pass_impl.copy_dst.id >= self.image_table_.size()
+    || self.image_table_[pass_impl.copy_src.id] == nullptr
+    || self.image_table_[pass_impl.copy_dst.id] == nullptr
+  ) {
+    return hierro::Internal("copy pass '" + pass.name + "' has missing images");
+  }
+  Image* src_image = self.image_table_[pass_impl.copy_src.id];
+  Image* dst_image = self.image_table_[pass_impl.copy_dst.id];
+  vk::ImageCopy region {};
+  region.srcSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
+  region.srcSubresource.layerCount = 1;
+  region.dstSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
+  region.dstSubresource.layerCount = 1;
+  region.extent = vk::Extent3D {
+    src_entry->info.extent.width,
+    src_entry->info.extent.height,
+    1,
+  };
+  cb.copyImage(
+    src_image->image,
+    vk::ImageLayout::eTransferSrcOptimal,
+    dst_image->image,
+    vk::ImageLayout::eTransferDstOptimal,
+    region
+  );
+  return hierro::Ok();
+}
+
+hierro::Status record_render_pass(
+  RenderGraph::Impl& self,
+  Pass& pass,
+  Pass::Impl& pass_impl,
+  vk::raii::CommandBuffer& cb,
+  hierro::Extent2D pass_extent,
+  const RenderGraphExternalTarget* external,
+  Image* swapchain_image,
+  std::vector<uint8_t>& active_initialized
+) {
+  hierro::Rect2D active_render_area {
+    0,
+    0,
+    pass_extent.width,
+    pass_extent.height,
+  };
+  std::optional<vk::Rect2D> scissor_override;
+  const bool writes_swapchain =
+    std::find(
+      pass_impl.image_writes.begin(),
+      pass_impl.image_writes.end(),
+      ImageId::swapchain()
+    ) != pass_impl.image_writes.end();
+  if (!pass_impl.is_compute && external && external->render_area && writes_swapchain) {
+    const auto& area = *external->render_area;
+    const int64_t x0 = std::clamp<int64_t>(area.offset.x, 0, pass_extent.width);
+    const int64_t y0 = std::clamp<int64_t>(area.offset.y, 0, pass_extent.height);
+    const int64_t x1 = std::clamp<int64_t>(
+      static_cast<int64_t>(area.offset.x) + static_cast<int64_t>(area.extent.width),
+      0,
+      pass_extent.width
+    );
+    const int64_t y1 = std::clamp<int64_t>(
+      static_cast<int64_t>(area.offset.y) + static_cast<int64_t>(area.extent.height),
+      0,
+      pass_extent.height
+    );
+    if (x1 > x0 && y1 > y0) {
+      const auto area_width = static_cast<uint32_t>(x1 - x0);
+      const auto area_height = static_cast<uint32_t>(y1 - y0);
+      scissor_override = vk::Rect2D(
+        { static_cast<int32_t>(x0), static_cast<int32_t>(y0) },
+        vk::Extent2D { area_width, area_height }
+      );
+      active_render_area = hierro::Rect2D {
+        static_cast<int32_t>(x0),
+        static_cast<int32_t>(y0),
+        area_width,
+        area_height,
+      };
+    }
+  }
+  auto rctx_ptr = RenderContextInternal::create(
+    cb,
+    *self.renderer_,
+    pass_extent,
+    std::span<Image*>(self.image_table_),
+    resolve_context_target_format(self, pass_impl, swapchain_image),
+    active_render_area,
+    resolve_context_target_samples(self, pass_impl)
+  );
+  auto& rctx = *rctx_ptr;
+  if (pass_impl.is_compute) {
+    if (pass.pipeline) {
+      HIERRO_RETURN_IF_ERROR(rctx.bind_pipeline(pass.pipeline));
+    }
+    if (pass_impl.ctx_callback) {
+      HIERRO_RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
+    }
+    return hierro::Ok();
+  }
+  auto info_res = pass_impl.build_rendering_info(rctx, pass_extent, active_initialized);
+  if (!info_res.has_value()) {
+    return std::unexpected(info_res.error());
+  }
+  auto info = std::move(*info_res);
+  vk::Rect2D scissor { { 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height } };
+  if (scissor_override) {
+    scissor = *scissor_override;
+    info.setRenderArea(scissor);
+  }
+  cb.beginRendering(info);
+  cb.setViewport(
+    0,
+    vk::Viewport(0, 0, float(pass_extent.width), float(pass_extent.height), 0, 1)
+  );
+  cb.setScissor(0, scissor);
+  if (pass.pipeline) {
+    HIERRO_RETURN_IF_ERROR(rctx.bind_pipeline(pass.pipeline));
+  }
+  if (pass_impl.ctx_callback) {
+    HIERRO_RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
+  }
+  cb.endRendering();
+  return hierro::Ok();
+}
+
+void commit_frame_state(
+  RenderGraph::Impl& self,
+  const RenderGraph::Impl::FramePlan& plan,
+  Image* swapchain_image
+) {
+  self.current_image_states_ = plan.next_image_states;
+  self.current_buffer_states_ = plan.next_buffer_states;
+  if (swapchain_image) {
+    std::optional<RenderGraph::Impl::ImageTracingState> final_swapchain_state;
+    for (const auto& [image, state] : plan.next_swapchain_states) {
+      if (image == swapchain_image->image) {
+        final_swapchain_state = state;
         break;
       }
     }
-    if (!replaced) {
-      this->frame_plan_cache_.push_back(std::move(new_entry));
+    if (final_swapchain_state) {
+      bool updated = false;
+      for (auto& [image, state] : self.swapchain_states_) {
+        if (image == swapchain_image->image) {
+          state = *final_swapchain_state;
+          updated = true;
+          break;
+        }
+      }
+      if (!updated) {
+        self.swapchain_states_.emplace_back(swapchain_image->image, *final_swapchain_state);
+      }
     }
-    plan_ptr = &this->frame_plan_;
   }
+  self.initialized_images_ = plan.next_initialized_images;
+}
+
+} // namespace
+
+hierro::Status RenderGraph::Impl::execute(
+  vk::raii::CommandBuffer& cb,
+  Image* swapchain_image,
+  const RenderGraphExternalTarget* external,
+  const std::function<hierro::Status(vk::CommandBuffer)>& pre_record,
+  const std::function<hierro::Status(vk::CommandBuffer)>& post_record
+) {
+  const hierro::Extent2D display_ext =
+    external ? external->extent : this->renderer_->get_extent();
+  const hierro::Extent2D render_ext =
+    this->render_extent_ ? *this->render_extent_ : display_ext;
+  this->last_frame_used_cached_plan_ = false;
+  if (
+    !this->last_frame_extent_ || *this->last_frame_extent_ != display_ext
+    || !this->last_frame_render_extent_ || *this->last_frame_render_extent_ != render_ext
+  ) {
+    this->last_frame_extent_ = display_ext;
+    this->last_frame_render_extent_ = render_ext;
+    this->clear_frame_plan_cache();
+  }
+  HIERRO_RETURN_IF_ERROR(this->ensure_schedule());
+  HIERRO_RETURN_IF_ERROR(reconcile_render_targets(*this, render_ext));
+  populate_image_table(*this, swapchain_image);
+  HIERRO_ASSIGN_OR_RETURN(
+    auto plan_ptr,
+    acquire_frame_plan(*this, swapchain_image, external, display_ext, render_ext)
+  );
   const auto& plan = *plan_ptr;
 
   VK_RETURN_IF_ERROR(cb.reset());
@@ -294,69 +554,6 @@ hierro::Status RenderGraph::Impl::execute(
   // once cb.end() succeeds.
   this->active_initialized_scratch_ = this->initialized_images_;
   auto& active_initialized = this->active_initialized_scratch_;
-  // Format reported through RenderContext::target_format(): the pass's
-  // primary color attachment when present, otherwise the swapchain/external
-  // target format.
-  const auto context_target_format = [&](const Pass::Impl& impl) -> hierro::Format {
-    if (!impl.is_compute) {
-      auto& resolve_targets = this->resolve_targets_scratch_;
-      resolve_targets.clear();
-      for (const auto& [target, attachment] : impl.color_attachments) {
-        (void)target;
-        if (attachment.resolve_target != ImageId{}) {
-          resolve_targets.push_back(attachment.resolve_target);
-        }
-      }
-      for (auto id : impl.image_writes) {
-        if (std::ranges::contains(resolve_targets, id)) {
-          continue;
-        }
-        if (id.id >= this->image_table_.size() || this->image_table_[id.id] == nullptr) {
-          continue;
-        }
-        const vk::Format vk_format = this->image_table_[id.id]->image_view_info.format;
-        if (id != ImageId::swapchain() && is_depth_vk_format(vk_format)) {
-          continue;
-        }
-        return from_vk(vk_format);
-      }
-    }
-    if (swapchain_image != nullptr) {
-      return from_vk(swapchain_image->image_view_info.format);
-    }
-    return from_vk(RendererInternal::color_format(*this->renderer_));
-  };
-  // Sample count reported through RenderContext::target_samples(): mirrors
-  // the primary color attachment selection used for target_format().
-  const auto context_target_samples = [&](const Pass::Impl& impl) -> hierro::SampleCount {
-    if (!impl.is_compute) {
-      auto& resolve_targets = this->resolve_targets_scratch_;
-      resolve_targets.clear();
-      for (const auto& [target, attachment] : impl.color_attachments) {
-        (void)target;
-        if (attachment.resolve_target != ImageId{}) {
-          resolve_targets.push_back(attachment.resolve_target);
-        }
-      }
-      for (auto id : impl.image_writes) {
-        if (std::ranges::contains(resolve_targets, id)) {
-          continue;
-        }
-        if (id.id >= this->image_table_.size() || this->image_table_[id.id] == nullptr) {
-          continue;
-        }
-        const vk::Format vk_format = this->image_table_[id.id]->image_view_info.format;
-        if (id != ImageId::swapchain() && is_depth_vk_format(vk_format)) {
-          continue;
-        }
-        if (id.id < this->registered_.size() && this->registered_[id.id]) {
-          return this->registered_[id.id]->samples;
-        }
-        return SampleCount::e1;
-      }
-    }
-    return SampleCount::e1;
-  };
   for (auto& pass_plan : plan.passes) {
     auto* pass = pass_plan.pass;
     if (
@@ -377,122 +574,18 @@ hierro::Status RenderGraph::Impl::execute(
                                     .begin_gpu_pass(cb, pass->name, is_compute, is_copy);
     const hierro::Extent2D pass_extent = is_compute ? render_ext : pass_plan.extent;
     if (is_copy) {
-      const auto* src_entry = this->find(pass_impl.copy_src);
-      const auto* dst_entry = this->find(pass_impl.copy_dst);
-      if (
-        !src_entry || !dst_entry || pass_impl.copy_src.id >= this->image_table_.size()
-        || pass_impl.copy_dst.id >= this->image_table_.size()
-        || this->image_table_[pass_impl.copy_src.id] == nullptr
-        || this->image_table_[pass_impl.copy_dst.id] == nullptr
-      ) {
-        return hierro::Internal("copy pass '" + pass->name + "' has missing images");
-      }
-      Image* src_image = this->image_table_[pass_impl.copy_src.id];
-      Image* dst_image = this->image_table_[pass_impl.copy_dst.id];
-      vk::ImageCopy region {};
-      region.srcSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
-      region.srcSubresource.layerCount = 1;
-      region.dstSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
-      region.dstSubresource.layerCount = 1;
-      region.extent = vk::Extent3D {
-        src_entry->info.extent.width,
-        src_entry->info.extent.height,
-        1,
-      };
-      cb.copyImage(
-        src_image->image,
-        vk::ImageLayout::eTransferSrcOptimal,
-        dst_image->image,
-        vk::ImageLayout::eTransferDstOptimal,
-        region
-      );
+      HIERRO_RETURN_IF_ERROR(record_copy_pass(*this, *pass, pass_impl, cb));
     } else {
-      // Active render area defaults to the full pass extent; passes writing
-      // the swapchain target in an external frame clamp to the target's sub-rect.
-      hierro::Rect2D active_render_area {
-        0,
-        0,
-        pass_extent.width,
-        pass_extent.height,
-      };
-      std::optional<vk::Rect2D> scissor_override;
-      const bool writes_swapchain =
-        std::find(
-          pass_impl.image_writes.begin(),
-          pass_impl.image_writes.end(),
-          ImageId::swapchain()
-        ) != pass_impl.image_writes.end();
-      if (!pass_impl.is_compute && external && external->render_area && writes_swapchain) {
-        const auto& area = *external->render_area;
-        const int64_t x0 = std::clamp<int64_t>(area.offset.x, 0, pass_extent.width);
-        const int64_t y0 = std::clamp<int64_t>(area.offset.y, 0, pass_extent.height);
-        const int64_t x1 = std::clamp<int64_t>(
-          static_cast<int64_t>(area.offset.x) + static_cast<int64_t>(area.extent.width),
-          0,
-          pass_extent.width
-        );
-        const int64_t y1 = std::clamp<int64_t>(
-          static_cast<int64_t>(area.offset.y) + static_cast<int64_t>(area.extent.height),
-          0,
-          pass_extent.height
-        );
-        if (x1 > x0 && y1 > y0) {
-          const auto area_width = static_cast<uint32_t>(x1 - x0);
-          const auto area_height = static_cast<uint32_t>(y1 - y0);
-          scissor_override = vk::Rect2D(
-            { static_cast<int32_t>(x0), static_cast<int32_t>(y0) },
-            vk::Extent2D { area_width, area_height }
-          );
-          active_render_area = hierro::Rect2D {
-            static_cast<int32_t>(x0),
-            static_cast<int32_t>(y0),
-            area_width,
-            area_height,
-          };
-        }
-      }
-      auto rctx_ptr = RenderContextInternal::create(
+      HIERRO_RETURN_IF_ERROR(record_render_pass(
+        *this,
+        *pass,
+        pass_impl,
         cb,
-        *this->renderer_,
         pass_extent,
-        std::span<Image*>(this->image_table_),
-        context_target_format(pass_impl),
-        active_render_area,
-        context_target_samples(pass_impl)
-      );
-      auto& rctx = *rctx_ptr;
-      if (pass_impl.is_compute) {
-        if (pass->pipeline) {
-          HIERRO_RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
-        }
-        if (pass_impl.ctx_callback) {
-          HIERRO_RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
-        }
-      } else {
-        auto info_res = pass_impl.build_rendering_info(rctx, pass_extent, active_initialized);
-        if (!info_res.has_value()) {
-          return std::unexpected(info_res.error());
-        }
-        auto info = std::move(*info_res);
-        vk::Rect2D scissor { { 0, 0 }, vk::Extent2D { pass_extent.width, pass_extent.height } };
-        if (scissor_override) {
-          scissor = *scissor_override;
-          info.setRenderArea(scissor);
-        }
-        cb.beginRendering(info);
-        cb.setViewport(
-          0,
-          vk::Viewport(0, 0, float(pass_extent.width), float(pass_extent.height), 0, 1)
-        );
-        cb.setScissor(0, scissor);
-        if (pass->pipeline) {
-          HIERRO_RETURN_IF_ERROR(rctx.bind_pipeline(pass->pipeline));
-        }
-        if (pass_impl.ctx_callback) {
-          HIERRO_RETURN_IF_ERROR(pass_impl.ctx_callback(rctx));
-        }
-        cb.endRendering();
-      }
+        external,
+        swapchain_image,
+        active_initialized
+      ));
     }
     RendererInternal::scheduler(*this->renderer_)
       .end_gpu_pass(cb, timing_index, is_compute, is_copy);
@@ -518,32 +611,7 @@ hierro::Status RenderGraph::Impl::execute(
     }
   }
   VK_RETURN_IF_ERROR(cb.end());
-
-  this->current_image_states_ = plan.next_image_states;
-  this->current_buffer_states_ = plan.next_buffer_states;
-  if (swapchain_image) {
-    std::optional<ImageTracingState> final_swapchain_state;
-    for (const auto& [image, state] : plan.next_swapchain_states) {
-      if (image == swapchain_image->image) {
-        final_swapchain_state = state;
-        break;
-      }
-    }
-    if (final_swapchain_state) {
-      bool updated = false;
-      for (auto& [image, state] : this->swapchain_states_) {
-        if (image == swapchain_image->image) {
-          state = *final_swapchain_state;
-          updated = true;
-          break;
-        }
-      }
-      if (!updated) {
-        this->swapchain_states_.emplace_back(swapchain_image->image, *final_swapchain_state);
-      }
-    }
-  }
-  this->initialized_images_ = plan.next_initialized_images;
+  commit_frame_state(*this, plan, swapchain_image);
   return hierro::Ok();
 }
 
