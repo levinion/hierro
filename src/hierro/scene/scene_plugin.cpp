@@ -169,6 +169,171 @@ struct ScenePlugin::State {
     this->bindings.erase(found);
   }
 
+  bool instantiate_scene_root(
+    World& world,
+    entt::entity entity,
+    SceneRoot& root,
+    Handle<GltfAsset> handle
+  ) {
+    auto* assets = world.try_resource<Assets<GltfAsset>>();
+    const auto* asset = assets ? assets->get(handle) : nullptr;
+    if (!asset) {
+      root.state = SceneRootState::Failed;
+      root.error = "cached glTF blueprint is not available";
+      this->pending_loads.erase(entity);
+      hierro::log::error("scene", "failed to instantiate {}: {}", root.path.string(), root.error);
+      return false;
+    }
+    auto instance = instantiate_gltf(
+      world,
+      *asset,
+      entity,
+      root.spawn_lights,
+      root.spawn_cameras,
+      root.activate_cameras
+    );
+    if (!instance) {
+      root.state = SceneRootState::Failed;
+      root.error = instance.error().message;
+      this->pending_loads.erase(entity);
+      hierro::log::error("scene", "failed to instantiate {}: {}", root.path.string(), root.error);
+      return false;
+    }
+    root.handle = handle;
+    root.instance_root = instance->root;
+    root.state = SceneRootState::Ready;
+    this->pending_loads.erase(entity);
+    hierro::log::info(
+      "scene",
+      "{}: entities={} meshes={} textures={}",
+      (!root.path.empty() ? root.path : asset->path).filename().string(),
+      static_cast<uint32_t>(instance->entities.size()),
+      static_cast<uint32_t>(asset->meshes.size()),
+      static_cast<uint32_t>(asset->textures.size())
+    );
+    return true;
+  }
+
+  void handle_pending_root(World& world, entt::entity entity, SceneRoot& root) {
+    if (root.handle.valid()) {
+      const auto* assets = world.try_resource<Assets<GltfAsset>>();
+      if (assets && assets->get(root.handle)) {
+        (void)this->instantiate_scene_root(world, entity, root, root.handle);
+        return;
+      }
+      root.state = SceneRootState::Loading;
+      this->pending_loads[entity] = root.handle;
+      return;
+    }
+    if (root.path.empty()) {
+      root.state = SceneRootState::Failed;
+      root.error = "SceneRoot path is empty";
+      hierro::log::error("scene", "failed to load scene root: {}", root.error);
+      return;
+    }
+    // Reuse a blueprint that was already uploaded by any other SceneRoot,
+    // whether it arrived synchronously or through AssetServer.
+    if (const auto cached = find_cached_gltf_asset(world, root.path); cached.valid()) {
+      (void)this->instantiate_scene_root(world, entity, root, cached);
+      return;
+    }
+    auto* server = world.try_resource<AssetServer>();
+    if (root.sync || !server) {
+      auto handle = load_gltf_asset(world, root.path);
+      if (!handle) {
+        root.state = SceneRootState::Failed;
+        root.error = handle.error().message;
+        hierro::log::error("scene", "failed to load {}: {}", root.path.string(), root.error);
+        return;
+      }
+      (void)this->instantiate_scene_root(world, entity, root, *handle);
+      return;
+    }
+    root.handle = server->load<GltfAsset>(world, root.path);
+    if (!root.handle.valid()) {
+      root.state = SceneRootState::Failed;
+      root.error = "AssetServer could not start loading " + root.path.string();
+      hierro::log::error("scene", "failed to load {}: {}", root.path.string(), root.error);
+      return;
+    }
+    root.state = SceneRootState::Loading;
+    this->pending_loads[entity] = root.handle;
+  }
+
+  void handle_loading_root(World& world, entt::entity entity, SceneRoot& root) {
+    if (!root.handle.valid()) {
+      root.state = SceneRootState::Failed;
+      root.error = "SceneRoot has no valid asset handle";
+      this->pending_loads.erase(entity);
+      return;
+    }
+    // SceneRoot(handle) instances and AssetServer loads share the same
+    // publishing point: once the blueprint lands in Assets<GltfAsset>, every
+    // root clones its own hierarchy from the shared GPU-resident asset.
+    const auto* assets = world.try_resource<Assets<GltfAsset>>();
+    if (assets && assets->get(root.handle)) {
+      (void)this->instantiate_scene_root(world, entity, root, root.handle);
+      return;
+    }
+    auto* server = world.try_resource<AssetServer>();
+    if (!server) {
+      // The handle may be produced by a custom producer that inserts into
+      // Assets<GltfAsset> directly; keep polling instead of failing.
+      return;
+    }
+    switch (server->load_state(root.handle)) {
+      case LoadState::Loaded:
+        (void)this->instantiate_scene_root(world, entity, root, root.handle);
+        break;
+      case LoadState::Failed:
+        root.state = SceneRootState::Failed;
+        root.error = server->last_error(root.handle);
+        this->pending_loads.erase(entity);
+        hierro::log::error(
+          "scene",
+          "failed to load {}: {}",
+          root.path.empty() ? "<asset handle>" : root.path.string(),
+          root.error
+        );
+        break;
+      case LoadState::NotLoaded:
+      case LoadState::Loading:
+        break;
+    }
+  }
+
+  void prune_pending_loads(entt::registry& registry) {
+    if (this->pending_loads.empty()) {
+      return;
+    }
+    for (auto it = this->pending_loads.begin(); it != this->pending_loads.end();) {
+      const auto entity = it->first;
+      const auto* root = registry.valid(entity) ? registry.try_get<SceneRoot>(entity) : nullptr;
+      if (root && root->state != SceneRootState::Ready && root->state != SceneRootState::Failed) {
+        ++it;
+        continue;
+      }
+      it = this->pending_loads.erase(it);
+    }
+  }
+
+  hierro::Status update_scene_roots(World& world) {
+    auto& registry = world.registry();
+    auto view = registry.view<SceneRoot>();
+    for (const auto entity : view) {
+      auto& root = view.get<SceneRoot>(entity);
+      if (root.state == SceneRootState::Pending) {
+        this->handle_pending_root(world, entity, root);
+        continue;
+      }
+      if (root.state == SceneRootState::Loading) {
+        this->handle_loading_root(world, entity, root);
+      }
+    }
+    this->prune_pending_loads(registry);
+    return hierro::Ok();
+  }
+
   std::unordered_map<entt::entity, Binding> bindings;
   std::unordered_map<MaterialHandle, MaterialRef> material_refs;
   std::unordered_map<entt::entity, Handle<GltfAsset>> pending_loads;
@@ -184,6 +349,100 @@ ScenePlugin::ScenePlugin() {
 
 ScenePlugin::~ScenePlugin() = default;
 
+namespace {
+
+void register_scene_asset_loaders(AssetServer& server) {
+  server.register_loader<EnvironmentMapAsset, EnvironmentMapCpuData>(
+    { ".hdr" },
+    [](const std::filesystem::path& path) -> hierro::StatusOr<EnvironmentMapCpuData> {
+      return load_environment_map_cpu(path);
+    },
+    [](World& world, EnvironmentMapCpuData&& data, Handle<EnvironmentMapAsset> handle)
+      -> hierro::StatusOr<EnvironmentMapAsset> {
+      return commit_environment_map(world, std::move(data), handle);
+    }
+  );
+  server.register_loader<GltfAsset, GltfLoadJob>(
+    { ".gltf", ".glb" },
+    [](const std::filesystem::path& path) -> hierro::StatusOr<GltfLoadJob> {
+      const auto started = std::chrono::steady_clock::now();
+      auto parsed = parse_gltf_cpu(path);
+      if (!parsed) {
+        return std::unexpected(parsed.error());
+      }
+      const auto elapsed = std::chrono::steady_clock::now() - started;
+      return GltfLoadJob {
+        path,
+        std::move(*parsed),
+        std::chrono::duration<float>(elapsed).count() * 1000.f,
+      };
+    },
+    [](World& world, GltfLoadJob&& job) -> hierro::StatusOr<GltfAsset> {
+      auto* render = world.try_resource<RenderDevice>();
+      if (!render) {
+        return hierro::FailedPrecondition("ScenePlugin glTF commit requires RenderDevice");
+      }
+      auto asset = build_gltf_asset(world, std::move(job.parsed), "", true);
+      if (!asset) {
+        return std::unexpected(asset.error());
+      }
+      asset->path = job.path;
+      asset->elapsed_ms = job.elapsed_ms;
+      return std::move(*asset);
+    }
+  );
+}
+
+void draw_camera_environment_panel(World& world, DebugUi& ui) {
+  if (const auto* camera = world.try_resource<FrameCamera>(); camera) {
+    ui.text(
+      "Position: " + std::to_string(camera->camera_pos.x) + ", "
+      + std::to_string(camera->camera_pos.y) + ", " + std::to_string(camera->camera_pos.z)
+    );
+    ui.text("FOV: " + std::to_string(camera->fov_y_deg));
+  }
+  if (auto* environment = world.try_resource<Environment>(); environment) {
+    ui.slider_float("Ambient intensity", environment->ambient_intensity, 0.f, 2.f);
+    const std::array<std::string_view, 3> diffuse_models { "Eon", "Burley", "Lambert" };
+    int diffuse_model = static_cast<int>(environment->diffuse_model);
+    if (ui.combo("Diffuse model", diffuse_model, diffuse_models)) {
+      environment->diffuse_model = static_cast<DiffuseModel>(diffuse_model);
+    }
+  }
+  auto sun_view = world.registry().view<DirectionalLight>();
+  if (!sun_view.empty()) {
+    auto& sun = sun_view.get<DirectionalLight>(*sun_view.begin());
+    ui.slider_float("Sun intensity", sun.intensity, 0.f, 10.f);
+    ui.slider_float("Sun red", sun.color.x, 0.f, 1.f);
+    ui.slider_float("Sun green", sun.color.y, 0.f, 1.f);
+    ui.slider_float("Sun blue", sun.color.z, 0.f, 1.f);
+    ui.checkbox("Sun casts shadows", sun.cast_shadows);
+  }
+}
+
+hierro::Status run_scene_extract(World& world) {
+  auto* render = world.try_resource<RenderDevice>();
+  if (!render) {
+    return hierro::Ok();
+  }
+  if (auto* exits = world.try_resource<Events<AppExit>>(); exits && !exits->empty()) {
+    return hierro::Ok();
+  }
+  const auto extent = render->get_renderer().get_extent();
+  const float aspect = extent.height > 0 ? float(extent.width) / float(extent.height) : 1.f;
+  return extract_scene(world.registry(), render->resources(), aspect);
+}
+
+hierro::Status reset_hdr_chain(World& world) {
+  auto* targets = world.try_resource<SceneTargets>();
+  if (targets && targets->base_hdr_color != ImageId{}) {
+    targets->hdr_color = targets->base_hdr_color;
+  }
+  return hierro::Ok();
+}
+
+} // namespace
+
 hierro::Status ScenePlugin::build(App& app) {
   auto& world = app.world();
   world.register_required<MeshRenderer, Transform>();
@@ -194,293 +453,47 @@ hierro::Status ScenePlugin::build(App& app) {
   world.register_required<SpotLight, Transform>();
   world.register_required<SceneRoot, Transform>();
 
-  app.world().ensure_resource<Assets<StandardMaterial>>();
-  app.world().ensure_resource<Assets<MeshAsset>>();
-  app.world().ensure_resource<Assets<GltfAsset>>();
-  app.world().ensure_resource<Assets<EnvironmentMapAsset>>();
+  world.ensure_resource<Assets<StandardMaterial>>();
+  world.ensure_resource<Assets<MeshAsset>>();
+  world.ensure_resource<Assets<GltfAsset>>();
+  world.ensure_resource<Assets<EnvironmentMapAsset>>();
   app.add_event<AssetEvent<GltfAsset>>();
   app.add_event<AssetEvent<EnvironmentMapAsset>>();
   if (!this->state_) {
-    this->state_ = std::make_unique<State>(app.world().registry());
+    this->state_ = std::make_unique<State>(world.registry());
   }
-  if (auto* server = app.world().try_resource<AssetServer>(); server) {
-    server->register_loader<EnvironmentMapAsset, EnvironmentMapCpuData>(
-      { ".hdr" },
-      [](const std::filesystem::path& path) -> hierro::StatusOr<EnvironmentMapCpuData> {
-        return load_environment_map_cpu(path);
-      },
-      [](World& world, EnvironmentMapCpuData&& data, Handle<EnvironmentMapAsset> handle)
-        -> hierro::StatusOr<EnvironmentMapAsset> {
-        return commit_environment_map(world, std::move(data), handle);
-      }
-    );
-    server->register_loader<GltfAsset, GltfLoadJob>(
-      { ".gltf", ".glb" },
-      [](const std::filesystem::path& path) -> hierro::StatusOr<GltfLoadJob> {
-        const auto started = std::chrono::steady_clock::now();
-        auto parsed = parse_gltf_cpu(path);
-        if (!parsed) {
-          return std::unexpected(parsed.error());
-        }
-        const auto elapsed = std::chrono::steady_clock::now() - started;
-        return GltfLoadJob {
-          path,
-          std::move(*parsed),
-          std::chrono::duration<float>(elapsed).count() * 1000.f,
-        };
-      },
-      [](World& world, GltfLoadJob&& job) -> hierro::StatusOr<GltfAsset> {
-        auto* render = world.try_resource<RenderDevice>();
-        if (!render) {
-          return hierro::FailedPrecondition("ScenePlugin glTF commit requires RenderDevice");
-        }
-        auto asset = build_gltf_asset(world, std::move(job.parsed), "", true);
-        if (!asset) {
-          return std::unexpected(asset.error());
-        }
-        asset->path = job.path;
-        asset->elapsed_ms = job.elapsed_ms;
-        return std::move(*asset);
-      }
-    );
+  if (auto* server = world.try_resource<AssetServer>(); server) {
+    register_scene_asset_loaders(*server);
   }
 
-  const auto instantiate_from_handle =
-    [this](World& world, entt::entity entity, SceneRoot& root, Handle<GltfAsset> handle) -> bool {
-    auto* assets = world.try_resource<Assets<GltfAsset>>();
-    const auto* asset = assets ? assets->get(handle) : nullptr;
-    if (!asset) {
-      root.state = SceneRootState::Failed;
-      root.error = "cached glTF blueprint is not available";
-      if (this->state_) {
-        this->state_->pending_loads.erase(entity);
-      }
-      hierro::log::error("scene", "failed to instantiate {}: {}", root.path.string(), root.error);
-      return false;
-    }
-    auto instance = instantiate_gltf(
-      world,
-      *asset,
-      entity,
-      root.spawn_lights,
-      root.spawn_cameras,
-      root.activate_cameras
-    );
-    if (!instance) {
-      root.state = SceneRootState::Failed;
-      root.error = instance.error().message;
-      if (this->state_) {
-        this->state_->pending_loads.erase(entity);
-      }
-      hierro::log::error("scene", "failed to instantiate {}: {}", root.path.string(), root.error);
-      return false;
-    }
-    root.handle = handle;
-    root.instance_root = instance->root;
-    root.state = SceneRootState::Ready;
-    if (this->state_) {
-      this->state_->pending_loads.erase(entity);
-    }
-    hierro::log::info(
-      "scene",
-      "{}: entities={} meshes={} textures={}",
-      (!root.path.empty() ? root.path : asset->path).filename().string(),
-      static_cast<uint32_t>(instance->entities.size()),
-      static_cast<uint32_t>(asset->meshes.size()),
-      static_cast<uint32_t>(asset->textures.size())
-    );
-    return true;
-  };
-
-  app.add_system(Stage::PreUpdate, [this, instantiate_from_handle](World& world) -> hierro::Status {
-    auto& registry = world.registry();
-    auto view = registry.view<SceneRoot>();
-    for (const auto entity : view) {
-      auto& root = view.get<SceneRoot>(entity);
-      if (root.state == SceneRootState::Pending) {
-        if (root.handle.valid()) {
-          const auto* assets = world.try_resource<Assets<GltfAsset>>();
-          if (assets && assets->get(root.handle)) {
-            (void)instantiate_from_handle(world, entity, root, root.handle);
-            continue;
-          }
-          root.state = SceneRootState::Loading;
-          if (this->state_) {
-            this->state_->pending_loads[entity] = root.handle;
-          }
-          continue;
-        }
-        if (root.path.empty()) {
-          root.state = SceneRootState::Failed;
-          root.error = "SceneRoot path is empty";
-          hierro::log::error("scene", "failed to load scene root: {}", root.error);
-          continue;
-        }
-        // Reuse a blueprint that was already uploaded by any other SceneRoot,
-        // whether it arrived synchronously or through AssetServer.
-        if (const auto cached = find_cached_gltf_asset(world, root.path); cached.valid()) {
-          (void)instantiate_from_handle(world, entity, root, cached);
-          continue;
-        }
-        auto* server = world.try_resource<AssetServer>();
-        if (root.sync || !server) {
-          auto handle = load_gltf_asset(world, root.path);
-          if (!handle) {
-            root.state = SceneRootState::Failed;
-            root.error = handle.error().message;
-            hierro::log::error("scene", "failed to load {}: {}", root.path.string(), root.error);
-            continue;
-          }
-          (void)instantiate_from_handle(world, entity, root, *handle);
-          continue;
-        }
-        root.handle = server->load<GltfAsset>(world, root.path);
-        if (!root.handle.valid()) {
-          root.state = SceneRootState::Failed;
-          root.error = "AssetServer could not start loading " + root.path.string();
-          hierro::log::error("scene", "failed to load {}: {}", root.path.string(), root.error);
-          continue;
-        }
-        root.state = SceneRootState::Loading;
-        if (this->state_) {
-          this->state_->pending_loads[entity] = root.handle;
-        }
-        continue;
-      }
-      if (root.state != SceneRootState::Loading) {
-        continue;
-      }
-      if (!root.handle.valid()) {
-        root.state = SceneRootState::Failed;
-        root.error = "SceneRoot has no valid asset handle";
-        if (this->state_) {
-          this->state_->pending_loads.erase(entity);
-        }
-        continue;
-      }
-      // SceneRoot(handle) instances and AssetServer loads share the same
-      // publishing point: once the blueprint lands in Assets<GltfAsset>, every
-      // root clones its own hierarchy from the shared GPU-resident asset.
-      const auto* assets = world.try_resource<Assets<GltfAsset>>();
-      if (assets && assets->get(root.handle)) {
-        (void)instantiate_from_handle(world, entity, root, root.handle);
-        continue;
-      }
-      auto* server = world.try_resource<AssetServer>();
-      if (!server) {
-        // The handle may be produced by a custom producer that inserts into
-        // Assets<GltfAsset> directly; keep polling instead of failing.
-        continue;
-      }
-      switch (server->load_state(root.handle)) {
-        case LoadState::Loaded:
-          (void)instantiate_from_handle(world, entity, root, root.handle);
-          break;
-        case LoadState::Failed:
-          root.state = SceneRootState::Failed;
-          root.error = server->last_error(root.handle);
-          if (this->state_) {
-            this->state_->pending_loads.erase(entity);
-          }
-          hierro::log::error(
-            "scene",
-            "failed to load {}: {}",
-            root.path.empty() ? "<asset handle>" : root.path.string(),
-            root.error
-          );
-          break;
-        case LoadState::NotLoaded:
-        case LoadState::Loading:
-          break;
-      }
-    }
-    if (this->state_ && !this->state_->pending_loads.empty()) {
-      auto& pending = this->state_->pending_loads;
-      for (auto it = pending.begin(); it != pending.end();) {
-        const auto entity = it->first;
-        const auto* root = registry.valid(entity) ? registry.try_get<SceneRoot>(entity) : nullptr;
-        if (root && root->state != SceneRootState::Ready && root->state != SceneRootState::Failed) {
-          ++it;
-          continue;
-        }
-        it = pending.erase(it);
-      }
-    }
-    return hierro::Ok();
+  app.add_system(Stage::PreUpdate, [this](World& target) -> hierro::Status {
+    return this->state_ ? this->state_->update_scene_roots(target) : hierro::Ok();
   });
 
-  app.world().ensure_resource<SceneTargets>();
-  app.world().ensure_resource<Environment>();
-  app.world().ensure_resource<FrameCamera>();
-  app.world().ensure_resource<FrameLights>();
-  app.world().ensure_resource<FrameDraws>();
-  app.world().ensure_resource<VisibleDraws>();
-  app.world().ensure_resource<FrameViews>();
+  world.ensure_resource<SceneTargets>();
+  world.ensure_resource<Environment>();
+  world.ensure_resource<FrameCamera>();
+  world.ensure_resource<FrameLights>();
+  world.ensure_resource<FrameDraws>();
+  world.ensure_resource<VisibleDraws>();
+  world.ensure_resource<FrameViews>();
 
-  app.add_system(Stage::Startup, [](World& world) {
+  app.add_system(Stage::Startup, [](World& target) {
     register_debug_panel_if_present(
-      world,
-      "Camera & Environment",
-      100,
-      false,
-      [](World& w, DebugUi& ui) {
-        if (const auto* camera = w.try_resource<FrameCamera>(); camera) {
-          ui.text(
-            "Position: " + std::to_string(camera->camera_pos.x) + ", "
-            + std::to_string(camera->camera_pos.y) + ", " + std::to_string(camera->camera_pos.z)
-          );
-          ui.text("FOV: " + std::to_string(camera->fov_y_deg));
-        }
-        if (auto* environment = w.try_resource<Environment>(); environment) {
-          ui.slider_float("Ambient intensity", environment->ambient_intensity, 0.f, 2.f);
-          const std::array<std::string_view, 3> diffuse_models { "Eon", "Burley", "Lambert" };
-          int diffuse_model = static_cast<int>(environment->diffuse_model);
-          if (ui.combo("Diffuse model", diffuse_model, diffuse_models)) {
-            environment->diffuse_model = static_cast<DiffuseModel>(diffuse_model);
-          }
-        }
-        auto sun_view = w.registry().view<DirectionalLight>();
-        if (!sun_view.empty()) {
-          auto& sun = sun_view.get<DirectionalLight>(*sun_view.begin());
-          ui.slider_float("Sun intensity", sun.intensity, 0.f, 10.f);
-          ui.slider_float("Sun red", sun.color.x, 0.f, 1.f);
-          ui.slider_float("Sun green", sun.color.y, 0.f, 1.f);
-          ui.slider_float("Sun blue", sun.color.z, 0.f, 1.f);
-          ui.checkbox("Sun casts shadows", sun.cast_shadows);
-        }
-      }
+      target, "Camera & Environment", 100, false, draw_camera_environment_panel
     );
   });
 
   app
-    .add_system(
-      Stage::RenderExtract,
-      [](World& world) -> hierro::Status {
-        auto* render = world.try_resource<RenderDevice>();
-        if (!render) {
-          return hierro::Ok();
-        }
-        if (auto* exits = world.try_resource<Events<AppExit>>(); exits && !exits->empty()) {
-          return hierro::Ok();
-        }
-        const auto extent = render->get_renderer().get_extent();
-        const float aspect = extent.height > 0 ? float(extent.width) / float(extent.height) : 1.f;
-        return extract_scene(world.registry(), render->resources(), aspect);
-      }
-    )
+    .add_system(Stage::RenderExtract, [](World& target) -> hierro::Status {
+      return run_scene_extract(target);
+    })
     .named("scene_extract")
     .in_set<ExtractCoreSet>();
   app
-    .add_system(
-      Stage::RenderExtract,
-      [](World& world) -> hierro::Status {
-        auto* targets = world.try_resource<SceneTargets>();
-        if (targets && targets->base_hdr_color != ImageId{}) {
-          targets->hdr_color = targets->base_hdr_color;
-        }
-        return hierro::Ok();
-      }
-    )
+    .add_system(Stage::RenderExtract, [](World& target) -> hierro::Status {
+      return reset_hdr_chain(target);
+    })
     .named("scene_reset_hdr_chain")
     .in_set<ExtractBaseColorSet>()
     .after<ExtractCoreSet>();
