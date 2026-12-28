@@ -297,27 +297,16 @@ namespace {
     std::unordered_map<entt::entity, LayoutData>& layout,
     float content_scale,
     std::unordered_set<entt::entity>& visiting
+  );
+
+  float update_scroll_bounds(
+    entt::registry& registry,
+    entt::entity entity,
+    const UiNode& node,
+    const std::vector<entt::entity>& children,
+    std::unordered_map<entt::entity, LayoutData>& layout,
+    float content_height
   ) {
-    if (!visiting.insert(entity).second) {
-      return;
-    }
-    auto& data = layout[entity];
-    data.physical = physical_rect(rect, content_scale);
-    const auto& node = registry.get<UiNode>(entity);
-    const float content_x = rect.x + node.padding.left;
-    const float content_y = rect.y + node.padding.top;
-    const float content_width = std::max(0.f, rect.width - node.padding.left - node.padding.right);
-    const float content_height =
-      std::max(0.f, rect.height - node.padding.top - node.padding.bottom);
-    const auto child_it = tree.children.find(entity);
-    if (child_it == tree.children.end() || child_it->second.empty()) {
-      if (auto* scroll = registry.try_get<UiScroll>(entity); scroll) {
-        scroll->content_height = 0.f;
-        scroll->offset_y = 0.f;
-      }
-      return;
-    }
-    const auto& children = child_it->second;
     float scroll_offset = 0.f;
     if (auto* scroll = registry.try_get<UiScroll>(entity); scroll) {
       float total = 0.f;
@@ -336,38 +325,64 @@ namespace {
       scroll->offset_y = std::clamp(scroll->offset_y, 0.f, max_offset);
       scroll_offset = scroll->offset_y;
     }
-    const float child_y = content_y - scroll_offset;
-    if (node.dir == UiLayoutDir::Stack) {
-      for (const auto child : children) {
-        const auto child_measured = layout[child].measured;
-        const auto& child_node = registry.get<UiNode>(child);
-        const float width = child_node.width.px > 0.f
-          ? child_node.width.px
-          : (child_node.width.flex > 0.f || child_node.width.auto_size ? content_width
-                                                                       : child_measured.x);
-        const float height = child_node.height.px > 0.f
-          ? child_node.height.px
-          : (child_node.height.flex > 0.f || child_node.height.auto_size ? content_height
-                                                                         : child_measured.y);
-        const float x = node.align == UiAlign::Stretch
-          ? content_x
-          : cross_position(node.align, content_x, content_width, width);
-        const float y = node.align == UiAlign::Stretch
-          ? child_y
-          : cross_position(node.align, child_y, content_height, height);
-        arrange_node(
-          registry,
-          child,
-          LogicalRect { x, y, width, height },
-          tree,
-          layout,
-          content_scale,
-          visiting
-        );
-      }
-      return;
-    }
+    return scroll_offset;
+  }
 
+  void arrange_stack_children(
+    entt::registry& registry,
+    const UiNode& node,
+    const std::vector<entt::entity>& children,
+    float content_x,
+    float child_y,
+    float content_width,
+    float content_height,
+    const Tree& tree,
+    std::unordered_map<entt::entity, LayoutData>& layout,
+    float content_scale,
+    std::unordered_set<entt::entity>& visiting
+  ) {
+    for (const auto child : children) {
+      const auto child_measured = layout[child].measured;
+      const auto& child_node = registry.get<UiNode>(child);
+      const float width = child_node.width.px > 0.f
+        ? child_node.width.px
+        : (child_node.width.flex > 0.f || child_node.width.auto_size ? content_width
+                                                                     : child_measured.x);
+      const float height = child_node.height.px > 0.f
+        ? child_node.height.px
+        : (child_node.height.flex > 0.f || child_node.height.auto_size ? content_height
+                                                                       : child_measured.y);
+      const float x = node.align == UiAlign::Stretch
+        ? content_x
+        : cross_position(node.align, content_x, content_width, width);
+      const float y = node.align == UiAlign::Stretch
+        ? child_y
+        : cross_position(node.align, child_y, content_height, height);
+      arrange_node(
+        registry,
+        child,
+        LogicalRect { x, y, width, height },
+        tree,
+        layout,
+        content_scale,
+        visiting
+      );
+    }
+  }
+
+  void arrange_linear_children(
+    entt::registry& registry,
+    const UiNode& node,
+    const std::vector<entt::entity>& children,
+    float content_x,
+    float child_y,
+    float content_width,
+    float content_height,
+    const Tree& tree,
+    std::unordered_map<entt::entity, LayoutData>& layout,
+    float content_scale,
+    std::unordered_set<entt::entity>& visiting
+  ) {
     const bool row = node.dir == UiLayoutDir::Row;
     const float main_extent = row ? content_width : content_height;
     const float cross_available = row ? content_height : content_width;
@@ -412,6 +427,105 @@ namespace {
     }
   }
 
+  void arrange_node(
+    entt::registry& registry,
+    entt::entity entity,
+    LogicalRect rect,
+    const Tree& tree,
+    std::unordered_map<entt::entity, LayoutData>& layout,
+    float content_scale,
+    std::unordered_set<entt::entity>& visiting
+  ) {
+    if (!visiting.insert(entity).second) {
+      return;
+    }
+    auto& data = layout[entity];
+    data.physical = physical_rect(rect, content_scale);
+    const auto& node = registry.get<UiNode>(entity);
+    const float content_x = rect.x + node.padding.left;
+    const float content_y = rect.y + node.padding.top;
+    const float content_width = std::max(0.f, rect.width - node.padding.left - node.padding.right);
+    const float content_height =
+      std::max(0.f, rect.height - node.padding.top - node.padding.bottom);
+    const auto child_it = tree.children.find(entity);
+    if (child_it == tree.children.end() || child_it->second.empty()) {
+      if (auto* scroll = registry.try_get<UiScroll>(entity); scroll) {
+        scroll->content_height = 0.f;
+        scroll->offset_y = 0.f;
+      }
+      return;
+    }
+    const auto& children = child_it->second;
+    const float scroll_offset =
+      update_scroll_bounds(registry, entity, node, children, layout, content_height);
+    const float child_y = content_y - scroll_offset;
+    if (node.dir == UiLayoutDir::Stack) {
+      arrange_stack_children(
+        registry,
+        node,
+        children,
+        content_x,
+        child_y,
+        content_width,
+        content_height,
+        tree,
+        layout,
+        content_scale,
+        visiting
+      );
+      return;
+    }
+    arrange_linear_children(
+      registry,
+      node,
+      children,
+      content_x,
+      child_y,
+      content_width,
+      content_height,
+      tree,
+      layout,
+      content_scale,
+      visiting
+    );
+  }
+
+  LogicalRect compute_root_rect(
+    const UiNode& node,
+    glm::vec2 measured,
+    float viewport_width,
+    float viewport_height
+  ) {
+    const bool stretch = node.anchor == UiAnchor::Stretch;
+    const float width =
+      stretch ? std::max(0.f, viewport_width - node.offset.x * 2.f) : measured.x;
+    const float height =
+      stretch ? std::max(0.f, viewport_height - node.offset.y * 2.f) : measured.y;
+    float x = node.offset.x;
+    float y = node.offset.y;
+    switch (node.anchor) {
+      case UiAnchor::TopRight:
+        x = viewport_width - width - node.offset.x;
+        break;
+      case UiAnchor::BottomLeft:
+        y = viewport_height - height - node.offset.y;
+        break;
+      case UiAnchor::BottomRight:
+        x = viewport_width - width - node.offset.x;
+        y = viewport_height - height - node.offset.y;
+        break;
+      case UiAnchor::Center:
+        x = (viewport_width - width) * 0.5f + node.offset.x;
+        y = (viewport_height - height) * 0.5f + node.offset.y;
+        break;
+      case UiAnchor::TopLeft:
+      case UiAnchor::Stretch:
+      default:
+        break;
+    }
+    return LogicalRect { x, y, width, height };
+  }
+
   UiRect intersect_rect(UiRect a, UiRect b) {
     const int32_t right = std::min(a.x + int32_t(a.width), b.x + int32_t(b.width));
     const int32_t bottom = std::min(a.y + int32_t(a.height), b.y + int32_t(b.height));
@@ -433,55 +547,53 @@ namespace {
     UiHitTestQueue& hits;
   };
 
-  void emit_node(entt::entity entity, std::optional<UiRect> clip, EmitContext& context) {
-    const auto& node = context.registry.get<UiNode>(entity);
-    if (!node.visible) {
-      return;
-    }
-    const auto found = context.layout.find(entity);
-    if (found == context.layout.end()) {
-      return;
-    }
-    const auto& rect = found->second.physical;
-    if (clip && (clip->width == 0 || clip->height == 0)) {
-      return;
-    }
-    UiBuilder builder(node.z_layer);
-    if (clip) {
-      builder.push_clip(*clip);
-    }
-    const auto* style = context.registry.try_get<UiStyle>(entity);
-    const glm::vec4 radii = style ? style->corner_radii * context.content_scale : glm::vec4(0.f);
-    if (style && style->backdrop_blur) {
+  void emit_node_style(
+    UiBuilder& builder,
+    const UiStyle& style,
+    const UiRect& rect,
+    glm::vec4 radii,
+    float content_scale
+  ) {
+    if (style.backdrop_blur) {
       builder.add_backdrop_blur(
         rect,
         radii,
-        style->backdrop_blur->radius * context.content_scale,
-        style->backdrop_blur->tint,
+        style.backdrop_blur->radius * content_scale,
+        style.backdrop_blur->tint,
         0.f,
         0u
       );
     }
-    if (style && style->shadow) {
+    if (style.shadow) {
       builder.add_shadow(
         rect,
         radii,
-        style->shadow->offset * context.content_scale,
-        style->shadow->softness * context.content_scale,
-        style->shadow->color
+        style.shadow->offset * content_scale,
+        style.shadow->softness * content_scale,
+        style.shadow->color
       );
     }
-    if (style && (style->fill != 0u || style->border_width > 0.f)) {
+    if (style.fill != 0u || style.border_width > 0.f) {
       builder.add_rounded_rect(
         rect,
         radii,
-        style->fill,
-        style->border_width * context.content_scale,
-        style->border_color
+        style.fill,
+        style.border_width * content_scale,
+        style.border_color
       );
     }
+  }
+
+  void emit_node_images(
+    UiBuilder& builder,
+    entt::entity entity,
+    const UiRect& rect,
+    glm::vec4 radii,
+    EmitContext& context
+  ) {
     if (
-      const auto* image = context.registry.try_get<UiImage>(entity); image && image->texture.valid()
+      const auto* image = context.registry.try_get<UiImage>(entity);
+      image && image->texture.valid()
     ) {
       const auto texture_handle = resolve_texture_handle(context.world, image->texture);
       auto* render = context.world.try_resource<RenderDevice>();
@@ -504,87 +616,177 @@ namespace {
     ) {
       builder.add_graph_image(rect, graph_image->image, radii, graph_image->tint);
     }
-    if (const auto* text = context.registry.try_get<UiText>(entity); text) {
-      const auto* font = resolve_font(context.world, *text);
-      if (font && font->valid() && !text->text.empty() && text->scale > 0.f) {
-        const float left = float(rect.x) + node.padding.left * context.content_scale;
-        const float top = float(rect.y) + node.padding.top * context.content_scale;
-        const float width = std::max(
-          0.f,
-          float(rect.width) - (node.padding.left + node.padding.right) * context.content_scale
-        );
-        const float height = std::max(
-          0.f,
-          float(rect.height) - (node.padding.top + node.padding.bottom) * context.content_scale
-        );
-        const float text_scale = text->scale * context.content_scale;
-        const auto text_size = measure_text(font, *text, width, context.content_scale);
-        builder.add_text_scaled(
-          *font,
-          glm::vec2(left, top + (height - text_size.y) * 0.5f),
-          text->text,
-          text->color,
-          width,
-          text_scale
-        );
-      }
+  }
+
+  void emit_node_text(
+    UiBuilder& builder,
+    const UiNode& node,
+    const UiText& text,
+    const UiRect& rect,
+    EmitContext& context
+  ) {
+    const auto* font = resolve_font(context.world, text);
+    if (!font || !font->valid() || text.text.empty() || text.scale <= 0.f) {
+      return;
     }
-    if (auto* input = context.registry.try_get<UiTextInput>(entity); input) {
-      const auto* focus = context.world.try_resource<UiFocusState>();
-      const bool focused = focus && focus->focused == entity;
-      input->focused = focused;
-      const auto* font = default_font(context.world);
-      const float inset = 8.f * context.content_scale;
-      const float left = float(rect.x) + inset;
-      const float top = float(rect.y) + 4.f * context.content_scale;
-      const float width = std::max(0.f, float(rect.width) - inset * 2.f);
-      const float height = std::max(0.f, float(rect.height) - 8.f * context.content_scale);
-      builder.add_rounded_rect(
-        rect,
-        glm::vec4(6.f * context.content_scale),
-        0x111822ccu,
-        (focused ? 2.f : 1.f) * context.content_scale,
-        focused ? 0x4c8bf5ddu : 0xffffff30u
+    const float left = float(rect.x) + node.padding.left * context.content_scale;
+    const float top = float(rect.y) + node.padding.top * context.content_scale;
+    const float width = std::max(
+      0.f,
+      float(rect.width) - (node.padding.left + node.padding.right) * context.content_scale
+    );
+    const float height = std::max(
+      0.f,
+      float(rect.height) - (node.padding.top + node.padding.bottom) * context.content_scale
+    );
+    const float text_scale = text.scale * context.content_scale;
+    const auto text_size = measure_text(font, text, width, context.content_scale);
+    builder.add_text_scaled(
+      *font,
+      glm::vec2(left, top + (height - text_size.y) * 0.5f),
+      text.text,
+      text.color,
+      width,
+      text_scale
+    );
+  }
+
+  void emit_node_text_input(
+    UiBuilder& builder,
+    entt::entity entity,
+    UiTextInput& input,
+    const UiRect& rect,
+    EmitContext& context
+  ) {
+    const auto* focus = context.world.try_resource<UiFocusState>();
+    const bool focused = focus && focus->focused == entity;
+    input.focused = focused;
+    const auto* font = default_font(context.world);
+    const float inset = 8.f * context.content_scale;
+    const float left = float(rect.x) + inset;
+    const float top = float(rect.y) + 4.f * context.content_scale;
+    const float width = std::max(0.f, float(rect.width) - inset * 2.f);
+    const float height = std::max(0.f, float(rect.height) - 8.f * context.content_scale);
+    builder.add_rounded_rect(
+      rect,
+      glm::vec4(6.f * context.content_scale),
+      0x111822ccu,
+      (focused ? 2.f : 1.f) * context.content_scale,
+      focused ? 0x4c8bf5ddu : 0xffffff30u
+    );
+    if (font && font->valid()) {
+      const auto display = text_input_display(input);
+      const float text_scale = context.content_scale;
+      const auto measured = font->measure_text(display, width / text_scale);
+      const float text_y = top + (height - std::max(measured.y, font->line_height())) * 0.5f;
+      builder.add_text_scaled(
+        *font,
+        glm::vec2(left, text_y),
+        display,
+        input.value.empty() ? 0x7f8a9au : 0xffffffffu,
+        width,
+        text_scale
       );
-      if (font && font->valid()) {
-        const auto display = text_input_display(*input);
-        const float text_scale = context.content_scale;
-        const auto measured = font->measure_text(display, width / text_scale);
-        const float text_y = top + (height - std::max(measured.y, font->line_height())) * 0.5f;
-        builder.add_text_scaled(
-          *font,
-          glm::vec2(left, text_y),
-          display,
-          input->value.empty() ? 0x7f8a9au : 0xffffffffu,
-          width,
-          text_scale
-        );
-        if (focused) {
-          const size_t cursor = std::min(input->cursor, input->value.size());
-          const auto prefix =
-            font->measure_text(input->value.substr(0, cursor), width / text_scale);
-          const int32_t cursor_x =
-            int32_t(std::lround(left + std::min(prefix.x * text_scale, width)));
-          const int32_t cursor_top = int32_t(std::lround(text_y));
-          const int32_t cursor_height =
-            int32_t(std::lround(std::max(1.f, font->line_height() * text_scale)));
-          double seconds = 0.0;
-          if (const auto* time = context.world.try_resource<Time>(); time) {
-            seconds = time->elapsed_seconds;
-          }
-          if (std::fmod(seconds, 1.0) < 0.55) {
-            builder.add_rect(
-              UiRect {
-                cursor_x,
-                cursor_top,
-                std::max(1u, uint32_t(std::lround(context.content_scale))),
-                uint32_t(std::max(1, cursor_height)),
-              },
-              0xffffffddu
-            );
-          }
+      if (focused) {
+        const size_t cursor = std::min(input.cursor, input.value.size());
+        const auto prefix =
+          font->measure_text(input.value.substr(0, cursor), width / text_scale);
+        const int32_t cursor_x =
+          int32_t(std::lround(left + std::min(prefix.x * text_scale, width)));
+        const int32_t cursor_top = int32_t(std::lround(text_y));
+        const int32_t cursor_height =
+          int32_t(std::lround(std::max(1.f, font->line_height() * text_scale)));
+        double seconds = 0.0;
+        if (const auto* time = context.world.try_resource<Time>(); time) {
+          seconds = time->elapsed_seconds;
+        }
+        if (std::fmod(seconds, 1.0) < 0.55) {
+          builder.add_rect(
+            UiRect {
+              cursor_x,
+              cursor_top,
+              std::max(1u, uint32_t(std::lround(context.content_scale))),
+              uint32_t(std::max(1, cursor_height)),
+            },
+            0xffffffddu
+          );
         }
       }
+    }
+  }
+
+  void emit_node_scrollbar(
+    const UiNode& node,
+    const UiScroll& scroll,
+    const UiRect& rect,
+    std::optional<UiRect> clip,
+    EmitContext& context
+  ) {
+    if (!scroll.show_scrollbar) {
+      return;
+    }
+    const float viewport = std::max(
+      0.f,
+      float(rect.height) / context.content_scale - node.padding.top - node.padding.bottom
+    );
+    const float content = scroll.content_height;
+    if (content > viewport && viewport > 0.f) {
+      UiBuilder bar(node.z_layer);
+      if (clip) {
+        bar.push_clip(*clip);
+      }
+      const int32_t track_width = std::max(2, int32_t(4.f * context.content_scale));
+      const int32_t track_x =
+        rect.x + int32_t(rect.width) - track_width - int32_t(5.f * context.content_scale);
+      const int32_t track_y = rect.y + int32_t(node.padding.top * context.content_scale);
+      const int32_t track_height = std::max(1, int32_t(viewport * context.content_scale));
+      const float thumb_height =
+        std::max(20.f * context.content_scale, float(track_height) * viewport / content);
+      const float max_offset = std::max(0.0001f, content - viewport);
+      const int32_t thumb_y =
+        track_y + int32_t((float(track_height) - thumb_height) * (scroll.offset_y / max_offset));
+      bar.add_rounded_rect(
+        UiRect { track_x, track_y, uint32_t(track_width), uint32_t(track_height) },
+        glm::vec4(float(track_width) * 0.5f),
+        0xffffff18u
+      );
+      bar.add_rounded_rect(
+        UiRect { track_x, thumb_y, uint32_t(track_width), uint32_t(std::max(1.f, thumb_height)) },
+        glm::vec4(float(track_width) * 0.5f),
+        0xffffff66u
+      );
+      bar.submit(context.queue);
+    }
+  }
+
+  void emit_node(entt::entity entity, std::optional<UiRect> clip, EmitContext& context) {
+    const auto& node = context.registry.get<UiNode>(entity);
+    if (!node.visible) {
+      return;
+    }
+    const auto found = context.layout.find(entity);
+    if (found == context.layout.end()) {
+      return;
+    }
+    const auto& rect = found->second.physical;
+    if (clip && (clip->width == 0 || clip->height == 0)) {
+      return;
+    }
+    UiBuilder builder(node.z_layer);
+    if (clip) {
+      builder.push_clip(*clip);
+    }
+    const auto* style = context.registry.try_get<UiStyle>(entity);
+    const glm::vec4 radii = style ? style->corner_radii * context.content_scale : glm::vec4(0.f);
+    if (style) {
+      emit_node_style(builder, *style, rect, radii, context.content_scale);
+    }
+    emit_node_images(builder, entity, rect, radii, context);
+    if (const auto* text = context.registry.try_get<UiText>(entity); text) {
+      emit_node_text(builder, node, *text, rect, context);
+    }
+    if (auto* input = context.registry.try_get<UiTextInput>(entity); input) {
+      emit_node_text_input(builder, entity, *input, rect, context);
     }
     builder.submit(context.queue);
 
@@ -622,42 +824,8 @@ namespace {
       emit_node(child, child_clip, context);
     }
 
-    if (
-      const auto* scroll = context.registry.try_get<UiScroll>(entity);
-      scroll && scroll->show_scrollbar
-    ) {
-      const float viewport = std::max(
-        0.f,
-        float(rect.height) / context.content_scale - node.padding.top - node.padding.bottom
-      );
-      const float content = scroll->content_height;
-      if (content > viewport && viewport > 0.f) {
-        UiBuilder bar(node.z_layer);
-        if (clip) {
-          bar.push_clip(*clip);
-        }
-        const int32_t track_width = std::max(2, int32_t(4.f * context.content_scale));
-        const int32_t track_x =
-          rect.x + int32_t(rect.width) - track_width - int32_t(5.f * context.content_scale);
-        const int32_t track_y = rect.y + int32_t(node.padding.top * context.content_scale);
-        const int32_t track_height = std::max(1, int32_t(viewport * context.content_scale));
-        const float thumb_height =
-          std::max(20.f * context.content_scale, float(track_height) * viewport / content);
-        const float max_offset = std::max(0.0001f, content - viewport);
-        const int32_t thumb_y =
-          track_y + int32_t((float(track_height) - thumb_height) * (scroll->offset_y / max_offset));
-        bar.add_rounded_rect(
-          UiRect { track_x, track_y, uint32_t(track_width), uint32_t(track_height) },
-          glm::vec4(float(track_width) * 0.5f),
-          0xffffff18u
-        );
-        bar.add_rounded_rect(
-          UiRect { track_x, thumb_y, uint32_t(track_width), uint32_t(std::max(1.f, thumb_height)) },
-          glm::vec4(float(track_width) * 0.5f),
-          0xffffff66u
-        );
-        bar.submit(context.queue);
-      }
+    if (const auto* scroll = context.registry.try_get<UiScroll>(entity); scroll) {
+      emit_node_scrollbar(node, *scroll, rect, clip, context);
     }
   }
 
@@ -979,37 +1147,10 @@ void update_ui_tree(World& world) {
     for (const auto root : tree.roots) {
       const auto& node = registry.get<UiNode>(root);
       const auto measured = layout[root].measured;
-      const bool stretch = node.anchor == UiAnchor::Stretch;
-      const float width =
-        stretch ? std::max(0.f, viewport_width - node.offset.x * 2.f) : measured.x;
-      const float height =
-        stretch ? std::max(0.f, viewport_height - node.offset.y * 2.f) : measured.y;
-      float x = node.offset.x;
-      float y = node.offset.y;
-      switch (node.anchor) {
-        case UiAnchor::TopRight:
-          x = viewport_width - width - node.offset.x;
-          break;
-        case UiAnchor::BottomLeft:
-          y = viewport_height - height - node.offset.y;
-          break;
-        case UiAnchor::BottomRight:
-          x = viewport_width - width - node.offset.x;
-          y = viewport_height - height - node.offset.y;
-          break;
-        case UiAnchor::Center:
-          x = (viewport_width - width) * 0.5f + node.offset.x;
-          y = (viewport_height - height) * 0.5f + node.offset.y;
-          break;
-        case UiAnchor::TopLeft:
-        case UiAnchor::Stretch:
-        default:
-          break;
-      }
       arrange_node(
         registry,
         root,
-        LogicalRect { x, y, width, height },
+        compute_root_rect(node, measured, viewport_width, viewport_height),
         tree,
         layout,
         content_scale,
