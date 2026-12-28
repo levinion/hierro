@@ -10,7 +10,6 @@
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <functional>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -68,11 +67,6 @@ namespace {
   };
 
   template<typename Ref>
-  Bounds ref_bounds(const Ref& ref) {
-    return ref.bounds;
-  }
-
-  template<typename Ref>
   uint32_t largest_axis(const std::vector<Ref>& refs, uint32_t begin, uint32_t end) {
     Bounds centroids;
     for (uint32_t i = begin; i < end; ++i) {
@@ -89,6 +83,44 @@ namespace {
   }
 
   template<typename Ref>
+  void build_bvh_node(
+    std::vector<Ref>& refs,
+    std::vector<BvhNode>& nodes,
+    uint32_t node_index,
+    uint32_t begin,
+    uint32_t end
+  ) {
+    Bounds bounds;
+    for (uint32_t i = begin; i < end; ++i) {
+      bounds.include(refs[i].bounds);
+    }
+    BvhNode& node = nodes[node_index];
+    node.aabb_min = bounds.min;
+    node.aabb_max = bounds.max;
+    node.tri_count = end - begin;
+    node.left_or_first = begin;
+    if (end - begin <= 4) {
+      return;
+    }
+
+    const uint32_t axis = largest_axis(refs, begin, end);
+    const uint32_t middle = begin + (end - begin) / 2;
+    std::nth_element(
+      refs.begin() + begin,
+      refs.begin() + middle,
+      refs.begin() + end,
+      [axis](const Ref& a, const Ref& b) { return a.centroid[axis] < b.centroid[axis]; }
+    );
+
+    const uint32_t left = static_cast<uint32_t>(nodes.size());
+    nodes.resize(nodes.size() + 2);
+    nodes[node_index].tri_count = 0;
+    nodes[node_index].left_or_first = left;
+    build_bvh_node(refs, nodes, left, begin, middle);
+    build_bvh_node(refs, nodes, left + 1, middle, end);
+  }
+
+  template<typename Ref>
   BuildResult<Ref> build_bvh(std::vector<Ref> refs) {
     BuildResult<Ref> result;
     if (refs.empty()) {
@@ -96,40 +128,7 @@ namespace {
     }
     result.nodes.reserve(refs.size() * 2);
     result.nodes.emplace_back();
-
-    std::function<void(uint32_t, uint32_t, uint32_t)> build_node =
-      [&](uint32_t node_index, uint32_t begin, uint32_t end) {
-        Bounds bounds;
-        for (uint32_t i = begin; i < end; ++i) {
-          bounds.include(refs[i].bounds);
-        }
-        BvhNode& node = result.nodes[node_index];
-        node.aabb_min = bounds.min;
-        node.aabb_max = bounds.max;
-        node.tri_count = end - begin;
-        node.left_or_first = begin;
-        if (end - begin <= 4) {
-          return;
-        }
-
-        const uint32_t axis = largest_axis(refs, begin, end);
-        const uint32_t middle = begin + (end - begin) / 2;
-        std::nth_element(
-          refs.begin() + begin,
-          refs.begin() + middle,
-          refs.begin() + end,
-          [axis](const Ref& a, const Ref& b) { return a.centroid[axis] < b.centroid[axis]; }
-        );
-
-        const uint32_t left = static_cast<uint32_t>(result.nodes.size());
-        result.nodes.resize(result.nodes.size() + 2);
-        result.nodes[node_index].tri_count = 0;
-        result.nodes[node_index].left_or_first = left;
-        build_node(left, begin, middle);
-        build_node(left + 1, middle, end);
-      };
-
-    build_node(0, 0, static_cast<uint32_t>(refs.size()));
+    build_bvh_node(refs, result.nodes, 0, 0, static_cast<uint32_t>(refs.size()));
     result.indices.reserve(refs.size());
     for (const auto& ref : refs) {
       result.indices.push_back(ref.index);
@@ -171,6 +170,26 @@ namespace {
     hash_bytes(hash, &value, sizeof(value));
   }
 
+  void hash_draw_item(uint64_t& signature, const DrawItem& draw) {
+    hash_bytes(signature, &draw.model, sizeof(draw.model));
+    hash_value(signature, draw.mesh.verts);
+    hash_value(signature, draw.mesh.indices);
+    hash_value(signature, draw.mesh_handle.index);
+    hash_value(signature, draw.mesh_handle.generation);
+    hash_value(signature, draw.base_color);
+    hash_value(signature, draw.metallic);
+    hash_value(signature, draw.roughness);
+    hash_value(signature, draw.emissive);
+    hash_value(signature, draw.albedo.image);
+    hash_value(signature, draw.albedo.sampler);
+    hash_value(signature, draw.metallic_roughness.image);
+    hash_value(signature, draw.metallic_roughness.sampler);
+    hash_value(signature, draw.normal_map.image);
+    hash_value(signature, draw.normal_map.sampler);
+    hash_value(signature, draw.alpha_cutoff);
+    hash_value(signature, draw.normal_scale);
+  }
+
   hierro::StatusOr<std::unique_ptr<Buffer>>
   make_storage_buffer(Renderer& renderer, const void* data, size_t size) {
     if (size == 0 || !data) {
@@ -191,6 +210,50 @@ namespace {
     uint32_t triangle_count = 0;
   };
 
+  RtInstanceGpuData build_rt_instance_gpu_data(
+    const DrawItem& draw,
+    const SoftwareMesh* software_mesh
+  ) {
+    RtInstanceGpuData gpu_instance;
+    gpu_instance.model = draw.model;
+    gpu_instance.inv_model = glm::inverse(draw.model);
+    gpu_instance.normal_matrix = draw.normal_matrix;
+    gpu_instance.base_color = draw.base_color;
+    gpu_instance.emissive_alpha = glm::vec4(draw.emissive, draw.alpha_cutoff);
+    gpu_instance.verts = draw.mesh.verts;
+    gpu_instance.indices = draw.mesh.indices;
+    if (software_mesh) {
+      gpu_instance.blas_nodes = software_mesh->nodes ? software_mesh->nodes->address() : 0;
+      gpu_instance.blas_tri_indices =
+        software_mesh->tri_indices ? software_mesh->tri_indices->address() : 0;
+    }
+    gpu_instance.metallic = draw.metallic;
+    gpu_instance.roughness = draw.roughness;
+    gpu_instance.normal_scale = draw.normal_scale;
+    gpu_instance.has_albedo = draw.albedo.image != UINT32_MAX ? 1u : 0u;
+    gpu_instance.albedo_tex = draw.albedo.image;
+    gpu_instance.albedo_samp = draw.albedo.sampler;
+    gpu_instance.has_mr = draw.metallic_roughness.image != UINT32_MAX ? 1u : 0u;
+    gpu_instance.mr_tex = draw.metallic_roughness.image;
+    gpu_instance.mr_samp = draw.metallic_roughness.sampler;
+    gpu_instance.has_normal = draw.normal_map.image != UINT32_MAX ? 1u : 0u;
+    gpu_instance.normal_tex = draw.normal_map.image;
+    gpu_instance.normal_samp = draw.normal_map.sampler;
+    return gpu_instance;
+  }
+
+  InstanceRef build_instance_ref(uint32_t index, const DrawItem& draw) {
+    InstanceRef ref;
+    ref.index = index;
+    ref.bounds = transformed_bounds(draw.local_bounds, draw.model);
+    if (!ref.bounds.valid()) {
+      ref.bounds.include(draw.world_sphere_center - glm::vec3(draw.world_sphere_radius));
+      ref.bounds.include(draw.world_sphere_center + glm::vec3(draw.world_sphere_radius));
+    }
+    ref.centroid = ref.bounds.centroid();
+    return ref;
+  }
+
   struct TopLevel {
     std::unique_ptr<Buffer> nodes;
     std::unique_ptr<Buffer> instance_indices;
@@ -210,25 +273,170 @@ struct RayTracingScenePlugin::State {
   std::unique_ptr<AccelerationStructure> tlas;
   std::unordered_map<MeshHandle, std::unique_ptr<SoftwareMesh>> software_meshes;
   std::unordered_map<MeshHandle, std::unique_ptr<AccelerationStructure>> hardware_blas;
-};
 
-RayTracingScenePlugin::RayTracingScenePlugin() : state_(std::make_unique<State>()) {}
+  hierro::StatusOr<SoftwareMesh*> ensure_software_mesh(
+    Renderer& renderer,
+    ResourceManager& resources,
+    MeshHandle handle
+  ) {
+    if (auto found = this->software_meshes.find(handle); found != this->software_meshes.end()) {
+      return found->second.get();
+    }
+    const auto* cpu = resources.cpu_geometry(handle);
+    if (!cpu || cpu->indices.size() < 3 || cpu->positions.empty()) {
+      return static_cast<SoftwareMesh*>(nullptr);
+    }
+    std::vector<TriangleRef> triangles;
+    triangles.reserve(cpu->indices.size() / 3);
+    for (uint32_t triangle = 0; triangle + 2 < cpu->indices.size(); triangle += 3) {
+      const uint32_t a = cpu->indices[triangle];
+      const uint32_t b = cpu->indices[triangle + 1];
+      const uint32_t c = cpu->indices[triangle + 2];
+      if (
+        a >= cpu->positions.size() || b >= cpu->positions.size() || c >= cpu->positions.size()
+      ) {
+        continue;
+      }
+      TriangleRef ref;
+      ref.index = triangle / 3;
+      ref.bounds.include(cpu->positions[a]);
+      ref.bounds.include(cpu->positions[b]);
+      ref.bounds.include(cpu->positions[c]);
+      ref.centroid = ref.bounds.centroid();
+      triangles.push_back(ref);
+    }
+    if (triangles.empty()) {
+      return static_cast<SoftwareMesh*>(nullptr);
+    }
+    auto built = build_bvh(std::move(triangles));
+    auto software = std::make_unique<SoftwareMesh>();
+    software->triangle_count = static_cast<uint32_t>(built.indices.size());
+    if (!built.nodes.empty()) {
+      HIERRO_ASSIGN_OR_RETURN(
+        software->nodes,
+        make_storage_buffer(renderer, built.nodes.data(), built.nodes.size() * sizeof(BvhNode))
+      );
+      HIERRO_ASSIGN_OR_RETURN(
+        software->tri_indices,
+        make_storage_buffer(
+          renderer,
+          built.indices.data(),
+          built.indices.size() * sizeof(uint32_t)
+        )
+      );
+    }
+    SoftwareMesh* result = software.get();
+    this->software_meshes.emplace(handle, std::move(software));
+    return result;
+  }
 
-RayTracingScenePlugin::~RayTracingScenePlugin() = default;
+  const AccelerationStructure* ensure_hardware_blas(
+    Renderer& renderer,
+    ResourceManager& resources,
+    MeshHandle handle
+  ) {
+    if (auto found = this->hardware_blas.find(handle); found != this->hardware_blas.end()) {
+      return found->second.get();
+    }
+    auto* geometry = resources.get(handle);
+    if (!geometry) {
+      return nullptr;
+    }
+    auto blas = AccelerationStructure::build_bottom_level(renderer, *geometry);
+    if (!blas) {
+      return nullptr;
+    }
+    const AccelerationStructure* result = blas->get();
+    this->hardware_blas.emplace(handle, std::move(*blas));
+    return result;
+  }
 
-std::string_view RayTracingScenePlugin::name() const {
-  return "ray_tracing_scene";
-}
+  hierro::Status rebuild_software_tlas(
+    Renderer& renderer,
+    const std::vector<RtInstanceGpuData>& instances,
+    std::vector<InstanceRef> instance_refs,
+    SceneRayTracingData& data
+  ) {
+    if (!instances.empty()) {
+      HIERRO_ASSIGN_OR_RETURN(
+        this->top.instances,
+        make_storage_buffer(
+          renderer,
+          instances.data(),
+          instances.size() * sizeof(RtInstanceGpuData)
+        )
+      );
+      auto built = build_bvh(std::move(instance_refs));
+      HIERRO_ASSIGN_OR_RETURN(
+        this->top.nodes,
+        make_storage_buffer(renderer, built.nodes.data(), built.nodes.size() * sizeof(BvhNode))
+      );
+      HIERRO_ASSIGN_OR_RETURN(
+        this->top.instance_indices,
+        make_storage_buffer(
+          renderer,
+          built.indices.data(),
+          built.indices.size() * sizeof(uint32_t)
+        )
+      );
+      data.tlas_nodes = this->top.nodes->address();
+      data.tlas_instance_indices = this->top.instance_indices->address();
+      data.instances_buffer = this->top.instances->address();
+    } else {
+      this->top = {};
+      data.tlas_nodes = 0;
+      data.tlas_instance_indices = 0;
+      data.instances_buffer = 0;
+    }
+    return hierro::Ok();
+  }
 
-std::vector<PluginId> RayTracingScenePlugin::requires_plugins() const {
-  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
-}
+  hierro::Status rebuild_hardware_tlas(
+    Renderer& renderer,
+    const std::vector<RtInstanceGpuData>& instances,
+    const std::vector<const AccelerationStructure*>& hardware_blas,
+    bool& use_hardware,
+    SceneRayTracingData& data
+  ) {
+    if (!use_hardware) {
+      return hierro::Ok();
+    }
+    std::vector<RayTracingInstance> tlas_instances;
+    tlas_instances.reserve(instances.size());
+    for (uint32_t i = 0; i < instances.size(); ++i) {
+      tlas_instances.push_back(
+        RayTracingInstance {
+          .transform = instances[i].model,
+          .bottom_level = hardware_blas[i],
+          .custom_index = i,
+          .mask = 0xff,
+        }
+      );
+    }
+    auto built_tlas = AccelerationStructure::build_top_level(renderer, tlas_instances);
+    if (!built_tlas) {
+      this->hardware_active = false;
+      data.active_backend = RayTraceBackend::Software;
+      use_hardware = false;
+      return hierro::Ok();
+    }
+    this->tlas = std::move(*built_tlas);
+    if (this->tlas_descriptor == UINT32_MAX) {
+      HIERRO_ASSIGN_OR_RETURN(
+        this->tlas_descriptor,
+        renderer.register_acceleration_structure(*this->tlas)
+      );
+    } else {
+      HIERRO_RETURN_IF_ERROR(renderer.update_acceleration_structure(
+        this->tlas_descriptor,
+        *this->tlas
+      ));
+    }
+    data.tlas_descriptor = this->tlas_descriptor;
+    return hierro::Ok();
+  }
 
-hierro::Status RayTracingScenePlugin::build(App& app) {
-  app.world().ensure_resource<SceneRayTracingData>();
-  app.world().ensure_resource<RayTraceSettings>();
-
-  app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
+  hierro::Status update_scene(World& world) {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
       return hierro::Ok();
@@ -262,232 +470,102 @@ hierro::Status RayTracingScenePlugin::build(App& app) {
 
     for (uint32_t index = 0; index < draws->items.size(); ++index) {
       const auto& draw = draws->items[index];
-      hash_bytes(signature, &draw.model, sizeof(draw.model));
-      hash_value(signature, draw.mesh.verts);
-      hash_value(signature, draw.mesh.indices);
-      hash_value(signature, draw.mesh_handle.index);
-      hash_value(signature, draw.mesh_handle.generation);
-      hash_value(signature, draw.base_color);
-      hash_value(signature, draw.metallic);
-      hash_value(signature, draw.roughness);
-      hash_value(signature, draw.emissive);
-      hash_value(signature, draw.albedo.image);
-      hash_value(signature, draw.albedo.sampler);
-      hash_value(signature, draw.metallic_roughness.image);
-      hash_value(signature, draw.metallic_roughness.sampler);
-      hash_value(signature, draw.normal_map.image);
-      hash_value(signature, draw.normal_map.sampler);
-      hash_value(signature, draw.alpha_cutoff);
-      hash_value(signature, draw.normal_scale);
+      hash_draw_item(signature, draw);
 
-      SoftwareMesh* software_mesh = nullptr;
-      auto software_found = this->state_->software_meshes.find(draw.mesh_handle);
-      if (software_found == this->state_->software_meshes.end()) {
-        const auto* cpu = resources.cpu_geometry(draw.mesh_handle);
-        if (!cpu || cpu->indices.size() < 3 || cpu->positions.empty()) {
-          continue;
-        }
-        std::vector<TriangleRef> triangles;
-        triangles.reserve(cpu->indices.size() / 3);
-        for (uint32_t triangle = 0; triangle + 2 < cpu->indices.size(); triangle += 3) {
-          const uint32_t a = cpu->indices[triangle];
-          const uint32_t b = cpu->indices[triangle + 1];
-          const uint32_t c = cpu->indices[triangle + 2];
-          if (
-            a >= cpu->positions.size() || b >= cpu->positions.size() || c >= cpu->positions.size()
-          ) {
-            continue;
-          }
-          TriangleRef ref;
-          ref.index = triangle / 3;
-          ref.bounds.include(cpu->positions[a]);
-          ref.bounds.include(cpu->positions[b]);
-          ref.bounds.include(cpu->positions[c]);
-          ref.centroid = ref.bounds.centroid();
-          triangles.push_back(ref);
-        }
-        if (triangles.empty()) {
-          continue;
-        }
-        auto built = build_bvh(std::move(triangles));
-        auto software = std::make_unique<SoftwareMesh>();
-        software->triangle_count = static_cast<uint32_t>(built.indices.size());
-        if (!built.nodes.empty()) {
-          HIERRO_ASSIGN_OR_RETURN(
-            software->nodes,
-            make_storage_buffer(renderer, built.nodes.data(), built.nodes.size() * sizeof(BvhNode))
-          );
-          HIERRO_ASSIGN_OR_RETURN(
-            software->tri_indices,
-            make_storage_buffer(
-              renderer,
-              built.indices.data(),
-              built.indices.size() * sizeof(uint32_t)
-            )
-          );
-        }
-        software_mesh = software.get();
-        this->state_->software_meshes.emplace(draw.mesh_handle, std::move(software));
-      } else {
-        software_mesh = software_found->second.get();
+      HIERRO_ASSIGN_OR_RETURN(
+        SoftwareMesh* software_mesh,
+        this->ensure_software_mesh(renderer, resources, draw.mesh_handle)
+      );
+      if (!software_mesh) {
+        continue;
       }
 
       if (use_hardware) {
-        auto found = this->state_->hardware_blas.find(draw.mesh_handle);
-        if (found == this->state_->hardware_blas.end()) {
-          auto* geometry = resources.get(draw.mesh_handle);
-          if (!geometry) {
-            use_hardware = false;
-          } else {
-            auto blas = AccelerationStructure::build_bottom_level(renderer, *geometry);
-            if (!blas) {
-              use_hardware = false;
-            } else {
-              hardware_blas.push_back(blas->get());
-              this->state_->hardware_blas.emplace(draw.mesh_handle, std::move(*blas));
-            }
-          }
+        const auto* blas =
+          this->ensure_hardware_blas(renderer, resources, draw.mesh_handle);
+        if (!blas) {
+          use_hardware = false;
         } else {
-          hardware_blas.push_back(found->second.get());
+          hardware_blas.push_back(blas);
         }
       }
 
-      RtInstanceGpuData gpu_instance;
-      gpu_instance.model = draw.model;
-      gpu_instance.inv_model = glm::inverse(draw.model);
-      gpu_instance.normal_matrix = draw.normal_matrix;
-      gpu_instance.base_color = draw.base_color;
-      gpu_instance.emissive_alpha = glm::vec4(draw.emissive, draw.alpha_cutoff);
-      gpu_instance.verts = draw.mesh.verts;
-      gpu_instance.indices = draw.mesh.indices;
+      const RtInstanceGpuData gpu_instance =
+        build_rt_instance_gpu_data(draw, software_mesh);
       if (software_mesh) {
-        gpu_instance.blas_nodes = software_mesh->nodes ? software_mesh->nodes->address() : 0;
-        gpu_instance.blas_tri_indices =
-          software_mesh->tri_indices ? software_mesh->tri_indices->address() : 0;
         total_triangles += software_mesh->triangle_count;
       }
-      gpu_instance.metallic = draw.metallic;
-      gpu_instance.roughness = draw.roughness;
-      gpu_instance.normal_scale = draw.normal_scale;
-      gpu_instance.has_albedo = draw.albedo.image != UINT32_MAX ? 1u : 0u;
-      gpu_instance.albedo_tex = draw.albedo.image;
-      gpu_instance.albedo_samp = draw.albedo.sampler;
-      gpu_instance.has_mr = draw.metallic_roughness.image != UINT32_MAX ? 1u : 0u;
-      gpu_instance.mr_tex = draw.metallic_roughness.image;
-      gpu_instance.mr_samp = draw.metallic_roughness.sampler;
-      gpu_instance.has_normal = draw.normal_map.image != UINT32_MAX ? 1u : 0u;
-      gpu_instance.normal_tex = draw.normal_map.image;
-      gpu_instance.normal_samp = draw.normal_map.sampler;
       instances.push_back(gpu_instance);
-
-      InstanceRef ref;
-      ref.index = index;
-      ref.bounds = transformed_bounds(draw.local_bounds, draw.model);
-      if (!ref.bounds.valid()) {
-        ref.bounds.include(draw.world_sphere_center - glm::vec3(draw.world_sphere_radius));
-        ref.bounds.include(draw.world_sphere_center + glm::vec3(draw.world_sphere_radius));
-      }
-      ref.centroid = ref.bounds.centroid();
-      instance_refs.push_back(ref);
+      instance_refs.push_back(build_instance_ref(index, draw));
     }
 
     if (!use_hardware) {
       hardware_blas.clear();
     }
 
-    this->state_->hardware_supported = hardware_supported;
-    this->state_->hardware_active = use_hardware;
+    this->hardware_supported = hardware_supported;
+    this->hardware_active = use_hardware;
     data.hardware_supported = hardware_supported;
     data.active_backend = use_hardware ? RayTraceBackend::Hardware : RayTraceBackend::Software;
     data.instance_count = static_cast<uint32_t>(instances.size());
     data.total_triangles = total_triangles;
 
-    if (this->state_->scene_signature != signature || !this->state_->initialized) {
-      this->state_->initialized = true;
-      this->state_->scene_signature = signature;
-      this->state_->instance_count = static_cast<uint32_t>(instances.size());
-      this->state_->total_triangles = total_triangles;
+    if (this->scene_signature != signature || !this->initialized) {
+      this->initialized = true;
+      this->scene_signature = signature;
+      this->instance_count = static_cast<uint32_t>(instances.size());
+      this->total_triangles = total_triangles;
 
-      if (!instances.empty()) {
-        HIERRO_ASSIGN_OR_RETURN(
-          this->state_->top.instances,
-          make_storage_buffer(
-            renderer,
-            instances.data(),
-            instances.size() * sizeof(RtInstanceGpuData)
-          )
-        );
-        auto built = build_bvh(std::move(instance_refs));
-        HIERRO_ASSIGN_OR_RETURN(
-          this->state_->top.nodes,
-          make_storage_buffer(renderer, built.nodes.data(), built.nodes.size() * sizeof(BvhNode))
-        );
-        HIERRO_ASSIGN_OR_RETURN(
-          this->state_->top.instance_indices,
-          make_storage_buffer(
-            renderer,
-            built.indices.data(),
-            built.indices.size() * sizeof(uint32_t)
-          )
-        );
-        data.tlas_nodes = this->state_->top.nodes->address();
-        data.tlas_instance_indices = this->state_->top.instance_indices->address();
-        data.instances_buffer = this->state_->top.instances->address();
-      } else {
-        this->state_->top = {};
-        data.tlas_nodes = 0;
-        data.tlas_instance_indices = 0;
-        data.instances_buffer = 0;
-      }
-
+      HIERRO_RETURN_IF_ERROR(this->rebuild_software_tlas(
+        renderer,
+        instances,
+        std::move(instance_refs),
+        data
+      ));
       if (use_hardware) {
-        std::vector<RayTracingInstance> tlas_instances;
-        tlas_instances.reserve(draws->items.size());
-        for (uint32_t i = 0; i < instances.size(); ++i) {
-          tlas_instances.push_back(
-            RayTracingInstance {
-              .transform = instances[i].model,
-              .bottom_level = hardware_blas[i],
-              .custom_index = i,
-              .mask = 0xff,
-            }
-          );
-        }
-        auto built_tlas = AccelerationStructure::build_top_level(renderer, tlas_instances);
-        if (!built_tlas) {
-          this->state_->hardware_active = false;
-          data.active_backend = RayTraceBackend::Software;
-          use_hardware = false;
-        } else {
-          this->state_->tlas = std::move(*built_tlas);
-          if (this->state_->tlas_descriptor == UINT32_MAX) {
-            HIERRO_ASSIGN_OR_RETURN(
-              this->state_->tlas_descriptor,
-              renderer.register_acceleration_structure(*this->state_->tlas)
-            );
-          } else {
-            HIERRO_RETURN_IF_ERROR(renderer.update_acceleration_structure(
-              this->state_->tlas_descriptor,
-              *this->state_->tlas
-            ));
-          }
-          data.tlas_descriptor = this->state_->tlas_descriptor;
-        }
+        HIERRO_RETURN_IF_ERROR(this->rebuild_hardware_tlas(
+          renderer,
+          instances,
+          hardware_blas,
+          use_hardware,
+          data
+        ));
       }
     } else {
-      data.tlas_nodes = this->state_->top.nodes ? this->state_->top.nodes->address() : 0;
+      data.tlas_nodes = this->top.nodes ? this->top.nodes->address() : 0;
       data.tlas_instance_indices =
-        this->state_->top.instance_indices ? this->state_->top.instance_indices->address() : 0;
+        this->top.instance_indices ? this->top.instance_indices->address() : 0;
       data.instances_buffer =
-        this->state_->top.instances ? this->state_->top.instances->address() : 0;
-      if (use_hardware && this->state_->tlas_descriptor != UINT32_MAX) {
-        data.tlas_descriptor = this->state_->tlas_descriptor;
+        this->top.instances ? this->top.instances->address() : 0;
+      if (use_hardware && this->tlas_descriptor != UINT32_MAX) {
+        data.tlas_descriptor = this->tlas_descriptor;
       }
     }
     if (!use_hardware) {
       data.tlas_descriptor = UINT32_MAX;
     }
     return hierro::Ok();
+  }
+};
+
+RayTracingScenePlugin::RayTracingScenePlugin() : state_(std::make_unique<State>()) {}
+
+RayTracingScenePlugin::~RayTracingScenePlugin() = default;
+
+std::string_view RayTracingScenePlugin::name() const {
+  return "ray_tracing_scene";
+}
+
+std::vector<PluginId> RayTracingScenePlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
+}
+
+hierro::Status RayTracingScenePlugin::build(App& app) {
+  app.world().ensure_resource<SceneRayTracingData>();
+  app.world().ensure_resource<RayTraceSettings>();
+
+  app.add_system(Stage::RenderExtract, [this](World& world) -> hierro::Status {
+    return this->state_->update_scene(world);
   });
   return hierro::Ok();
 }
