@@ -163,6 +163,36 @@ namespace {
     return kBuiltinFallback;
   }
 
+  void rasterize_builtin_glyph(
+    std::vector<uint8_t>& pixels,
+    uint32_t atlas_width,
+    const std::array<uint8_t, 7>& pattern,
+    uint32_t cell_x,
+    uint32_t cell_y,
+    uint32_t scale,
+    uint32_t padding
+  ) {
+    for (uint32_t py = 0; py < 7; ++py) {
+      for (uint32_t px = 0; px < 5; ++px) {
+        if ((pattern[py] & (1u << (4u - px))) == 0u) {
+          continue;
+        }
+        for (uint32_t sy = 0; sy < scale; ++sy) {
+          for (uint32_t sx = 0; sx < scale; ++sx) {
+            const size_t pixel =
+              (size_t(cell_y + (padding + py) * scale + sy) * atlas_width
+               + cell_x + (padding + px) * scale + sx)
+              * 4;
+            pixels[pixel + 0] = 255;
+            pixels[pixel + 1] = 255;
+            pixels[pixel + 2] = 255;
+            pixels[pixel + 3] = 255;
+          }
+        }
+      }
+    }
+  }
+
   uint32_t next_atlas_id() {
     static std::atomic<uint32_t> next { 0 };
     return next.fetch_add(1, std::memory_order_relaxed);
@@ -259,6 +289,91 @@ struct FontAtlas::Impl {
   bool parsed = false;
   bool valid = false;
 };
+
+namespace {
+
+hierro::Status pack_missing_codepoints_page(
+  FontAtlas::Impl& impl,
+  ResourceManager& resources,
+  std::span<const uint32_t> missing
+) {
+  if (impl.ttf_bytes.empty() || impl.pixel_height < 1.f) {
+    return hierro::Ok();
+  }
+  stbtt_fontinfo info {};
+  const int offset = stbtt_GetFontOffsetForIndex(impl.ttf_bytes.data(), 0);
+  if (offset < 0 || !stbtt_InitFont(&info, impl.ttf_bytes.data(), offset)) {
+    return hierro::Ok();
+  }
+  std::vector<uint32_t> packable;
+  packable.reserve(missing.size());
+  for (const uint32_t codepoint : missing) {
+    if (stbtt_FindGlyphIndex(&info, int(codepoint)) != 0) {
+      packable.push_back(codepoint);
+    }
+  }
+  if (packable.empty()) {
+    return hierro::Ok();
+  }
+
+  constexpr uint32_t page_width = 1024;
+  constexpr uint32_t page_height = 1024;
+  std::vector<uint8_t> alpha_bitmap(size_t(page_width) * page_height, 0);
+  stbtt_pack_context pack {};
+  if (!stbtt_PackBegin(
+        &pack,
+        alpha_bitmap.data(),
+        int(page_width),
+        int(page_height),
+        0,
+        3,
+        nullptr
+      )) {
+    return hierro::Unsupported("font atlas page could not be initialized");
+  }
+  stbtt_PackSetOversampling(&pack, 2, 2);
+  std::vector<std::pair<uint32_t, stbtt_packedchar>> packed_glyphs;
+  packed_glyphs.reserve(packable.size());
+  for (const uint32_t codepoint : packable) {
+    int value = int(codepoint);
+    stbtt_packedchar packed {};
+    stbtt_pack_range range {};
+    range.font_size = impl.pixel_height;
+    range.array_of_unicode_codepoints = &value;
+    range.num_chars = 1;
+    range.chardata_for_range = &packed;
+    if (stbtt_PackFontRanges(&pack, impl.ttf_bytes.data(), 0, &range, 1) == 0) {
+      stbtt_PackEnd(&pack);
+      return hierro::ResourceExhausted("font atlas page is full");
+    }
+    packed_glyphs.emplace_back(codepoint, packed);
+  }
+  stbtt_PackEnd(&pack);
+  if (packed_glyphs.empty()) {
+    return hierro::Ok();
+  }
+
+  HIERRO_ASSIGN_OR_RETURN(
+    auto uploaded,
+    upload_atlas(
+      resources,
+      make_alpha_rgba(alpha_bitmap, page_width, page_height),
+      page_width,
+      page_height
+    )
+  );
+  impl.texture_handles.push_back(uploaded.handle);
+  for (const auto& [codepoint, packed] : packed_glyphs) {
+    impl.glyphs.insert_or_assign(
+      codepoint,
+      make_packed_glyph(packed, page_width, page_height, impl.logical_scale)
+    );
+    impl.glyph_textures.insert_or_assign(codepoint, uploaded.sampled);
+  }
+  return hierro::Ok();
+}
+
+} // namespace
 
 FontAtlas::FontAtlas() = default;
 
@@ -485,73 +600,9 @@ FontAtlas::ensure_codepoints(ResourceManager& resources, std::span<const uint32_
     return hierro::Ok();
   }
 
-  if (!this->impl_->ttf_bytes.empty() && this->impl_->pixel_height >= 1.f) {
-    stbtt_fontinfo info {};
-    const int offset = stbtt_GetFontOffsetForIndex(this->impl_->ttf_bytes.data(), 0);
-    if (offset >= 0 && stbtt_InitFont(&info, this->impl_->ttf_bytes.data(), offset)) {
-      std::vector<uint32_t> packable;
-      packable.reserve(missing.size());
-      for (const uint32_t codepoint : missing) {
-        if (stbtt_FindGlyphIndex(&info, int(codepoint)) != 0) {
-          packable.push_back(codepoint);
-        }
-      }
-      if (!packable.empty()) {
-        constexpr uint32_t page_width = 1024;
-        constexpr uint32_t page_height = 1024;
-        std::vector<uint8_t> alpha_bitmap(size_t(page_width) * page_height, 0);
-        stbtt_pack_context pack {};
-        if (!stbtt_PackBegin(
-              &pack,
-              alpha_bitmap.data(),
-              int(page_width),
-              int(page_height),
-              0,
-              3,
-              nullptr
-            )) {
-          return hierro::Unsupported("font atlas page could not be initialized");
-        }
-        stbtt_PackSetOversampling(&pack, 2, 2);
-        std::vector<std::pair<uint32_t, stbtt_packedchar>> packed_glyphs;
-        packed_glyphs.reserve(packable.size());
-        for (const uint32_t codepoint : packable) {
-          int value = int(codepoint);
-          stbtt_packedchar packed {};
-          stbtt_pack_range range {};
-          range.font_size = this->impl_->pixel_height;
-          range.array_of_unicode_codepoints = &value;
-          range.num_chars = 1;
-          range.chardata_for_range = &packed;
-          if (stbtt_PackFontRanges(&pack, this->impl_->ttf_bytes.data(), 0, &range, 1) == 0) {
-            stbtt_PackEnd(&pack);
-            return hierro::ResourceExhausted("font atlas page is full");
-          }
-          packed_glyphs.emplace_back(codepoint, packed);
-        }
-        stbtt_PackEnd(&pack);
-        if (!packed_glyphs.empty()) {
-          HIERRO_ASSIGN_OR_RETURN(
-            auto uploaded,
-            upload_atlas(
-              resources,
-              make_alpha_rgba(alpha_bitmap, page_width, page_height),
-              page_width,
-              page_height
-            )
-          );
-          this->impl_->texture_handles.push_back(uploaded.handle);
-          for (const auto& [codepoint, packed] : packed_glyphs) {
-            this->impl_->glyphs.insert_or_assign(
-              codepoint,
-              make_packed_glyph(packed, page_width, page_height, this->impl_->logical_scale)
-            );
-            this->impl_->glyph_textures.insert_or_assign(codepoint, uploaded.sampled);
-          }
-        }
-      }
-    }
-  }
+  HIERRO_RETURN_IF_ERROR(
+    pack_missing_codepoints_page(*this->impl_, resources, missing)
+  );
 
   std::vector<uint32_t> remaining;
   remaining.reserve(missing.size());
@@ -646,17 +697,6 @@ hierro::StatusOr<FontAtlas> FontAtlas::parse_memory(
   int line_gap_raw = 0;
   stbtt_GetFontVMetrics(&info, &ascent_raw, &descent_raw, &line_gap_raw);
 
-  std::vector<uint32_t> codepoints;
-  codepoints.reserve(128 + extra_codepoints.size());
-  for (uint32_t codepoint = 32; codepoint <= 126; ++codepoint) {
-    codepoints.push_back(codepoint);
-  }
-  for (const uint32_t codepoint : extra_codepoints) {
-    if (std::find(codepoints.begin(), codepoints.end(), codepoint) == codepoints.end()) {
-      codepoints.push_back(codepoint);
-    }
-  }
-
   constexpr uint32_t atlas_width = 512;
   constexpr uint32_t atlas_height = 512;
   std::vector<uint8_t> alpha_bitmap(size_t(atlas_width) * atlas_height, 0);
@@ -702,37 +742,19 @@ hierro::StatusOr<FontAtlas> FontAtlas::parse_memory(
     return hierro::Unsupported("printable ASCII did not fit into the font atlas");
   }
 
-  std::vector<uint8_t> pixels(size_t(atlas_width) * atlas_height * 4, 0);
-  for (size_t i = 0; i < alpha_bitmap.size(); ++i) {
-    pixels[i * 4 + 0] = 255;
-    pixels[i * 4 + 1] = 255;
-    pixels[i * 4 + 2] = 255;
-    pixels[i * 4 + 3] = alpha_bitmap[i];
-  }
+  auto pixels = make_alpha_rgba(alpha_bitmap, atlas_width, atlas_height);
   std::unordered_map<uint32_t, FontGlyph> glyphs;
-  const auto add_glyph = [&](uint32_t codepoint, const stbtt_packedchar& packed_glyph) {
-    FontGlyph glyph;
-    if (packed_glyph.x1 > packed_glyph.x0 && packed_glyph.y1 > packed_glyph.y0) {
-      glyph.uv_min = glm::vec2(
-        float(packed_glyph.x0) / float(atlas_width),
-        float(packed_glyph.y0) / float(atlas_height)
-      );
-      glyph.uv_max = glm::vec2(
-        float(packed_glyph.x1) / float(atlas_width),
-        float(packed_glyph.y1) / float(atlas_height)
-      );
-      glyph.size =
-        glm::vec2(packed_glyph.xoff2 - packed_glyph.xoff, packed_glyph.yoff2 - packed_glyph.yoff);
-      glyph.bearing = glm::vec2(packed_glyph.xoff, packed_glyph.yoff);
-    }
-    glyph.advance = packed_glyph.xadvance;
-    glyphs.emplace(codepoint, glyph);
-  };
   for (uint32_t i = 0; i < packed.size(); ++i) {
-    add_glyph(32u + i, packed[i]);
+    glyphs.emplace(
+      32u + i,
+      make_packed_glyph(packed[i], atlas_width, atlas_height, logical_scale)
+    );
   }
   for (const auto& [codepoint, packed_glyph] : extra_packed) {
-    add_glyph(codepoint, packed_glyph);
+    glyphs.emplace(
+      codepoint,
+      make_packed_glyph(packed_glyph, atlas_width, atlas_height, logical_scale)
+    );
   }
 
   auto impl = std::make_shared<Impl>();
@@ -746,12 +768,6 @@ hierro::StatusOr<FontAtlas> FontAtlas::parse_memory(
   impl->descent = float(descent_raw) * scale;
   impl->line_height = float(ascent_raw - descent_raw + line_gap_raw) * scale;
   if (logical_scale != 1.f && logical_scale > 0.f) {
-    for (auto& [codepoint, glyph] : impl->glyphs) {
-      (void)codepoint;
-      glyph.size *= logical_scale;
-      glyph.bearing *= logical_scale;
-      glyph.advance *= logical_scale;
-    }
     impl->ascent *= logical_scale;
     impl->descent *= logical_scale;
     impl->line_height *= logical_scale;
@@ -833,24 +849,15 @@ FontAtlas::create_builtin_bitmap(ResourceManager& resources, uint32_t scale) {
     const uint32_t cell_x = (index % columns) * cell_width;
     const uint32_t cell_y = (index / columns) * cell_height;
     const auto pattern = codepoint == ' ' ? std::array<uint8_t, 7> {} : builtin_pattern(codepoint);
-    for (uint32_t py = 0; py < 7; ++py) {
-      for (uint32_t px = 0; px < 5; ++px) {
-        if ((pattern[py] & (1u << (4u - px))) == 0u) {
-          continue;
-        }
-        for (uint32_t sy = 0; sy < scale; ++sy) {
-          for (uint32_t sx = 0; sx < scale; ++sx) {
-            const size_t pixel = (size_t(cell_y + (padding + py) * scale + sy) * atlas_width
-                                  + cell_x + (padding + px) * scale + sx)
-              * 4;
-            pixels[pixel + 0] = 255;
-            pixels[pixel + 1] = 255;
-            pixels[pixel + 2] = 255;
-            pixels[pixel + 3] = 255;
-          }
-        }
-      }
-    }
+    rasterize_builtin_glyph(
+      pixels,
+      atlas_width,
+      pattern,
+      cell_x,
+      cell_y,
+      scale,
+      padding
+    );
     FontGlyph glyph;
     glyph.uv_min = glm::vec2(
       float(cell_x + padding * scale) / float(atlas_width),
