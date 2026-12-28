@@ -17,6 +17,146 @@ namespace {
   constexpr uint32_t kTlasBinding = 3;
   constexpr uint32_t kTlasDescriptorLimit = 16;
 
+  hierro::StatusOr<vk::raii::DescriptorSetLayout> create_bindless_set_layout(
+    GpuContext& gpu,
+    uint32_t resource_descriptor_limit,
+    uint32_t sampler_descriptor_limit
+  ) {
+    auto& device = gpu.device->device;
+    const auto stages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
+      | vk::ShaderStageFlagBits::eCompute;
+    std::vector<vk::DescriptorSetLayoutBinding> bindings = {
+      vk::DescriptorSetLayoutBinding()
+        .setBinding(kSampledBinding)
+        .setDescriptorType(vk::DescriptorType::eSampledImage)
+        .setDescriptorCount(resource_descriptor_limit)
+        .setStageFlags(stages),
+      vk::DescriptorSetLayoutBinding()
+        .setBinding(kStorageBinding)
+        .setDescriptorType(vk::DescriptorType::eStorageImage)
+        .setDescriptorCount(resource_descriptor_limit)
+        .setStageFlags(stages),
+      vk::DescriptorSetLayoutBinding()
+        .setBinding(kSamplerBinding)
+        .setDescriptorType(vk::DescriptorType::eSampler)
+        .setDescriptorCount(sampler_descriptor_limit)
+        .setStageFlags(stages),
+    };
+    std::vector<vk::DescriptorBindingFlags> binding_flags = {
+      vk::DescriptorBindingFlagBits::ePartiallyBound
+        | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
+      vk::DescriptorBindingFlagBits::ePartiallyBound
+        | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
+      vk::DescriptorBindingFlagBits::ePartiallyBound
+        | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
+    };
+    if (gpu.device->ray_query_enabled) {
+      bindings.push_back(
+        vk::DescriptorSetLayoutBinding()
+          .setBinding(kTlasBinding)
+          .setDescriptorType(vk::DescriptorType::eAccelerationStructureKHR)
+          .setDescriptorCount(kTlasDescriptorLimit)
+          .setStageFlags(vk::ShaderStageFlagBits::eCompute)
+      );
+      vk::DescriptorBindingFlags tlas_flags = vk::DescriptorBindingFlagBits::ePartiallyBound;
+      if (gpu.device->acceleration_structure_update_after_bind) {
+        tlas_flags |= vk::DescriptorBindingFlagBits::eUpdateAfterBind;
+      }
+      binding_flags.push_back(tlas_flags);
+    }
+    auto binding_flags_info =
+      vk::DescriptorSetLayoutBindingFlagsCreateInfo().setBindingFlags(binding_flags);
+    VK_ASSIGN_OR_RETURN(
+      auto layout,
+      device.createDescriptorSetLayout(
+        vk::DescriptorSetLayoutCreateInfo()
+          .setFlags(vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool)
+          .setPNext(&binding_flags_info)
+          .setBindings(bindings)
+      )
+    );
+    return layout;
+  }
+
+  hierro::StatusOr<vk::raii::DescriptorPool> create_bindless_descriptor_pool(
+    GpuContext& gpu,
+    uint32_t resource_descriptor_limit,
+    uint32_t sampler_descriptor_limit
+  ) {
+    auto& device = gpu.device->device;
+    std::vector<vk::DescriptorPoolSize> pool_sizes = {
+      vk::DescriptorPoolSize()
+        .setType(vk::DescriptorType::eSampledImage)
+        .setDescriptorCount(resource_descriptor_limit),
+      vk::DescriptorPoolSize()
+        .setType(vk::DescriptorType::eStorageImage)
+        .setDescriptorCount(resource_descriptor_limit),
+      vk::DescriptorPoolSize()
+        .setType(vk::DescriptorType::eSampler)
+        .setDescriptorCount(sampler_descriptor_limit),
+    };
+    if (gpu.device->ray_query_enabled) {
+      pool_sizes.push_back(
+        vk::DescriptorPoolSize()
+          .setType(vk::DescriptorType::eAccelerationStructureKHR)
+          .setDescriptorCount(kTlasDescriptorLimit)
+      );
+    }
+    VK_ASSIGN_OR_RETURN(
+      auto pool,
+      device.createDescriptorPool(
+        vk::DescriptorPoolCreateInfo()
+          .setFlags(
+            vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind
+            | vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet
+          )
+          .setMaxSets(1)
+          .setPoolSizes(pool_sizes)
+      )
+    );
+    return pool;
+  }
+
+  hierro::StatusOr<vk::raii::DescriptorSet> allocate_bindless_descriptor_set(
+    GpuContext& gpu,
+    const vk::raii::DescriptorPool& pool,
+    const vk::raii::DescriptorSetLayout& layout
+  ) {
+    const std::array<vk::DescriptorSetLayout, 1> set_layouts { *layout };
+    VK_ASSIGN_OR_RETURN(
+      auto sets,
+      gpu.device->device.allocateDescriptorSets(
+        vk::DescriptorSetAllocateInfo().setDescriptorPool(*pool).setSetLayouts(set_layouts)
+      )
+    );
+    if (sets.empty()) {
+      return hierro::Internal("BindlessSetBackend: descriptor set allocation returned no sets");
+    }
+    return std::move(sets.front());
+  }
+
+  hierro::StatusOr<vk::raii::PipelineLayout> create_bindless_pipeline_layout(
+    GpuContext& gpu,
+    const vk::raii::DescriptorSetLayout& layout
+  ) {
+    auto& device = gpu.device->device;
+    const std::array<vk::DescriptorSetLayout, 1> set_layouts { *layout };
+    auto push_range = vk::PushConstantRange()
+                        .setStageFlags(
+                          vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
+                          | vk::ShaderStageFlagBits::eCompute
+                        )
+                        .setOffset(0)
+                        .setSize(128);
+    VK_ASSIGN_OR_RETURN(
+      auto pipeline_layout,
+      device.createPipelineLayout(
+        vk::PipelineLayoutCreateInfo().setSetLayouts(set_layouts).setPushConstantRanges(push_range)
+      )
+    );
+    return pipeline_layout;
+  }
+
   class BindlessSetBackend final: public DescriptorBackend {
   public:
     explicit BindlessSetBackend(GpuContext& gpu) : gpu_(&gpu) {}
@@ -77,126 +217,33 @@ namespace {
   };
 
   hierro::Status BindlessSetBackend::init() {
-    auto& device = this->gpu_->device->device;
-
-    std::vector<vk::DescriptorSetLayoutBinding> bindings = {
-      vk::DescriptorSetLayoutBinding()
-        .setBinding(kSampledBinding)
-        .setDescriptorType(vk::DescriptorType::eSampledImage)
-        .setDescriptorCount(this->resource_descriptor_limit_)
-        .setStageFlags(
-          vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
-          | vk::ShaderStageFlagBits::eCompute
-        ),
-      vk::DescriptorSetLayoutBinding()
-        .setBinding(kStorageBinding)
-        .setDescriptorType(vk::DescriptorType::eStorageImage)
-        .setDescriptorCount(this->resource_descriptor_limit_)
-        .setStageFlags(
-          vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
-          | vk::ShaderStageFlagBits::eCompute
-        ),
-      vk::DescriptorSetLayoutBinding()
-        .setBinding(kSamplerBinding)
-        .setDescriptorType(vk::DescriptorType::eSampler)
-        .setDescriptorCount(this->sampler_descriptor_limit_)
-        .setStageFlags(
-          vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
-          | vk::ShaderStageFlagBits::eCompute
-        ),
-    };
-    std::vector<vk::DescriptorBindingFlags> binding_flags = {
-      vk::DescriptorBindingFlagBits::ePartiallyBound
-        | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
-      vk::DescriptorBindingFlagBits::ePartiallyBound
-        | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
-      vk::DescriptorBindingFlagBits::ePartiallyBound
-        | vk::DescriptorBindingFlagBits::eUpdateAfterBind,
-    };
-    if (this->gpu_->device->ray_query_enabled) {
-      bindings.push_back(
-        vk::DescriptorSetLayoutBinding()
-          .setBinding(kTlasBinding)
-          .setDescriptorType(vk::DescriptorType::eAccelerationStructureKHR)
-          .setDescriptorCount(kTlasDescriptorLimit)
-          .setStageFlags(vk::ShaderStageFlagBits::eCompute)
-      );
-      vk::DescriptorBindingFlags tlas_flags = vk::DescriptorBindingFlagBits::ePartiallyBound;
-      if (this->gpu_->device->acceleration_structure_update_after_bind) {
-        tlas_flags |= vk::DescriptorBindingFlagBits::eUpdateAfterBind;
-      }
-      binding_flags.push_back(tlas_flags);
-    }
-    auto binding_flags_info =
-      vk::DescriptorSetLayoutBindingFlagsCreateInfo().setBindingFlags(binding_flags);
-
-    VK_ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       this->bindless_set_layout_,
-      device.createDescriptorSetLayout(
-        vk::DescriptorSetLayoutCreateInfo()
-          .setFlags(vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool)
-          .setPNext(&binding_flags_info)
-          .setBindings(bindings)
+      create_bindless_set_layout(
+        *this->gpu_,
+        this->resource_descriptor_limit_,
+        this->sampler_descriptor_limit_
       )
     );
-
-    std::vector<vk::DescriptorPoolSize> pool_sizes = {
-      vk::DescriptorPoolSize()
-        .setType(vk::DescriptorType::eSampledImage)
-        .setDescriptorCount(this->resource_descriptor_limit_),
-      vk::DescriptorPoolSize()
-        .setType(vk::DescriptorType::eStorageImage)
-        .setDescriptorCount(this->resource_descriptor_limit_),
-      vk::DescriptorPoolSize()
-        .setType(vk::DescriptorType::eSampler)
-        .setDescriptorCount(this->sampler_descriptor_limit_),
-    };
-    if (this->gpu_->device->ray_query_enabled) {
-      pool_sizes.push_back(
-        vk::DescriptorPoolSize()
-          .setType(vk::DescriptorType::eAccelerationStructureKHR)
-          .setDescriptorCount(kTlasDescriptorLimit)
-      );
-    }
-    VK_ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       this->bindless_pool_,
-      device.createDescriptorPool(
-        vk::DescriptorPoolCreateInfo()
-          .setFlags(
-            vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind
-            | vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet
-          )
-          .setMaxSets(1)
-          .setPoolSizes(pool_sizes)
+      create_bindless_descriptor_pool(
+        *this->gpu_,
+        this->resource_descriptor_limit_,
+        this->sampler_descriptor_limit_
       )
     );
-
-    const std::array<vk::DescriptorSetLayout, 1> set_layouts { *this->bindless_set_layout_ };
-    VK_ASSIGN_OR_RETURN(
-      auto sets,
-      device.allocateDescriptorSets(
-        vk::DescriptorSetAllocateInfo()
-          .setDescriptorPool(*this->bindless_pool_)
-          .setSetLayouts(set_layouts)
+    HIERRO_ASSIGN_OR_RETURN(
+      this->bindless_set_,
+      allocate_bindless_descriptor_set(
+        *this->gpu_,
+        this->bindless_pool_,
+        this->bindless_set_layout_
       )
     );
-    if (sets.empty()) {
-      return hierro::Internal("BindlessSetBackend: descriptor set allocation returned no sets");
-    }
-    this->bindless_set_ = std::move(sets.front());
-
-    auto push_range = vk::PushConstantRange()
-                        .setStageFlags(
-                          vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment
-                          | vk::ShaderStageFlagBits::eCompute
-                        )
-                        .setOffset(0)
-                        .setSize(128);
-    VK_ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       this->bindless_pipeline_layout_,
-      device.createPipelineLayout(
-        vk::PipelineLayoutCreateInfo().setSetLayouts(set_layouts).setPushConstantRanges(push_range)
-      )
+      create_bindless_pipeline_layout(*this->gpu_, this->bindless_set_layout_)
     );
 
     hierro::log::debug(

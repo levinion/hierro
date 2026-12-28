@@ -12,6 +12,7 @@
 #include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <limits>
 
 namespace hierro::scene_internal {
@@ -61,6 +62,261 @@ namespace {
     return &state.shadow[cascade];
   }
 
+  std::function<hierro::Status(RenderContext&)> make_cull_reset_callback(
+    World& world,
+    GpuCullPass pass,
+    uint32_t cascade,
+    bool reset_stats
+  ) {
+    auto* world_ptr = &world;
+    return [world_ptr, pass, cascade, reset_stats](RenderContext& ctx) -> hierro::Status {
+      return record_gpu_cull_reset(ctx, *world_ptr, pass, cascade, reset_stats);
+    };
+  }
+
+  std::function<hierro::Status(RenderContext&)> make_cull_callback(
+    World& world,
+    GpuCullPass pass,
+    uint32_t cascade
+  ) {
+    auto* world_ptr = &world;
+    return [world_ptr, pass, cascade](RenderContext& ctx) -> hierro::Status {
+      return record_gpu_cull(ctx, *world_ptr, pass, cascade);
+    };
+  }
+
+  void initialize_culling_state(
+    Renderer& renderer,
+    GpuCullingState& state,
+    OcclusionCullingInfo& info
+  ) {
+    state.max_draws = 8192;
+    state.created = true;
+    state.enabled = true;
+    state.fallback_clear_commands = !renderer.supports_draw_indirect_count();
+    info.gpu_driven = true;
+  }
+
+  hierro::Status prepare_global_culling_buffers(
+    Renderer& renderer,
+    RenderGraph& graph,
+    GpuCullingState& state
+  ) {
+    HIERRO_ASSIGN_OR_RETURN(
+      state.visibility,
+      Buffer::create(
+        renderer,
+        BufferDesc {
+          .size = uint64_t(state.max_draws) * sizeof(uint32_t),
+          .usage = BufferUsage::eStorage | BufferUsage::eDeviceAddress,
+          .host_visible = false,
+        }
+      )
+    );
+    HIERRO_ASSIGN_OR_RETURN(
+      state.stats,
+      Buffer::create(
+        renderer,
+        BufferDesc {
+          .size = uint64_t(kStatsWords) * sizeof(uint32_t),
+          .usage = BufferUsage::eStorage | BufferUsage::eDeviceAddress,
+          .host_visible = true,
+          .host_random_access = true,
+        }
+      )
+    );
+    state.visibility_id = graph.add_buffer("scene.gpu_cull.visibility", *state.visibility);
+    state.stats_id = graph.add_buffer("scene.gpu_cull.stats", *state.stats);
+    return hierro::Ok();
+  }
+
+  hierro::Status prepare_culling_scope(
+    Renderer& renderer,
+    RenderGraph& graph,
+    GpuCullScope& scope,
+    uint32_t max_draws,
+    std::string_view name
+  ) {
+    const uint64_t commands_bytes =
+      uint64_t(max_draws) * 2u * sizeof(DrawIndirectCommand);
+    const uint64_t counts_bytes = 2u * sizeof(uint32_t);
+    HIERRO_ASSIGN_OR_RETURN(
+      scope.commands,
+      Buffer::create(
+        renderer,
+        BufferDesc {
+          .size = commands_bytes,
+          .usage =
+            BufferUsage::eStorage | BufferUsage::eIndirect | BufferUsage::eDeviceAddress,
+          .host_visible = false,
+        }
+      )
+    );
+    HIERRO_ASSIGN_OR_RETURN(
+      scope.counts,
+      Buffer::create(
+        renderer,
+        BufferDesc {
+          .size = counts_bytes,
+          .usage =
+            BufferUsage::eStorage | BufferUsage::eIndirect | BufferUsage::eDeviceAddress,
+          .host_visible = false,
+        }
+      )
+    );
+    scope.commands_id = graph.add_buffer(std::string(name) + ".commands", *scope.commands);
+    scope.counts_id = graph.add_buffer(std::string(name) + ".counts", *scope.counts);
+    return hierro::Ok();
+  }
+
+  hierro::Status register_culling_reset_pass(
+    RenderGraph& graph,
+    World& world,
+    const GpuCullingState& state,
+    GpuCullScope& scope,
+    GpuCullPass kind,
+    uint32_t cascade,
+    std::string_view name,
+    int32_t reset_phase,
+    bool enabled,
+    bool reset_stats
+  ) {
+    auto& reset = graph.add_pass(std::string(name) + "_reset");
+    reset.set_phase(reset_phase);
+    reset.set_enabled(enabled);
+    reset.write_buffer(scope.commands_id, scope.counts_id);
+    if (reset_stats) {
+      reset.write_buffer(state.stats_id);
+    }
+    HIERRO_RETURN_IF_ERROR(reset.attach_compute_pipeline(state.shader_path, "resetMain"));
+    reset.on_execute(make_cull_reset_callback(world, kind, cascade, reset_stats));
+    scope.reset_pass = reset.id();
+    return hierro::Ok();
+  }
+
+  hierro::Status register_culling_compute_pass(
+    RenderGraph& graph,
+    World& world,
+    const GpuCullingState& state,
+    GpuCullScope& scope,
+    GpuCullPass kind,
+    uint32_t cascade,
+    std::string_view name,
+    int32_t phase,
+    bool enabled
+  ) {
+    auto& cull = graph.add_pass(std::string(name));
+    cull.set_phase(phase);
+    cull.set_enabled(enabled);
+    cull.read_buffer(scope.counts_id);
+    cull.write_buffer(scope.commands_id, scope.counts_id);
+    if (kind == GpuCullPass::eMainPhase1) {
+      cull.write_buffer(state.visibility_id);
+    } else if (kind == GpuCullPass::eMainPhase2) {
+      cull.read_buffer(state.visibility_id);
+    }
+    if (kind != GpuCullPass::eShadow) {
+      cull.read_buffer(state.stats_id);
+      cull.write_buffer(state.stats_id);
+    }
+    HIERRO_RETURN_IF_ERROR(cull.attach_compute_pipeline(state.shader_path, "compMain"));
+    cull.on_execute(make_cull_callback(world, kind, cascade));
+    scope.cull_pass = cull.id();
+    return hierro::Ok();
+  }
+
+  hierro::Status register_cull_passes(
+    RenderGraph& graph,
+    World& world,
+    const GpuCullingState& state,
+    GpuCullScope& scope,
+    GpuCullPass kind,
+    uint32_t cascade,
+    std::string_view name,
+    int32_t reset_phase,
+    int32_t phase,
+    bool enabled,
+    bool reset_stats
+  ) {
+    HIERRO_RETURN_IF_ERROR(register_culling_reset_pass(
+      graph,
+      world,
+      state,
+      scope,
+      kind,
+      cascade,
+      name,
+      reset_phase,
+      enabled,
+      reset_stats
+    ));
+    HIERRO_RETURN_IF_ERROR(register_culling_compute_pass(
+      graph,
+      world,
+      state,
+      scope,
+      kind,
+      cascade,
+      name,
+      phase,
+      enabled
+    ));
+    return hierro::Ok();
+  }
+
+  hierro::Status prepare_shadow_culling_passes(
+    World& world,
+    Renderer& renderer,
+    RenderGraph& graph,
+    GpuCullingState& state
+  ) {
+    auto* shadow_targets = world.try_resource<ShadowTargets>();
+    const size_t shadow_pass_count =
+      shadow_targets ? shadow_targets->shadow_passes.size() : size_t { 0 };
+    const uint32_t shadow_count =
+      static_cast<uint32_t>(std::min<size_t>(shadow_pass_count, state.shadow.size()));
+    state.shadow_cascade_count = shadow_count;
+    for (uint32_t cascade = 0; cascade < shadow_count; ++cascade) {
+      auto& scope = state.shadow[cascade];
+      const std::string name = "scene.gpu_cull.shadow_" + std::to_string(cascade);
+      HIERRO_RETURN_IF_ERROR(prepare_culling_scope(renderer, graph, scope, state.max_draws, name));
+      HIERRO_RETURN_IF_ERROR(register_cull_passes(
+        graph,
+        world,
+        state,
+        scope,
+        GpuCullPass::eShadow,
+        cascade,
+        "gpu_cull_shadow_" + std::to_string(cascade),
+        render_phases::kPrepare,
+        render_phases::kPrepare,
+        true,
+        false
+      ));
+      if (auto* shadow_pass = graph.pass(shadow_targets->shadow_passes[cascade]); shadow_pass) {
+        shadow_pass->read_buffer(scope.commands_id, scope.counts_id);
+        auto* cull = graph.pass(scope.cull_pass);
+        if (cull) {
+          shadow_pass->after(*cull);
+        }
+      }
+    }
+    return hierro::Ok();
+  }
+
+  void attach_main_culling_dependencies(
+    RenderGraph& graph,
+    SceneTargets& targets,
+    GpuCullingState& state
+  ) {
+    if (auto* main_pass = graph.pass(targets.main_pass); main_pass) {
+      main_pass->read_buffer(state.main_phase1.commands_id, state.main_phase1.counts_id);
+      auto* cull = graph.pass(state.main_phase1.cull_pass);
+      if (cull) {
+        main_pass->after(*cull);
+      }
+    }
+  }
 } // namespace
 
 GpuCullBucketCounts count_gpu_cull_buckets(
@@ -193,115 +449,15 @@ hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets&
   }
   auto& renderer = render->get_renderer();
   auto& state = world.ensure_resource<GpuCullingState>();
-  state.max_draws = 8192;
-  state.created = true;
-  state.enabled = true;
-  state.fallback_clear_commands = !renderer.supports_draw_indirect_count();
-  info.gpu_driven = true;
-
-  auto create_buffer = [&](BufferDesc desc) -> hierro::StatusOr<std::unique_ptr<Buffer>> {
-    return Buffer::create(renderer, desc);
-  };
-  HIERRO_ASSIGN_OR_RETURN(
-    state.visibility,
-    create_buffer(BufferDesc {
-      .size = uint64_t(state.max_draws) * sizeof(uint32_t),
-      .usage = BufferUsage::eStorage | BufferUsage::eDeviceAddress,
-      .host_visible = false,
-    })
+  initialize_culling_state(renderer, state, info);
+  HIERRO_RETURN_IF_ERROR(prepare_global_culling_buffers(renderer, graph, state));
+  HIERRO_RETURN_IF_ERROR(
+    prepare_culling_scope(renderer, graph, state.main_phase1, state.max_draws, "scene.gpu_cull.main")
   );
-  HIERRO_ASSIGN_OR_RETURN(
-    state.stats,
-    create_buffer(BufferDesc {
-      .size = uint64_t(kStatsWords) * sizeof(uint32_t),
-      .usage = BufferUsage::eStorage | BufferUsage::eDeviceAddress,
-      .host_visible = true,
-      .host_random_access = true,
-    })
-  );
-  state.visibility_id = graph.add_buffer("scene.gpu_cull.visibility", *state.visibility);
-  state.stats_id = graph.add_buffer("scene.gpu_cull.stats", *state.stats);
-
-  const uint64_t commands_bytes =
-    uint64_t(state.max_draws) * 2u * sizeof(DrawIndirectCommand);
-  const uint64_t counts_bytes = 2u * sizeof(uint32_t);
-  const auto init_scope = [&](GpuCullScope& scope, std::string_view name) -> hierro::Status {
-    HIERRO_ASSIGN_OR_RETURN(
-      scope.commands,
-      create_buffer(BufferDesc {
-        .size = commands_bytes,
-        .usage =
-          BufferUsage::eStorage | BufferUsage::eIndirect | BufferUsage::eDeviceAddress,
-        .host_visible = false,
-      })
-    );
-    HIERRO_ASSIGN_OR_RETURN(
-      scope.counts,
-      create_buffer(BufferDesc {
-        .size = counts_bytes,
-        .usage =
-          BufferUsage::eStorage | BufferUsage::eIndirect | BufferUsage::eDeviceAddress,
-        .host_visible = false,
-      })
-    );
-    scope.commands_id =
-      graph.add_buffer(std::string(name) + ".commands", *scope.commands);
-    scope.counts_id = graph.add_buffer(std::string(name) + ".counts", *scope.counts);
-    return hierro::Ok();
-  };
-
-  auto* world_ptr = &world;
-  const auto add_cull_passes = [&](
-                                 GpuCullScope& scope,
-                                 GpuCullPass kind,
-                                 uint32_t cascade,
-                                 std::string_view name,
-                                 int32_t reset_phase,
-                                 int32_t phase,
-                                 bool enabled,
-                                 bool reset_stats
-                               ) -> hierro::Status {
-    auto& reset = graph.add_pass(std::string(name) + "_reset");
-    reset.set_phase(reset_phase);
-    reset.set_enabled(enabled);
-    reset.write_buffer(scope.commands_id, scope.counts_id);
-    if (reset_stats) {
-      reset.write_buffer(state.stats_id);
-    }
-    HIERRO_RETURN_IF_ERROR(reset.attach_compute_pipeline(state.shader_path, "resetMain"));
-    reset.on_execute(
-      [world_ptr, kind, cascade, reset_stats](RenderContext& ctx) -> hierro::Status {
-        return record_gpu_cull_reset(ctx, *world_ptr, kind, cascade, reset_stats);
-      }
-    );
-    scope.reset_pass = reset.id();
-
-    auto& cull = graph.add_pass(std::string(name));
-    cull.set_phase(phase);
-    cull.set_enabled(enabled);
-    cull.read_buffer(scope.counts_id);
-    cull.write_buffer(scope.commands_id, scope.counts_id);
-    if (kind == GpuCullPass::eMainPhase1) {
-      cull.write_buffer(state.visibility_id);
-    } else if (kind == GpuCullPass::eMainPhase2) {
-      cull.read_buffer(state.visibility_id);
-    }
-    if (kind != GpuCullPass::eShadow) {
-      cull.read_buffer(state.stats_id);
-      cull.write_buffer(state.stats_id);
-    }
-    HIERRO_RETURN_IF_ERROR(cull.attach_compute_pipeline(state.shader_path, "compMain"));
-    cull.on_execute(
-      [world_ptr, kind, cascade](RenderContext& ctx) -> hierro::Status {
-        return record_gpu_cull(ctx, *world_ptr, kind, cascade);
-      }
-    );
-    scope.cull_pass = cull.id();
-    return hierro::Ok();
-  };
-
-  HIERRO_RETURN_IF_ERROR(init_scope(state.main_phase1, "scene.gpu_cull.main"));
-  HIERRO_RETURN_IF_ERROR(add_cull_passes(
+  HIERRO_RETURN_IF_ERROR(register_cull_passes(
+    graph,
+    world,
+    state,
     state.main_phase1,
     GpuCullPass::eMainPhase1,
     0,
@@ -311,8 +467,17 @@ hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets&
     true,
     true
   ));
-  HIERRO_RETURN_IF_ERROR(init_scope(state.main_phase2, "scene.gpu_cull.main_phase2"));
-  HIERRO_RETURN_IF_ERROR(add_cull_passes(
+  HIERRO_RETURN_IF_ERROR(prepare_culling_scope(
+    renderer,
+    graph,
+    state.main_phase2,
+    state.max_draws,
+    "scene.gpu_cull.main_phase2"
+  ));
+  HIERRO_RETURN_IF_ERROR(register_cull_passes(
+    graph,
+    world,
+    state,
     state.main_phase2,
     GpuCullPass::eMainPhase2,
     0,
@@ -322,44 +487,8 @@ hierro::Status setup_gpu_culling(World& world, RenderGraph& graph, SceneTargets&
     false,
     false
   ));
-
-  auto* shadow_targets = world.try_resource<ShadowTargets>();
-  const size_t shadow_pass_count =
-    shadow_targets ? shadow_targets->shadow_passes.size() : size_t { 0 };
-  const uint32_t shadow_count =
-    static_cast<uint32_t>(std::min<size_t>(shadow_pass_count, state.shadow.size()));
-  state.shadow_cascade_count = shadow_count;
-  for (uint32_t cascade = 0; cascade < shadow_count; ++cascade) {
-    auto& scope = state.shadow[cascade];
-    const std::string name = "scene.gpu_cull.shadow_" + std::to_string(cascade);
-    HIERRO_RETURN_IF_ERROR(init_scope(scope, name));
-    HIERRO_RETURN_IF_ERROR(add_cull_passes(
-      scope,
-      GpuCullPass::eShadow,
-      cascade,
-      "gpu_cull_shadow_" + std::to_string(cascade),
-      render_phases::kPrepare,
-      render_phases::kPrepare,
-      true,
-      false
-    ));
-    if (auto* shadow_pass = graph.pass(shadow_targets->shadow_passes[cascade]); shadow_pass) {
-      shadow_pass->read_buffer(scope.commands_id, scope.counts_id);
-      auto* cull = graph.pass(scope.cull_pass);
-      if (cull) {
-        shadow_pass->after(*cull);
-      }
-    }
-  }
-
-  if (auto* main_pass = graph.pass(targets.main_pass); main_pass) {
-    main_pass->read_buffer(state.main_phase1.commands_id, state.main_phase1.counts_id);
-    auto* cull = graph.pass(state.main_phase1.cull_pass);
-    if (cull) {
-      main_pass->after(*cull);
-    }
-  }
-
+  HIERRO_RETURN_IF_ERROR(prepare_shadow_culling_passes(world, renderer, graph, state));
+  attach_main_culling_dependencies(graph, targets, state);
   return hierro::Ok();
 }
 
