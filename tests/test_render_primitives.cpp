@@ -34,10 +34,10 @@ std::array<uint8_t, 4> get_pixel(std::span<const uint8_t> pixels, uint32_t width
 hierro::Status add_copy_pass(hierro::Renderer& renderer, hierro::ImageId src,
                              hierro::ImageId dst, uint32_t width, uint32_t height) {
   auto& pass = renderer.graph().add_pass("region_copy").read(src).write(dst);
-  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/mip_read.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/mip_read.spv"));
   pass.on_execute([src, dst, width, height](hierro::RenderContext& ctx) -> hierro::Status {
-    ASSIGN_OR_RETURN(auto sampled, ctx.sampled(src));
-    ASSIGN_OR_RETURN(auto storage, ctx.storage(dst));
+    HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(src));
+    HIERRO_ASSIGN_OR_RETURN(auto storage, ctx.storage(dst));
     ctx.push_data(MipReadPush { sampled.image, storage, width, height });
     return ctx.dispatch_2d(width, height, 8, 8);
   });
@@ -51,7 +51,7 @@ hierro::Status run_texture_regions() {
   const std::array<uint8_t, 4> region_a_color { 210, 40, 10, 255 };
   const std::array<uint8_t, 4> region_b_color { 0, 180, 0, 255 };
 
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
   std::vector<uint8_t> pixels(size_t(W) * H * 4);
   for (uint32_t y = 0; y < H; ++y) {
     for (uint32_t x = 0; x < W; ++x) {
@@ -59,7 +59,7 @@ hierro::Status run_texture_regions() {
     }
   }
   hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
-  ASSIGN_OR_RETURN(auto handle, renderer->resources().create_texture("regions", desc));
+  HIERRO_ASSIGN_OR_RETURN(auto handle, renderer->resources().create_texture("regions", desc));
   auto* texture = renderer->resources().get(handle);
   test::check(texture != nullptr, "region texture registered");
   if (!texture) {
@@ -102,7 +102,7 @@ hierro::Status run_texture_regions() {
     // Zero-area entries are clean no-ops, even mixed into a real update.
     hierro::TextureRegionUpload { .x = 0, .y = 0, .width = 0, .height = 4 },
   }};
-  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, regions));
+  HIERRO_RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, regions));
 
   // The Texture-level entry point agrees: empty and zero-area spans are Ok.
   test::check(
@@ -159,9 +159,9 @@ hierro::Status run_texture_regions() {
   const auto output = renderer->graph().add_storage_target(
     hierro::Format::eR8G8B8A8Unorm, { W, H }
   );
-  RETURN_IF_ERROR(add_copy_pass(*renderer, imported, output, W, H));
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto readback, renderer->readback<uint8_t>(output));
+  HIERRO_RETURN_IF_ERROR(add_copy_pass(*renderer, imported, output, W, H));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto readback, renderer->readback<uint8_t>(output));
 
   bool matches = readback.size() == size_t(W) * H * 4;
   for (uint32_t y = 0; y < H && matches; ++y) {
@@ -200,15 +200,15 @@ hierro::Status run_texture_regions() {
 
 hierro::Status run_deferred_release() {
   constexpr uint64_t kTimeoutNs = 5'000'000'000ULL;
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
 
   test::check(
     renderer->last_submitted_serial() == 0, "no serials before the first frame"
   );
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   const uint64_t first_serial = renderer->last_submitted_serial();
   test::check(first_serial > 0, "first submission gets a serial");
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   const uint64_t serial = renderer->last_submitted_serial();
   test::check(serial > first_serial, "serials increase monotonically");
 
@@ -220,14 +220,14 @@ hierro::Status run_deferred_release() {
     renderer->defer_release(serial, [&]() { inner_ran = true; });
   });
   test::check(!outer_ran && !inner_ran, "callbacks stay queued until collection");
-  RETURN_IF_ERROR(renderer->wait_serial(serial, kTimeoutNs));
+  HIERRO_RETURN_IF_ERROR(renderer->wait_serial(serial, kTimeoutNs));
   test::check(outer_ran, "wait_serial runs the deferred callback");
   test::check(inner_ran, "re-entrant defer_release also runs");
 
   // Single-argument form defaults to the last submitted serial.
   bool default_ran = false;
   renderer->defer_release([&]() { default_ran = true; });
-  RETURN_IF_ERROR(renderer->wait_serial(renderer->last_submitted_serial(), kTimeoutNs));
+  HIERRO_RETURN_IF_ERROR(renderer->wait_serial(renderer->last_submitted_serial(), kTimeoutNs));
   test::check(default_ran, "defer_release(callback) uses the last submitted serial");
 
   // Serial 0 is already complete and collectable.
@@ -255,9 +255,9 @@ hierro::Status run_deferred_release() {
 
   // Submitting through the future serial makes it collectable.
   for (uint64_t i = serial; i < future_serial; ++i) {
-    RETURN_IF_ERROR(renderer->render_frame());
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   }
-  RETURN_IF_ERROR(renderer->wait_serial(future_serial, kTimeoutNs));
+  HIERRO_RETURN_IF_ERROR(renderer->wait_serial(future_serial, kTimeoutNs));
   test::check(
     future_ran, "callback runs once submissions reach its serial"
   );
@@ -268,8 +268,8 @@ hierro::Status run_deferred_release_drain_on_destruction() {
   bool completed_ran = false;
   bool future_ran = false;
   {
-    ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
-    RETURN_IF_ERROR(renderer->render_frame());
+    HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
     const uint64_t serial = renderer->last_submitted_serial();
     renderer->defer_release([&]() { completed_ran = true; });
     renderer->defer_release(serial + 1000, [&]() { future_ran = true; });
@@ -285,7 +285,7 @@ hierro::Status run_deferred_release_drain_on_destruction() {
 hierro::Status run_readback_region() {
   constexpr uint32_t W = 16;
   constexpr uint32_t H = 16;
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
 
   // Position-dependent pattern: texel (x, y) = {x*16, y*16, 128, 255}.
   std::vector<uint8_t> pixels(size_t(W) * H * 4);
@@ -300,19 +300,19 @@ hierro::Status run_readback_region() {
     }
   }
   hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
-  ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*renderer, desc));
+  HIERRO_ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*renderer, desc));
   const auto imported = renderer->graph().add_texture("pattern", *texture);
   const auto output = renderer->graph().add_storage_target(
     hierro::Format::eR8G8B8A8Unorm, { W, H }
   );
-  RETURN_IF_ERROR(add_copy_pass(*renderer, imported, output, W, H));
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(add_copy_pass(*renderer, imported, output, W, H));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
 
   // Custom dst_stride with sentinel padding that must survive untouched.
   constexpr uint32_t kStride = 4 * 4 + 5;
   std::vector<uint8_t> dst(size_t(2) * kStride + 4 * 4, 0xAB);
   const hierro::Rect2D region { 3, 2, 4, 3 };
-  RETURN_IF_ERROR(renderer->readback_region(output, region, dst, kStride));
+  HIERRO_RETURN_IF_ERROR(renderer->readback_region(output, region, dst, kStride));
   bool region_matches = true;
   bool padding_intact = true;
   for (uint32_t row = 0; row < region.height; ++row) {
@@ -341,7 +341,7 @@ hierro::Status run_readback_region() {
 
   // Tightly packed form.
   std::vector<uint8_t> tight(size_t(2) * 2 * 4, 0);
-  RETURN_IF_ERROR(renderer->readback_region(output, { 0, 0, 2, 2 }, tight));
+  HIERRO_RETURN_IF_ERROR(renderer->readback_region(output, { 0, 0, 2, 2 }, tight));
   bool tight_matches = true;
   for (uint32_t y = 0; y < 2; ++y) {
     for (uint32_t x = 0; x < 2; ++x) {
@@ -401,7 +401,7 @@ hierro::Status run_texture_readback() {
   constexpr uint32_t W = 8;
   constexpr uint32_t H = 8;
   const std::array<uint8_t, 4> background { 10, 20, 30, 255 };
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
 
   std::vector<uint8_t> base(size_t(W) * H * 4);
   for (uint32_t y = 0; y < H; ++y) {
@@ -410,7 +410,7 @@ hierro::Status run_texture_readback() {
     }
   }
   hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, base.data() };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto handle,
     renderer->resources().create_texture("readback_source", desc)
   );
@@ -446,11 +446,11 @@ hierro::Status run_texture_readback() {
       .pixels = region_pixels,
     },
   }};
-  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, regions));
+  HIERRO_RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, regions));
 
   const hierro::Rect2D region { region_x, region_y, region_w, region_h };
   std::vector<uint8_t> tight(size_t(region_w) * region_h * 4, 0);
-  RETURN_IF_ERROR(renderer->readback_texture(handle, region, tight, 0));
+  HIERRO_RETURN_IF_ERROR(renderer->readback_texture(handle, region, tight, 0));
   test::check(
     tight == region_pixels,
     "readback_texture with dst_stride 0 is tightly packed"
@@ -458,7 +458,7 @@ hierro::Status run_texture_readback() {
 
   constexpr uint32_t kStride = region_w * 4 + 7;
   std::vector<uint8_t> strided(size_t(region_h) * kStride + region_w * 4, 0xAB);
-  RETURN_IF_ERROR(renderer->readback_texture(handle, region, strided, kStride));
+  HIERRO_RETURN_IF_ERROR(renderer->readback_texture(handle, region, strided, kStride));
   bool strided_matches = true;
   bool padding_intact = true;
   for (uint32_t row = 0; row < region_h; ++row) {
@@ -481,7 +481,7 @@ hierro::Status run_texture_readback() {
 
   // A following full readback exercises mip-0 layout restoration.
   std::vector<uint8_t> full(size_t(W) * H * 4, 0);
-  RETURN_IF_ERROR(renderer->readback_texture(handle, { 0, 0, W, H }, full, 0));
+  HIERRO_RETURN_IF_ERROR(renderer->readback_texture(handle, { 0, 0, W, H }, full, 0));
   bool background_intact = true;
   for (uint32_t y = 0; y < H; ++y) {
     for (uint32_t x = 0; x < W; ++x) {
@@ -536,7 +536,7 @@ hierro::Status run_packed_region_update() {
   constexpr uint32_t H = 8;
   const std::array<uint8_t, 4> background { 12, 34, 56, 255 };
 
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto renderer,
     hierro::Renderer::init_headless({ W, H }, hierro::Format::eB8G8R8A8Unorm)
   );
@@ -550,8 +550,8 @@ hierro::Status run_packed_region_update() {
     }
   }
   hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
-  ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*renderer, desc));
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*renderer, desc));
+  HIERRO_ASSIGN_OR_RETURN(
     auto handle,
     renderer->resources().add_texture("packed", std::move(texture))
   );
@@ -602,21 +602,21 @@ hierro::Status run_packed_region_update() {
       .pixels = region_b,
     },
   }};
-  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, regions));
+  HIERRO_RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, regions));
 
-  ASSIGN_OR_RETURN(auto imported, renderer->graph().add_texture("packed", handle));
+  HIERRO_ASSIGN_OR_RETURN(auto imported, renderer->graph().add_texture("packed", handle));
   const auto target =
     renderer->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
   bool callback_ran = false;
   hierro::Format captured_format = hierro::Format::eUndefined;
   hierro::Rect2D captured_area {};
   auto& pass = renderer->graph().add_pass("sample_packed").read(imported).write(target);
-  RETURN_IF_ERROR(pass.attach_pipeline("shaders/sample_to_target.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/sample_to_target.spv"));
   pass.on_execute(
     [imported, &callback_ran, &captured_format, &captured_area](
       hierro::RenderContext& ctx
     ) -> hierro::Status {
-      ASSIGN_OR_RETURN(auto sampled, ctx.sampled(imported));
+      HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(imported));
       ctx.push_data(SamplePush { sampled.image, sampled.sampler });
       callback_ran = true;
       captured_format = ctx.target_format();
@@ -626,8 +626,8 @@ hierro::Status run_packed_region_update() {
     }
   );
 
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto readback, renderer->readback<uint8_t>(target));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto readback, renderer->readback<uint8_t>(target));
   bool matches = readback.size() == size_t(W) * H * 4;
   for (uint32_t y = 0; y < H && matches; ++y) {
     for (uint32_t x = 0; x < W; ++x) {
@@ -661,7 +661,7 @@ hierro::Status run_packed_region_update() {
 }
 
 hierro::Status run_render_plugin_external_driver() {
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto renderer,
     hierro::Renderer::init_headless({ 8, 8 }, hierro::Format::eR8G8B8A8Unorm)
   );
@@ -676,7 +676,7 @@ hierro::Status run_render_plugin_external_driver() {
   config.headless_format = hierro::Format::eR8G8B8A8Unorm;
   config.external_frame_driver = true;
   app.add_plugin<hierro::RenderPlugin>(config);
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
 
   auto* render_device = app.world().try_resource<hierro::RenderDevice>();
   test::check(
@@ -689,17 +689,17 @@ hierro::Status run_render_plugin_external_driver() {
     "RenderPlugin ensures texture and mesh asset storages in host mode"
   );
 
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Render, app.world()));
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Render, app.world()));
   test::check(
     renderer_ptr->last_submitted_serial() == 0,
     "external_frame_driver does not auto-submit in Stage::Render"
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     renderer_ptr->last_submitted_serial() == 0,
     "external_frame_driver does not auto-submit during App::update"
   );
-  RETURN_IF_ERROR(renderer_ptr->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer_ptr->render_frame());
   test::check(
     renderer_ptr->last_submitted_serial() > 0,
     "adopted renderer remains usable for host-driven frames"
@@ -708,7 +708,7 @@ hierro::Status run_render_plugin_external_driver() {
 }
 
 hierro::Status run_render_plugin_auto_driver() {
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto renderer,
     hierro::Renderer::init_headless({ 8, 8 }, hierro::Format::eR8G8B8A8Unorm)
   );
@@ -722,14 +722,14 @@ hierro::Status run_render_plugin_auto_driver() {
   config.height = 8;
   config.headless_format = hierro::Format::eR8G8B8A8Unorm;
   app.add_plugin<hierro::RenderPlugin>(config);
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
 
   auto* render_device = app.world().try_resource<hierro::RenderDevice>();
   test::check(
     render_device != nullptr && render_device->renderer.get() == renderer_ptr,
     "default RenderPlugin adopts a pre-inserted RenderDevice"
   );
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Render, app.world()));
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Render, app.world()));
   test::check(
     renderer_ptr->last_submitted_serial() > 0,
     "default RenderPlugin still auto-submits in Stage::Render"
@@ -746,7 +746,7 @@ hierro::Status render_canvas(
   DrawFn&& draw,
   std::vector<uint8_t>& out
 ) {
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto renderer,
     hierro::Renderer::init_headless({ width, height }, renderer_format)
   );
@@ -761,8 +761,8 @@ hierro::Status render_canvas(
     draw(canvas);
     return canvas.flush(ctx);
   });
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(out, renderer->readback<uint8_t>(target));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(out, renderer->readback<uint8_t>(target));
   return hierro::Ok();
 }
 
@@ -811,7 +811,7 @@ hierro::Status run_canvas2d_primitives() {
   constexpr uint32_t W = 48;
   constexpr uint32_t H = 48;
   std::vector<uint8_t> pixels;
-  RETURN_IF_ERROR(render_canvas(
+  HIERRO_RETURN_IF_ERROR(render_canvas(
     W,
     H,
     hierro::Format::eR8G8B8A8Unorm,
@@ -883,7 +883,7 @@ hierro::Status run_canvas2d_primitives() {
 hierro::Status run_canvas2d_textures() {
   constexpr uint32_t W = 64;
   constexpr uint32_t H = 48;
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto renderer,
     hierro::Renderer::init_headless({ W, H }, hierro::Format::eR8G8B8A8Unorm)
   );
@@ -907,7 +907,7 @@ hierro::Status run_canvas2d_textures() {
     quad_pixels.data(),
     hierro::TextureFilter::eNearest,
   };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto quad_handle,
     renderer->resources().create_texture("canvas_quad", quad_desc)
   );
@@ -926,7 +926,7 @@ hierro::Status run_canvas2d_textures() {
     alpha_pixels.data(),
     hierro::TextureFilter::eNearest,
   };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto alpha_handle,
     renderer->resources().create_texture("canvas_alpha", alpha_desc)
   );
@@ -945,7 +945,7 @@ hierro::Status run_canvas2d_textures() {
     white_pixels.data(),
     hierro::TextureFilter::eNearest,
   };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto white_handle,
     renderer->resources().create_texture("canvas_white", white_desc)
   );
@@ -964,7 +964,7 @@ hierro::Status run_canvas2d_textures() {
     straight_pixels.data(),
     hierro::TextureFilter::eNearest,
   };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto straight_handle,
     renderer->resources().create_texture("canvas_straight", straight_desc)
   );
@@ -983,7 +983,7 @@ hierro::Status run_canvas2d_textures() {
     mask_pixels.data(),
     hierro::TextureFilter::eNearest,
   };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto mask_handle,
     renderer->resources().create_texture("canvas_mask", mask_desc)
   );
@@ -1028,8 +1028,8 @@ hierro::Status run_canvas2d_textures() {
     canvas.draw_texture(mask_handle, { 14.f, 12.f, 2.f, 2.f }, masked);
     return canvas.flush(ctx);
   });
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(target));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(target));
   const auto pixel = [&](uint32_t x, uint32_t y) {
     return canvas_pixel(pixels, W, x, y, hierro::Format::eR8G8B8A8Unorm);
   };
@@ -1081,7 +1081,7 @@ hierro::Status run_canvas2d_scissors() {
   constexpr uint32_t W = 32;
   constexpr uint32_t H = 32;
   std::vector<uint8_t> pixels;
-  RETURN_IF_ERROR(render_canvas(
+  HIERRO_RETURN_IF_ERROR(render_canvas(
     W,
     H,
     hierro::Format::eR8G8B8A8Unorm,
@@ -1111,7 +1111,7 @@ hierro::Status run_canvas2d_scissors() {
     "Canvas2D end_scissor restores full-viewport drawing"
   );
 
-  RETURN_IF_ERROR(render_canvas(
+  HIERRO_RETURN_IF_ERROR(render_canvas(
     W,
     H,
     hierro::Format::eR8G8B8A8Unorm,
@@ -1154,7 +1154,7 @@ hierro::Status run_canvas2d_scissors() {
 hierro::Status run_canvas2d_formats() {
   constexpr uint32_t W = 16;
   constexpr uint32_t H = 16;
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto renderer,
     hierro::Renderer::init_headless({ W, H }, hierro::Format::eR8G8B8A8Unorm)
   );
@@ -1186,9 +1186,9 @@ hierro::Status run_canvas2d_formats() {
     canvas.draw_rect({ 2.f, 2.f, 8.f, 8.f }, color);
     return canvas.flush(ctx);
   });
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto rgba, renderer->readback<uint8_t>(target_rgba));
-  ASSIGN_OR_RETURN(auto bgra, renderer->readback<uint8_t>(target_bgra));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto rgba, renderer->readback<uint8_t>(target_rgba));
+  HIERRO_ASSIGN_OR_RETURN(auto bgra, renderer->readback<uint8_t>(target_bgra));
   const std::array<uint8_t, 4> expected { 191, 64, 255, 255 };
   test::check(
     canvas_color_near(
@@ -1218,7 +1218,7 @@ hierro::Status run_batched_region_uploads() {
   const std::array<uint8_t, 4> color_override { 10, 10, 200, 255 };
   const std::array<uint8_t, 4> color_readback { 240, 120, 20, 255 };
 
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
   std::vector<uint8_t> pixels(size_t(W) * H * 4);
   for (uint32_t y = 0; y < H; ++y) {
     for (uint32_t x = 0; x < W; ++x) {
@@ -1226,7 +1226,7 @@ hierro::Status run_batched_region_uploads() {
     }
   }
   hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
-  ASSIGN_OR_RETURN(auto handle, renderer->resources().create_texture("batched", desc));
+  HIERRO_ASSIGN_OR_RETURN(auto handle, renderer->resources().create_texture("batched", desc));
 
   std::array<uint8_t, 2 * 2 * 4> region_a {};
   std::array<uint8_t, 2 * 2 * 4> region_b {};
@@ -1254,15 +1254,15 @@ hierro::Status run_batched_region_uploads() {
       .x = 5, .y = 5, .width = 2, .height = 2, .row_stride = 0, .pixels = region_b,
     },
   }};
-  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, first_call));
-  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, second_call));
+  HIERRO_RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, first_call));
+  HIERRO_RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, second_call));
 
-  ASSIGN_OR_RETURN(auto imported, renderer->graph().add_texture("batched", handle));
+  HIERRO_ASSIGN_OR_RETURN(auto imported, renderer->graph().add_texture("batched", handle));
   const auto target =
     renderer->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
-  RETURN_IF_ERROR(add_copy_pass(*renderer, imported, target, W, H));
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto readback, renderer->readback<uint8_t>(target));
+  HIERRO_RETURN_IF_ERROR(add_copy_pass(*renderer, imported, target, W, H));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto readback, renderer->readback<uint8_t>(target));
 
   bool matches = readback.size() == size_t(W) * H * 4;
   for (uint32_t y = 0; y < H && matches; ++y) {
@@ -1290,9 +1290,9 @@ hierro::Status run_batched_region_uploads() {
       .pixels = region_readback,
     },
   }};
-  RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, readback_call));
+  HIERRO_RETURN_IF_ERROR(renderer->resources().update_texture_regions(handle, readback_call));
   std::array<uint8_t, 2 * 2 * 4> immediate {};
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     renderer->readback_texture(handle, { 1, 1, 2, 2 }, immediate, 0)
   );
   bool immediate_matches = true;
@@ -1306,11 +1306,11 @@ hierro::Status run_batched_region_uploads() {
     "readback_texture flushes queued region uploads without rendering a frame"
   );
 
-  ASSIGN_OR_RETURN(auto ephemeral, renderer->resources().create_texture("ephemeral", desc));
-  RETURN_IF_ERROR(renderer->resources().update_texture_regions(ephemeral, second_call));
-  RETURN_IF_ERROR(renderer->resources().destroy(ephemeral));
-  RETURN_IF_ERROR(renderer->render_frame());
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto ephemeral, renderer->resources().create_texture("ephemeral", desc));
+  HIERRO_RETURN_IF_ERROR(renderer->resources().update_texture_regions(ephemeral, second_call));
+  HIERRO_RETURN_IF_ERROR(renderer->resources().destroy(ephemeral));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(true, "destroying a texture with queued region uploads is safe");
   return hierro::Ok();
 }
@@ -1318,38 +1318,38 @@ hierro::Status run_batched_region_uploads() {
 } // namespace
 
 int suite_texture_regions() {
-  EXIT_IF_ERROR(run_texture_regions());
+  HIERRO_EXIT_IF_ERROR(run_texture_regions());
   return 0;
 }
 
 int suite_deferred_release() {
-  EXIT_IF_ERROR(run_deferred_release());
-  EXIT_IF_ERROR(run_deferred_release_drain_on_destruction());
+  HIERRO_EXIT_IF_ERROR(run_deferred_release());
+  HIERRO_EXIT_IF_ERROR(run_deferred_release_drain_on_destruction());
   return 0;
 }
 
 int suite_region_readback() {
-  EXIT_IF_ERROR(run_readback_region());
-  EXIT_IF_ERROR(run_texture_readback());
+  HIERRO_EXIT_IF_ERROR(run_readback_region());
+  HIERRO_EXIT_IF_ERROR(run_texture_readback());
   return 0;
 }
 
 int suite_packed_region_update() {
-  EXIT_IF_ERROR(run_packed_region_update());
-  EXIT_IF_ERROR(run_batched_region_uploads());
+  HIERRO_EXIT_IF_ERROR(run_packed_region_update());
+  HIERRO_EXIT_IF_ERROR(run_batched_region_uploads());
   return 0;
 }
 
 int suite_render_plugin_modes() {
-  EXIT_IF_ERROR(run_render_plugin_external_driver());
-  EXIT_IF_ERROR(run_render_plugin_auto_driver());
+  HIERRO_EXIT_IF_ERROR(run_render_plugin_external_driver());
+  HIERRO_EXIT_IF_ERROR(run_render_plugin_auto_driver());
   return 0;
 }
 
 int suite_canvas_2d() {
-  EXIT_IF_ERROR(run_canvas2d_primitives());
-  EXIT_IF_ERROR(run_canvas2d_textures());
-  EXIT_IF_ERROR(run_canvas2d_scissors());
-  EXIT_IF_ERROR(run_canvas2d_formats());
+  HIERRO_EXIT_IF_ERROR(run_canvas2d_primitives());
+  HIERRO_EXIT_IF_ERROR(run_canvas2d_textures());
+  HIERRO_EXIT_IF_ERROR(run_canvas2d_scissors());
+  HIERRO_EXIT_IF_ERROR(run_canvas2d_formats());
   return 0;
 }

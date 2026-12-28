@@ -218,12 +218,12 @@ hierro::Status run_external_interop() {
   hierro::native::vulkan::NativeHeadlessDesc renderer_desc;
   renderer_desc.extent = { W, H };
   renderer_desc.format = hierro::Format::eB8G8R8A8Unorm;
-  ASSIGN_OR_RETURN(auto renderer, hierro::native::vulkan::init_headless(renderer_desc));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::native::vulkan::init_headless(renderer_desc));
   const auto physical = hierro::native::vulkan::physical_device(*renderer);
   const auto device = hierro::native::vulkan::device(*renderer);
 
   ExternalImage external_texture;
-  RETURN_IF_ERROR(init_external_image(
+  HIERRO_RETURN_IF_ERROR(init_external_image(
     physical,
     device,
     vk::Format::eB8G8R8A8Unorm,
@@ -234,7 +234,7 @@ hierro::Status run_external_interop() {
     external_texture
   ));
   ExternalImage external_target;
-  RETURN_IF_ERROR(init_external_image(
+  HIERRO_RETURN_IF_ERROR(init_external_image(
     physical,
     device,
     vk::Format::eB8G8R8A8Unorm,
@@ -245,7 +245,7 @@ hierro::Status run_external_interop() {
     external_target
   ));
   ExternalBuffer readback;
-  RETURN_IF_ERROR(init_external_buffer(
+  HIERRO_RETURN_IF_ERROR(init_external_buffer(
     physical,
     device,
     vk::DeviceSize(W) * H * 4,
@@ -262,7 +262,7 @@ hierro::Status run_external_interop() {
   };
   // Seed the external texture yellow and the render target magenta, both
   // starting in eGeneral to exercise automatic layout transitions.
-  RETURN_IF_ERROR(seed_external_image(
+  HIERRO_RETURN_IF_ERROR(seed_external_image(
     *renderer,
     external_texture.image,
     vk::ImageLayout::eUndefined,
@@ -271,7 +271,7 @@ hierro::Status run_external_interop() {
     color_range,
     { 1.f, 1.f, 0.f, 1.f }
   ));
-  RETURN_IF_ERROR(seed_external_image(
+  HIERRO_RETURN_IF_ERROR(seed_external_image(
     *renderer,
     external_target.image,
     vk::ImageLayout::eUndefined,
@@ -288,13 +288,13 @@ hierro::Status run_external_interop() {
   image_desc.format = vk::Format::eB8G8R8A8Unorm;
   image_desc.extent = { W, H };
   image_desc.current_layout = vk::ImageLayout::eGeneral;
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto tex_handle,
     hierro::native::vulkan::import_external_image(*renderer, resources, "external_tex", image_desc)
   );
 
   auto& graph = renderer->graph();
-  ASSIGN_OR_RETURN(auto imported, graph.add_texture("external_tex", tex_handle));
+  HIERRO_ASSIGN_OR_RETURN(auto imported, graph.add_texture("external_tex", tex_handle));
 
   struct Introspection {
     bool called = false;
@@ -306,10 +306,10 @@ hierro::Status run_external_interop() {
   pass.write_color(
     hierro::ColorAttachment { hierro::ImageId::swapchain(), hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
   );
-  RETURN_IF_ERROR(pass.attach_pipeline("shaders/sample_to_target.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/sample_to_target.spv"));
   pass.on_execute(
     [imported, &introspection](hierro::RenderContext& ctx) -> hierro::Status {
-      ASSIGN_OR_RETURN(auto sampled, ctx.sampled(imported));
+      HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(imported));
       ctx.push_data(SamplePush { sampled.image, sampled.sampler });
       introspection.called = true;
       introspection.format = ctx.target_format();
@@ -430,10 +430,10 @@ hierro::Status run_external_interop() {
   sync.out_submit_serial = &serial;
   bool deferred_ran = false;
   introspection = {};
-  RETURN_IF_ERROR(hierro::native::vulkan::render_frame_to_external(*renderer, target, sync));
+  HIERRO_RETURN_IF_ERROR(hierro::native::vulkan::render_frame_to_external(*renderer, target, sync));
   test::check(serial > 0, "out_submit_serial receives the assigned timeline serial");
   renderer->defer_release(serial, [&]() { deferred_ran = true; });
-  RETURN_IF_ERROR(renderer->wait_serial(serial, kTimeoutNs));
+  HIERRO_RETURN_IF_ERROR(renderer->wait_serial(serial, kTimeoutNs));
   test::check(deferred_ran, "out_submit_serial works with defer_release + wait_serial");
   test::check(post_render_calls == 1, "post_render runs for the external frame");
   test::check(
@@ -455,7 +455,7 @@ hierro::Status run_external_interop() {
 
   // Frame 2: sub-rect render_area. Re-seed the target magenta (keeping it in
   // eGeneral) and load instead of clear so outside pixels stay untouched.
-  RETURN_IF_ERROR(seed_external_image(
+  HIERRO_RETURN_IF_ERROR(seed_external_image(
     *renderer,
     external_target.image,
     vk::ImageLayout::eTransferSrcOptimal,
@@ -477,10 +477,10 @@ hierro::Status run_external_interop() {
   uint64_t subrect_serial = 0;
   subrect_sync.out_submit_serial = &subrect_serial;
   introspection = {};
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     hierro::native::vulkan::render_frame_to_external(*renderer, target, subrect_sync)
   );
-  RETURN_IF_ERROR(renderer->wait_serial(subrect_serial, kTimeoutNs));
+  HIERRO_RETURN_IF_ERROR(renderer->wait_serial(subrect_serial, kTimeoutNs));
   test::check(
     introspection.called && introspection.area == hierro::Rect2D { 1, 1, 2, 2 },
     "RenderContext::render_area reports the external sub-rect"
@@ -510,7 +510,7 @@ hierro::Status run_external_interop() {
   // Frame 3: host re-marks the external texture layout via
   // set_external_image_layout after transitioning it to eGeneral; hierro must
   // emit the transition again and sample it correctly.
-  RETURN_IF_ERROR(seed_external_image(
+  HIERRO_RETURN_IF_ERROR(seed_external_image(
     *renderer,
     external_texture.image,
     vk::ImageLayout::eShaderReadOnlyOptimal,
@@ -519,7 +519,7 @@ hierro::Status run_external_interop() {
     color_range,
     { 1.f, 1.f, 0.f, 1.f }
   ));
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     hierro::native::vulkan::set_external_image_layout(
       resources,
       tex_handle,
@@ -538,10 +538,10 @@ hierro::Status run_external_interop() {
   uint64_t remark_serial = 0;
   remark_sync.out_submit_serial = &remark_serial;
   introspection = {};
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     hierro::native::vulkan::render_frame_to_external(*renderer, target, remark_sync)
   );
-  RETURN_IF_ERROR(renderer->wait_serial(remark_serial, kTimeoutNs));
+  HIERRO_RETURN_IF_ERROR(renderer->wait_serial(remark_serial, kTimeoutNs));
   test::check(
     introspection.area == hierro::Rect2D { 0, 0, W, H },
     "clearing render_area restores the full-extent render_area"
@@ -589,7 +589,7 @@ hierro::Status run_external_interop() {
   attach_post_render(recovery_sync);
   uint64_t recovery_serial = 0;
   recovery_sync.out_submit_serial = &recovery_serial;
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     hierro::native::vulkan::render_frame_to_external(*renderer, target, recovery_sync)
   );
   test::check(recovery_serial > remark_serial, "external renderer recovers after post_render failure");
@@ -603,6 +603,6 @@ hierro::Status run_external_interop() {
 } // namespace
 
 int suite_external_interop() {
-  EXIT_IF_ERROR(run_external_interop());
+  HIERRO_EXIT_IF_ERROR(run_external_interop());
   return 0;
 }

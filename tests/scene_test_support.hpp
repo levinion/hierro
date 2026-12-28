@@ -43,7 +43,7 @@ struct ScenePush {
   std::string_view name,
   hierro::MeshData data
 ) {
-  ASSIGN_OR_RETURN(auto handle, resources.add_mesh(name, std::move(data)));
+  HIERRO_ASSIGN_OR_RETURN(auto handle, resources.add_mesh(name, std::move(data)));
   return hierro::register_mesh_asset(world, handle);
 }
 
@@ -119,7 +119,7 @@ struct IntegrationState {
   if (!render) {
     return hierro::FailedPrecondition("plugin integration requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, make_triangle(), "triangle"));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, make_triangle(), "triangle"));
 
   auto& registry = world.registry();
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
@@ -149,14 +149,14 @@ struct IntegrationState {
   auto& graph = render->graph();
   auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto& pass = graph.add_pass("plugin_scene").write(color).clear_color(0.f, 0.f, 0.f, 1.f);
-  RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene_mesh.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene_mesh.spv"));
   const auto* world_ptr = &world;
   pass.on_execute([world_ptr](hierro::RenderContext& ctx) -> hierro::Status {
     const auto& camera = world_ptr->resource<hierro::FrameCamera>();
     const auto& draws = world_ptr->resource<hierro::FrameDraws>();
     for (const auto& draw : draws.items) {
       SceneUbo ubo { draw.model, camera.view, camera.proj };
-      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+      HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
       ctx.push_data(ScenePush { draw.mesh.verts, draw.mesh.indices, ubo_address, draw.base_color });
       ctx.draw(draw.mesh.index_count);
     }
@@ -175,7 +175,7 @@ struct MeshPluginState {
   if (!render) {
     return hierro::FailedPrecondition("mesh plugin test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, make_triangle(), "triangle"));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, make_triangle(), "triangle"));
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial red;
   red.base_color = { 1.f, 0.f, 0.f, 1.f };

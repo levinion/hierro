@@ -18,7 +18,7 @@ bool is_solid(const std::vector<uint8_t>& px, uint8_t r, uint8_t g, uint8_t b) {
 hierro::Status run() {
   constexpr uint32_t W = 32, H = 32;
 
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
   hierro::RenderGraph& g = r->graph();
 
   auto color = g.add_color_target();
@@ -52,36 +52,36 @@ hierro::Status run() {
   };
   auto& depth_probe = g.add_pass("depth_probe").write(depth_color, depth);
   depth_probe.preserve();
-  RETURN_IF_ERROR(depth_probe.attach_pipeline("shaders/depth_preserve.spv"));
+  HIERRO_RETURN_IF_ERROR(depth_probe.attach_pipeline("shaders/depth_preserve.spv"));
   depth_probe.on_execute(draw_probe);
 
   // Positive control: the same shader and draw must turn red into green when
   // the depth buffer is 1.0. A missing draw cannot pass the rejection test.
   auto& control = g.add_pass("depth_control").write(control_color, control_depth);
   control.clear_color(1.f, 0.f, 0.f, 1.f).clear_depth(1.0f);
-  RETURN_IF_ERROR(control.attach_pipeline("shaders/depth_preserve.spv"));
+  HIERRO_RETURN_IF_ERROR(control.attach_pipeline("shaders/depth_preserve.spv"));
   control.on_execute(draw_probe);
 
-  RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto c0, r->readback<uint8_t>(color));
-  ASSIGN_OR_RETURN(auto f0, r->readback<uint8_t>(fresh));
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto c0, r->readback<uint8_t>(color));
+  HIERRO_ASSIGN_OR_RETURN(auto f0, r->readback<uint8_t>(fresh));
   test::check(is_solid(c0, 255, 0, 0), "preserve keeps red (skips blue clear)");
   test::check(is_solid(f0, 0, 255, 0), "first use clears green");
-  ASSIGN_OR_RETURN(auto d0, r->readback<uint8_t>(depth_color));
-  ASSIGN_OR_RETURN(auto positive0, r->readback<uint8_t>(control_color));
+  HIERRO_ASSIGN_OR_RETURN(auto d0, r->readback<uint8_t>(depth_color));
+  HIERRO_ASSIGN_OR_RETURN(auto positive0, r->readback<uint8_t>(control_color));
   test::check(is_solid(d0, 255, 0, 0), "stored depth 0.25 rejects a fragment at depth 0.5");
   test::check(is_solid(positive0, 0, 255, 0), "control depth 1.0 permits the same green draw");
 
   // If depth_base clears again instead of loading, 1.0 will admit the green
   // fragment. The second frame can only stay red by retaining the first depth.
   depth_base.clear_depth(1.0f);
-  RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto c1, r->readback<uint8_t>(color));
-  ASSIGN_OR_RETURN(auto f1, r->readback<uint8_t>(fresh));
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto c1, r->readback<uint8_t>(color));
+  HIERRO_ASSIGN_OR_RETURN(auto f1, r->readback<uint8_t>(fresh));
   test::check(is_solid(c1, 255, 0, 0), "second frame still red");
   test::check(is_solid(f1, 0, 255, 0), "second frame still green");
-  ASSIGN_OR_RETURN(auto d1, r->readback<uint8_t>(depth_color));
-  ASSIGN_OR_RETURN(auto positive1, r->readback<uint8_t>(control_color));
+  HIERRO_ASSIGN_OR_RETURN(auto d1, r->readback<uint8_t>(depth_color));
+  HIERRO_ASSIGN_OR_RETURN(auto positive1, r->readback<uint8_t>(control_color));
   test::check(
     is_solid(d1, 255, 0, 0),
     "depth 0.25 survives across frames without reinitialization"
@@ -93,6 +93,6 @@ hierro::Status run() {
 } // namespace
 
 int suite_preserve() {
-  EXIT_IF_ERROR(run());
+  HIERRO_EXIT_IF_ERROR(run());
   return 0;
 }

@@ -157,11 +157,3 @@ inline std::unexpected<Error> DeadlineExceeded(std::string m) {
     } \
   } while (0)
 
-// Backward-compatible short aliases. Define HIERRO_NO_SHORT_MACROS before
-// including this header to opt out of the unscoped names.
-#ifndef HIERRO_NO_SHORT_MACROS
-#define RETURN_IF_ERROR(expr) HIERRO_RETURN_IF_ERROR(expr)
-#define ASSIGN_OR_RETURN(lhs, rexpr) HIERRO_ASSIGN_OR_RETURN(lhs, rexpr)
-#define ASSIGN_OR_EXIT(lhs, rexpr) HIERRO_ASSIGN_OR_EXIT(lhs, rexpr)
-#define EXIT_IF_ERROR(expr) HIERRO_EXIT_IF_ERROR(expr)
-#endif

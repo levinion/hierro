@@ -160,7 +160,7 @@ SkinAsset write_skin_asset() {
 
 hierro::Status run_parse() {
   const auto asset = write_skin_asset();
-  ASSIGN_OR_RETURN(auto parsed, hierro::parse_gltf_cpu(asset.gltf));
+  HIERRO_ASSIGN_OR_RETURN(auto parsed, hierro::parse_gltf_cpu(asset.gltf));
   test::check(parsed.skins.size() == 1, "glTF parses a skin");
   test::check(
     parsed.skins.front().joints.size() == 2
@@ -209,9 +209,9 @@ hierro::Status run_skin_lifecycle_and_crossfade() {
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::AnimationPlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
 
-  ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), asset.gltf, "animated"));
+  HIERRO_ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), asset.gltf, "animated"));
   app.world().spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 3.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
     hierro::Camera {}
@@ -220,7 +220,7 @@ hierro::Status run_skin_lifecycle_and_crossfade() {
   test::check(render != nullptr, "skinned scene has a render device");
 
   const auto loaded_mesh = hierro::resolve_mesh_handle(app.world(), loaded.meshes.front());
-  ASSIGN_OR_RETURN(auto mesh_address, render->resources().mesh_address(loaded_mesh));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh_address, render->resources().mesh_address(loaded_mesh));
   test::check(mesh_address.skin_weights != 0, "skinned mesh uploads a skin-weight buffer");
   test::check(
     mesh_address.verts != 0 && mesh_address.indices != 0,
@@ -248,13 +248,13 @@ hierro::Status run_skin_lifecycle_and_crossfade() {
   );
 
   const auto bind_before = skinned.joint_matrices;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     skinned.joint_matrices.size() == 2 && skinned.joint_matrices != bind_before,
     "AnimationPlugin writes changing joint matrices"
   );
   const auto first_pose = skinned.joint_matrices;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(skinned.joint_matrices != first_pose, "joint matrices advance with playback time");
   test::check(player.time > 0.f, "AnimationPlayer advances time");
   const auto* linear_rotation = registry.try_get<hierro::Transform>(player.nodes[2]);
@@ -293,15 +293,15 @@ hierro::Status run_skin_lifecycle_and_crossfade() {
   player.clips.push_back(second_clip);
   player.crossfade(second_clip, 0.5f);
   test::check(player.previous_clip.valid(), "crossfade keeps the previous clip for blending");
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(player.previous_clip.valid(), "crossfade remains active during its duration");
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(!player.previous_clip.valid(), "crossfade clears after its duration");
 
   player.time = 0.75f;
   player.looping = false;
   player.playing = true;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto* step_bone = registry.try_get<hierro::Transform>(player.nodes[1]);
   test::check(
     step_bone && std::abs(step_bone->position.y - 1.f) < 0.001f,
@@ -316,13 +316,13 @@ hierro::Status run_skin_lifecycle_and_crossfade() {
   const auto skinned_mesh = hierro::resolve_mesh_handle(app.world(), loaded.meshes.front());
   const auto meshes_before = render->resources().stats();
   app.world().despawn_recursive(loaded.root);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     render->resources().stats().meshes == meshes_before.meshes
       && render->resources().get(skinned_mesh) != nullptr,
     "MeshAsset keeps the skinned mesh alive after despawn_recursive"
   );
-  RETURN_IF_ERROR(hierro::remove_mesh_asset(app.world(), loaded.meshes.front()));
+  HIERRO_RETURN_IF_ERROR(hierro::remove_mesh_asset(app.world(), loaded.meshes.front()));
   test::check(
     render->resources().get(skinned_mesh) == nullptr,
     "removing a MeshAsset releases skinned mesh GPU resources"
@@ -372,7 +372,7 @@ hierro::Status run_headless_skinning(bool deferred) {
     if (!render) {
       return hierro::FailedPrecondition("skinning render test requires RenderPlugin");
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto static_mesh,
       hierro::add_mesh(world, hierro::MeshData::quad(), "static_quad")
     );
@@ -385,13 +385,13 @@ hierro::Status run_headless_skinning(bool deferred) {
     );
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   // The first two frames cover SceneRoot loading, skinning, CSM and extraction.
-  RETURN_IF_ERROR(app.update());
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   bool non_black = false;
   for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
     if (readback.pixels[i] != 0 || readback.pixels[i + 1] != 0 || readback.pixels[i + 2] != 0) {
@@ -406,8 +406,8 @@ hierro::Status run_headless_skinning(bool deferred) {
   );
   player.time = 0.f;
   player.playing = false;
-  RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().readback_image(color));
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().readback_image(color));
   size_t changed_pixels = 0;
   for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
     if (
@@ -479,9 +479,9 @@ hierro::Status run_secondary_camera_skinning() {
     world.spawn(hierro::Transform {}, hierro::SceneRoot { asset.gltf, true });
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.finish());
-  RETURN_IF_ERROR(app.update());
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   const auto& secondary_targets = app.world().resource<hierro::SecondaryCameraTargets>();
@@ -491,15 +491,15 @@ hierro::Status run_secondary_camera_skinning() {
     "secondary camera skinning publishes its typed render target"
   );
   const auto pip_image = secondary_targets.targets.front().color;
-  ASSIGN_OR_RETURN(auto opaque_pose, render->get_renderer().readback_image(pip_image));
+  HIERRO_ASSIGN_OR_RETURN(auto opaque_pose, render->get_renderer().readback_image(pip_image));
 
   auto& player = app.world().registry().get<hierro::AnimationPlayer>(
     *app.world().registry().view<hierro::AnimationPlayer>().begin()
   );
   player.time = 0.f;
   player.playing = false;
-  RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().readback_image(pip_image));
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_ASSIGN_OR_RETURN(auto rest_pose, render->get_renderer().readback_image(pip_image));
   size_t changed_pixels = 0;
   for (size_t i = 0; i + 3 < opaque_pose.pixels.size(); i += 4) {
     if (
@@ -525,8 +525,8 @@ hierro::Status run_secondary_camera_skinning() {
       material->base_color.a = 0.6f;
     }
   }
-  RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto blend_pose, render->get_renderer().readback_image(pip_image));
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_ASSIGN_OR_RETURN(auto blend_pose, render->get_renderer().readback_image(pip_image));
   bool blend_non_black = false;
   for (size_t i = 0; i + 2 < blend_pose.pixels.size(); i += 4) {
     if (
@@ -543,10 +543,10 @@ hierro::Status run_secondary_camera_skinning() {
 } // namespace
 
 int suite_animation() {
-  EXIT_IF_ERROR(run_parse());
-  EXIT_IF_ERROR(run_skin_lifecycle_and_crossfade());
-  EXIT_IF_ERROR(run_headless_skinning(false));
-  EXIT_IF_ERROR(run_headless_skinning(true));
-  EXIT_IF_ERROR(run_secondary_camera_skinning());
+  HIERRO_EXIT_IF_ERROR(run_parse());
+  HIERRO_EXIT_IF_ERROR(run_skin_lifecycle_and_crossfade());
+  HIERRO_EXIT_IF_ERROR(run_headless_skinning(false));
+  HIERRO_EXIT_IF_ERROR(run_headless_skinning(true));
+  HIERRO_EXIT_IF_ERROR(run_secondary_camera_skinning());
   return 0;
 }

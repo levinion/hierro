@@ -80,7 +80,7 @@ hierro::Status run_free_camera() {
     hierro::FreeCamera {}
   );
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto& transform = app.world().registry().get<hierro::Transform>(camera);
   auto& free = app.world().registry().get<hierro::FreeCamera>(camera);
   free.damping = 0.f;
@@ -94,7 +94,7 @@ hierro::Status run_free_camera() {
     hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, false }
   );
   const auto start = transform.position;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     std::abs(transform.position.z - (start.z - 2.f)) < 0.0001f,
     "FreeCamera moves forward by move_speed * delta_seconds"
@@ -106,7 +106,7 @@ hierro::Status run_free_camera() {
   app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
     hierro::MouseScrollEvent { 0.f, 1.f }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     std::abs(free.move_speed - 4.6f) < 0.0001f,
     "FreeCamera scroll adjusts movement speed exponentially"
@@ -117,7 +117,7 @@ hierro::Status run_free_camera() {
     hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, false }
   );
   const auto paused_start = transform.position;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     std::abs(transform.position.z - (paused_start.z - free.move_speed * 0.5f)) < 0.0001f,
     "FreeCamera uses unscaled delta while Time is paused"
@@ -132,7 +132,7 @@ hierro::Status run_free_camera() {
   app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
     hierro::MouseMotionEvent { 100.f, 0.f, 100.f, 0.f }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     app.world().resource<hierro::CursorOptions>().locked,
     "FreeCamera requests cursor lock through CursorOptions"
@@ -144,7 +144,7 @@ hierro::Status run_free_camera() {
   app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
     hierro::MouseMotionEvent { 40.f, 0.f, 140.f, 0.f }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     glm::dot(continuous_rotation, transform.rotation) < 0.99999f,
     "FreeCamera keeps consuming mouse deltas while right button remains locked"
@@ -157,7 +157,7 @@ hierro::Status run_free_camera() {
   app.world().resource<hierro::Events<hierro::MouseButtonEvent>>().send(
     hierro::MouseButtonEvent { hierro::MouseButton::Right, hierro::ButtonState::Released }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     !app.world().resource<hierro::CursorOptions>().locked,
     "FreeCamera releases cursor lock when right-drag ends"
@@ -166,7 +166,7 @@ hierro::Status run_free_camera() {
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::M, hierro::ButtonState::Pressed, false }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     free.cursor_locked && app.world().resource<hierro::CursorOptions>().locked,
     "FreeCamera M toggles a persistent cursor lock"
@@ -174,11 +174,11 @@ hierro::Status run_free_camera() {
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::M, hierro::ButtonState::Released, false }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::M, hierro::ButtonState::Pressed, false }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     !free.cursor_locked && !app.world().resource<hierro::CursorOptions>().locked,
     "FreeCamera M releases the persistent cursor lock"
@@ -187,7 +187,7 @@ hierro::Status run_free_camera() {
   app.world().resource<hierro::Events<hierro::KeyEvent>>().send(
     hierro::KeyEvent { hierro::Key::Escape, hierro::ButtonState::Pressed, false }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(!app.should_exit(), "FreeCamera does not send AppExit on Escape");
   return hierro::Ok();
 }
@@ -202,7 +202,7 @@ hierro::Status run_orbit_camera() {
     hierro::Camera {},
     hierro::OrbitCamera {}
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto& transform = app.world().registry().get<hierro::Transform>(camera);
   auto& orbit = app.world().registry().get<hierro::OrbitCamera>(camera);
   orbit.damping = 0.f;
@@ -213,7 +213,7 @@ hierro::Status run_orbit_camera() {
   app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
     hierro::MouseMotionEvent { 100.f, 0.f, 100.f, 0.f }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     std::abs(orbit.yaw + 0.5f) < 0.0001f && transform.position.x < -1.f,
     "OrbitCamera right-drag orbits around focus"
@@ -229,7 +229,7 @@ hierro::Status run_orbit_camera() {
   app.world().resource<hierro::Events<hierro::MouseMotionEvent>>().send(
     hierro::MouseMotionEvent { 10.f, 5.f, 10.f, 5.f }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     glm::length(orbit.focus - focus_before_pan) > 0.01f,
     "OrbitCamera middle-drag pans focus"
@@ -242,17 +242,17 @@ hierro::Status run_orbit_camera() {
   app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
     hierro::MouseScrollEvent { 0.f, 1.f }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(orbit.distance < distance_before_zoom, "OrbitCamera scroll zooms in exponentially");
   app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
     hierro::MouseScrollEvent { 0.f, 100.f }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(orbit.distance >= orbit.min_distance, "OrbitCamera clamps minimum distance");
   app.world().resource<hierro::Events<hierro::MouseScrollEvent>>().send(
     hierro::MouseScrollEvent { 0.f, -100.f }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(orbit.distance <= orbit.max_distance, "OrbitCamera clamps maximum distance");
   return hierro::Ok();
 }
@@ -273,7 +273,7 @@ hierro::Status run_transform_plugin() {
   registry.get<hierro::Transform>(child).position = { 0.f, 2.f, 0.f };
   registry.emplace<hierro::Parent>(child, hierro::Parent { parent });
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto expected = registry.get<hierro::Transform>(parent).matrix()
     * registry.get<hierro::Transform>(child).matrix();
   const auto actual = registry.get<hierro::GlobalTransform>(child).matrix;
@@ -299,7 +299,7 @@ hierro::Status run_incremental_transform() {
     }
   });
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto first = world.registry().get<hierro::GlobalTransform>(child).matrix;
   const auto expected_first = world.registry().get<hierro::Transform>(parent).matrix()
     * world.registry().get<hierro::Transform>(child).matrix();
@@ -318,7 +318,7 @@ hierro::Status run_incremental_transform() {
   };
 
   world.get_mut<hierro::Transform>(parent).position = { 7.f, 0.f, 0.f };
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     child_follows(7.f),
     "World::get_mut marks the component dirty and propagates to children"
@@ -329,13 +329,13 @@ hierro::Status run_incremental_transform() {
   if (mutable_parent) {
     mutable_parent->position = { 9.f, 0.f, 0.f };
   }
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(child_follows(9.f), "World::try_get_mut marks the component dirty");
 
   const auto modified = world.modify<hierro::Transform>(parent, [](hierro::Transform& transform) {
     transform.position = { 11.f, 0.f, 0.f };
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     modified && child_follows(11.f),
     "World::modify runs the callback and marks the component dirty"
@@ -344,7 +344,7 @@ hierro::Status run_incremental_transform() {
   // Raw registry writes must be paired with World::mark_changed.
   world.registry().get<hierro::Transform>(parent).position = { 13.f, 0.f, 0.f };
   world.mark_changed<hierro::Transform>(parent);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     child_follows(13.f),
     "mark_changed publishes raw registry Transform writes to propagation"
@@ -360,7 +360,7 @@ hierro::Status run_incremental_transform() {
   // A clean frame must not overwrite derived data: this proves the O(1) early
   // out without adding instrumentation to production code.
   world.registry().get<hierro::GlobalTransform>(child).matrix = glm::mat4(1.f);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     world.registry().get<hierro::GlobalTransform>(child).matrix == glm::mat4(1.f),
     "a clean frame skips GlobalTransform recomputation"
@@ -369,10 +369,10 @@ hierro::Status run_incremental_transform() {
 }
 
 hierro::Status run_visibility() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto mesh,
     make_mesh_asset(scene, resources, "visibility_triangle", make_triangle())
   );
@@ -409,7 +409,7 @@ hierro::Status run_visibility() {
     "a visible parent restores an explicit Visible child"
   );
 
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   test::check(
     scene.registry().ctx().get<hierro::FrameDraws>().items.size() == 2,
     "visibility propagation keeps visible meshes in extraction"
@@ -428,7 +428,7 @@ hierro::Status run_visibility() {
 
   scene.registry().emplace_or_replace<hierro::Visibility>(parent, hierro::Visibility::Hidden);
   hierro::update_visibility(scene.registry());
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   test::check(
     scene.registry().ctx().get<hierro::FrameDraws>().items.empty(),
     "extract skips meshes hidden by inherited visibility"
@@ -437,10 +437,10 @@ hierro::Status run_visibility() {
 }
 
 hierro::Status run_extract_revision_cache() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto mesh,
     make_mesh_asset(scene, resources, "revision_mesh", make_triangle())
   );
@@ -457,18 +457,18 @@ hierro::Status run_extract_revision_cache() {
     hierro::MeshRenderer { mesh, material_handle, true }
   );
 
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const uint64_t first_revision =
     scene.registry().ctx().get<hierro::FrameDraws>().revision;
   test::check(first_revision != 0, "initial extraction publishes a draw revision");
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   test::check(
     scene.registry().ctx().get<hierro::FrameDraws>().revision == first_revision,
     "unchanged extraction keeps the draw revision stable"
   );
 
   scene.registry().get<hierro::Transform>(entity).position.x = 0.25f;
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const uint64_t moved_revision =
     scene.registry().ctx().get<hierro::FrameDraws>().revision;
   test::check(
@@ -477,7 +477,7 @@ hierro::Status run_extract_revision_cache() {
   );
 
   scene.registry().get<hierro::MeshRenderer>(entity).visible = false;
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   test::check(
     scene.registry().ctx().get<hierro::FrameDraws>().revision > moved_revision,
     "changed visibility bumps the draw revision"
@@ -486,10 +486,10 @@ hierro::Status run_extract_revision_cache() {
 }
 
 hierro::Status run_render_layers() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(scene, resources, "layer_triangle", make_triangle()));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(scene, resources, "layer_triangle", make_triangle()));
 
   const auto primary = create_entity(scene, "primary");
   scene.registry().emplace<hierro::Camera>(primary);
@@ -516,7 +516,7 @@ hierro::Status run_render_layers() {
   scene.registry().emplace<hierro::RenderLayers>(layer1, hierro::RenderLayers::layer(1));
   scene.registry().emplace<hierro::MeshRenderer>(layer1, hierro::MeshRenderer { mesh, {}, true });
 
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
   const auto& views = scene.registry().ctx().get<hierro::FrameViews>();
   test::check(
@@ -537,14 +537,14 @@ hierro::Status run_render_layers() {
 }
 
 hierro::Status run_extract_filtering() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
   auto& resources = renderer->resources();
 
-  ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(scene, resources, "triangle", make_triangle()));
-  ASSIGN_OR_RETURN(auto stale_handle, resources.add_mesh("stale", make_triangle()));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(scene, resources, "triangle", make_triangle()));
+  HIERRO_ASSIGN_OR_RETURN(auto stale_handle, resources.add_mesh("stale", make_triangle()));
   const auto stale_mesh = hierro::register_mesh_asset(scene, stale_handle);
-  RETURN_IF_ERROR(resources.destroy(stale_handle));
+  HIERRO_RETURN_IF_ERROR(resources.destroy(stale_handle));
 
   const auto camera_entity = create_entity(scene, "camera");
   scene.registry().emplace<hierro::Camera>(camera_entity);
@@ -561,7 +561,7 @@ hierro::Status run_extract_filtering() {
     hierro::MeshRenderer { stale_mesh, {}, true }
   );
 
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
   test::check(draws.items.size() == 1, "extract skips hidden and stale mesh entities");
   test::check(
@@ -573,11 +573,11 @@ hierro::Status run_extract_filtering() {
 
 hierro::Status run_end_to_end() {
   constexpr uint32_t W = 64, H = 64;
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
   hierro::World scene;
   auto& resources = renderer->resources();
 
-  ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(scene, resources, "triangle", make_triangle()));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(scene, resources, "triangle", make_triangle()));
   auto& materials = scene.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial red;
   red.base_color = { 1.f, 0.f, 0.f, 1.f };
@@ -599,7 +599,7 @@ hierro::Status run_end_to_end() {
   const auto light_entity = create_entity(scene, "light");
   scene.registry().emplace<hierro::DirectionalLight>(light_entity);
 
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, float(W) / float(H)));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, float(W) / float(H)));
   const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
   const auto& camera_frame = scene.registry().ctx().get<hierro::FrameCamera>();
   test::check(draws.items.size() == 2, "extract flattens all visible scene draws");
@@ -607,19 +607,19 @@ hierro::Status run_end_to_end() {
   auto& graph = renderer->graph();
   auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto& pass = graph.add_pass("scene").write(color).clear_color(0.f, 0.f, 0.f, 1.f);
-  RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene_mesh.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/scene_mesh.spv"));
   pass.on_execute([&draws, &camera_frame](hierro::RenderContext& ctx) -> hierro::Status {
     for (const auto& draw : draws.items) {
       SceneUbo ubo { draw.model, camera_frame.view, camera_frame.proj };
-      ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+      HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
       ctx.push_data(ScenePush { draw.mesh.verts, draw.mesh.indices, ubo_address, draw.base_color });
       ctx.draw(draw.mesh.index_count);
     }
     return hierro::Ok();
   });
 
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto readback, renderer->readback_image(color));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto readback, renderer->readback_image(color));
   test::check(readback.width == W && readback.height == H, "scene readback extent");
 
   const auto pixel = [&readback](uint32_t x, uint32_t y, uint32_t channel) {
@@ -633,7 +633,7 @@ hierro::Status run_end_to_end() {
 }
 
 hierro::Status run_orthographic_camera() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 32, 32 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 32, 32 }));
   hierro::World scene;
   const auto camera_entity = create_entity(scene, "ortho_camera");
   scene.registry().get<hierro::Transform>(camera_entity).position = { 0.f, 0.f, 5.f };
@@ -644,7 +644,7 @@ hierro::Status run_orthographic_camera() {
     "Camera::orthographic selects the orthographic projection"
   );
   scene.registry().emplace<hierro::Camera>(camera_entity, camera);
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 2.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 2.f));
   const auto& frame = scene.registry().ctx().get<hierro::FrameCamera>();
   const auto projection = camera.projection_matrix(2.f);
   const auto center = projection * glm::vec4(0.f, 0.f, 0.f, 1.f);
@@ -680,7 +680,7 @@ hierro::Status run_billboards() {
     hierro::Transform { .position = { 1.f, 2.f, 3.f } },
     hierro::Billboard { hierro::BillboardMode::Spherical }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto& registry = app.world().registry();
   const auto camera_position = glm::vec3(registry.get<hierro::GlobalTransform>(camera).matrix[3]);
   const auto cylindrical_world = registry.get<hierro::GlobalTransform>(cylindrical).matrix;
@@ -743,7 +743,7 @@ hierro::Status run_procedural_meshes() {
 }
 
 hierro::Status run_secondary_cameras() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
   hierro::World scene;
   auto& resources = renderer->resources();
 
@@ -809,7 +809,7 @@ hierro::Status run_secondary_cameras() {
     }
   );
 
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 2.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 2.f));
   const auto& main_camera = scene.registry().ctx().get<hierro::FrameCamera>();
   test::check(
     main_camera.valid && main_camera.fov_y_deg == 55.f,
@@ -934,16 +934,16 @@ hierro::Status run_gltf_import() {
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color);
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   app.world().resource<hierro::Environment>().ambient_intensity = 0.f;
 
-  ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), gltf_path));
+  HIERRO_ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), gltf_path));
   const auto second_gltf_path = directory / "triangle_two.gltf";
   std::filesystem::copy_file(gltf_path, second_gltf_path, fs_error);
   if (fs_error) {
     return hierro::IoError("failed to copy the second glTF test file");
   }
-  ASSIGN_OR_RETURN(auto second_loaded, hierro::load_gltf(app.world(), second_gltf_path));
+  HIERRO_ASSIGN_OR_RETURN(auto second_loaded, hierro::load_gltf(app.world(), second_gltf_path));
   test::check(
     second_loaded.meshes.size() == loaded.meshes.size(),
     "loading two glTF files with empty prefixes avoids name collisions"
@@ -959,7 +959,7 @@ hierro::Status run_gltf_import() {
     hierro::Camera {}
   );
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   auto& registry = app.world().registry();
   entt::entity parent_entity = entt::null;
@@ -1004,7 +1004,7 @@ hierro::Status run_gltf_import() {
     );
   }
 
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   size_t lit_pixels = 0;
   for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
     if (int(readback.pixels[i]) + int(readback.pixels[i + 1]) + int(readback.pixels[i + 2]) > 20) {
@@ -1135,8 +1135,8 @@ hierro::Status run_glb_embedded_textures() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.5f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
-  RETURN_IF_ERROR(app.finish());
-  ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), glb_path));
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_ASSIGN_OR_RETURN(auto loaded, hierro::load_gltf(app.world(), glb_path));
   test::check(loaded.materials.size() == 1, "GLB imports its material");
   test::check(loaded.textures.size() == 2, "GLB decodes embedded images per color space");
   auto* render = app.world().try_resource<hierro::RenderDevice>();
@@ -1240,7 +1240,7 @@ hierro::Status run_async_gltf_loading() {
     hierro::Transform::looking_at({ 0.f, 0.f, 2.f }, { 0.f, 0.f, 0.f }),
     hierro::Camera {}
   );
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   auto& server = app.world().resource<hierro::AssetServer>();
   const auto handle = server.load<hierro::GltfAsset>(app.world(), gltf_path);
   test::check(handle.valid(), "AssetServer returns a GltfAsset handle");
@@ -1250,7 +1250,7 @@ hierro::Status run_async_gltf_loading() {
   );
   for (uint32_t frame = 0; frame < 2000 && server.load_state(handle) == hierro::LoadState::Loading;
        ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   test::check(
@@ -1294,8 +1294,8 @@ hierro::Status run_async_gltf_loading() {
   }
 
   if (asset) {
-    ASSIGN_OR_RETURN(auto first, hierro::instantiate_gltf(app.world(), *asset));
-    ASSIGN_OR_RETURN(auto second, hierro::instantiate_gltf(app.world(), *asset));
+    HIERRO_ASSIGN_OR_RETURN(auto first, hierro::instantiate_gltf(app.world(), *asset));
+    HIERRO_ASSIGN_OR_RETURN(auto second, hierro::instantiate_gltf(app.world(), *asset));
     test::check(
       first.root != second.root && first.root != entt::null && second.root != entt::null,
       "instantiate_gltf creates independent roots"
@@ -1349,7 +1349,7 @@ hierro::Status run_async_gltf_loading() {
       app.world().spawn(hierro::Transform::from_xyz(2.f, 0.f, 0.f), hierro::SceneRoot { handle });
     const auto handle_root_b =
       app.world().spawn(hierro::Transform::from_xyz(-2.f, 0.f, 0.f), hierro::SceneRoot { handle });
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
     auto& registry = app.world().registry();
     const auto& root_a = registry.get<hierro::SceneRoot>(handle_root_a);
     const auto& root_b = registry.get<hierro::SceneRoot>(handle_root_b);
@@ -1382,7 +1382,7 @@ hierro::Status run_async_gltf_loading() {
   const auto missing = server.load<hierro::GltfAsset>(app.world(), directory / "missing.gltf");
   for (uint32_t frame = 0; frame < 2000 && server.load_state(missing) == hierro::LoadState::Loading;
        ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   test::check(
@@ -1398,7 +1398,7 @@ hierro::Status run_async_gltf_loading() {
     hierro::Visibility::Hidden,
     hierro::SceneRoot(gltf_path, true)
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto& root = app.world().registry().get<hierro::SceneRoot>(sync_root);
   test::check(
     root.state == hierro::SceneRootState::Ready && root.instance_root != entt::null,
@@ -1422,7 +1422,7 @@ hierro::Status run_async_gltf_loading() {
   // immediately instead of queueing another load.
   const auto async_root =
     app.world().spawn(hierro::Transform {}, hierro::SceneRoot(gltf_path, false));
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto& async_state = app.world().registry().get<hierro::SceneRoot>(async_root);
   test::check(
     async_state.state == hierro::SceneRootState::Ready && async_state.instance_root != entt::null
@@ -1436,7 +1436,7 @@ hierro::Status run_async_gltf_loading() {
 
   const auto missing_root =
     app.world().spawn(hierro::Transform {}, hierro::SceneRoot(directory / "missing.gltf", true));
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto& failed_root = app.world().registry().get<hierro::SceneRoot>(missing_root);
   test::check(
     failed_root.state == hierro::SceneRootState::Failed && !failed_root.error.empty(),
@@ -1451,14 +1451,14 @@ hierro::Status run_async_gltf_loading() {
   );
   const auto orphan_root =
     app.world().spawn(hierro::Transform {}, hierro::SceneRoot(orphan_path, false));
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto orphan_handle = app.world().registry().get<hierro::SceneRoot>(orphan_root).handle;
   test::check(orphan_handle.valid(), "orphan SceneRoot starts an async load");
   app.world().despawn_recursive(orphan_root);
   for (uint32_t frame = 0;
        frame < 2000 && server.load_state(orphan_handle) == hierro::LoadState::Loading;
        ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   test::check(
@@ -1520,10 +1520,10 @@ hierro::Status run_gltf_lights_and_cameras() {
     }
   }
 
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
   hierro::World scene;
   scene.insert_resource<hierro::RenderDevice>(hierro::RenderDevice { std::move(renderer) });
-  ASSIGN_OR_RETURN(auto handle, hierro::load_gltf_asset(scene, path));
+  HIERRO_ASSIGN_OR_RETURN(auto handle, hierro::load_gltf_asset(scene, path));
   auto* assets = scene.try_resource<hierro::Assets<hierro::GltfAsset>>();
   const auto* asset = assets ? assets->get(handle) : nullptr;
   test::check(
@@ -1564,7 +1564,7 @@ hierro::Status run_gltf_lights_and_cameras() {
     "glTF light/camera nodes keep their source topology"
   );
 
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto disabled,
     hierro::instantiate_gltf(scene, *asset, entt::null, false, false, false)
   );
@@ -1576,8 +1576,8 @@ hierro::Status run_gltf_lights_and_cameras() {
   );
   scene.despawn_recursive(disabled.root);
 
-  ASSIGN_OR_RETURN(auto first, hierro::instantiate_gltf(scene, *asset));
-  ASSIGN_OR_RETURN(auto second, hierro::instantiate_gltf(scene, *asset));
+  HIERRO_ASSIGN_OR_RETURN(auto first, hierro::instantiate_gltf(scene, *asset));
+  HIERRO_ASSIGN_OR_RETURN(auto second, hierro::instantiate_gltf(scene, *asset));
   const auto sun = node_indices[0];
   const auto lamp = node_indices[1];
   const auto spot = node_indices[2];
@@ -1638,8 +1638,8 @@ hierro::Status run_gltf_lights_and_cameras() {
   );
 
   scene.registry().emplace<hierro::Camera>(create_entity(scene, "active_camera"));
-  ASSIGN_OR_RETURN(auto resources, scene.require_resource<hierro::RenderDevice>());
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources->resources(), 1.f));
+  HIERRO_ASSIGN_OR_RETURN(auto resources, scene.require_resource<hierro::RenderDevice>());
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources->resources(), 1.f));
   const auto& frame_lights = scene.registry().ctx().get<hierro::FrameLights>();
   test::check(
     glm::length(frame_lights.directional_dir - glm::vec3(-1.f, 0.f, 0.f)) < 0.001f,
@@ -1653,7 +1653,7 @@ hierro::Status run_gltf_lights_and_cameras() {
     "destroying one glTF instance leaves the other lights and cameras intact"
   );
 
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto activated,
     hierro::instantiate_gltf(scene, *asset, entt::null, true, true, true)
   );
@@ -1671,7 +1671,7 @@ hierro::Status run_gltf_lights_and_cameras() {
 }
 
 hierro::Status run_handle_first_materials() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
   scene.insert_resource<hierro::RenderDevice>(hierro::RenderDevice { std::move(renderer) });
   auto* render = scene.try_resource<hierro::RenderDevice>();
@@ -1679,7 +1679,7 @@ hierro::Status run_handle_first_materials() {
     return hierro::FailedPrecondition("handle-first material test requires RenderDevice");
   }
   auto& resources = render->resources();
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto mesh,
     make_mesh_asset(scene, resources, "handle_material_triangle", make_triangle())
   );
@@ -1690,14 +1690,14 @@ hierro::Status run_handle_first_materials() {
 
   constexpr std::array<uint8_t, 4> red { 255, 0, 0, 255 };
   constexpr std::array<uint8_t, 4> blue { 0, 0, 255, 255 };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto red_asset,
     hierro::add_texture(
       scene,
       hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, red.data() }
     )
   );
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto blue_asset,
     hierro::add_texture(
       scene,
@@ -1715,8 +1715,8 @@ hierro::Status run_handle_first_materials() {
   if (!red_texture || !blue_texture) {
     return hierro::Ok();
   }
-  ASSIGN_OR_RETURN(const auto red_sampled, red_texture->handles());
-  ASSIGN_OR_RETURN(const auto blue_sampled, blue_texture->handles());
+  HIERRO_ASSIGN_OR_RETURN(const auto red_sampled, red_texture->handles());
+  HIERRO_ASSIGN_OR_RETURN(const auto blue_sampled, blue_texture->handles());
 
   auto& texture_assets = scene.ensure_resource<hierro::Assets<hierro::TextureAsset>>();
   const auto material_asset = texture_assets.reserve();
@@ -1731,7 +1731,7 @@ hierro::Status run_handle_first_materials() {
     hierro::MeshRenderer { mesh, material_handle, true }
   );
 
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const auto check_sampled =
     [&](const hierro::SampledImage& sampled, const hierro::TextureHandles& expected) {
       return sampled.image == expected.texture && sampled.sampler == expected.sampler;
@@ -1753,7 +1753,7 @@ hierro::Status run_handle_first_materials() {
     ),
     "TextureAsset completes into the reserved StandardMaterial handle"
   );
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   {
     const auto& draw = scene.registry().ctx().get<hierro::FrameDraws>().items.front();
     test::check(
@@ -1770,7 +1770,7 @@ hierro::Status run_handle_first_materials() {
     ),
     "TextureAsset hot reload replaces the underlying GPU handle"
   );
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   {
     const auto& draw = scene.registry().ctx().get<hierro::FrameDraws>().items.front();
     test::check(
@@ -1795,7 +1795,7 @@ hierro::Status run_decoupled_extract() {
     );
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto& world = app.world();
   test::check(world.has_resource<hierro::FrameCamera>(), "core extract publishes FrameCamera");
   test::check(world.has_resource<hierro::FrameLights>(), "core extract publishes FrameLights");
@@ -1819,10 +1819,10 @@ hierro::Status run_decoupled_extract() {
 }
 
 hierro::Status run_local_lights_and_alpha_modes() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
   hierro::World scene;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto mesh,
     make_mesh_asset(scene, resources, "local_light_mesh", make_triangle())
   );
@@ -1867,7 +1867,7 @@ hierro::Status run_local_lights_and_alpha_modes() {
     hierro::MeshRenderer { mesh, material, true }
   );
 
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const auto& lights = scene.registry().ctx().get<hierro::FrameLights>();
   test::check(
     lights.local_lights.size() == 33,
@@ -1899,10 +1899,10 @@ hierro::Status run_local_lights_and_alpha_modes() {
 }
 
 hierro::Status run_alpha_cutoff_extract() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
   hierro::World scene;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto mesh,
     make_mesh_asset(scene, resources, "alpha_cutoff_mesh", make_triangle())
   );
@@ -1918,7 +1918,7 @@ hierro::Status run_alpha_cutoff_extract() {
     entity,
     hierro::MeshRenderer { mesh, material_handle, true }
   );
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), resources, 1.f));
   const auto& draws = scene.registry().ctx().get<hierro::FrameDraws>();
   test::check(
     draws.items.size() == 1 && draws.items.front().alpha_cutoff == 0.35f
@@ -1931,28 +1931,28 @@ hierro::Status run_alpha_cutoff_extract() {
 } // namespace
 
 int suite_scene_extract() {
-  EXIT_IF_ERROR(run_assets());
-  EXIT_IF_ERROR(run_hierarchy_and_cycle());
-  EXIT_IF_ERROR(run_free_camera());
-  EXIT_IF_ERROR(run_orbit_camera());
-  EXIT_IF_ERROR(run_transform_plugin());
-  EXIT_IF_ERROR(run_orthographic_camera());
-  EXIT_IF_ERROR(run_billboards());
-  EXIT_IF_ERROR(run_procedural_meshes());
-  EXIT_IF_ERROR(run_incremental_transform());
-  EXIT_IF_ERROR(run_visibility());
-  EXIT_IF_ERROR(run_extract_revision_cache());
-  EXIT_IF_ERROR(run_render_layers());
-  EXIT_IF_ERROR(run_extract_filtering());
-  EXIT_IF_ERROR(run_end_to_end());
-  EXIT_IF_ERROR(run_gltf_import());
-  EXIT_IF_ERROR(run_glb_embedded_textures());
-  EXIT_IF_ERROR(run_decoupled_extract());
-  EXIT_IF_ERROR(run_handle_first_materials());
-  EXIT_IF_ERROR(run_gltf_lights_and_cameras());
-  EXIT_IF_ERROR(run_async_gltf_loading());
-  EXIT_IF_ERROR(run_local_lights_and_alpha_modes());
-  EXIT_IF_ERROR(run_alpha_cutoff_extract());
-  EXIT_IF_ERROR(run_secondary_cameras());
+  HIERRO_EXIT_IF_ERROR(run_assets());
+  HIERRO_EXIT_IF_ERROR(run_hierarchy_and_cycle());
+  HIERRO_EXIT_IF_ERROR(run_free_camera());
+  HIERRO_EXIT_IF_ERROR(run_orbit_camera());
+  HIERRO_EXIT_IF_ERROR(run_transform_plugin());
+  HIERRO_EXIT_IF_ERROR(run_orthographic_camera());
+  HIERRO_EXIT_IF_ERROR(run_billboards());
+  HIERRO_EXIT_IF_ERROR(run_procedural_meshes());
+  HIERRO_EXIT_IF_ERROR(run_incremental_transform());
+  HIERRO_EXIT_IF_ERROR(run_visibility());
+  HIERRO_EXIT_IF_ERROR(run_extract_revision_cache());
+  HIERRO_EXIT_IF_ERROR(run_render_layers());
+  HIERRO_EXIT_IF_ERROR(run_extract_filtering());
+  HIERRO_EXIT_IF_ERROR(run_end_to_end());
+  HIERRO_EXIT_IF_ERROR(run_gltf_import());
+  HIERRO_EXIT_IF_ERROR(run_glb_embedded_textures());
+  HIERRO_EXIT_IF_ERROR(run_decoupled_extract());
+  HIERRO_EXIT_IF_ERROR(run_handle_first_materials());
+  HIERRO_EXIT_IF_ERROR(run_gltf_lights_and_cameras());
+  HIERRO_EXIT_IF_ERROR(run_async_gltf_loading());
+  HIERRO_EXIT_IF_ERROR(run_local_lights_and_alpha_modes());
+  HIERRO_EXIT_IF_ERROR(run_alpha_cutoff_extract());
+  HIERRO_EXIT_IF_ERROR(run_secondary_cameras());
   return 0;
 }

@@ -18,28 +18,28 @@ struct FillPush {
 hierro::Status run() {
   constexpr uint32_t W = 64, H = 64;
 
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
 
   hierro::BufferDesc buffer_desc;
   buffer_desc.size = W * H * sizeof(uint32_t);
   buffer_desc.usage = hierro::BufferUsage::eStorage | hierro::BufferUsage::eDeviceAddress;
   buffer_desc.host_visible = true;
   buffer_desc.host_random_access = true;
-  ASSIGN_OR_RETURN(auto buf, hierro::Buffer::create(*r, buffer_desc));
+  HIERRO_ASSIGN_OR_RETURN(auto buf, hierro::Buffer::create(*r, buffer_desc));
   std::ranges::fill(buf->mapped(), uint8_t(0));
 
   auto& pass = r->graph().add_pass("fill");
-  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill.spv"));
   hierro::GpuAddress addr = buf->address();
   auto* buffer = buf.get();
   pass.on_execute([addr, buffer](hierro::RenderContext& ctx) -> hierro::Status {
     ctx.push_data(FillPush { addr, W, H });
-    RETURN_IF_ERROR(ctx.dispatch_2d(W, H, 8, 8));
+    HIERRO_RETURN_IF_ERROR(ctx.dispatch_2d(W, H, 8, 8));
     return ctx.host_read(*buffer);
   });
 
-  RETURN_IF_ERROR(r->render_frame());
-  RETURN_IF_ERROR(buf->invalidate());
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_RETURN_IF_ERROR(buf->invalidate());
 
   bool ok = true;
   auto* px = reinterpret_cast<uint32_t*>(buf->mapped().data());
@@ -75,15 +75,15 @@ struct BufferCopyPush {
 hierro::Status run_buffer_dependencies() {
   constexpr uint32_t W = 32, H = 32;
 
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
 
   hierro::BufferDesc buffer_desc;
   buffer_desc.size = W * H * sizeof(uint32_t);
   buffer_desc.usage = hierro::BufferUsage::eStorage | hierro::BufferUsage::eDeviceAddress;
   buffer_desc.host_visible = true;
   buffer_desc.host_random_access = true;
-  ASSIGN_OR_RETURN(auto src, hierro::Buffer::create(*r, buffer_desc));
-  ASSIGN_OR_RETURN(auto dst, hierro::Buffer::create(*r, buffer_desc));
+  HIERRO_ASSIGN_OR_RETURN(auto src, hierro::Buffer::create(*r, buffer_desc));
+  HIERRO_ASSIGN_OR_RETURN(auto dst, hierro::Buffer::create(*r, buffer_desc));
   std::ranges::fill(src->mapped(), uint8_t(0));
   std::ranges::fill(dst->mapped(), uint8_t(0));
 
@@ -95,7 +95,7 @@ hierro::Status run_buffer_dependencies() {
   auto* src_buffer = src.get();
   auto* dst_buffer = dst.get();
   auto& fill = graph.add_pass("buffer_fill").write_buffer(src_id);
-  RETURN_IF_ERROR(fill.attach_compute_pipeline("shaders/fill.spv"));
+  HIERRO_RETURN_IF_ERROR(fill.attach_compute_pipeline("shaders/fill.spv"));
   fill.on_execute([&, src_buffer](hierro::RenderContext& ctx) -> hierro::Status {
     order.push_back("fill");
     ctx.push_data(FillPush { src_buffer->address(), W, H });
@@ -103,11 +103,11 @@ hierro::Status run_buffer_dependencies() {
   });
 
   auto& copy = graph.add_pass("buffer_copy").read_buffer(src_id).write_buffer(dst_id);
-  RETURN_IF_ERROR(copy.attach_compute_pipeline("shaders/buffer_copy.spv"));
+  HIERRO_RETURN_IF_ERROR(copy.attach_compute_pipeline("shaders/buffer_copy.spv"));
   copy.on_execute([&, src_buffer, dst_buffer](hierro::RenderContext& ctx) -> hierro::Status {
     order.push_back("copy");
     ctx.push_data(BufferCopyPush { src_buffer->address(), dst_buffer->address(), W, H });
-    RETURN_IF_ERROR(ctx.dispatch_2d(W, H, 8, 8));
+    HIERRO_RETURN_IF_ERROR(ctx.dispatch_2d(W, H, 8, 8));
     return ctx.host_read(*dst_buffer);
   });
   graph.add_pass("buffer_orphan").on_execute([&](hierro::RenderContext&) -> hierro::Status {
@@ -116,13 +116,13 @@ hierro::Status run_buffer_dependencies() {
   });
   graph.export_buffer(dst_id);
 
-  RETURN_IF_ERROR(r->render_frame());
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
   test::check(
     order == std::vector<std::string>({ "fill", "copy" }),
     "buffer RAW dependency keeps producer before consumer"
   );
 
-  RETURN_IF_ERROR(dst->invalidate());
+  HIERRO_RETURN_IF_ERROR(dst->invalidate());
   bool ok = true;
   auto* px = reinterpret_cast<const uint32_t*>(dst->mapped().data());
   for (uint32_t y = 0; y < H && ok; y++) {
@@ -142,22 +142,22 @@ hierro::Status run_buffer_dependencies() {
 hierro::Status run_storage_image() {
   constexpr uint32_t W = 64, H = 64;
 
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
 
   auto storage = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
 
   auto& pass = r->graph().add_pass("fill_image");
   pass.write(storage);
-  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill_image.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill_image.spv"));
   pass.on_execute([storage](hierro::RenderContext& ctx) -> hierro::Status {
-    ASSIGN_OR_RETURN(uint32_t handle, ctx.storage(storage));
+    HIERRO_ASSIGN_OR_RETURN(uint32_t handle, ctx.storage(storage));
     ctx.push_data(FillImagePush { handle, 0, W, H });
-    RETURN_IF_ERROR(ctx.dispatch_2d(W, H, 8, 8));
+    HIERRO_RETURN_IF_ERROR(ctx.dispatch_2d(W, H, 8, 8));
     return hierro::Ok();
   });
 
-  RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(storage));
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(storage));
   if (px.size() != W * H * 4) {
     return hierro::Internal("readback size mismatch");
   }
@@ -186,10 +186,10 @@ hierro::Status run_storage_image() {
 }
 
 hierro::Status run_usage_validation() {
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 8, 8 }));
   auto target = r->graph().add_color_target();
   auto& pass = r->graph().add_pass("invalid_storage_write").write(target);
-  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill.spv"));
   auto status = r->render_frame();
   test::check(
     !status && status.error().code == hierro::Code::InvalidArgument,
@@ -199,7 +199,7 @@ hierro::Status run_usage_validation() {
 }
 
 hierro::Status run_failed_frame() {
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ 8, 8 }));
   auto target = r->graph().add_color_target();
   auto& pass = r->graph().add_pass("intentional_failure").write(target);
   pass.clear_color(1, 0, 0, 1);
@@ -217,8 +217,8 @@ hierro::Status run_failed_frame() {
     !first && first.error().code == hierro::Code::Internal,
     "failed frame returns the callback error"
   );
-  RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(target));
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(target));
   bool red = px.size() == 8 * 8 * 4;
   for (size_t i = 0; red && i < px.size(); i += 4) {
     red = px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 0 && px[i + 3] == 255;
@@ -230,10 +230,10 @@ hierro::Status run_failed_frame() {
 } // namespace
 
 int suite_compute() {
-  EXIT_IF_ERROR(run());
-  EXIT_IF_ERROR(run_buffer_dependencies());
-  EXIT_IF_ERROR(run_storage_image());
-  EXIT_IF_ERROR(run_usage_validation());
-  EXIT_IF_ERROR(run_failed_frame());
+  HIERRO_EXIT_IF_ERROR(run());
+  HIERRO_EXIT_IF_ERROR(run_buffer_dependencies());
+  HIERRO_EXIT_IF_ERROR(run_storage_image());
+  HIERRO_EXIT_IF_ERROR(run_usage_validation());
+  HIERRO_EXIT_IF_ERROR(run_failed_frame());
   return 0;
 }

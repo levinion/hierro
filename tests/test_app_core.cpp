@@ -183,7 +183,7 @@ hierro::Status run_plugin_dependency_topology() {
     std::vector<hierro::PluginId> {},
     std::vector<hierro::PluginId> {}
   );
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(
     order == std::vector<hierro::PluginId> {
                hierro::plugin_id<TagA>(),
@@ -206,7 +206,7 @@ hierro::Status run_plugin_dependency_topology() {
     std::vector<hierro::PluginId> {},
     std::vector<hierro::PluginId> {}
   );
-  RETURN_IF_ERROR(after_app.finish());
+  HIERRO_RETURN_IF_ERROR(after_app.finish());
   test::check(
     after_order == std::vector<hierro::PluginId> {
                     hierro::plugin_id<TagAfterA>(),
@@ -251,7 +251,7 @@ hierro::Status run_plugin_dependency_topology() {
   bool expanded = false;
   hierro::App group_app;
   group_app.add_plugin<TestGroup>(&expanded);
-  RETURN_IF_ERROR(group_app.finish());
+  HIERRO_RETURN_IF_ERROR(group_app.finish());
   test::check(expanded, "group build expands");
   test::check(
     group_app.has_plugin<TestPlugin<TagGroupChild>>(),
@@ -279,13 +279,13 @@ hierro::Status run_stage_order() {
   add(hierro::Stage::Render, "render");
   add(hierro::Stage::Last, "last");
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const std::vector<std::string> first_expected {
     "startup", "first", "pre", "update", "post", "propagate", "extract", "render", "last",
   };
   test::check(order == first_expected, "Startup runs once before the first frame stages");
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const std::vector<std::string> second_expected {
     "first", "pre", "update", "post", "propagate", "extract", "render", "last",
   };
@@ -327,12 +327,12 @@ hierro::Status run_resources_and_events() {
     return hierro::Ok();
   });
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(seen == std::vector<int>({ 1 }), "current-frame events are visible downstream");
   test::check(previous_sizes == std::vector<size_t>({ 0 }), "first frame has no previous events");
   test::check(current_sizes == std::vector<size_t>({ 1 }), "first frame current event count");
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     seen == std::vector<int>({ 1, 2 }),
     "previous and current events are visible on the next frame"
@@ -340,7 +340,7 @@ hierro::Status run_resources_and_events() {
   test::check(previous_sizes == std::vector<size_t>({ 0, 1 }), "previous buffer is promoted");
   test::check(current_sizes == std::vector<size_t>({ 1, 1 }), "current buffer remains per-frame");
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(seen == std::vector<int>({ 2, 3 }), "events expire after surviving one full frame");
 
   app.world().remove_resource<int>();
@@ -352,7 +352,7 @@ hierro::Status run_resources_and_events() {
     void_system_called = true;
   };
   void_app.add_system(hierro::Stage::Update, std::move(void_system));
-  RETURN_IF_ERROR(void_app.update());
+  HIERRO_RETURN_IF_ERROR(void_app.update());
   test::check(void_system_called, "void systems are wrapped into successful systems");
   return hierro::Ok();
 }
@@ -499,7 +499,7 @@ hierro::Status run_asset_server() {
 hierro::Status run_require_and_each() {
   hierro::App app;
   app.insert_resource<int>(7);
-  ASSIGN_OR_RETURN(auto* resource, app.world().require_resource<int>());
+  HIERRO_ASSIGN_OR_RETURN(auto* resource, app.world().require_resource<int>());
   test::check(resource && *resource == 7, "require_resource returns an existing resource");
 
   auto missing = app.world().require_resource<float>("float resource is missing");
@@ -521,11 +521,11 @@ hierro::Status run_require_and_each() {
 hierro::Status run_input_plugin() {
   hierro::App app;
   app.add_plugin<hierro::InputPlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
 
   auto& keys = app.world().resource<hierro::Events<hierro::KeyEvent>>();
   keys.send(hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Pressed, true });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto& input = app.world().resource<hierro::Input>();
   test::check(input.pressed(hierro::Key::W), "first pressed event reaches Input");
   test::check(
@@ -533,14 +533,14 @@ hierro::Status run_input_plugin() {
     "first repeat=true press still reports just_pressed"
   );
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(input.pressed(hierro::Key::W), "held key remains pressed without new events");
   test::check(!input.just_pressed(hierro::Key::W), "just_pressed clears after one frame");
 
   auto& motions = app.world().resource<hierro::Events<hierro::MouseMotionEvent>>();
   motions.send(hierro::MouseMotionEvent { 1.f, 2.f, 10.f, 20.f });
   motions.send(hierro::MouseMotionEvent { 3.f, 4.f, 13.f, 24.f });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     input.mouse_delta() == glm::vec2(4.f, 6.f),
     "mouse motion deltas accumulate within a frame"
@@ -549,11 +549,11 @@ hierro::Status run_input_plugin() {
     input.mouse_position() == glm::vec2(13.f, 24.f),
     "mouse position follows motion events"
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(input.mouse_delta() == glm::vec2(0.f), "mouse delta resets on the next frame");
 
   keys.send(hierro::KeyEvent { hierro::Key::W, hierro::ButtonState::Released, false });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(input.just_released(hierro::Key::W), "released event is visible once");
   test::check(!input.pressed(hierro::Key::W), "released key is no longer pressed");
   return hierro::Ok();
@@ -565,9 +565,9 @@ hierro::Status run_plugins_and_errors() {
   test::check(!app.has_plugin<CountingPlugin>(), "has_plugin is false before registration");
   app.add_plugin<CountingPlugin>(&builds);
   test::check(app.has_plugin<CountingPlugin>(), "has_plugin is true after registration");
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(builds == 1, "finish builds each registered plugin once");
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(builds == 1, "finish is idempotent");
 
   app.add_plugin<CountingPlugin>(&builds);
@@ -695,13 +695,13 @@ hierro::Status run_event_cursors() {
     )
     .run_if([&](const hierro::World&) { return gate; });
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(first == std::vector<int>({ 1 }), "first EventCursor sees a current-frame event");
   test::check(second == std::vector<int>({ 1 }), "independent EventCursor keeps its own cursor");
   test::check(gated.empty(), "run_if skipped EventCursor does not consume events");
 
   gate = true;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     first == std::vector<int>({ 1, 2 }) && second == std::vector<int>({ 1, 2 }),
     "independent EventCursor cursors do not interfere"
@@ -727,7 +727,7 @@ hierro::Status run_event_cursors() {
       world.read_events(cursor, [&](const int& value) { fixed_seen.push_back(value); });
     }
   );
-  RETURN_IF_ERROR(fixed.update());
+  HIERRO_RETURN_IF_ERROR(fixed.update());
   test::check(
     fixed_seen == std::vector<int>({ 1, 2, 3 }),
     "an EventCursor advances once per FixedUpdate step without duplicates"
@@ -871,7 +871,7 @@ hierro::Status run_change_cursor_independence() {
   });
 
   const auto entity = world.spawn(Tracked { 1 });
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(
     first.added == 1 && second.added == 1 && first.changed == 1 && second.changed == 1,
     "independent cursors both observe component additions"
@@ -879,7 +879,7 @@ hierro::Status run_change_cursor_independence() {
 
   world.advance_change_tick();
   world.emplace_or_replace<Tracked>(entity, 2);
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(
     first.changed == 2 && second.changed == 2,
     "independent cursors both observe component updates"
@@ -887,7 +887,7 @@ hierro::Status run_change_cursor_independence() {
 
   world.advance_change_tick();
   world.mark_changed<Tracked>(entity);
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(
     first.changed == 3 && second.changed == 3,
     "independent cursors both observe mark_changed"
@@ -895,7 +895,7 @@ hierro::Status run_change_cursor_independence() {
 
   world.advance_change_tick();
   world.registry().remove<Tracked>(entity);
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(
     first.removed == 1 && second.removed == 1,
     "independent cursors both observe component removal"
@@ -971,7 +971,7 @@ hierro::Status run_plugin_groups() {
   builder.enable<GroupPluginB>();
   builder.replace<GroupPluginC, GroupPluginB>();
   app.add_plugins(std::move(builder));
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(
     GroupPluginA::builds == 1 && GroupPluginB::builds == 1,
     "PluginGroupBuilder expands enabled plugins in order"
@@ -980,7 +980,7 @@ hierro::Status run_plugin_groups() {
 
   hierro::App minimal;
   minimal.add_plugins(hierro::MinimalPlugins {});
-  RETURN_IF_ERROR(minimal.finish());
+  HIERRO_RETURN_IF_ERROR(minimal.finish());
   test::check(
     minimal.has_plugin<hierro::TimePlugin>() && minimal.has_plugin<hierro::InputPlugin>()
       && minimal.has_plugin<hierro::AssetPlugin>(),
@@ -1023,7 +1023,7 @@ hierro::Status run_clipboard_gamepad_and_file_drop() {
 
   hierro::App app;
   app.add_plugin<hierro::InputPlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   auto& events = app.world().resource<hierro::Events<hierro::FileDropEvent>>();
   events.send(hierro::FileDropEvent { { "a.gltf", "b.wav" } });
   test::check(
@@ -1038,8 +1038,8 @@ hierro::Status run_audio_plugin() {
   hierro::App app;
   app.world().insert_resource<hierro::DebugPanelRegistry>();
   app.add_plugin<hierro::AudioPlugin>();
-  RETURN_IF_ERROR(app.finish());
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
   auto& settings = app.world().resource<hierro::AudioSettings>();
   auto& engine = app.world().resource<hierro::AudioEngine>();
   test::check(
@@ -1221,7 +1221,7 @@ width = 1920
 
   const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
   const auto path = std::filesystem::temp_directory_path() / ("hierro_config_" + unique + ".toml");
-  RETURN_IF_ERROR(edited.save(path));
+  HIERRO_RETURN_IF_ERROR(edited.save(path));
   const auto loaded = hierro::ConfigFile::load(path);
   std::error_code remove_error;
   std::filesystem::remove(path, remove_error);
@@ -1403,7 +1403,7 @@ hierro::Status run_logging() {
   plugin_config.filter = "error,plugin=debug";
   plugin_config.history_capacity = 16;
   app.add_plugin<hierro::LogPlugin>(plugin_config);
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(
     hierro::log::should_log(LogLevel::Debug, "plugin")
       && !hierro::log::should_log(LogLevel::Info, "scene"),
@@ -1411,7 +1411,7 @@ hierro::Status run_logging() {
   );
 
   hierro::log::clear_history();
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto* registry = app.world().try_resource<hierro::DebugPanelRegistry>();
   const hierro::DebugPanelEntry* log_panel = nullptr;
   if (registry) {
@@ -1483,7 +1483,7 @@ hierro::Status run_time_and_exit() {
     return hierro::Ok();
   });
 
-  RETURN_IF_ERROR(app.run());
+  HIERRO_RETURN_IF_ERROR(app.run());
   const auto& time = app.world().resource<hierro::Time>();
   test::check(time.frame_count == 5, "TimePlugin advances five frames");
   test::check(std::abs(time.elapsed_seconds - 0.08) < 0.0001, "fixed delta accumulates exactly");
@@ -1495,26 +1495,26 @@ hierro::Status run_time_and_exit() {
 } // namespace
 
 int suite_app_core() {
-  EXIT_IF_ERROR(run_stage_order());
-  EXIT_IF_ERROR(run_resources_and_events());
-  EXIT_IF_ERROR(run_asset_server());
-  EXIT_IF_ERROR(run_require_and_each());
-  EXIT_IF_ERROR(run_event_cursors());
-  EXIT_IF_ERROR(run_hierarchy_and_change_tracking());
-  EXIT_IF_ERROR(run_change_cursor_independence());
-  EXIT_IF_ERROR(run_deferred_events());
-  EXIT_IF_ERROR(run_input_plugin());
-  EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());
-  EXIT_IF_ERROR(run_config_file());
-  EXIT_IF_ERROR(run_rng_and_noise());
+  HIERRO_EXIT_IF_ERROR(run_stage_order());
+  HIERRO_EXIT_IF_ERROR(run_resources_and_events());
+  HIERRO_EXIT_IF_ERROR(run_asset_server());
+  HIERRO_EXIT_IF_ERROR(run_require_and_each());
+  HIERRO_EXIT_IF_ERROR(run_event_cursors());
+  HIERRO_EXIT_IF_ERROR(run_hierarchy_and_change_tracking());
+  HIERRO_EXIT_IF_ERROR(run_change_cursor_independence());
+  HIERRO_EXIT_IF_ERROR(run_deferred_events());
+  HIERRO_EXIT_IF_ERROR(run_input_plugin());
+  HIERRO_EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());
+  HIERRO_EXIT_IF_ERROR(run_config_file());
+  HIERRO_EXIT_IF_ERROR(run_rng_and_noise());
 #ifdef HIERRO_AUDIO
-  EXIT_IF_ERROR(run_audio_plugin());
+  HIERRO_EXIT_IF_ERROR(run_audio_plugin());
 #endif
-  EXIT_IF_ERROR(run_plugins_and_errors());
-  EXIT_IF_ERROR(run_plugin_dependency_topology());
-  EXIT_IF_ERROR(run_plugin_groups());
-  EXIT_IF_ERROR(run_debug_panels());
-  EXIT_IF_ERROR(run_logging());
-  EXIT_IF_ERROR(run_time_and_exit());
+  HIERRO_EXIT_IF_ERROR(run_plugins_and_errors());
+  HIERRO_EXIT_IF_ERROR(run_plugin_dependency_topology());
+  HIERRO_EXIT_IF_ERROR(run_plugin_groups());
+  HIERRO_EXIT_IF_ERROR(run_debug_panels());
+  HIERRO_EXIT_IF_ERROR(run_logging());
+  HIERRO_EXIT_IF_ERROR(run_time_and_exit());
   return 0;
 }

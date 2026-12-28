@@ -150,7 +150,7 @@ struct UiText {
   std::string text;
   uint32_t color = 0xffffffffu;
   float scale = 1.f;
-  const FontAtlas* font = nullptr; // nullptr = UiDefaultFont.
+  FontAtlas* font = nullptr; // nullptr = UiDefaultFont; may rasterize missing glyphs.
   Handle<FontAtlas> font_handle {}; // Takes priority once the asset is loaded.
 };
 

@@ -76,7 +76,7 @@ hierro::Status run_native_interop() {
   desc.physical_device_selector = [](vk::PhysicalDevice physical) {
     return !physical.getProperties().deviceName.empty();
   };
-  ASSIGN_OR_RETURN(auto renderer, hierro::native::vulkan::init_headless(desc));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::native::vulkan::init_headless(desc));
   const auto physical = hierro::native::vulkan::physical_device(*renderer);
   const auto device = hierro::native::vulkan::device(*renderer);
   const auto instance = hierro::native::vulkan::instance(*renderer);
@@ -256,7 +256,7 @@ hierro::Status run_native_interop() {
     command_buffer.fillBuffer(resources.buffer, 0, buffer_size, kPreRenderPattern);
     return hierro::Ok();
   };
-  RETURN_IF_ERROR(hierro::native::vulkan::render_frame_to_external(*renderer, target, sync));
+  HIERRO_RETURN_IF_ERROR(hierro::native::vulkan::render_frame_to_external(*renderer, target, sync));
 
   const std::array<vk::Semaphore, 1> wait_semaphores { resources.semaphore };
   const std::array<uint64_t, 1> wait_values { 1 };
@@ -293,7 +293,7 @@ hierro::Status run_native_interop() {
     command_buffer.fillBuffer(resources.buffer, 0, buffer_size, kTargetPattern);
     return hierro::Ok();
   };
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     hierro::native::vulkan::render_frame_to_external(*renderer, target, recovery_sync)
   );
   auto* target_words = static_cast<const uint32_t*>(
@@ -305,7 +305,7 @@ hierro::Status run_native_interop() {
   );
   device.unmapMemory(resources.buffer_memory);
 
-  RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
+  HIERRO_RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
     *renderer,
     [&](vk::CommandBuffer command_buffer) -> hierro::Status {
       const std::array<vk::ImageMemoryBarrier2, 1> to_transfer {
@@ -376,7 +376,7 @@ hierro::Status run_native_interop() {
   // the swapchain target with a sub-rect render_area: the load must be honoured
   // (not downgraded to a clear to the zero clear colour) inside the area,
   // and pixels outside it must be left untouched.
-  RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
+  HIERRO_RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
     *renderer,
     [&](vk::CommandBuffer command_buffer) -> hierro::Status {
       const vk::ClearColorValue magenta(std::array<float, 4> { 1.f, 0.f, 1.f, 1.f });
@@ -390,7 +390,7 @@ hierro::Status run_native_interop() {
 
   std::array<uint8_t, 64> external_pixels {};
   auto copy_external_pixels = [&]() -> hierro::Status {
-    RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
+    HIERRO_RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
       *renderer,
       [&](vk::CommandBuffer command_buffer) -> hierro::Status {
         const std::array<vk::ImageMemoryBarrier2, 1> to_transfer {
@@ -479,10 +479,10 @@ hierro::Status run_native_interop() {
   external_pass->write_color(
     hierro::ColorAttachment { hierro::ImageId::swapchain(), hierro::LoadOp::eLoad, { 0.f, 0.f, 0.f, 0.f } }
   );
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     hierro::native::vulkan::render_frame_to_external(*renderer, target, subrect_sync)
   );
-  RETURN_IF_ERROR(copy_external_pixels());
+  HIERRO_RETURN_IF_ERROR(copy_external_pixels());
   bool load_preserved = true;
   for (uint32_t y = 0; y < 4; ++y) {
     for (uint32_t x = 0; x < 4; ++x) {
@@ -497,10 +497,10 @@ hierro::Status run_native_interop() {
   external_pass->write_color(
     hierro::ColorAttachment { hierro::ImageId::swapchain(), hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } }
   );
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     hierro::native::vulkan::render_frame_to_external(*renderer, target, subrect_sync)
   );
-  RETURN_IF_ERROR(copy_external_pixels());
+  HIERRO_RETURN_IF_ERROR(copy_external_pixels());
   bool inside_updated = true;
   bool outside_preserved = true;
   for (uint32_t y = 0; y < 4; ++y) {
@@ -539,7 +539,7 @@ hierro::Status run_native_interop() {
     "immediate_submit propagates record errors"
   );
 
-  RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
+  HIERRO_RETURN_IF_ERROR(hierro::native::vulkan::immediate_submit(
     *renderer,
     [&](vk::CommandBuffer command_buffer) -> hierro::Status {
       command_buffer.fillBuffer(resources.buffer, 0, buffer_size, kImmediatePattern);
@@ -561,6 +561,6 @@ hierro::Status run_native_interop() {
 } // namespace
 
 int suite_native_interop() {
-  EXIT_IF_ERROR(run_native_interop());
+  HIERRO_EXIT_IF_ERROR(run_native_interop());
   return 0;
 }

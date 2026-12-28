@@ -60,7 +60,7 @@ hierro::Status setup_ui_world(
   hierro::Extent2D extent = { 800, 600 },
   float content_scale = 1.f
 ) {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless(extent));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless(extent));
   world.insert_resource<hierro::RenderDevice>(hierro::RenderDevice { std::move(renderer) });
   world.ensure_resource<hierro::UiDrawQueue>();
   world.ensure_resource<hierro::UiHitTestQueue>();
@@ -69,7 +69,7 @@ hierro::Status setup_ui_world(
   world.ensure_resource<hierro::UiInputCapture>();
   world.ensure_resource<hierro::Input>();
   auto* render = world.try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto font, hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2));
+  HIERRO_ASSIGN_OR_RETURN(auto font, hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2));
   world.insert_resource<hierro::UiDefaultFont>(hierro::UiDefaultFont { std::move(font) });
   if (content_scale != 1.f) {
     auto provider = std::make_shared<TestSurfaceProvider>(content_scale);
@@ -199,8 +199,8 @@ hierro::Status run_utf8_and_font() {
   );
 
   constexpr uint32_t W = 8, H = 8;
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
-  ASSIGN_OR_RETURN(auto atlas, hierro::FontAtlas::create_builtin_bitmap(renderer->resources(), 2));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto atlas, hierro::FontAtlas::create_builtin_bitmap(renderer->resources(), 2));
   test::check(atlas.valid() && atlas.texture().image != UINT32_MAX, "builtin font atlas uploads");
   const auto measured = atlas.measure_text("FPS 60");
   test::check(measured.x > 0.f && measured.y > 0.f, "measure_text returns a non-empty extent");
@@ -472,7 +472,7 @@ hierro::Status run_headless_overlay() {
       return hierro::FailedPrecondition("UI test requires RenderPlugin");
     }
     (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
-    ASSIGN_OR_RETURN(auto atlas, hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2));
+    HIERRO_ASSIGN_OR_RETURN(auto atlas, hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2));
     world.insert_resource<hierro::FontAtlas>(std::move(atlas));
     return hierro::Ok();
   });
@@ -522,13 +522,13 @@ hierro::Status run_headless_overlay() {
       hierro::MouseMotionEvent { .dx = 0.f, .dy = 0.f, .x = 20.f, .y = 20.f }
     );
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     app.world().resource<hierro::UiInputCapture>().want_mouse,
     "UiRenderPlugin captures the pointer over opaque hit regions"
   );
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   uint32_t non_background = 0;
   uint32_t bright_pixels = 0;
   for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
@@ -587,9 +587,9 @@ hierro::Status run_headless_blur() {
     );
     builder.submit(world.resource<hierro::UiDrawQueue>());
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   const size_t center = (size_t(28) * W + 32) * 4;
   test::check(
     readback.pixels[center] > 10 && readback.pixels[center] > readback.pixels[center + 2],
@@ -600,7 +600,7 @@ hierro::Status run_headless_blur() {
 
 hierro::Status run_declarative_anchors() {
   hierro::World world;
-  RETURN_IF_ERROR(setup_ui_world(world, { 800, 600 }, 2.f));
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(world, { 800, 600 }, 2.f));
   world.spawn(
     hierro::UiNode::anchored(hierro::UiAnchor::TopRight, { 20.f, 18.f }).size(100.f, 40.f)
   );
@@ -641,7 +641,7 @@ hierro::Status run_declarative_anchors() {
 
 hierro::Status run_declarative_fit_and_text() {
   hierro::World world;
-  RETURN_IF_ERROR(setup_ui_world(world));
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(world));
   const auto root = world.spawn(
     hierro::UiNode {}.size(200.f, 80.f).row(10.f).center().pad(hierro::UiEdges::all(20.f))
   );
@@ -694,7 +694,7 @@ hierro::Status run_declarative_fit_and_text() {
 
 hierro::Status run_handle_first_ui_assets() {
   hierro::World world;
-  RETURN_IF_ERROR(setup_ui_world(world, { 256, 256 }));
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(world, { 256, 256 }));
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("handle-first UI test requires RenderDevice");
@@ -703,14 +703,14 @@ hierro::Status run_handle_first_ui_assets() {
   constexpr std::array<uint8_t, 4> red { 255, 0, 0, 255 };
   std::array<uint8_t, 16> blue {};
   blue.fill(200);
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto red_asset,
     hierro::add_texture(
       world,
       hierro::TextureDesc { 1, 1, hierro::Format::eR8G8B8A8Unorm, red.data() }
     )
   );
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto blue_asset,
     hierro::add_texture(
       world,
@@ -803,7 +803,7 @@ hierro::Status run_handle_first_ui_assets() {
 
 hierro::Status run_declarative_hidden_subtree() {
   hierro::World world;
-  RETURN_IF_ERROR(setup_ui_world(world));
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(world));
   auto parent = hierro::UiNode {}.size(100.f, 100.f);
   parent.visible = false;
   const auto parent_entity = world.spawn(parent, hierro::UiStyle::solid(0xff0000ffu, 8.f));
@@ -832,7 +832,7 @@ hierro::Status run_declarative_hidden_subtree() {
 
 hierro::Status run_declarative_interaction() {
   hierro::World world;
-  RETURN_IF_ERROR(setup_ui_world(world, { 200, 200 }));
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(world, { 200, 200 }));
   const auto low = world.spawn(
     hierro::UiNode {}.size(100.f, 100.f).layer(hierro::ui_layer::kContent),
     hierro::UiStyle::solid(0xff000080u),
@@ -916,9 +916,9 @@ hierro::Status run_declarative_headless_render() {
       hierro::UiInteraction {}
     );
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   uint32_t non_background = 0;
   uint32_t bright_pixels = 0;
   for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
@@ -945,13 +945,13 @@ hierro::Status run_declarative_headless_render() {
 
   auto& input = app.world().resource<hierro::Input>();
   input.apply(hierro::MouseMotionEvent { .x = 10.f, .y = 10.f });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     app.world().resource<hierro::UiInputCapture>().want_mouse,
     "hovering a native UI node captures the pointer"
   );
   input.apply(hierro::MouseMotionEvent { .x = 200.f, .y = 200.f });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     !app.world().resource<hierro::UiInputCapture>().want_mouse,
     "UiInputCapture resets on the first frame after leaving the UI"
@@ -961,7 +961,7 @@ hierro::Status run_declarative_headless_render() {
 
 hierro::Status run_ui_scroll_container() {
   hierro::World world;
-  RETURN_IF_ERROR(setup_ui_world(world, { 300, 200 }));
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(world, { 300, 200 }));
   const auto root = world.spawn(hierro::UiNode {}.size(100.f, 100.f), hierro::UiScroll {});
   const auto first = world.spawn(hierro::UiNode {}.size(100.f, 60.f));
   const auto second = world.spawn(hierro::UiNode {}.size(100.f, 60.f));
@@ -1012,7 +1012,7 @@ hierro::Status run_ui_scroll_container() {
 
 hierro::Status run_ui_text_input() {
   hierro::World world;
-  RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(world, { 400, 400 }));
   const auto entity = world.spawn(
     hierro::UiNode::anchored(hierro::UiAnchor::TopLeft, { 20.f, 20.f }).size(240.f, 30.f),
     hierro::UiTextInput { .placeholder = "Type here", .max_length = 64 }
@@ -1095,19 +1095,19 @@ hierro::Status run_ui_text_input() {
 } // namespace
 
 int suite_ui() {
-  EXIT_IF_ERROR(run_queue_order());
-  EXIT_IF_ERROR(run_sdf_builder());
-  EXIT_IF_ERROR(run_utf8_and_font());
-  EXIT_IF_ERROR(run_hit_testing());
-  EXIT_IF_ERROR(run_headless_overlay());
-  EXIT_IF_ERROR(run_headless_blur());
-  EXIT_IF_ERROR(run_declarative_anchors());
-  EXIT_IF_ERROR(run_declarative_fit_and_text());
-  EXIT_IF_ERROR(run_handle_first_ui_assets());
-  EXIT_IF_ERROR(run_declarative_hidden_subtree());
-  EXIT_IF_ERROR(run_declarative_interaction());
-  EXIT_IF_ERROR(run_declarative_headless_render());
-  EXIT_IF_ERROR(run_ui_scroll_container());
-  EXIT_IF_ERROR(run_ui_text_input());
+  HIERRO_EXIT_IF_ERROR(run_queue_order());
+  HIERRO_EXIT_IF_ERROR(run_sdf_builder());
+  HIERRO_EXIT_IF_ERROR(run_utf8_and_font());
+  HIERRO_EXIT_IF_ERROR(run_hit_testing());
+  HIERRO_EXIT_IF_ERROR(run_headless_overlay());
+  HIERRO_EXIT_IF_ERROR(run_headless_blur());
+  HIERRO_EXIT_IF_ERROR(run_declarative_anchors());
+  HIERRO_EXIT_IF_ERROR(run_declarative_fit_and_text());
+  HIERRO_EXIT_IF_ERROR(run_handle_first_ui_assets());
+  HIERRO_EXIT_IF_ERROR(run_declarative_hidden_subtree());
+  HIERRO_EXIT_IF_ERROR(run_declarative_interaction());
+  HIERRO_EXIT_IF_ERROR(run_declarative_headless_render());
+  HIERRO_EXIT_IF_ERROR(run_ui_scroll_container());
+  HIERRO_EXIT_IF_ERROR(run_ui_text_input());
   return 0;
 }

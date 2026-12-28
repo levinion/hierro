@@ -394,12 +394,12 @@ hierro::Status copy_readback_rows(
 }
 
 hierro::StatusOr<Image*> validate_graph_image_readable(
-  const RenderGraph& graph,
+  RenderGraph& graph,
   ImageId id,
   const char* what
 ) {
-  const auto& impl = RenderGraphInternal::get(graph);
-  auto* image = const_cast<RenderGraph::Impl&>(impl).image_of(id);
+  auto& impl = RenderGraphInternal::get(graph);
+  auto* image = impl.image_of(id);
   if (!image) {
     return hierro::NotFound(
       std::string(what) + ": " + impl.describe(id)

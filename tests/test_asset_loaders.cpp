@@ -57,7 +57,7 @@ hierro::Status run_config_hot_reload(hierro::AssetServer& server, hierro::World&
     server.load<hierro::ConfigFile>(world, path) == handle,
     "ConfigFile AssetServer deduplicates normalized paths"
   );
-  RETURN_IF_ERROR(wait_loaded(server, world, handle));
+  HIERRO_RETURN_IF_ERROR(wait_loaded(server, world, handle));
   const auto* config = world.resource<hierro::Assets<hierro::ConfigFile>>().get(handle);
   test::check(
     config && std::abs(config->get_float("audio", "master") - 0.25f) < 0.0001f
@@ -75,7 +75,7 @@ hierro::Status run_config_hot_reload(hierro::AssetServer& server, hierro::World&
   }
   const auto future = std::filesystem::last_write_time(path, error) + std::chrono::seconds(2);
   std::filesystem::last_write_time(path, future, error);
-  RETURN_IF_ERROR(wait_loaded(server, world, handle));
+  HIERRO_RETURN_IF_ERROR(wait_loaded(server, world, handle));
   config = world.resource<hierro::Assets<hierro::ConfigFile>>().get(handle);
   test::check(
     config && std::abs(config->get_float("audio", "master") - 0.75f) < 0.0001f
@@ -121,7 +121,7 @@ hierro::Status run_texture_assets(hierro::AssetServer& server, hierro::World& wo
     server.load<hierro::TextureAsset>(world, png_path) == png,
     "TextureAsset deduplicates PNG paths"
   );
-  RETURN_IF_ERROR(wait_loaded(server, world, png));
+  HIERRO_RETURN_IF_ERROR(wait_loaded(server, world, png));
   const auto* png_asset = world.resource<hierro::Assets<hierro::TextureAsset>>().get(png);
   test::check(
     png_asset && png_asset->width == 2 && png_asset->height == 2
@@ -139,7 +139,7 @@ hierro::Status run_texture_assets(hierro::AssetServer& server, hierro::World& wo
   }
   const auto future = std::filesystem::last_write_time(png_path, error) + std::chrono::seconds(2);
   std::filesystem::last_write_time(png_path, future, error);
-  RETURN_IF_ERROR(wait_loaded(server, world, png));
+  HIERRO_RETURN_IF_ERROR(wait_loaded(server, world, png));
   png_asset = world.resource<hierro::Assets<hierro::TextureAsset>>().get(png);
   bool modified = false;
   events.for_each([&](const hierro::AssetEvent<hierro::TextureAsset>& event) {
@@ -154,7 +154,7 @@ hierro::Status run_texture_assets(hierro::AssetServer& server, hierro::World& wo
 
   const auto hdr = server.load<hierro::TextureAsset>(world, hdr_path);
   test::check(hdr.valid(), "TextureAsset HDR load returns a valid handle");
-  RETURN_IF_ERROR(wait_loaded(server, world, hdr));
+  HIERRO_RETURN_IF_ERROR(wait_loaded(server, world, hdr));
   const auto* hdr_asset = world.resource<hierro::Assets<hierro::TextureAsset>>().get(hdr);
   test::check(
     hdr_asset && hdr_asset->width == 2 && hdr_asset->height == 2
@@ -191,7 +191,7 @@ hierro::Status run_asset_roots(hierro::AssetServer& server, hierro::World& world
   configured_app.add_plugin<hierro::AssetPlugin>(
     hierro::AssetConfig { .roots = { root_a }, .hot_reload = false }
   );
-  RETURN_IF_ERROR(configured_app.finish());
+  HIERRO_RETURN_IF_ERROR(configured_app.finish());
   auto& configured_server = configured_app.world().resource<hierro::AssetServer>();
   test::check(
     configured_server.roots().size() == 1 && configured_server.roots().front() == root_a,
@@ -223,7 +223,7 @@ hierro::Status run_asset_roots(hierro::AssetServer& server, hierro::World& world
     relative.valid() && relative == absolute,
     "relative and absolute paths deduplicate after root resolution"
   );
-  RETURN_IF_ERROR(wait_loaded(server, world, relative));
+  HIERRO_RETURN_IF_ERROR(wait_loaded(server, world, relative));
   const auto* config = world.resource<hierro::Assets<hierro::ConfigFile>>().get(relative);
   test::check(
     config && std::abs(config->get_float("asset", "value") - 0.25f) < 0.0001f,
@@ -252,7 +252,7 @@ hierro::Status run_programmatic_texture_assets(hierro::World& world) {
     return hierro::FailedPrecondition("programmatic texture test requires RenderDevice");
   }
   constexpr std::array<uint8_t, 4> pixel { 255, 128, 32, 255 };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto asset,
     hierro::add_texture(
       world,
@@ -271,7 +271,7 @@ hierro::Status run_programmatic_texture_assets(hierro::World& world) {
     "add_texture records texture metadata in Assets<TextureAsset>"
   );
 
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto raw,
     render->resources().create_texture(
       "wrapped_programmatic_texture",
@@ -316,7 +316,7 @@ hierro::Status run_font_asset(hierro::AssetServer& server, hierro::World& world)
     server.load<hierro::FontAtlas>(world, font_path) == handle,
     "FontAtlas deduplicates font paths"
   );
-  RETURN_IF_ERROR(wait_loaded(server, world, handle));
+  HIERRO_RETURN_IF_ERROR(wait_loaded(server, world, handle));
   const auto* atlas = world.resource<hierro::Assets<hierro::FontAtlas>>().get(handle);
   test::check(
     atlas && atlas->valid() && atlas->glyph('A') != nullptr && atlas->atlas_extent().width > 0
@@ -333,13 +333,13 @@ int suite_asset_loaders() {
   app.add_plugin<hierro::AssetPlugin>();
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 64, 64 });
   app.add_plugin<hierro::UiRenderPlugin>();
-  EXIT_IF_ERROR(app.finish());
+  HIERRO_EXIT_IF_ERROR(app.finish());
 
   auto& server = app.world().resource<hierro::AssetServer>();
-  EXIT_IF_ERROR(run_config_hot_reload(server, app.world()));
-  EXIT_IF_ERROR(run_asset_roots(server, app.world()));
-  EXIT_IF_ERROR(run_texture_assets(server, app.world()));
-  EXIT_IF_ERROR(run_programmatic_texture_assets(app.world()));
-  EXIT_IF_ERROR(run_font_asset(server, app.world()));
+  HIERRO_EXIT_IF_ERROR(run_config_hot_reload(server, app.world()));
+  HIERRO_EXIT_IF_ERROR(run_asset_roots(server, app.world()));
+  HIERRO_EXIT_IF_ERROR(run_texture_assets(server, app.world()));
+  HIERRO_EXIT_IF_ERROR(run_programmatic_texture_assets(app.world()));
+  HIERRO_EXIT_IF_ERROR(run_font_asset(server, app.world()));
   return 0;
 }

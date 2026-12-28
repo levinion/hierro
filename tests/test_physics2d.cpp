@@ -37,7 +37,7 @@ hierro::Status run_physics2d() {
 
   bool started_contact = false;
   for (uint32_t frame = 0; frame < 180; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
     const auto& events = app.world().resource<hierro::Events<hierro::CollisionEvent2d>>();
     for (const auto& event : events.current()) {
       if (
@@ -69,14 +69,14 @@ hierro::Status run_physics2d() {
 
   const float before_impulse = registry.get<hierro::Transform>(falling).position.x;
   physics.apply_impulse(falling, { 2000.f, 0.f });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     registry.get<hierro::Transform>(falling).position.x > before_impulse + 0.01f,
     "apply_impulse moves a dynamic body"
   );
 
   world.despawn(falling);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     physics.body_count() == 2,
     "despawning an entity removes its Box2D body without leaking"
@@ -87,6 +87,6 @@ hierro::Status run_physics2d() {
 } // namespace
 
 int suite_physics2d() {
-  EXIT_IF_ERROR(run_physics2d());
+  HIERRO_EXIT_IF_ERROR(run_physics2d());
   return 0;
 }

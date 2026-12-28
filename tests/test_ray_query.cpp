@@ -34,10 +34,10 @@ hierro::StatusOr<T> vk_try(vk::ResultValue<T>&& result) {
   return std::move(result.value);
 }
 
-#define VK_ASSIGN_OR_RETURN(lhs, rexpr) ASSIGN_OR_RETURN(lhs, vk_try((rexpr)))
+#define VK_ASSIGN_OR_RETURN(lhs, rexpr) HIERRO_ASSIGN_OR_RETURN(lhs, vk_try((rexpr)))
 
 hierro::Status run() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   if (!hierro::native::vulkan::ray_query_enabled(*renderer)) {
     printf("[SKIP] physical device does not expose VK_KHR_ray_query\n");
     return hierro::Ok();
@@ -50,13 +50,13 @@ hierro::Status run() {
     { glm::vec3(0.f, 1.f, -3.f), glm::vec3(1.f), glm::vec2(0.5f, 1.f) },
   };
   mesh.indices = { 0, 1, 2 };
-  ASSIGN_OR_RETURN(auto geometry, renderer->create_geometry(std::move(mesh)));
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(auto geometry, renderer->create_geometry(std::move(mesh)));
+  HIERRO_ASSIGN_OR_RETURN(
     auto blas,
     hierro::AccelerationStructure::build_bottom_level(*renderer, geometry)
   );
   const std::array instances { hierro::RayTracingInstance { .bottom_level = blas.get() } };
-  ASSIGN_OR_RETURN(auto tlas, hierro::AccelerationStructure::build_top_level(*renderer, instances));
+  HIERRO_ASSIGN_OR_RETURN(auto tlas, hierro::AccelerationStructure::build_top_level(*renderer, instances));
   test::check(blas->address() != 0 && tlas->address() != 0, "hardware BLAS and TLAS build");
 
   const std::array rays {
@@ -66,14 +66,14 @@ hierro::Status run() {
   hierro::BufferDesc ray_input_desc;
   ray_input_desc.size = sizeof(rays);
   ray_input_desc.usage = hierro::BufferUsage::eStorage;
-  ASSIGN_OR_RETURN(auto ray_input, hierro::Buffer::create(*renderer, ray_input_desc));
-  RETURN_IF_ERROR(ray_input->write(rays.data(), sizeof(rays)));
+  HIERRO_ASSIGN_OR_RETURN(auto ray_input, hierro::Buffer::create(*renderer, ray_input_desc));
+  HIERRO_RETURN_IF_ERROR(ray_input->write(rays.data(), sizeof(rays)));
   hierro::BufferDesc output_desc;
   output_desc.size = 2 * sizeof(RayQueryHit);
   output_desc.usage = hierro::BufferUsage::eStorage;
   output_desc.host_visible = true;
   output_desc.host_random_access = true;
-  ASSIGN_OR_RETURN(auto output, hierro::Buffer::create(*renderer, output_desc));
+  HIERRO_ASSIGN_OR_RETURN(auto output, hierro::Buffer::create(*renderer, output_desc));
 
   auto vk_device = hierro::native::vulkan::device(*renderer);
 
@@ -157,8 +157,8 @@ hierro::Status run() {
   };
   vk_device.updateDescriptorSets(writes, {});
 
-  ASSIGN_OR_RETURN(auto shader_bytes, hierro::read_to_bytes("shaders/ray_query.spv"));
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(auto shader_bytes, hierro::read_to_bytes("shaders/ray_query.spv"));
+  HIERRO_ASSIGN_OR_RETURN(
     auto shader_module,
     hierro::native::vulkan::create_shader_module(*renderer, shader_bytes)
   );
@@ -214,8 +214,8 @@ hierro::Status run() {
       return context.host_read(*output_buffer);
     }
   );
-  RETURN_IF_ERROR(renderer->render_frame());
-  RETURN_IF_ERROR(output->invalidate());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(output->invalidate());
 
   const auto* result = reinterpret_cast<const RayQueryHit*>(output->mapped().data());
   const bool center_hit = result[0].hit != 0 && std::abs(result[0].distance - 3.f) < 1e-3f;
@@ -233,6 +233,6 @@ hierro::Status run() {
 } // namespace
 
 int suite_ray_query() {
-  EXIT_IF_ERROR(run());
+  HIERRO_EXIT_IF_ERROR(run());
   return 0;
 }

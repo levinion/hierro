@@ -16,7 +16,7 @@ hierro::Status setup_pbr_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("PBR test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "cube"));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "cube"));
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
 
   hierro::StandardMaterial rough_red;
@@ -56,8 +56,8 @@ hierro::Status setup_shadow_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("shadow test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto plane, hierro::add_mesh(world, hierro::MeshData::quad(), "plane"));
-  ASSIGN_OR_RETURN(auto cube, hierro::add_mesh(world, hierro::MeshData::cube(), "cube"));
+  HIERRO_ASSIGN_OR_RETURN(auto plane, hierro::add_mesh(world, hierro::MeshData::quad(), "plane"));
+  HIERRO_ASSIGN_OR_RETURN(auto cube, hierro::add_mesh(world, hierro::MeshData::cube(), "cube"));
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial gray;
   gray.base_color = { 0.65f, 0.65f, 0.65f, 1.f };
@@ -90,7 +90,7 @@ hierro::Status setup_flat_ambient(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("IBL test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto sphere, hierro::add_mesh(world, hierro::MeshData::sphere(), "ibl_sphere"));
+  HIERRO_ASSIGN_OR_RETURN(auto sphere, hierro::add_mesh(world, hierro::MeshData::sphere(), "ibl_sphere"));
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial dielectric;
   dielectric.base_color = { 1.f, 1.f, 1.f, 1.f };
@@ -119,7 +119,7 @@ hierro::Status setup_point_light_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("point light test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto sphere,
     hierro::add_mesh(world, hierro::MeshData::sphere(), "point_sphere")
   );
@@ -151,7 +151,7 @@ hierro::Status setup_transparent_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("transparent test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto cube,
     hierro::add_mesh(world, hierro::MeshData::cube(), "transparent_cube")
   );
@@ -231,10 +231,10 @@ hierro::Status run_pbr_materials() {
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color);
   app.add_system(hierro::Stage::Startup, setup_pbr_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
 
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   uint32_t red_pixels = 0;
   uint32_t blue_pixels = 0;
   for (size_t i = 0; i < readback.pixels.size(); i += 4) {
@@ -257,7 +257,7 @@ hierro::Status setup_custom_material_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("custom material test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "custom_cube"));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "custom_cube"));
   auto& materials = world.resource<hierro::Assets<hierro::UnlitMaterial>>();
   hierro::UnlitMaterial red;
   red.color = { 0.9f, 0.02f, 0.02f, 1.f };
@@ -294,7 +294,7 @@ hierro::Status run_custom_material() {
   add_scene_render_plugins(app, color);
   app.add_plugin<hierro::MaterialPlugin<hierro::UnlitMaterial>>();
   app.add_system(hierro::Stage::Startup, setup_custom_material_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   const auto& extracted =
@@ -303,7 +303,7 @@ hierro::Status run_custom_material() {
     extracted.items.size() == 1,
     "MaterialPlugin extraction skips hidden and non-matching RenderLayers meshes"
   );
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   uint32_t red_pixels = 0;
   for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
     if (
@@ -321,7 +321,7 @@ hierro::Status run_custom_material() {
   if (!cameras.empty()) {
     const auto camera_entity = *cameras.begin();
     registry.get<hierro::Camera>(camera_entity).layers = hierro::RenderLayers::layer(1);
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
     const auto& filtered =
       app.world().resource<hierro::ExtractedMaterialDraws<hierro::UnlitMaterial>>();
     test::check(
@@ -341,8 +341,8 @@ hierro::Status run_debug_registration_and_presets() {
                      .disable<hierro::DebugOverlayPlugin>()
                      .set<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
     app.add_plugins(std::move(builder));
-    RETURN_IF_ERROR(app.finish());
-    RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+    HIERRO_RETURN_IF_ERROR(app.finish());
+    HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
     test::check(
       !app.world().has_resource<hierro::DebugPanelRegistry>(),
       "plugins do not create DebugPanelRegistry without DebugOverlayPlugin"
@@ -360,8 +360,8 @@ hierro::Status run_debug_registration_and_presets() {
                      .set<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 })
                      .set<hierro::PbrPlugin>(pbr);
     occlusion_app.add_plugins(std::move(builder));
-    RETURN_IF_ERROR(occlusion_app.finish());
-    RETURN_IF_ERROR(
+    HIERRO_RETURN_IF_ERROR(occlusion_app.finish());
+    HIERRO_RETURN_IF_ERROR(
       occlusion_app.schedule().run_stage(hierro::Stage::Startup, occlusion_app.world())
     );
     auto* occlusion_registry = occlusion_app.world().try_resource<hierro::DebugPanelRegistry>();
@@ -384,8 +384,8 @@ hierro::Status run_debug_registration_and_presets() {
                    .set<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 })
                    .set<hierro::PbrPlugin>(pbr);
   app.add_plugins(std::move(builder));
-  RETURN_IF_ERROR(app.finish());
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
 #if HIERRO_ENABLE_DEBUG_TOOLS
   auto* registry = app.world().try_resource<hierro::DebugPanelRegistry>();
   test::check(registry != nullptr, "DebugOverlayPlugin creates DebugPanelRegistry");
@@ -464,8 +464,8 @@ hierro::Status run_configured_plugins() {
                      .set<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 })
                      .set<hierro::PbrPlugin>(pbr);
     occlusion_app.add_plugins(std::move(builder));
-    RETURN_IF_ERROR(occlusion_app.finish());
-    RETURN_IF_ERROR(
+    HIERRO_RETURN_IF_ERROR(occlusion_app.finish());
+    HIERRO_RETURN_IF_ERROR(
       occlusion_app.schedule().run_stage(hierro::Stage::Startup, occlusion_app.world())
     );
     auto* occlusion_registry = occlusion_app.world().try_resource<hierro::DebugPanelRegistry>();
@@ -488,7 +488,7 @@ hierro::Status run_configured_plugins() {
                    .set<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 })
                    .set<hierro::PbrPlugin>(pbr);
   app.add_plugins(std::move(builder));
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(
     !app.has_plugin<hierro::WindowPlugin>() && app.has_plugin<hierro::DeferredPbrPlugin>()
       && app.has_plugin<hierro::TaaPlugin>() && app.has_plugin<hierro::HiZPlugin>()
@@ -531,8 +531,8 @@ hierro::Status run_configured_plugins() {
     }
     return false;
   };
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
   const auto& targets = app.world().resource<hierro::SceneTargets>();
   test::check(pass_enabled_by_name("gtao"), "camera component enables GTAO pass");
   test::check(pass_enabled_by_name("gtao_blur"), "camera component enables GTAO blur pass");
@@ -563,7 +563,7 @@ hierro::Status run_configured_plugins() {
   registry.get<hierro::ScreenSpaceGi>(camera).enabled = true;
   registry.get<hierro::TemporalAntiAliasing>(camera).enabled = true;
   registry.get<hierro::Skybox>(camera).enabled = true;
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
   test::check(
     !pass_enabled_by_name("gtao") && !pass_enabled_by_name("gtao_blur")
       && !pass_enabled_by_name("contact_shadows")
@@ -608,8 +608,8 @@ hierro::Status run_configured_plugins() {
 hierro::Status run_shadow_map_layers(uint32_t cascade_count);
 
 hierro::Status run_shadow_map() {
-  RETURN_IF_ERROR(run_shadow_map_layers(1));
-  RETURN_IF_ERROR(run_shadow_map_layers(4));
+  HIERRO_RETURN_IF_ERROR(run_shadow_map_layers(1));
+  HIERRO_RETURN_IF_ERROR(run_shadow_map_layers(4));
   return hierro::Ok();
 }
 
@@ -621,15 +621,15 @@ hierro::Status run_shadow_map_layers(uint32_t cascade_count) {
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color, true, false, 512, cascade_count);
   app.add_system(hierro::Stage::Startup, setup_shadow_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto shadowed, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto shadowed, render->get_renderer().readback_image(color));
 
   app.world().registry().view<hierro::DirectionalLight>().each([](hierro::DirectionalLight& light) {
     light.cast_shadows = false;
   });
-  RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto lit, render->get_renderer().readback_image(color));
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_ASSIGN_OR_RETURN(auto lit, render->get_renderer().readback_image(color));
 
   int max_drop = 0;
   size_t lit_pixels = 0;
@@ -663,7 +663,7 @@ hierro::Status run_forward_pbr_plugin() {
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color);
   app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "Forward PBR test has RenderDevice");
 
@@ -684,7 +684,7 @@ hierro::Status run_forward_pbr_plugin() {
       == glm::vec3(4.f, 5.f, 6.f),
     "transitive requirements preserve explicitly supplied Transform values"
   );
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   const auto pixel = [&readback](uint32_t x, uint32_t y, uint32_t channel) {
     return readback.pixels[(size_t(y) * readback.width + x) * 4 + channel];
   };
@@ -707,7 +707,7 @@ hierro::Status run_runtime_toggles() {
   app.add_plugin<hierro::SkyboxPlugin>();
   app.add_plugin<hierro::TransparentPbrPlugin>();
   app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   app.world().resource<hierro::FrustumCullingSettings>().enabled = false;
   app.world().resource<hierro::CascadedShadowSettings>().enabled = false;
   app.world().resource<hierro::ClusteredLightSettings>().enabled = false;
@@ -721,9 +721,9 @@ hierro::Status run_runtime_toggles() {
     }
   }
   app.world().resource<hierro::TransparentPbrSettings>().enabled = false;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   bool non_black = false;
   for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
     non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
@@ -741,10 +741,10 @@ hierro::Status run_flat_ambient() {
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color);
   app.add_system(hierro::Stage::Startup, setup_flat_ambient);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
 
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   const size_t center = (size_t(32) * readback.width + 32) * 4;
   const int luma = int(readback.pixels[center]) + int(readback.pixels[center + 1])
     + int(readback.pixels[center + 2]);
@@ -760,15 +760,15 @@ hierro::Status run_point_light() {
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color);
   app.add_system(hierro::Stage::Startup, setup_point_light_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
 
-  ASSIGN_OR_RETURN(auto lit, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto lit, render->get_renderer().readback_image(color));
   app.world().registry().view<hierro::PointLight>().each([](hierro::PointLight& light) {
     light.intensity = 0.f;
   });
-  RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto dark, render->get_renderer().readback_image(color));
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_ASSIGN_OR_RETURN(auto dark, render->get_renderer().readback_image(color));
 
   const size_t center = (size_t(32) * lit.width + 32) * 4;
   const int lit_r = int(lit.pixels[center]);
@@ -790,10 +790,10 @@ hierro::Status run_skybox() {
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color, false, true);
   app.add_system(hierro::Stage::Startup, setup_skybox_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
 
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   const auto sample = [&readback](uint32_t x, uint32_t y) {
     const size_t index = (size_t(y) * readback.width + x) * 4;
     return int(readback.pixels[index]) + int(readback.pixels[index + 1])
@@ -848,7 +848,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
     if (!render) {
       return hierro::FailedPrecondition("secondary camera test requires RenderPlugin");
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto mesh,
       hierro::add_mesh(world, hierro::MeshData::cube(), "secondary_camera_cube")
     );
@@ -915,9 +915,9 @@ hierro::Status run_secondary_camera_and_graph_ui() {
       builder.submit(*queue);
     }
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto main_readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto main_readback, render->get_renderer().readback_image(color));
   const auto& secondary_targets = app.world().resource<hierro::SecondaryCameraTargets>();
   test::check(
     !secondary_targets.targets.empty()
@@ -925,7 +925,7 @@ hierro::Status run_secondary_camera_and_graph_ui() {
     "secondary camera publishes its typed render target"
   );
   const auto pip_image = secondary_targets.targets.front().color;
-  ASSIGN_OR_RETURN(auto pip_readback, render->get_renderer().readback_image(pip_image));
+  HIERRO_ASSIGN_OR_RETURN(auto pip_readback, render->get_renderer().readback_image(pip_image));
   uint32_t pip_red = 0;
   for (size_t i = 0; i + 3 < pip_readback.pixels.size(); i += 4) {
     if (pip_readback.pixels[i] > 20 && pip_readback.pixels[i] > pip_readback.pixels[i + 2] + 10) {
@@ -967,9 +967,9 @@ hierro::Status run_default_plugins_headless() {
   DefaultPluginsOptions config;
   config.windowed = false;
   config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
-  ASSIGN_OR_RETURN(auto default_builder, hierro::test_support::build_default_plugins(config));
+  HIERRO_ASSIGN_OR_RETURN(auto default_builder, hierro::test_support::build_default_plugins(config));
   app.add_plugins(std::move(default_builder));
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(
     !app.world().has_resource<hierro::Window>(),
     "headless DefaultPlugins omits WindowPlugin"
@@ -1030,12 +1030,12 @@ hierro::Status run_default_plugins_headless() {
   rt_fallback_config.render = hierro::RenderConfig { 16, 16 };
   rt_fallback_config.renderer = hierro::MainRendererMode::Deferred;
   rt_fallback_config.rt_fallback = true;
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto rt_builder,
     hierro::test_support::build_default_plugins(rt_fallback_config)
   );
   rt_fallback_app.add_plugins(std::move(rt_builder));
-  RETURN_IF_ERROR(rt_fallback_app.finish());
+  HIERRO_RETURN_IF_ERROR(rt_fallback_app.finish());
   test::check(
     rt_fallback_app.has_plugin<hierro::RayTracingScenePlugin>()
       && rt_fallback_app.has_plugin<hierro::SsrRtFallbackPlugin>()
@@ -1048,12 +1048,12 @@ hierro::Status run_default_plugins_headless() {
   disabled_config.windowed = false;
   disabled_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
   disabled_config.enable_shader_hot_reload = false;
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto disabled_builder,
     hierro::test_support::build_default_plugins(disabled_config)
   );
   disabled_app.add_plugins(std::move(disabled_builder));
-  RETURN_IF_ERROR(disabled_app.finish());
+  HIERRO_RETURN_IF_ERROR(disabled_app.finish());
   test::check(
     !disabled_app.has_plugin<hierro::ShaderHotReloadPlugin>(),
     "DefaultPlugins honors top-level plugin disable switches"
@@ -1064,9 +1064,9 @@ hierro::Status run_default_plugins_headless() {
   screen_config.windowed = false;
   screen_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
   screen_config.renderer = hierro::MainRendererMode::Deferred;
-  ASSIGN_OR_RETURN(auto screen_builder, hierro::test_support::build_default_plugins(screen_config));
+  HIERRO_ASSIGN_OR_RETURN(auto screen_builder, hierro::test_support::build_default_plugins(screen_config));
   screen_app.add_plugins(std::move(screen_builder));
-  RETURN_IF_ERROR(screen_app.finish());
+  HIERRO_RETURN_IF_ERROR(screen_app.finish());
   test::check(
     screen_app.has_plugin<hierro::HiZPlugin>() && screen_app.has_plugin<hierro::SsrPlugin>()
       && screen_app.has_plugin<hierro::SsgiPlugin>(),
@@ -1079,9 +1079,9 @@ hierro::Status run_default_plugins_headless() {
   hiz_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
   hiz_config.renderer = hierro::MainRendererMode::Deferred;
   hiz_config.occlusion_mode = hierro::OcclusionCullingMode::HiZ;
-  ASSIGN_OR_RETURN(auto hiz_builder, hierro::test_support::build_default_plugins(hiz_config));
+  HIERRO_ASSIGN_OR_RETURN(auto hiz_builder, hierro::test_support::build_default_plugins(hiz_config));
   hiz_app.add_plugins(std::move(hiz_builder));
-  RETURN_IF_ERROR(hiz_app.finish());
+  HIERRO_RETURN_IF_ERROR(hiz_app.finish());
   test::check(
     hiz_app.has_plugin<hierro::HiZPlugin>() && hiz_app.has_plugin<hierro::HiZCullingPlugin>()
       && !hiz_app.has_plugin<hierro::OcclusionCullingPlugin>(),
@@ -1097,9 +1097,9 @@ hierro::Status run_default_plugins_headless() {
   msaa_config.windowed = false;
   msaa_config.render = hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm };
   msaa_config.msaa = hierro::SampleCount::e4;
-  ASSIGN_OR_RETURN(auto msaa_builder, hierro::test_support::build_default_plugins(msaa_config));
+  HIERRO_ASSIGN_OR_RETURN(auto msaa_builder, hierro::test_support::build_default_plugins(msaa_config));
   msaa_app.add_plugins(std::move(msaa_builder));
-  RETURN_IF_ERROR(msaa_app.finish());
+  HIERRO_RETURN_IF_ERROR(msaa_app.finish());
   test::check(
     !msaa_app.has_plugin<hierro::SsrPlugin>() && !msaa_app.has_plugin<hierro::SsgiPlugin>(),
     "DefaultPlugins disables SSR/SSGI with MSAA"
@@ -1108,7 +1108,7 @@ hierro::Status run_default_plugins_headless() {
 }
 
 hierro::Status run_shadow_texel_snapping() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   hierro::World scene;
   const auto camera = create_entity(scene, "camera");
   scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 0.f };
@@ -1119,7 +1119,7 @@ hierro::Status run_shadow_texel_snapping() {
   directional.shadow_max_distance = 6.f;
   scene.registry().emplace<hierro::DirectionalLight>(light, directional);
 
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
   const auto& first_camera = scene.registry().ctx().get<hierro::FrameCamera>();
   const auto& frame_lights = scene.registry().ctx().get<hierro::FrameLights>();
   const hierro::CascadedShadowSettings settings;
@@ -1127,7 +1127,7 @@ hierro::Status run_shadow_texel_snapping() {
   const auto first =
     hierro::compute_shadow_cascades(first_camera, frame_lights, settings, resolutions);
   scene.registry().get<hierro::Transform>(camera).position.x += 0.0001f;
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
   const auto& second_camera = scene.registry().ctx().get<hierro::FrameCamera>();
   const auto second = hierro::compute_shadow_cascades(
     second_camera,
@@ -1153,7 +1153,7 @@ hierro::Status run_scene_render_plugin_topology() {
   app.add_plugin<hierro::CascadedShadowPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::TransformPlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(app.has_plugin<hierro::CascadedShadowPlugin>(), "cascaded shadow plugin is built");
   test::check(app.has_plugin<hierro::ForwardPbrPlugin>(), "forward plugin is built");
   test::check(app.has_plugin<hierro::SkyboxPlugin>(), "skybox plugin is built");
@@ -1202,11 +1202,11 @@ hierro::Status run_post_process_hdr() {
       );
     }
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "post-process test has RenderDevice");
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 2 }));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 2 }));
   test::check(readback.width == W && readback.height == H, "post-process output extent");
   bool non_black = false;
   for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
@@ -1219,8 +1219,8 @@ hierro::Status run_post_process_hdr() {
   auto camera_view = app.world().registry().view<hierro::Camera>();
   if (!camera_view.empty()) {
     app.world().registry().get<hierro::PostProcess>(*camera_view.begin()).enabled = false;
-    RETURN_IF_ERROR(app.update());
-    ASSIGN_OR_RETURN(auto without_post, render->get_renderer().readback_image(hierro::ImageId { 2 }));
+    HIERRO_RETURN_IF_ERROR(app.update());
+    HIERRO_ASSIGN_OR_RETURN(auto without_post, render->get_renderer().readback_image(hierro::ImageId { 2 }));
     test::check(
       without_post.pixels != readback.pixels,
       "PostProcess camera component directly changes tonemap output"
@@ -1253,7 +1253,7 @@ hierro::Status run_deferred_taa_topology() {
   app.add_plugin<hierro::CascadedShadowPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::TransformPlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(
     app.has_plugin<hierro::CascadedShadowPlugin>(),
     "deferred cascaded shadow plugin is built"
@@ -1283,7 +1283,7 @@ hierro::Status run_taa_jitter() {
     );
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   const auto& first_camera = app.world().resource<hierro::FrameCamera>();
   const auto& first_temporal = app.world().resource<hierro::FrameTemporalCamera>();
@@ -1295,7 +1295,7 @@ hierro::Status run_taa_jitter() {
     "TAA jitter modifies only the jittered projection"
   );
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto& second_temporal = app.world().resource<hierro::FrameTemporalCamera>();
   test::check(first_jitter != second_temporal.jitter_ndc, "TAA jitter changes between frames");
   test::check(
@@ -1306,7 +1306,7 @@ hierro::Status run_taa_jitter() {
   const glm::vec2 disabled_jitter = second_temporal.jitter_ndc;
   auto camera_view = app.world().registry().view<hierro::Camera>();
   app.world().registry().get<hierro::TemporalAntiAliasing>(*camera_view.begin()).enabled = false;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     second_temporal.jitter_ndc == disabled_jitter && !second_temporal.history_valid,
     "disabled TAA skips jitter and invalidates history"
@@ -1351,10 +1351,10 @@ hierro::Status run_deferred_pbr() {
   config.hdr_target = false;
   app.add_plugin<hierro::DeferredPbrPlugin>(config);
   app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "deferred test has RenderDevice");
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   bool non_black = false;
   for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
     if (readback.pixels[i] != 0 || readback.pixels[i + 1] != 0 || readback.pixels[i + 2] != 0) {
@@ -1367,7 +1367,7 @@ hierro::Status run_deferred_pbr() {
 }
 
 hierro::Status run_cascaded_shadow_splits() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
   hierro::World scene;
   const auto camera = create_entity(scene, "camera");
   scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 5.f };
@@ -1380,7 +1380,7 @@ hierro::Status run_cascaded_shadow_splits() {
   hierro::CascadedShadowSettings settings;
   settings.cascade_count = 4;
   settings.max_distance = 20.f;
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
   const std::array<float, 4> resolutions { 2048.f, 2048.f, 2048.f, 2048.f };
   const auto data = hierro::compute_shadow_cascades(
     scene.registry().ctx().get<hierro::FrameCamera>(),
@@ -1402,7 +1402,7 @@ struct FrustumSceneState {
 };
 
 hierro::Status run_shadow_resolution_split() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
   hierro::World scene;
   const auto camera = create_entity(scene, "camera");
   scene.registry().get<hierro::Transform>(camera).position = { 0.f, 3.f, 5.f };
@@ -1415,7 +1415,7 @@ hierro::Status run_shadow_resolution_split() {
   hierro::CascadedShadowSettings settings;
   settings.cascade_count = 4;
   settings.max_distance = 20.f;
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
   const auto& frame_camera = scene.registry().ctx().get<hierro::FrameCamera>();
   const auto& frame_lights = scene.registry().ctx().get<hierro::FrameLights>();
   const std::array<float, 4> full { 2048.f, 2048.f, 2048.f, 2048.f };
@@ -1432,7 +1432,7 @@ hierro::Status run_shadow_resolution_split() {
 
   const auto first = downscaled.view_proj[1];
   scene.registry().get<hierro::Transform>(camera).position.x += 0.0001f;
-  RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(scene.registry(), renderer->resources(), 1.f));
   const auto second = hierro::compute_shadow_cascades(
     scene.registry().ctx().get<hierro::FrameCamera>(),
     scene.registry().ctx().get<hierro::FrameLights>(),
@@ -1454,12 +1454,12 @@ hierro::Status run_plugin_integration() {
   app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   app.add_system(hierro::Stage::Startup, setup_plugin_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "RenderPlugin installs RenderDevice");
   const auto& state = app.world().resource<IntegrationState>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(state.color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(state.color));
   const auto pixel = [&readback](uint32_t x, uint32_t y, uint32_t channel) {
     return readback.pixels[(size_t(y) * readback.width + x) * 4 + channel];
   };
@@ -1479,7 +1479,7 @@ hierro::Status run_screen_space_topology() {
   app.add_plugin<hierro::HiZPlugin>();
   app.add_plugin<hierro::SsrPlugin>();
   app.add_plugin<hierro::SsgiPlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(app.has_plugin<hierro::HiZPlugin>(), "HiZ topology builds");
   test::check(app.has_plugin<hierro::SsrPlugin>(), "SSR topology builds");
   test::check(app.has_plugin<hierro::SsgiPlugin>(), "SSGI topology builds");
@@ -1519,7 +1519,7 @@ hierro::Status run_screen_space_headless(bool ssr, bool ssgi) {
   app.add_plugin<hierro::PostProcessPlugin>(post);
   app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
   for (uint32_t frame = 0; frame < 3; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   test::check(
     app.has_plugin<hierro::SsrPlugin>() == ssr && app.has_plugin<hierro::SsgiPlugin>() == ssgi,
@@ -1529,7 +1529,7 @@ hierro::Status run_screen_space_headless(bool ssr, bool ssgi) {
   if (!render) {
     return hierro::FailedPrecondition("screen-space test lost RenderDevice");
   }
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   int total = 0;
   for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
     total += readback.pixels[i] + readback.pixels[i + 1] + readback.pixels[i + 2];
@@ -1558,7 +1558,7 @@ hierro::Status run_clustered_light_empty_fast_path() {
     return hierro::Ok();
   });
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     !app.world().resource<hierro::FrameClusteredLights>().valid
       && app.world().resource<hierro::FrameClusteredLights>().light_count == 0,
@@ -1569,7 +1569,7 @@ hierro::Status run_clustered_light_empty_fast_path() {
     hierro::Transform { .position = { 0.f, 1.f, 0.f } },
     hierro::PointLight { .intensity = 2.f, .range = 8.f }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto& clustered = app.world().resource<hierro::FrameClusteredLights>();
   test::check(
     clustered.valid && clustered.light_count == 1 && clustered.lights_buffer != 0,
@@ -1577,7 +1577,7 @@ hierro::Status run_clustered_light_empty_fast_path() {
   );
 
   app.world().despawn(light);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     !app.world().resource<hierro::FrameClusteredLights>().valid
       && app.world().resource<hierro::FrameClusteredLights>().light_count == 0,
@@ -1603,7 +1603,7 @@ hierro::Status run_clustered_transparent_topology() {
   app.add_plugin<hierro::HiZPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::TransformPlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(app.has_plugin<hierro::ClusteredLightPlugin>(), "clustered light topology builds");
   test::check(app.has_plugin<hierro::TransparentPbrPlugin>(), "transparent PBR topology builds");
   test::check(app.has_plugin<hierro::DeferredPbrPlugin>(), "deferred topology builds");
@@ -1659,7 +1659,7 @@ hierro::Status run_rt_fallback_combinations() {
       app.add_plugin<hierro::PostProcessPlugin>(post);
       app.add_system(hierro::Stage::Startup, setup_mesh_plugin_scene);
       for (uint32_t frame = 0; frame < 3; ++frame) {
-        RETURN_IF_ERROR(app.update());
+        HIERRO_RETURN_IF_ERROR(app.update());
       }
       const auto& data = app.world().resource<hierro::SceneRayTracingData>();
       test::check(
@@ -1705,7 +1705,7 @@ hierro::Status run_shader_hot_reload() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { W, H });
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("shader reload test requires RenderPlugin");
@@ -1809,10 +1809,10 @@ hierro::Status run_transparent_forward_msaa() {
   app.add_plugin<hierro::TransparentPbrPlugin>();
   app.add_system(hierro::Stage::Startup, setup_transparent_scene);
   for (uint32_t frame = 0; frame < 2; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   const size_t center = (size_t(H / 2) * W + W / 2) * 4;
   test::check(
     readback.pixels[center] > 10 && readback.pixels[center + 2] > 10,
@@ -1851,14 +1851,14 @@ hierro::Status run_transparent_headless() {
   app.add_system(hierro::Stage::Startup, setup_transparent_scene);
 
   for (uint32_t frame = 0; frame < 3; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   test::check(
     app.world().has_resource<hierro::FrameClusteredLights>(),
     "clustered light data is published"
   );
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 2 }));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 2 }));
   const size_t center = (size_t(H / 2) * W + W / 2) * 4;
   const auto red = readback.pixels[center + 0];
   const auto blue = readback.pixels[center + 2];
@@ -1870,11 +1870,11 @@ hierro::Status run_transparent_headless() {
 }
 
 hierro::Status run_resource_ref_counts() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
   auto& resources = renderer->resources();
   const auto initial = resources.stats();
 
-  ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("ref_mesh", hierro::MeshData::cube()));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, resources.add_mesh("ref_mesh", hierro::MeshData::cube()));
   test::check(
     resources.stats().meshes == initial.meshes + 1,
     "ResourceManager stats count live meshes"
@@ -1894,22 +1894,22 @@ hierro::Status run_resource_ref_counts() {
     "the final mesh release destroys the resource"
   );
 
-  ASSIGN_OR_RETURN(auto manual, resources.add_mesh("manual_mesh", hierro::MeshData::cube()));
+  HIERRO_ASSIGN_OR_RETURN(auto manual, resources.add_mesh("manual_mesh", hierro::MeshData::cube()));
   test::check(resources.ref_count(manual) == 0, "manual mesh resources start unreferenced");
   resources.release(manual);
   test::check(
     resources.get(manual) != nullptr,
     "release does not destroy a manual ref-count 0 mesh"
   );
-  RETURN_IF_ERROR(resources.destroy(manual));
+  HIERRO_RETURN_IF_ERROR(resources.destroy(manual));
   test::check(resources.stats().meshes == initial.meshes, "manual mesh destroy preserves stats");
 
   constexpr std::array<uint8_t, 4> pixel { 255, 255, 255, 255 };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto texture,
     hierro::Texture::create(*renderer, { 1, 1, hierro::Format::eR8G8B8A8Unorm, pixel.data() })
   );
-  ASSIGN_OR_RETURN(auto texture_handle, resources.add_texture("ref_texture", std::move(texture)));
+  HIERRO_ASSIGN_OR_RETURN(auto texture_handle, resources.add_texture("ref_texture", std::move(texture)));
   resources.retain(texture_handle);
   resources.release(texture_handle);
   test::check(
@@ -1920,7 +1920,7 @@ hierro::Status run_resource_ref_counts() {
   hierro::BufferDesc buffer_desc;
   buffer_desc.size = 16;
   buffer_desc.usage = hierro::BufferUsage::eStorage;
-  ASSIGN_OR_RETURN(auto buffer, resources.create_buffer("ref_buffer", buffer_desc));
+  HIERRO_ASSIGN_OR_RETURN(auto buffer, resources.create_buffer("ref_buffer", buffer_desc));
   resources.retain(buffer);
   resources.retain(buffer);
   resources.release(buffer);
@@ -1933,18 +1933,18 @@ hierro::Status run_resource_ref_counts() {
     resources.get(buffer) == nullptr && resources.ref_count(buffer) == 0,
     "the final buffer release destroys the resource"
   );
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto explicit_mesh,
     resources.add_mesh("explicit_mesh", hierro::MeshData::cube())
   );
   resources.retain(explicit_mesh);
-  RETURN_IF_ERROR(resources.destroy(explicit_mesh));
+  HIERRO_RETURN_IF_ERROR(resources.destroy(explicit_mesh));
   test::check(
     resources.ref_count(explicit_mesh) == 0,
     "explicit destroy clears a tracked reference count"
   );
   for (uint32_t frame = 0; frame < 2; ++frame) {
-    RETURN_IF_ERROR(renderer->render_frame());
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   }
   return hierro::Ok();
 }
@@ -1952,14 +1952,14 @@ hierro::Status run_resource_ref_counts() {
 hierro::Status run_mesh_asset_lifecycle() {
   hierro::App app;
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 16, 16 });
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   auto& world = app.world();
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("mesh asset test requires RenderDevice");
   }
   const auto data = hierro::MeshData::cube();
-  ASSIGN_OR_RETURN(auto asset, hierro::add_mesh(world, data, "asset_mesh"));
+  HIERRO_ASSIGN_OR_RETURN(auto asset, hierro::add_mesh(world, data, "asset_mesh"));
   test::check(asset.valid(), "add_mesh creates a Handle<MeshAsset>");
   auto* assets = world.try_resource<hierro::Assets<hierro::MeshAsset>>();
   const auto* mesh_asset = assets ? assets->get(asset) : nullptr;
@@ -1978,7 +1978,7 @@ hierro::Status run_mesh_asset_lifecycle() {
     hierro::register_mesh_asset(world, mesh) == asset && render->resources().ref_count(mesh) == 1,
     "register_mesh_asset deduplicates an existing MeshHandle"
   );
-  RETURN_IF_ERROR(hierro::remove_mesh_asset(world, asset));
+  HIERRO_RETURN_IF_ERROR(hierro::remove_mesh_asset(world, asset));
   test::check(
     hierro::resolve_mesh_handle(world, asset).valid() == false
       && render->resources().get(mesh) == nullptr,
@@ -1991,7 +1991,7 @@ hierro::Status run_scene_resource_gc() {
   hierro::App app;
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
   app.add_plugin<hierro::ScenePlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   auto& world = app.world();
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
@@ -2001,7 +2001,7 @@ hierro::Status run_scene_resource_gc() {
   const auto initial = resources.stats();
 
   constexpr std::array<uint8_t, 4> pixel { 255, 255, 255, 255 };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto texture_asset,
     hierro::add_texture(
       world,
@@ -2009,7 +2009,7 @@ hierro::Status run_scene_resource_gc() {
     )
   );
   const auto texture_handle = hierro::resolve_texture_handle(world, texture_asset);
-  ASSIGN_OR_RETURN(auto mesh_asset, hierro::add_mesh(world, hierro::MeshData::cube(), "gc_mesh"));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh_asset, hierro::add_mesh(world, hierro::MeshData::cube(), "gc_mesh"));
   const auto mesh = hierro::resolve_mesh_handle(world, mesh_asset);
   auto& materials = world.resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial material;
@@ -2039,7 +2039,7 @@ hierro::Status run_scene_resource_gc() {
     "destroying one shared mesh renderer keeps the MeshAsset alive"
   );
 
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto mesh_b_asset,
     hierro::add_mesh(world, hierro::MeshData::sphere(), "gc_mesh_b")
   );
@@ -2049,7 +2049,7 @@ hierro::Status run_scene_resource_gc() {
     renderer.mesh = mesh_b_asset;
     renderer.material = material_b;
   });
-  RETURN_IF_ERROR(hierro::remove_mesh_asset(world, mesh_asset));
+  HIERRO_RETURN_IF_ERROR(hierro::remove_mesh_asset(world, mesh_asset));
   test::check(
     resources.get(mesh) == nullptr && resources.ref_count(mesh_b) == 1
       && resources.ref_count(texture_handle) == 1,
@@ -2065,7 +2065,7 @@ hierro::Status run_scene_resource_gc() {
     resources.get(mesh_b) != nullptr && resources.ref_count(mesh_b) == 1,
     "recursive scene despawn does not release the MeshAsset-owned mesh"
   );
-  RETURN_IF_ERROR(hierro::remove_mesh_asset(world, mesh_b_asset));
+  HIERRO_RETURN_IF_ERROR(hierro::remove_mesh_asset(world, mesh_b_asset));
   test::check(
     resources.get(mesh_b) == nullptr && resources.ref_count(mesh_b) == 0
       && resources.get(texture_handle) != nullptr && resources.ref_count(texture_handle) == 1,
@@ -2088,7 +2088,7 @@ hierro::Status run_scene_resource_gc() {
     "releasing the final TextureAsset reference destroys the GPU texture"
   );
   for (uint32_t frame = 0; frame < 2; ++frame) {
-    RETURN_IF_ERROR(render->renderer->render_frame());
+    HIERRO_RETURN_IF_ERROR(render->renderer->render_frame());
   }
   return hierro::Ok();
 }
@@ -2114,7 +2114,7 @@ hierro::Status setup_environment_scene(hierro::World& world, bool metal) {
   if (!render) {
     return hierro::FailedPrecondition("environment IBL test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto sphere,
     hierro::add_mesh(world, hierro::MeshData::sphere(), "environment_sphere")
   );
@@ -2142,7 +2142,7 @@ hierro::Status setup_environment_scene(hierro::World& world, bool metal) {
   constexpr uint32_t HDRI_W = 16;
   constexpr uint32_t HDRI_H = 8;
   const auto pixels = make_split_hdr(HDRI_W, HDRI_H);
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto environment_asset,
     hierro::add_environment_map_from_equirectangular(world, HDRI_W, HDRI_H, pixels, 16)
   );
@@ -2161,7 +2161,7 @@ hierro::Status run_environment_sh9() {
     constexpr uint32_t W = 8;
     constexpr uint32_t H = 4;
     std::vector<float> pixels(size_t(W) * H * 4u, 1.f);
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto handle,
       hierro::add_environment_map_from_equirectangular(world, W, H, pixels, 8)
     );
@@ -2186,7 +2186,7 @@ hierro::Status run_environment_sh9() {
     test::check(higher_bands_zero, "uniform HDRI has zero L2 SH higher bands");
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   return hierro::Ok();
 }
 
@@ -2209,9 +2209,9 @@ hierro::Status run_environment_specular(bool deferred) {
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
     return setup_environment_scene(world, true);
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   const size_t center = (size_t(32) * readback.width + 32) * 4;
   const int luma = int(readback.pixels[center]) + int(readback.pixels[center + 1])
     + int(readback.pixels[center + 2]);
@@ -2242,9 +2242,9 @@ hierro::Status run_environment_diffuse(bool deferred) {
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
     return setup_environment_scene(world, false);
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   const auto sample = [&readback](uint32_t x, uint32_t y) {
     const size_t index = (size_t(y) * readback.width + x) * 4;
     return std::array<int, 3> {
@@ -2294,7 +2294,7 @@ hierro::Status run_environment_skybox() {
       pixels[texel + 2] = 0.9f;
       pixels[texel + 3] = 1.f;
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto handle,
       hierro::add_environment_map_from_equirectangular(world, HDRI_W, HDRI_H, pixels, 8)
     );
@@ -2304,9 +2304,9 @@ hierro::Status run_environment_skybox() {
     );
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto with_hdri, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto with_hdri, render->get_renderer().readback_image(color));
   const size_t center = (size_t(32) * with_hdri.width + 32) * 4;
   test::check(
     with_hdri.pixels[center + 2] > with_hdri.pixels[center] + 20,
@@ -2314,8 +2314,8 @@ hierro::Status run_environment_skybox() {
   );
 
   app.world().registry().remove<hierro::EnvironmentMap>(camera_entity);
-  RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto fallback, render->get_renderer().readback_image(color));
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_ASSIGN_OR_RETURN(auto fallback, render->get_renderer().readback_image(color));
   test::check(
     fallback.pixels[center] > fallback.pixels[center + 2] + 20,
     "skybox falls back to background_color when EnvironmentMap is removed"
@@ -2360,13 +2360,13 @@ hierro::Status run_environment_cubemap_seams() {
     constexpr uint32_t W = 64;
     constexpr uint32_t H = 32;
     const auto pixels = make_smooth_hdr(W, H);
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       environment,
       hierro::add_environment_map_from_equirectangular(world, W, H, pixels, 64)
     );
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (!render) {
@@ -2381,19 +2381,19 @@ hierro::Status run_environment_cubemap_seams() {
   if (!texture) {
     return hierro::Internal("cubemap seam test environment texture is missing");
   }
-  ASSIGN_OR_RETURN(auto handles, texture->handles());
+  HIERRO_ASSIGN_OR_RETURN(auto handles, texture->handles());
 
   const auto output = render->graph().add_storage_target(hierro::Format::eR32G32B32A32F, { 2, 4 });
   auto& pass = render->graph().add_pass("cubemap_seam_test");
   pass.write(output);
-  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/cubemap_seam_test.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/cubemap_seam_test.spv"));
   pass.on_execute([handles, output](hierro::RenderContext& ctx) -> hierro::Status {
-    ASSIGN_OR_RETURN(auto output_image, ctx.storage(output));
+    HIERRO_ASSIGN_OR_RETURN(auto output_image, ctx.storage(output));
     ctx.push_data(CubemapSeamPush { handles.texture, handles.sampler, output_image, 0 });
     return ctx.dispatch_2d(2, 4, 1, 1);
   });
-  RETURN_IF_ERROR(render->get_renderer().render_frame());
-  ASSIGN_OR_RETURN(auto pixels, render->get_renderer().readback<float>(output));
+  HIERRO_RETURN_IF_ERROR(render->get_renderer().render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto pixels, render->get_renderer().readback<float>(output));
   if (pixels.size() != 2 * 4 * 4) {
     return hierro::Internal("cubemap seam test readback size mismatch");
   }
@@ -2417,48 +2417,48 @@ hierro::Status run_environment_cubemap_seams() {
 } // namespace
 
 int suite_render_plugins() {
-  EXIT_IF_ERROR(run_debug_registration_and_presets());
-  EXIT_IF_ERROR(run_configured_plugins());
-  EXIT_IF_ERROR(run_pbr_materials());
-  EXIT_IF_ERROR(run_custom_material());
-  EXIT_IF_ERROR(run_shadow_map());
-  EXIT_IF_ERROR(run_forward_pbr_plugin());
-  EXIT_IF_ERROR(run_runtime_toggles());
-  EXIT_IF_ERROR(run_flat_ambient());
-  EXIT_IF_ERROR(run_environment_sh9());
-  EXIT_IF_ERROR(run_environment_specular(false));
-  EXIT_IF_ERROR(run_environment_specular(true));
-  EXIT_IF_ERROR(run_environment_diffuse(false));
-  EXIT_IF_ERROR(run_environment_diffuse(true));
-  EXIT_IF_ERROR(run_environment_skybox());
-  EXIT_IF_ERROR(run_environment_cubemap_seams());
-  EXIT_IF_ERROR(run_point_light());
-  EXIT_IF_ERROR(run_skybox());
-  EXIT_IF_ERROR(run_default_plugins_headless());
-  EXIT_IF_ERROR(run_secondary_camera_and_graph_ui());
-  EXIT_IF_ERROR(run_shader_hot_reload());
-  EXIT_IF_ERROR(run_rt_fallback_combinations());
-  EXIT_IF_ERROR(run_missing_ssr_fallback_prerequisite());
-  EXIT_IF_ERROR(run_clustered_light_empty_fast_path());
-  EXIT_IF_ERROR(run_clustered_transparent_topology());
-  EXIT_IF_ERROR(run_transparent_forward_msaa());
-  EXIT_IF_ERROR(run_transparent_headless());
-  EXIT_IF_ERROR(run_screen_space_topology());
-  EXIT_IF_ERROR(run_screen_space_headless(true, false));
-  EXIT_IF_ERROR(run_screen_space_headless(false, true));
-  EXIT_IF_ERROR(run_shadow_texel_snapping());
-  EXIT_IF_ERROR(run_scene_render_plugin_topology());
-  EXIT_IF_ERROR(run_post_process_hdr());
-  EXIT_IF_ERROR(run_invalid_default_plugins_modes());
-  EXIT_IF_ERROR(run_deferred_taa_topology());
-  EXIT_IF_ERROR(run_taa_jitter());
-  EXIT_IF_ERROR(run_main_renderer_conflict());
-  EXIT_IF_ERROR(run_deferred_pbr());
-  EXIT_IF_ERROR(run_cascaded_shadow_splits());
-  EXIT_IF_ERROR(run_shadow_resolution_split());
-  EXIT_IF_ERROR(run_plugin_integration());
-  EXIT_IF_ERROR(run_resource_ref_counts());
-  EXIT_IF_ERROR(run_mesh_asset_lifecycle());
-  EXIT_IF_ERROR(run_scene_resource_gc());
+  HIERRO_EXIT_IF_ERROR(run_debug_registration_and_presets());
+  HIERRO_EXIT_IF_ERROR(run_configured_plugins());
+  HIERRO_EXIT_IF_ERROR(run_pbr_materials());
+  HIERRO_EXIT_IF_ERROR(run_custom_material());
+  HIERRO_EXIT_IF_ERROR(run_shadow_map());
+  HIERRO_EXIT_IF_ERROR(run_forward_pbr_plugin());
+  HIERRO_EXIT_IF_ERROR(run_runtime_toggles());
+  HIERRO_EXIT_IF_ERROR(run_flat_ambient());
+  HIERRO_EXIT_IF_ERROR(run_environment_sh9());
+  HIERRO_EXIT_IF_ERROR(run_environment_specular(false));
+  HIERRO_EXIT_IF_ERROR(run_environment_specular(true));
+  HIERRO_EXIT_IF_ERROR(run_environment_diffuse(false));
+  HIERRO_EXIT_IF_ERROR(run_environment_diffuse(true));
+  HIERRO_EXIT_IF_ERROR(run_environment_skybox());
+  HIERRO_EXIT_IF_ERROR(run_environment_cubemap_seams());
+  HIERRO_EXIT_IF_ERROR(run_point_light());
+  HIERRO_EXIT_IF_ERROR(run_skybox());
+  HIERRO_EXIT_IF_ERROR(run_default_plugins_headless());
+  HIERRO_EXIT_IF_ERROR(run_secondary_camera_and_graph_ui());
+  HIERRO_EXIT_IF_ERROR(run_shader_hot_reload());
+  HIERRO_EXIT_IF_ERROR(run_rt_fallback_combinations());
+  HIERRO_EXIT_IF_ERROR(run_missing_ssr_fallback_prerequisite());
+  HIERRO_EXIT_IF_ERROR(run_clustered_light_empty_fast_path());
+  HIERRO_EXIT_IF_ERROR(run_clustered_transparent_topology());
+  HIERRO_EXIT_IF_ERROR(run_transparent_forward_msaa());
+  HIERRO_EXIT_IF_ERROR(run_transparent_headless());
+  HIERRO_EXIT_IF_ERROR(run_screen_space_topology());
+  HIERRO_EXIT_IF_ERROR(run_screen_space_headless(true, false));
+  HIERRO_EXIT_IF_ERROR(run_screen_space_headless(false, true));
+  HIERRO_EXIT_IF_ERROR(run_shadow_texel_snapping());
+  HIERRO_EXIT_IF_ERROR(run_scene_render_plugin_topology());
+  HIERRO_EXIT_IF_ERROR(run_post_process_hdr());
+  HIERRO_EXIT_IF_ERROR(run_invalid_default_plugins_modes());
+  HIERRO_EXIT_IF_ERROR(run_deferred_taa_topology());
+  HIERRO_EXIT_IF_ERROR(run_taa_jitter());
+  HIERRO_EXIT_IF_ERROR(run_main_renderer_conflict());
+  HIERRO_EXIT_IF_ERROR(run_deferred_pbr());
+  HIERRO_EXIT_IF_ERROR(run_cascaded_shadow_splits());
+  HIERRO_EXIT_IF_ERROR(run_shadow_resolution_split());
+  HIERRO_EXIT_IF_ERROR(run_plugin_integration());
+  HIERRO_EXIT_IF_ERROR(run_resource_ref_counts());
+  HIERRO_EXIT_IF_ERROR(run_mesh_asset_lifecycle());
+  HIERRO_EXIT_IF_ERROR(run_scene_resource_gc());
   return 0;
 }

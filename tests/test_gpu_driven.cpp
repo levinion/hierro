@@ -20,7 +20,7 @@ hierro::Status run_indirect_count_primitive() {
   constexpr uint32_t W = 16;
   constexpr uint32_t H = 16;
 
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
   test::check(
     renderer->supports_multi_draw_indirect()
       || !renderer->supports_draw_indirect_first_instance(),
@@ -46,8 +46,8 @@ hierro::Status run_indirect_count_primitive() {
   table_desc.size = instances.size() * sizeof(IndirectInstanceData);
   table_desc.usage = hierro::BufferUsage::eStorage | hierro::BufferUsage::eDeviceAddress;
   table_desc.host_visible = true;
-  ASSIGN_OR_RETURN(auto table, hierro::Buffer::create(*renderer, table_desc));
-  RETURN_IF_ERROR(table->write(instances.data(), table_desc.size));
+  HIERRO_ASSIGN_OR_RETURN(auto table, hierro::Buffer::create(*renderer, table_desc));
+  HIERRO_RETURN_IF_ERROR(table->write(instances.data(), table_desc.size));
 
   constexpr uint32_t kMaxCommands = 6;
   std::array<hierro::DrawIndirectCommand, kMaxCommands> commands {};
@@ -63,8 +63,8 @@ hierro::Status run_indirect_count_primitive() {
   command_desc.size = commands.size() * sizeof(hierro::DrawIndirectCommand);
   command_desc.usage = hierro::BufferUsage::eIndirect | hierro::BufferUsage::eStorage;
   command_desc.host_visible = true;
-  ASSIGN_OR_RETURN(auto command_buffer, hierro::Buffer::create(*renderer, command_desc));
-  RETURN_IF_ERROR(
+  HIERRO_ASSIGN_OR_RETURN(auto command_buffer, hierro::Buffer::create(*renderer, command_desc));
+  HIERRO_RETURN_IF_ERROR(
     command_buffer->write(commands.data(), command_desc.size)
   );
 
@@ -73,8 +73,8 @@ hierro::Status run_indirect_count_primitive() {
   count_desc.size = sizeof(uint32_t);
   count_desc.usage = hierro::BufferUsage::eIndirect | hierro::BufferUsage::eStorage;
   count_desc.host_visible = true;
-  ASSIGN_OR_RETURN(auto count_buffer, hierro::Buffer::create(*renderer, count_desc));
-  RETURN_IF_ERROR(count_buffer->write(&draw_count, sizeof(draw_count)));
+  HIERRO_ASSIGN_OR_RETURN(auto count_buffer, hierro::Buffer::create(*renderer, count_desc));
+  HIERRO_RETURN_IF_ERROR(count_buffer->write(&draw_count, sizeof(draw_count)));
 
   auto& graph = renderer->graph();
   const auto table_id = graph.add_buffer("indirect.instances", *table);
@@ -90,7 +90,7 @@ hierro::Status run_indirect_count_primitive() {
                  );
   pass.read_buffer(table_id);
   pass.read_indirect(command_id, count_id);
-  RETURN_IF_ERROR(pass.attach_pipeline("shaders/indirect_instance.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/indirect_instance.spv"));
   auto* table_buffer = table.get();
   auto* indirect_buffer = command_buffer.get();
   auto* indirect_count = count_buffer.get();
@@ -106,8 +106,8 @@ hierro::Status run_indirect_count_primitive() {
       return hierro::Ok();
     }
   );
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto readback, renderer->readback_image(target));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto readback, renderer->readback_image(target));
 
   const auto pixel = [&](uint32_t x, uint32_t y) -> std::array<uint8_t, 4> {
     const size_t index = (size_t(y) * W + x) * 4;
@@ -164,7 +164,7 @@ hierro::Status setup_gpu_driven_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("gpu-driven test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto cube, hierro::add_mesh(world, hierro::MeshData::cube(), "gpu_cube"));
+  HIERRO_ASSIGN_OR_RETURN(auto cube, hierro::add_mesh(world, hierro::MeshData::cube(), "gpu_cube"));
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial opaque_red;
   opaque_red.base_color = { 1.f, 0.f, 0.f, 1.f };
@@ -226,7 +226,7 @@ hierro::Status check_gpu_driven_frame(
   if (!render) {
     return hierro::FailedPrecondition("gpu-driven test lost RenderDevice");
   }
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   uint32_t red_pixels = 0;
   uint32_t blue_pixels = 0;
   uint32_t green_pixels = 0;
@@ -282,10 +282,10 @@ hierro::Status run_forward_gpu_driven() {
   app.add_plugin<hierro::ForwardPbrPlugin>(forward);
   app.add_plugin<hierro::FrustumCullingPlugin>();
   app.add_system(hierro::Stage::Startup, setup_gpu_driven_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto& world = app.world();
   world.resource<GpuDrivenSceneState>().color = color;
-  RETURN_IF_ERROR(check_gpu_driven_frame(world, color, "GPU-driven forward PBR"));
+  HIERRO_RETURN_IF_ERROR(check_gpu_driven_frame(world, color, "GPU-driven forward PBR"));
 
   auto* render = world.try_resource<hierro::RenderDevice>();
   if (!render) {
@@ -295,12 +295,12 @@ hierro::Status run_forward_gpu_driven() {
                                   .items.frame_serial;
   const uint64_t objects_serial =
     world.resource<hierro::scene_internal::GpuCullingState>().objects_frame_serial;
-  RETURN_IF_ERROR(render->get_renderer().render_frame());
+  HIERRO_RETURN_IF_ERROR(render->get_renderer().render_frame());
   const uint64_t table_serial_1 = world.resource<hierro::scene_internal::GpuSceneDrawTable>()
                                     .items.frame_serial;
   const uint64_t objects_serial_1 =
     world.resource<hierro::scene_internal::GpuCullingState>().objects_frame_serial;
-  RETURN_IF_ERROR(render->get_renderer().render_frame());
+  HIERRO_RETURN_IF_ERROR(render->get_renderer().render_frame());
   const uint64_t table_serial_2 = world.resource<hierro::scene_internal::GpuSceneDrawTable>()
                                     .items.frame_serial;
   const uint64_t objects_serial_2 =
@@ -313,7 +313,7 @@ hierro::Status run_forward_gpu_driven() {
     objects_serial_1 != objects_serial && objects_serial_2 != objects_serial_1,
     "GPU culling object transient addresses refresh on every render_frame"
   );
-  RETURN_IF_ERROR(check_gpu_driven_frame(world, color, "GPU-driven forward PBR repeated frames"));
+  HIERRO_RETURN_IF_ERROR(check_gpu_driven_frame(world, color, "GPU-driven forward PBR repeated frames"));
   return hierro::Ok();
 }
 
@@ -332,7 +332,7 @@ hierro::Status run_deferred_gpu_driven() {
   app.add_plugin<hierro::DeferredPbrPlugin>(deferred);
   app.add_plugin<hierro::FrustumCullingPlugin>();
   app.add_system(hierro::Stage::Startup, setup_gpu_driven_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto& world = app.world();
   world.resource<GpuDrivenSceneState>().color = color;
   return check_gpu_driven_frame(world, color, "GPU-driven deferred PBR");
@@ -357,7 +357,7 @@ hierro::Status run_shadow_culling_stats() {
   app.add_plugin<hierro::ForwardPbrPlugin>(forward);
   app.add_plugin<hierro::FrustumCullingPlugin>();
   app.add_system(hierro::Stage::Startup, setup_gpu_driven_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto& world = app.world();
   world.resource<GpuDrivenSceneState>().color = color;
   world.registry().view<hierro::DirectionalLight>().each(
@@ -366,7 +366,7 @@ hierro::Status run_shadow_culling_stats() {
       light.intensity = 1.f;
     }
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto* culling = world.try_resource<hierro::scene_internal::GpuCullingState>();
   test::check(
     culling && culling->shadow_cascade_count >= 2,
@@ -507,10 +507,10 @@ hierro::Status run_zero_bucket_skip() {
 } // namespace
 
 int suite_gpu_driven() {
-  EXIT_IF_ERROR(run_indirect_count_primitive());
-  EXIT_IF_ERROR(run_forward_gpu_driven());
-  EXIT_IF_ERROR(run_deferred_gpu_driven());
-  EXIT_IF_ERROR(run_shadow_culling_stats());
+  HIERRO_EXIT_IF_ERROR(run_indirect_count_primitive());
+  HIERRO_EXIT_IF_ERROR(run_forward_gpu_driven());
+  HIERRO_EXIT_IF_ERROR(run_deferred_gpu_driven());
+  HIERRO_EXIT_IF_ERROR(run_shadow_culling_stats());
   HIERRO_EXIT_IF_ERROR(run_zero_bucket_skip());
   return 0;
 }

@@ -103,7 +103,7 @@ hierro::Status run_required_components() {
 
   hierro::App app;
   app.add_plugin<hierro::TransformPlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   auto& app_world = app.world();
   const auto transform_entity =
     app_world.spawn(hierro::Transform::from_xyz(1.f, 2.f, 3.f));
@@ -187,7 +187,7 @@ hierro::Status run_transform_propagation() {
 hierro::Status run_time_and_timer() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.25f);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   auto& time = app.world().resource<hierro::Time>();
   test::check(approx(time.unscaled_delta_seconds, 0.25f), "Time records the unscaled delta");
@@ -195,19 +195,19 @@ hierro::Status run_time_and_timer() {
   test::check(time.time_scale == 1.f && !time.paused, "Time defaults are backward compatible");
 
   time.time_scale = 0.5f;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(approx(time.delta_seconds, 0.125f), "Time scales delta_seconds");
   test::check(approx(time.unscaled_delta_seconds, 0.25f), "Time keeps the unscaled delta separate");
 
   time.time_scale = -2.f;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(time.delta_seconds == 0.f, "Time clamps a negative time scale to zero");
 
   time.time_scale = 1.f;
   const double elapsed_before_pause = time.elapsed_seconds;
   const double unscaled_before_pause = time.unscaled_elapsed_seconds;
   time.paused = true;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(time.delta_seconds == 0.f, "Paused Time reports a zero scaled delta");
   test::check(
     time.elapsed_seconds == elapsed_before_pause,
@@ -286,7 +286,7 @@ hierro::Status run_state_scoped() {
   });
 
   world.resource<hierro::NextState<QolState>>().set(QolState::B);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   test::check(
     transitions == std::vector<int> { 1, 2 },
@@ -1020,18 +1020,18 @@ hierro::Status run_frame_stats() {
 } // namespace
 
 int suite_core_qol() {
-  EXIT_IF_ERROR(run_required_components());
+  HIERRO_EXIT_IF_ERROR(run_required_components());
   HIERRO_EXIT_IF_ERROR(run_transform_propagation());
   HIERRO_EXIT_IF_ERROR(run_time_and_timer());
   HIERRO_EXIT_IF_ERROR(run_frame_stats());
-  EXIT_IF_ERROR(run_state_scoped());
-  EXIT_IF_ERROR(run_entity_mut_and_children());
-  EXIT_IF_ERROR(run_observers());
-  EXIT_IF_ERROR(run_world_facade());
-  EXIT_IF_ERROR(run_entity_mut_facade());
+  HIERRO_EXIT_IF_ERROR(run_state_scoped());
+  HIERRO_EXIT_IF_ERROR(run_entity_mut_and_children());
+  HIERRO_EXIT_IF_ERROR(run_observers());
+  HIERRO_EXIT_IF_ERROR(run_world_facade());
+  HIERRO_EXIT_IF_ERROR(run_entity_mut_facade());
   HIERRO_EXIT_IF_ERROR(run_entity_ref());
   HIERRO_EXIT_IF_ERROR(run_entity_ids());
   HIERRO_EXIT_IF_ERROR(run_read_to_string());
-  EXIT_IF_ERROR(run_easing_curve());
+  HIERRO_EXIT_IF_ERROR(run_easing_curve());
   return 0;
 }

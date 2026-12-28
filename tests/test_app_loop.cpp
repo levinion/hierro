@@ -41,7 +41,7 @@ hierro::Status run() {
   app.add_plugin<hierro::TimePlugin>()
     .add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 })
     .add_system(hierro::Stage::Startup, setup_loop);
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (!render) {
@@ -64,7 +64,7 @@ hierro::Status run() {
   test::check(frames_ok, "bounded 5-frame offscreen update loop");
 
   app.world().resource<hierro::Events<hierro::AppExit>>().send(hierro::AppExit { 0 });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(app.should_exit(), "AppExit event is observable after update");
   return hierro::Ok();
 }
@@ -72,7 +72,7 @@ hierro::Status run() {
 } // namespace
 
 int suite_app_loop() {
-  EXIT_IF_ERROR(run_spec_validation());
-  EXIT_IF_ERROR(run());
+  HIERRO_EXIT_IF_ERROR(run_spec_validation());
+  HIERRO_EXIT_IF_ERROR(run());
   return 0;
 }

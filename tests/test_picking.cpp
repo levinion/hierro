@@ -21,7 +21,7 @@ hierro::Status materialize_cube(hierro::World& world, entt::entity& entity) {
   if (!render) {
     return hierro::FailedPrecondition("materialize_cube requires RenderDevice");
   }
-  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "highlight_cube"));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "highlight_cube"));
   entity = spawn_cube(world, mesh, { 0.f, 0.f, 0.f });
   return hierro::Ok();
 }
@@ -54,7 +54,7 @@ hierro::Status run_picking_gizmo_highlight() {
   app.add_plugin<hierro::Gizmos3dPlugin>();
   entt::entity cube = entt::null;
   app.add_system(hierro::Stage::Startup, [&cube](hierro::World& world) -> hierro::Status {
-    RETURN_IF_ERROR(materialize_cube(world, cube));
+    HIERRO_RETURN_IF_ERROR(materialize_cube(world, cube));
     world.spawn(
       hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
       hierro::Camera {}
@@ -63,9 +63,9 @@ hierro::Status run_picking_gizmo_highlight() {
       hierro::PickingHit { .entity = cube, .distance = 4.f };
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.finish());
-  RETURN_IF_ERROR(app.update());
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto* gizmos = app.world().try_resource<hierro::Gizmos3d>();
   test::check(
     gizmos && gizmos->vertices.size() == 24,
@@ -131,10 +131,10 @@ hierro::Status run_gizmos3d_render() {
     gizmos->axes({ 0.f, 0.f, 0.f }, 2.f);
     gizmos->grid({ 0.f, -1.f, 0.f }, 2, 1.f, { 0.7f, 0.7f, 0.7f, 1.f });
   });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (render) {
-    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+    HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
     bool non_black = false;
     for (size_t i = 0; i + 2 < readback.pixels.size(); i += 4) {
       non_black = non_black || readback.pixels[i] != 0 || readback.pixels[i + 1] != 0
@@ -146,10 +146,10 @@ hierro::Status run_gizmos3d_render() {
 }
 
 hierro::Status run_raycast_scene() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
   hierro::World world;
   world.insert_resource<hierro::RenderDevice>(hierro::RenderDevice { std::move(renderer) });
-  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "pick_cube"));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "pick_cube"));
   auto& registry = world.registry();
   const auto front = spawn_cube(world, mesh, { 0.f, 0.f, 0.f });
   const auto back = spawn_cube(world, mesh, { 0.f, 0.f, -2.f });
@@ -190,10 +190,10 @@ hierro::Status run_raycast_scene() {
 } // namespace
 
 int suite_picking() {
-  EXIT_IF_ERROR(run_screen_ray());
-  EXIT_IF_ERROR(run_raycast_scene());
-  EXIT_IF_ERROR(run_orthographic_ray());
-  EXIT_IF_ERROR(run_gizmos3d_render());
-  EXIT_IF_ERROR(run_picking_gizmo_highlight());
+  HIERRO_EXIT_IF_ERROR(run_screen_ray());
+  HIERRO_EXIT_IF_ERROR(run_raycast_scene());
+  HIERRO_EXIT_IF_ERROR(run_orthographic_ray());
+  HIERRO_EXIT_IF_ERROR(run_gizmos3d_render());
+  HIERRO_EXIT_IF_ERROR(run_picking_gizmo_highlight());
   return 0;
 }

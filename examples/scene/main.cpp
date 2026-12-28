@@ -94,5 +94,5 @@ int main() {
     .add_system(hierro::Stage::Startup, setup_scene)
     .add_system(hierro::Stage::Update, update_hud)
     .add_system(hierro::Stage::Update, quit_on_escape);
-  EXIT_IF_ERROR(app.run());
+  HIERRO_EXIT_IF_ERROR(app.run());
 }

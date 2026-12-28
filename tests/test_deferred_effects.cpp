@@ -103,7 +103,7 @@ struct ExternalGBufferUpstream final: hierro::Plugin {
     albedo_desc.format = hierro::Format::eR8G8B8A8Unorm;
     albedo_desc.data = albedo.data();
     albedo_desc.filter = hierro::TextureFilter::eNearest;
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto albedo_handle,
       render->resources().create_texture("test.upstream.albedo", albedo_desc)
     );
@@ -114,14 +114,14 @@ struct ExternalGBufferUpstream final: hierro::Plugin {
     normal_desc.format = hierro::Format::eR32G32B32A32F;
     normal_desc.data = normal.data();
     normal_desc.filter = hierro::TextureFilter::eNearest;
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto normal_handle,
       render->resources().create_texture("test.upstream.normal", normal_desc)
     );
 
     hierro::TextureDesc material_desc = albedo_desc;
     material_desc.data = material.data();
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto material_handle,
       render->resources().create_texture("test.upstream.material", material_desc)
     );
@@ -132,7 +132,7 @@ struct ExternalGBufferUpstream final: hierro::Plugin {
     depth_desc.format = hierro::Format::eR32Sfloat;
     depth_desc.data = depth.data();
     depth_desc.filter = hierro::TextureFilter::eNearest;
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto depth_handle,
       render->resources().create_texture("test.upstream.depth", depth_desc)
     );
@@ -234,7 +234,7 @@ hierro::Status run_external_gbuffer_effects() {
   app.add_plugin<hierro::GtaoPlugin>();
   app.add_plugin<hierro::ContactShadowsPlugin>();
   app.add_system(hierro::Stage::Startup, setup_external_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (!render) {
@@ -270,7 +270,7 @@ hierro::Status run_external_gbuffer_effects() {
     "pre-bound G-Buffer targets skip geometry passes while effects still register"
   );
 
-  ASSIGN_OR_RETURN(auto both, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto both, render->get_renderer().readback_image(color));
   test::check(luma_sum(both) > 0, "external 2.5D G-Buffer produces a non-black frame");
 
   auto& camera_component = app.world().registry().get<hierro::AmbientOcclusion>(
@@ -281,14 +281,14 @@ hierro::Status run_external_gbuffer_effects() {
   );
   camera_component.enabled = false;
   shadow_component.enabled = false;
-  RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto plain, render->get_renderer().readback_image(color));
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_ASSIGN_OR_RETURN(auto plain, render->get_renderer().readback_image(color));
   test::check(luma_sum(plain) > 0, "external G-Buffer frame remains lit with effects disabled");
 
   camera_component.enabled = true;
   shadow_component.enabled = false;
-  RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto ao_only, render->get_renderer().readback_image(color));
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_ASSIGN_OR_RETURN(auto ao_only, render->get_renderer().readback_image(color));
   test::check(
     changed_pixels(plain, ao_only, 1) > 8,
     "GTAO modulates the external 2.5D G-Buffer lighting"
@@ -296,8 +296,8 @@ hierro::Status run_external_gbuffer_effects() {
 
   camera_component.enabled = false;
   shadow_component.enabled = true;
-  RETURN_IF_ERROR(app.update());
-  ASSIGN_OR_RETURN(auto shadow_only, render->get_renderer().readback_image(color));
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_ASSIGN_OR_RETURN(auto shadow_only, render->get_renderer().readback_image(color));
   test::check(
     changed_pixels(plain, shadow_only, 1) > 8,
     "contact shadows modulate the external 2.5D G-Buffer lighting"
@@ -315,9 +315,9 @@ hierro::Status run_camera_effect_opt_in() {
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) {
     world.spawn(hierro::Transform {}, hierro::Camera {});
   });
-  RETURN_IF_ERROR(app.finish());
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
-  RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (!render) {
@@ -355,14 +355,14 @@ hierro::Status run_camera_effect_opt_in() {
   if (!camera_view.empty()) {
     const auto camera_entity = *camera_view.begin();
     app.world().registry().emplace<hierro::ScreenSpaceReflections>(camera_entity);
-    RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+    HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
     auto* hiz = graph.pass(hiz_targets.passes.empty() ? hierro::PassId{} : hiz_targets.passes[0]);
     test::check(
       hiz != nullptr && hiz->enabled(),
       "HiZ stays active when the camera enables screen-space reflections"
     );
     app.world().registry().remove<hierro::ScreenSpaceReflections>(camera_entity);
-    RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+    HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
     test::check(
       hiz != nullptr && !hiz->enabled(),
       "HiZ idles again when screen-space reflections are removed"
@@ -415,7 +415,7 @@ hierro::Status run_full_deferred_hiz_effects() {
     world.spawn(light);
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   auto status = app.update();
   test::check(status.has_value(), "full Deferred + HiZ + effects graph compiles");
   if (!status) {
@@ -425,10 +425,10 @@ hierro::Status run_full_deferred_hiz_effects() {
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(render != nullptr, "full Deferred + HiZ + effects has RenderDevice");
   if (render) {
-    ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(output_color));
+    HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(output_color));
     test::check(!readback.pixels.empty(), "full Deferred + HiZ + effects renders a frame");
   }
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   return hierro::Ok();
 }
 
@@ -476,7 +476,7 @@ hierro::Status run_hdr_chain_wiring() {
     world.spawn(light);
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
 
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (!render) {
@@ -496,11 +496,11 @@ hierro::Status run_hdr_chain_wiring() {
     return found == infos.end() ? nullptr : &*found;
   };
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto camera_view = app.world().registry().view<hierro::Camera>();
   test::check(!camera_view.empty(), "HDR chain test has a camera entity");
   const auto camera_entity = camera_view.empty() ? entt::null : *camera_view.begin();
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   {
     const auto infos = pass_infos();
     const auto* taa = find_pass(infos, "taa_resolve");
@@ -532,8 +532,8 @@ hierro::Status run_hdr_chain_wiring() {
 
   if (camera_entity != entt::null) {
     app.world().registry().get<hierro::ScreenSpaceReflections>(camera_entity).enabled = false;
-    RETURN_IF_ERROR(app.update());
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   {
     const auto infos = pass_infos();
@@ -560,7 +560,7 @@ hierro::Status run_hdr_chain_wiring() {
 
   if (camera_entity != entt::null) {
     app.world().registry().get<hierro::TemporalAntiAliasing>(camera_entity).enabled = false;
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   {
     const auto& camera = app.world().resource<hierro::FrameCamera>();
@@ -596,9 +596,9 @@ hierro::Status run_hdr_chain_wiring() {
 } // namespace
 
 int suite_deferred_effects() {
-  EXIT_IF_ERROR(run_external_gbuffer_effects());
-  EXIT_IF_ERROR(run_full_deferred_hiz_effects());
-  EXIT_IF_ERROR(run_camera_effect_opt_in());
-  EXIT_IF_ERROR(run_hdr_chain_wiring());
+  HIERRO_EXIT_IF_ERROR(run_external_gbuffer_effects());
+  HIERRO_EXIT_IF_ERROR(run_full_deferred_hiz_effects());
+  HIERRO_EXIT_IF_ERROR(run_camera_effect_opt_in());
+  HIERRO_EXIT_IF_ERROR(run_hdr_chain_wiring());
   return 0;
 }

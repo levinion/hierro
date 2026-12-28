@@ -24,9 +24,9 @@ hierro::StatusOr<std::unique_ptr<hierro::Texture>> make_texture(hierro::Renderer
 }
 
 hierro::Status run_external_image_import() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(auto source, make_texture(*renderer));
+  HIERRO_ASSIGN_OR_RETURN(auto source, make_texture(*renderer));
   auto& source_impl = hierro::TextureInternal::get(*source);
   const auto image = source_impl.image->image;
   const auto view = source_impl.image->view_handle();
@@ -37,26 +37,26 @@ hierro::Status run_external_image_import() {
     .extent = { 1, 1 },
     .sampler = hierro::Sampler::eLinearClamp,
   };
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto imported,
     hierro::native::vulkan::import_external_image(*renderer, resources, "external", desc)
   );
   auto* imported_texture = resources.get(imported);
   test::check(imported_texture != nullptr, "external image import registers a TextureHandle");
-  ASSIGN_OR_RETURN(auto handles, imported_texture->handles());
+  HIERRO_ASSIGN_OR_RETURN(auto handles, imported_texture->handles());
   test::check(
     handles.texture != UINT32_MAX && handles.sampler != UINT32_MAX,
     "external image allocates bindless descriptor slots"
   );
-  RETURN_IF_ERROR(
+  HIERRO_RETURN_IF_ERROR(
     hierro::native::vulkan::update_external_image(*renderer, resources, imported, desc)
   );
-  RETURN_IF_ERROR(resources.destroy(imported));
+  HIERRO_RETURN_IF_ERROR(resources.destroy(imported));
   test::check(
     resources.get(imported) == nullptr && image != nullptr && view != nullptr,
     "destroying an imported TextureHandle does not destroy the host image/view"
   );
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   return hierro::Ok();
 }
 
@@ -142,12 +142,12 @@ hierro::Status run_cubemap_backend(const char* model, bool& executed) {
   desc.format = hierro::Format::eR8G8B8A8Unorm;
   desc.filter = hierro::TextureFilter::eLinear;
   desc.mip_face_data = mip_face_data;
-  ASSIGN_OR_RETURN(auto cube, hierro::Texture::create_cubemap(*renderer, desc));
+  HIERRO_ASSIGN_OR_RETURN(auto cube, hierro::Texture::create_cubemap(*renderer, desc));
   test::check(
     cube->info().is_cubemap && cube->info().mip_levels == kMipLevels,
     "cubemap texture records six faces and mip levels"
   );
-  ASSIGN_OR_RETURN(auto handles, cube->handles());
+  HIERRO_ASSIGN_OR_RETURN(auto handles, cube->handles());
   test::check(
     handles.texture != UINT32_MAX && handles.sampler != UINT32_MAX,
     "cubemap texture allocates sampled-image descriptor slots"
@@ -157,15 +157,15 @@ hierro::Status run_cubemap_backend(const char* model, bool& executed) {
     renderer->graph().add_storage_target(hierro::Format::eR32G32B32A32F, { 6, 2 });
   auto& pass = renderer->graph().add_pass("cubemap_sample");
   pass.write(output);
-  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/cubemap_test.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/cubemap_test.spv"));
   pass.on_execute([handles, output](hierro::RenderContext& ctx) -> hierro::Status {
-    ASSIGN_OR_RETURN(auto output_image, ctx.storage(output));
+    HIERRO_ASSIGN_OR_RETURN(auto output_image, ctx.storage(output));
     ctx.push_data(CubemapPush { handles.texture, handles.sampler, output_image, 0 });
     return ctx.dispatch_2d(6, 2, 1, 1);
   });
 
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto pixels, renderer->readback<float>(output));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto pixels, renderer->readback<float>(output));
   if (pixels.size() != 6 * 2 * 4) {
     return hierro::Internal("cubemap readback size mismatch");
   }
@@ -233,11 +233,11 @@ hierro::Status run_cubemaps() {
 } // namespace
 
 int suite_external_image_import() {
-  EXIT_IF_ERROR(run_external_image_import());
+  HIERRO_EXIT_IF_ERROR(run_external_image_import());
   return 0;
 }
 
 int suite_cubemap_sampling() {
-  EXIT_IF_ERROR(run_cubemaps());
+  HIERRO_EXIT_IF_ERROR(run_cubemaps());
   return 0;
 }

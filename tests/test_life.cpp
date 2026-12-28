@@ -22,7 +22,7 @@ struct LifePush {
 hierro::Status run() {
   constexpr uint32_t W = 16, H = 16;
 
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
   hierro::RenderGraph& g = r->graph();
 
   auto state_a = g.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
@@ -32,8 +32,8 @@ hierro::Status run() {
   // src/dst by value ([&] would dangle: they die when the outer lambda returns).
   auto life_step = [&](hierro::ImageId src, hierro::ImageId dst) {
     return [src, dst, &frame](hierro::RenderContext& ctx) -> hierro::Status {
-      ASSIGN_OR_RETURN(auto s, ctx.sampled(src));
-      ASSIGN_OR_RETURN(uint32_t d, ctx.storage(dst));
+      HIERRO_ASSIGN_OR_RETURN(auto s, ctx.sampled(src));
+      HIERRO_ASSIGN_OR_RETURN(uint32_t d, ctx.storage(dst));
       ctx.push_data(
         LifePush {
           s.image,
@@ -44,28 +44,28 @@ hierro::Status run() {
           frame == 0 ? 0u : 1u,
         }
       );
-      RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8));
+      HIERRO_RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8));
       return hierro::Ok();
     };
   };
 
   auto& even = g.add_pass("life_even").read(state_a).write(state_b);
-  RETURN_IF_ERROR(even.attach_compute_pipeline("shaders/life_test.spv"));
+  HIERRO_RETURN_IF_ERROR(even.attach_compute_pipeline("shaders/life_test.spv"));
   even.on_execute(life_step(state_a, state_b));
 
   auto& odd = g.add_pass("life_odd").read(state_b).write(state_a);
-  RETURN_IF_ERROR(odd.attach_compute_pipeline("shaders/life_test.spv"));
+  HIERRO_RETURN_IF_ERROR(odd.attach_compute_pipeline("shaders/life_test.spv"));
   odd.on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
-    RETURN_IF_ERROR(life_step(state_b, state_a)(ctx));
+    HIERRO_RETURN_IF_ERROR(life_step(state_b, state_a)(ctx));
     frame++;
     return hierro::Ok();
   });
 
   for (int i = 0; i < 3; i++) {
-    RETURN_IF_ERROR(r->render_frame());
+    HIERRO_RETURN_IF_ERROR(r->render_frame());
   }
 
-  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(state_a));
+  HIERRO_ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(state_a));
   if (px.size() != W * H * 4) {
     return hierro::Internal("readback size mismatch");
   }
@@ -95,7 +95,7 @@ hierro::Status run() {
 
 hierro::Status
 count_alive(hierro::Renderer& r, hierro::ImageId id, uint32_t w, uint32_t h, uint32_t& out) {
-  ASSIGN_OR_RETURN(auto px, r.readback<uint8_t>(id));
+  HIERRO_ASSIGN_OR_RETURN(auto px, r.readback<uint8_t>(id));
   if (px.size() != size_t(w) * h * 4) {
     return hierro::Internal("readback size mismatch");
   }
@@ -115,12 +115,12 @@ count_alive(hierro::Renderer& r, hierro::ImageId id, uint32_t w, uint32_t h, uin
 
 hierro::Status run_imported_texture() {
   constexpr uint32_t W = 8, H = 8;
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
 
   std::vector<uint8_t> pixels(W * H * 4, 255);
   hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
-  ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*r, desc));
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*r, desc));
+  HIERRO_ASSIGN_OR_RETURN(
     auto owned_texture_handle,
     r->resources().add_texture("white", std::move(texture))
   );
@@ -132,26 +132,26 @@ hierro::Status run_imported_texture() {
   auto output = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
 
   auto& pass = r->graph().add_pass("sample_imported").read(imported).write(output);
-  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/life_test.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/life_test.spv"));
   pass.on_execute([imported, output](hierro::RenderContext& ctx) -> hierro::Status {
-    ASSIGN_OR_RETURN(auto src, ctx.sampled(imported));
-    ASSIGN_OR_RETURN(uint32_t dst, ctx.storage(output));
+    HIERRO_ASSIGN_OR_RETURN(auto src, ctx.sampled(imported));
+    HIERRO_ASSIGN_OR_RETURN(uint32_t dst, ctx.storage(output));
     ctx.push_data(LifePush { src.image, dst, ctx.extent().width, ctx.extent().height, 0, 1 });
     return ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8);
   });
   auto probe = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
   auto& read_pass = r->graph().add_pass("read_output").read(output).write(probe);
-  RETURN_IF_ERROR(read_pass.attach_compute_pipeline("shaders/life_test.spv"));
+  HIERRO_RETURN_IF_ERROR(read_pass.attach_compute_pipeline("shaders/life_test.spv"));
   read_pass.on_execute([output, probe](hierro::RenderContext& ctx) -> hierro::Status {
-    ASSIGN_OR_RETURN(auto src, ctx.sampled(output));
-    ASSIGN_OR_RETURN(uint32_t dst, ctx.storage(probe));
+    HIERRO_ASSIGN_OR_RETURN(auto src, ctx.sampled(output));
+    HIERRO_ASSIGN_OR_RETURN(uint32_t dst, ctx.storage(probe));
     ctx.push_data(LifePush { src.image, dst, ctx.extent().width, ctx.extent().height, 0, 1 });
     return ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8);
   });
 
-  RETURN_IF_ERROR(r->render_frame());
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
   // Readback must see the earlier shader write, not just the last shader read.
-  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(output));
+  HIERRO_ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(output));
   bool correct = px.size() == size_t(W) * H * 4;
   for (uint32_t y = 0; y < H && correct; y++) {
     for (uint32_t x = 0; x < W; x++) {
@@ -165,14 +165,14 @@ hierro::Status run_imported_texture() {
     }
   }
   test::check(correct, "imported texture and write->shader-read->readback are correct");
-  RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto after_readback, r->readback<uint8_t>(output));
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto after_readback, r->readback<uint8_t>(output));
   test::check(after_readback == px, "render after readback keeps the expected image contents");
   std::fill(pixels.begin(), pixels.end(), 0);
   std::array uploads { hierro::TextureUpload { owned_texture, pixels.data() } };
-  RETURN_IF_ERROR(r->upload_textures(uploads));
-  RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto updated, r->readback<uint8_t>(output));
+  HIERRO_RETURN_IF_ERROR(r->upload_textures(uploads));
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto updated, r->readback<uint8_t>(output));
   bool black = updated.size() == size_t(W) * H * 4;
   for (size_t i = 0; black && i < updated.size(); i += 4) {
     black = updated[i] == 0 && updated[i + 1] == 0 && updated[i + 2] == 0 && updated[i + 3] == 255;
@@ -183,7 +183,7 @@ hierro::Status run_imported_texture() {
 
 hierro::Status run_procedural_checker_texture() {
   constexpr uint32_t W = 8, H = 8;
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
 
   std::vector<uint8_t> pixels(size_t(W) * H * 4);
   for (uint32_t y = 0; y < H; ++y) {
@@ -199,8 +199,8 @@ hierro::Status run_procedural_checker_texture() {
   }
 
   hierro::TextureDesc desc { W, H, hierro::Format::eR8G8B8A8Unorm, pixels.data() };
-  ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*r, desc));
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(auto texture, hierro::Texture::create(*r, desc));
+  HIERRO_ASSIGN_OR_RETURN(
     auto owned_texture_handle,
     r->resources().add_texture("checker", std::move(texture))
   );
@@ -211,18 +211,18 @@ hierro::Status run_procedural_checker_texture() {
   auto imported = r->graph().add_texture("checker", *owned_texture);
   auto output = r->graph().add_storage_target(hierro::Format::eR8G8B8A8Unorm);
   auto& pass = r->graph().add_pass("read_imported_checker").read(imported).write(output);
-  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/mip_read.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/mip_read.spv"));
   pass.on_execute([imported, output](hierro::RenderContext& ctx) -> hierro::Status {
-    ASSIGN_OR_RETURN(auto sampled, ctx.sampled(imported));
-    ASSIGN_OR_RETURN(auto storage, ctx.storage(output));
+    HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(imported));
+    HIERRO_ASSIGN_OR_RETURN(auto storage, ctx.storage(output));
     struct Push {
       uint32_t src, dst, width, height;
     };
     ctx.push_data(Push { sampled.image, storage, ctx.extent().width, ctx.extent().height });
     return ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8);
   });
-  RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(output));
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto px, r->readback<uint8_t>(output));
   bool matches = px.size() == pixels.size();
   for (size_t i = 0; matches && i < px.size(); ++i) {
     matches = px[i] == pixels[i];
@@ -234,7 +234,7 @@ hierro::Status run_procedural_checker_texture() {
 hierro::Status run_soup() {
   constexpr uint32_t W = 32, H = 32;
 
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
   hierro::RenderGraph& g = r->graph();
 
   auto state_a = g.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
@@ -243,8 +243,8 @@ hierro::Status run_soup() {
   int frame = 0;
   auto life_step = [&](hierro::ImageId src, hierro::ImageId dst) {
     return [src, dst, &frame](hierro::RenderContext& ctx) -> hierro::Status {
-      ASSIGN_OR_RETURN(auto s2, ctx.sampled(src));
-      ASSIGN_OR_RETURN(uint32_t d2, ctx.storage(dst));
+      HIERRO_ASSIGN_OR_RETURN(auto s2, ctx.sampled(src));
+      HIERRO_ASSIGN_OR_RETURN(uint32_t d2, ctx.storage(dst));
       ctx.push_data(
         LifePush {
           s2.image,
@@ -255,32 +255,32 @@ hierro::Status run_soup() {
           frame == 0 ? 0u : 1u,
         }
       );
-      RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8));
+      HIERRO_RETURN_IF_ERROR(ctx.dispatch_2d(ctx.extent().width, ctx.extent().height, 8, 8));
       return hierro::Ok();
     };
   };
 
   auto& even = g.add_pass("soup_even").read(state_a).write(state_b);
-  RETURN_IF_ERROR(even.attach_compute_pipeline("shaders/life_test.spv"));
+  HIERRO_RETURN_IF_ERROR(even.attach_compute_pipeline("shaders/life_test.spv"));
   even.on_execute(life_step(state_a, state_b));
 
   auto& odd = g.add_pass("soup_odd").read(state_b).write(state_a);
-  RETURN_IF_ERROR(odd.attach_compute_pipeline("shaders/life_test.spv"));
+  HIERRO_RETURN_IF_ERROR(odd.attach_compute_pipeline("shaders/life_test.spv"));
   odd.on_execute([&](hierro::RenderContext& ctx) -> hierro::Status {
-    RETURN_IF_ERROR(life_step(state_b, state_a)(ctx));
+    HIERRO_RETURN_IF_ERROR(life_step(state_b, state_a)(ctx));
     frame++;
     return hierro::Ok();
   });
 
-  RETURN_IF_ERROR(r->render_frame()); // frame 0: seed soup
+  HIERRO_RETURN_IF_ERROR(r->render_frame()); // frame 0: seed soup
   uint32_t gen0 = 0;
-  RETURN_IF_ERROR(count_alive(*r, state_a, W, H, gen0));
+  HIERRO_RETURN_IF_ERROR(count_alive(*r, state_a, W, H, gen0));
   test::check(gen0 > 0 && gen0 < W * H, "soup seeded nontrivially");
 
-  RETURN_IF_ERROR(r->render_frame());
-  RETURN_IF_ERROR(r->render_frame()); // +4 generations
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_RETURN_IF_ERROR(r->render_frame()); // +4 generations
   uint32_t gen4 = 0;
-  RETURN_IF_ERROR(count_alive(*r, state_a, W, H, gen4));
+  HIERRO_RETURN_IF_ERROR(count_alive(*r, state_a, W, H, gen4));
   test::check(gen4 > 0 && gen4 < W * H, "soup stays alive and bounded");
   test::check(gen4 != gen0, "soup population evolves");
   return hierro::Ok();
@@ -289,9 +289,9 @@ hierro::Status run_soup() {
 } // namespace
 
 int suite_life() {
-  EXIT_IF_ERROR(run());
-  EXIT_IF_ERROR(run_imported_texture());
-  EXIT_IF_ERROR(run_procedural_checker_texture());
-  EXIT_IF_ERROR(run_soup());
+  HIERRO_EXIT_IF_ERROR(run());
+  HIERRO_EXIT_IF_ERROR(run_imported_texture());
+  HIERRO_EXIT_IF_ERROR(run_procedural_checker_texture());
+  HIERRO_EXIT_IF_ERROR(run_soup());
   return 0;
 }

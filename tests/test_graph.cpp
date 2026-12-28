@@ -15,7 +15,7 @@ struct FillImagePush {
 };
 
 hierro::Status run() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto other = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -33,13 +33,13 @@ hierro::Status run() {
   graph.add_pass("consume").read(color).write(result).on_execute(record("consume"));
   first.after(independent);
 
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "independent", "first", "overwrite", "consume" }),
     "topological order respects explicit edges and RAW/WAW hazards"
   );
   order.clear();
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "independent", "first", "overwrite", "consume" }),
     "schedule is stable across frames"
@@ -47,7 +47,7 @@ hierro::Status run() {
 
   auto& tail = graph.add_pass("tail").on_execute(record("tail"));
   order.clear();
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "independent", "first", "overwrite", "consume", "tail" }),
     "adding a pass after the first frame rebuilds the schedule"
@@ -55,7 +55,7 @@ hierro::Status run() {
 
   independent.after(tail);
   order.clear();
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "tail", "independent", "first", "overwrite", "consume" }),
     "adding a non-cyclic dependency rebuilds and reorders the schedule"
@@ -81,7 +81,7 @@ hierro::Status run() {
     );
   }
 
-  ASSIGN_OR_RETURN(auto second, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto second, hierro::Renderer::init_headless({ 8, 8 }));
   auto& reordered = second->graph();
   auto source = reordered.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto output = reordered.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -89,7 +89,7 @@ hierro::Status run() {
     reordered.add_pass("reader").read(source).write(output).on_execute(record("reader"));
   auto& writer = reordered.add_pass("writer").write(source).on_execute(record("writer"));
   reader.after(writer);
-  RETURN_IF_ERROR(second->render_frame());
+  HIERRO_RETURN_IF_ERROR(second->render_frame());
   test::check(
     order == std::vector<std::string>({ "writer", "reader" }),
     "explicit producer may follow its consumer in declaration order"
@@ -106,7 +106,7 @@ hierro::Status run() {
 }
 
 hierro::Status run_debug_images() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   const auto zeta = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   const auto alpha = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -131,7 +131,7 @@ hierro::Status run_debug_images() {
   );
   const hierro::RenderGraph& const_graph = graph;
   test::check(const_graph.pass(id) == &pass, "const RenderGraph resolves a PassId");
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   const auto infos = graph.pass_infos();
   const auto found = std::find_if(infos.begin(), infos.end(), [id](const auto& info) {
     return info.id == id;
@@ -141,39 +141,39 @@ hierro::Status run_debug_images() {
 }
 
 hierro::Status run_storage_target_scaled() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto storage = graph.add_storage_target_scaled(hierro::Format::eR8G8B8A8Unorm, 16);
   auto& pass = graph.add_pass("storage_scaled");
   pass.write(storage);
-  RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill_image.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline("shaders/fill_image.spv"));
   pass.on_execute([storage](hierro::RenderContext& ctx) -> hierro::Status {
-    ASSIGN_OR_RETURN(auto output, ctx.storage(storage));
+    HIERRO_ASSIGN_OR_RETURN(auto output, ctx.storage(storage));
     const auto extent = ctx.extent();
     ctx.push_data(FillImagePush { output, 0, extent.width, extent.height });
     return ctx.dispatch_2d(extent.width, extent.height, 8, 8);
   });
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(storage));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(storage));
   test::check(
     pixels.size() == size_t(1) * 1 * 4,
     "add_storage_target_scaled clamps a tiny target to at least 1x1"
   );
 
-  ASSIGN_OR_RETURN(auto larger, hierro::Renderer::init_headless({ 64, 48 }));
+  HIERRO_ASSIGN_OR_RETURN(auto larger, hierro::Renderer::init_headless({ 64, 48 }));
   auto& larger_graph = larger->graph();
   auto larger_storage = larger_graph.add_storage_target_scaled(hierro::Format::eR8G8B8A8Unorm, 2);
   auto& larger_pass = larger_graph.add_pass("storage_scaled_large");
   larger_pass.write(larger_storage);
-  RETURN_IF_ERROR(larger_pass.attach_compute_pipeline("shaders/fill_image.spv"));
+  HIERRO_RETURN_IF_ERROR(larger_pass.attach_compute_pipeline("shaders/fill_image.spv"));
   larger_pass.on_execute([larger_storage](hierro::RenderContext& ctx) -> hierro::Status {
-    ASSIGN_OR_RETURN(auto output, ctx.storage(larger_storage));
+    HIERRO_ASSIGN_OR_RETURN(auto output, ctx.storage(larger_storage));
     const auto extent = ctx.extent();
     ctx.push_data(FillImagePush { output, 0, extent.width, extent.height });
     return ctx.dispatch_2d(extent.width, extent.height, 8, 8);
   });
-  RETURN_IF_ERROR(larger->render_frame());
-  ASSIGN_OR_RETURN(auto larger_pixels, larger->readback<uint8_t>(larger_storage));
+  HIERRO_RETURN_IF_ERROR(larger->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto larger_pixels, larger->readback<uint8_t>(larger_storage));
   test::check(
     larger_pixels.size() == size_t(32) * 24 * 4,
     "add_storage_target_scaled divides the target extent by the divisor"
@@ -182,7 +182,7 @@ hierro::Status run_storage_target_scaled() {
 }
 
 hierro::Status run_copy_pass() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   const auto source = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   const auto destination = graph.add_storage_target(hierro::Format::eR8G8B8A8Unorm);
@@ -191,9 +191,9 @@ hierro::Status run_copy_pass() {
       hierro::ColorAttachment { source, hierro::LoadOp::eClear, { 1.f, 0.25f, 0.f, 1.f } }
     );
   graph.add_copy_pass("hardware_copy", source, destination);
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto source_pixels, renderer->readback<uint8_t>(source));
-  ASSIGN_OR_RETURN(auto destination_pixels, renderer->readback<uint8_t>(destination));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto source_pixels, renderer->readback<uint8_t>(source));
+  HIERRO_ASSIGN_OR_RETURN(auto destination_pixels, renderer->readback<uint8_t>(destination));
   test::check(
     source_pixels.size() >= 4 && source_pixels[0] > 200 && source_pixels[1] < 100,
     "copy source color target is initialized"
@@ -206,7 +206,7 @@ hierro::Status run_copy_pass() {
 }
 
 hierro::Status run_multiple_depth_targets() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto depth0 = graph.add_depth_target();
   auto depth1 = graph.add_depth_target();
@@ -220,7 +220,7 @@ hierro::Status run_multiple_depth_targets() {
 }
 
 hierro::Status run_attachment_load_ops() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto cleared = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto loaded = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -234,9 +234,9 @@ hierro::Status run_attachment_load_ops() {
     )
     .write_color(hierro::ColorAttachment { loaded, hierro::LoadOp::eLoad, { 0.f, 0.f, 0.f, 1.f } });
 
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto clear_pixels, renderer->readback<uint8_t>(cleared));
-  ASSIGN_OR_RETURN(auto load_pixels, renderer->readback<uint8_t>(loaded));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto clear_pixels, renderer->readback<uint8_t>(cleared));
+  HIERRO_ASSIGN_OR_RETURN(auto load_pixels, renderer->readback<uint8_t>(loaded));
 
   bool clear_ok = clear_pixels.size() == 8 * 8 * 4;
   for (size_t i = 0; clear_ok && i < clear_pixels.size(); i += 4) {
@@ -254,7 +254,7 @@ hierro::Status run_attachment_load_ops() {
 }
 
 hierro::Status run_fixed_depth_extent() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 64, 64 });
   auto depth = graph.add_depth_target(hierro::Format::eD32Sfloat, { 64, 64 });
@@ -262,13 +262,13 @@ hierro::Status run_fixed_depth_extent() {
     .write_color(hierro::ColorAttachment { color, hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } })
     .write_depth(hierro::DepthAttachment { depth, hierro::LoadOp::eClear, 0.5f, 0 });
 
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto first, renderer->readback<uint8_t>(color));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto first, renderer->readback<uint8_t>(color));
   test::check(first.size() == 64 * 64 * 4, "fixed targets render at their requested extent");
 
-  RETURN_IF_ERROR(renderer->resize_headless({ 32, 32 }));
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto second, renderer->readback<uint8_t>(color));
+  HIERRO_RETURN_IF_ERROR(renderer->resize_headless({ 32, 32 }));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto second, renderer->readback<uint8_t>(color));
   test::check(
     second.size() == 64 * 64 * 4,
     "fixed-size depth target keeps its extent across headless resize"
@@ -277,7 +277,7 @@ hierro::Status run_fixed_depth_extent() {
 }
 
 hierro::Status run_culling_keeps_load_producer() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto overlay = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -299,7 +299,7 @@ hierro::Status run_culling_keeps_load_producer() {
     .on_execute(record("overlay"));
   graph.export_image(output);
 
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "underlay", "overlay" }),
     "dead culling keeps the producer of an eLoad attachment"
@@ -308,7 +308,7 @@ hierro::Status run_culling_keeps_load_producer() {
 }
 
 hierro::Status run_dead_pass_culling() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto exported = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto unexported = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -324,7 +324,7 @@ hierro::Status run_dead_pass_culling() {
   test::check(dead.enabled(), "passes are enabled by default");
   graph.export_image(exported);
 
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "used" }),
     "dead passes without a root path are culled"
@@ -358,7 +358,7 @@ hierro::Status run_dead_pass_culling() {
   used.set_enabled(false);
   test::check(!used.enabled(), "set_enabled(false) is observable");
   order.clear();
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "dead" }),
     "disabled exported writer is skipped and no longer roots culling"
@@ -367,7 +367,7 @@ hierro::Status run_dead_pass_culling() {
 }
 
 hierro::Status run_access_invalidation(bool add_write) {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto target = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   std::vector<std::string> order;
@@ -388,7 +388,7 @@ hierro::Status run_access_invalidation(bool add_write) {
     middle.write(target);
   }
 
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "seed", "middle", "late", "early" }),
     "initial access schedule is cached"
@@ -400,7 +400,7 @@ hierro::Status run_access_invalidation(bool add_write) {
     early.read(target);
   }
   order.clear();
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   const auto expected = std::vector<std::string>({ "seed", "late", "early", "middle" });
   test::check(
     order == expected,
@@ -408,13 +408,13 @@ hierro::Status run_access_invalidation(bool add_write) {
               : "read() after the first frame rebuilds the schedule"
   );
   order.clear();
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(order == expected, "rebuilt access schedule remains stable");
   return hierro::Ok();
 }
 
 hierro::Status run_named_blackboard() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto fixed = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 24, 16 });
   auto dynamic = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -455,7 +455,7 @@ hierro::Status run_named_blackboard() {
 }
 
 hierro::Status run_scaled_targets() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 64, 64 }));
   auto& graph = renderer->graph();
   auto half = graph.add_color_target_scaled(hierro::Format::eR8G8B8A8Unorm, 2);
   auto eighth = graph.add_color_target_scaled(hierro::Format::eR8G8B8A8Unorm, 8);
@@ -466,9 +466,9 @@ hierro::Status run_scaled_targets() {
       hierro::ColorAttachment { eighth, hierro::LoadOp::eClear, { 0.f, 1.f, 0.f, 1.f } }
     );
 
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto half_readback, renderer->readback_image(half));
-  ASSIGN_OR_RETURN(auto eighth_readback, renderer->readback_image(eighth));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto half_readback, renderer->readback_image(half));
+  HIERRO_ASSIGN_OR_RETURN(auto eighth_readback, renderer->readback_image(eighth));
   test::check(
     half_readback.width == 32 && half_readback.height == 32,
     "scaled target divides the dynamic extent"
@@ -478,9 +478,9 @@ hierro::Status run_scaled_targets() {
     "scaled target supports larger divisors"
   );
 
-  RETURN_IF_ERROR(renderer->resize_headless({ 8, 8 }));
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto min_readback, renderer->readback_image(eighth));
+  HIERRO_RETURN_IF_ERROR(renderer->resize_headless({ 8, 8 }));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto min_readback, renderer->readback_image(eighth));
   test::check(
     min_readback.width == 1 && min_readback.height == 1,
     "scaled targets clamp to at least one pixel"
@@ -489,7 +489,7 @@ hierro::Status run_scaled_targets() {
 }
 
 hierro::Status run_msaa_target_and_resolve() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 32, 32 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 32, 32 }));
   auto& graph = renderer->graph();
   const auto requested = hierro::SampleCount::e4;
   auto msaa = graph.add_color_target(hierro::Format::eR16G16B16A16F, requested);
@@ -516,7 +516,7 @@ hierro::Status run_msaa_target_and_resolve() {
     observed_samples = ctx.target_samples();
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     observed_samples == actual,
     "RenderContext::target_samples reports the primary attachment sample count"
@@ -525,13 +525,13 @@ hierro::Status run_msaa_target_and_resolve() {
 }
 
 hierro::Status run_auxiliary_pipeline() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto& pass = graph.add_pass("pipeline_variants").write(color);
-  RETURN_IF_ERROR(pass.attach_pipeline("shaders/geometry.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/geometry.spv"));
   auto* original = pass.pipeline;
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto* alternate,
     pass.create_pipeline(
       "shaders/geometry.spv",
@@ -544,7 +544,7 @@ hierro::Status run_auxiliary_pipeline() {
 }
 
 hierro::Status run_dynamic_read() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   auto source = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -559,7 +559,7 @@ hierro::Status run_dynamic_read() {
   graph.add_pass("preview_writer").write(source).on_execute(record("writer"));
   auto& reader = graph.add_pass("preview_reader").write(output).on_execute(record("reader"));
 
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "reader" }),
     "unused preview source is culled before a dynamic read is requested"
@@ -567,7 +567,7 @@ hierro::Status run_dynamic_read() {
 
   order.clear();
   reader.set_dynamic_read(source);
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "writer", "reader" }),
     "dynamic read keeps its producer and invalidates the schedule"
@@ -575,7 +575,7 @@ hierro::Status run_dynamic_read() {
 
   order.clear();
   reader.set_dynamic_read(hierro::ImageId{});
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "reader" }),
     "clearing a dynamic read removes the dependency again"
@@ -584,7 +584,7 @@ hierro::Status run_dynamic_read() {
 }
 
 hierro::Status run_resource_cycle_diagnostics() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   const auto ab = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   const auto ac = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
@@ -623,7 +623,7 @@ hierro::Status run_resource_cycle_diagnostics() {
 }
 
 hierro::Status run_phase_ordering() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   const auto target = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   graph.export_image(target);
@@ -641,7 +641,7 @@ hierro::Status run_phase_ordering() {
   auto& low = graph.add_pass("phase_400").write(target).on_execute(record("400"));
   low.set_phase(400);
 
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "400", "900" }),
     "phase ordering schedules ascending phases despite reverse registration order"
@@ -650,7 +650,7 @@ hierro::Status run_phase_ordering() {
 }
 
 hierro::Status run_phase_explicit_ordering() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   const auto target = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   graph.export_image(target);
@@ -668,7 +668,7 @@ hierro::Status run_phase_explicit_ordering() {
   low.set_phase(400);
   low.after(high);
 
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     order == std::vector<std::string>({ "900", "400" }),
     "explicit .after ordering wins over ascending phases"
@@ -679,7 +679,7 @@ hierro::Status run_phase_explicit_ordering() {
 hierro::Status run_transient_aliasing() {
   constexpr uint32_t W = 16;
   constexpr uint32_t H = 16;
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
   auto& graph = renderer->graph();
   const auto target_a = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
   const auto helper_x = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
@@ -702,8 +702,8 @@ hierro::Status run_transient_aliasing() {
     .on_execute(noop);
   graph.add_copy_pass("alias_copy_b_c", target_b, output);
 
-  RETURN_IF_ERROR(renderer->render_frame());
-  ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(output));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(output));
   bool blue = pixels.size() == size_t(W) * H * 4;
   for (size_t i = 0; blue && i < pixels.size(); i += 4) {
     blue = pixels[i] == 0 && pixels[i + 1] == 0 && pixels[i + 2] == 255
@@ -723,7 +723,7 @@ hierro::Status run_transient_aliasing() {
 }
 
 hierro::Status run_preserve_not_aliased() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   const auto history = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
   const auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
@@ -744,7 +744,7 @@ hierro::Status run_preserve_not_aliased() {
     )
     .on_execute(noop);
 
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     graph.aliased_image_count() == 0,
     "preserve and cross-frame feedback targets are never aliased"
@@ -753,7 +753,7 @@ hierro::Status run_preserve_not_aliased() {
 }
 
 hierro::Status run_frame_plan_cache() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
   auto& graph = renderer->graph();
   const auto source = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
   const auto preview = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { 8, 8 });
@@ -780,12 +780,12 @@ hierro::Status run_frame_plan_cache() {
                    );
   reader.on_execute(noop);
 
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     graph.plan_compile_count() == 1 && !graph.last_frame_used_cached_plan(),
     "first frame compiles the startup FramePlan"
   );
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     graph.plan_compile_count() == 2 && !graph.last_frame_used_cached_plan(),
     "layout-settled warm-up frame recompiles the FramePlan"
@@ -793,7 +793,7 @@ hierro::Status run_frame_plan_cache() {
   const uint64_t steady_compiles = graph.plan_compile_count();
   bool steady_hits = true;
   for (int frame = 0; frame < 3; ++frame) {
-    RETURN_IF_ERROR(renderer->render_frame());
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
     steady_hits = steady_hits && graph.last_frame_used_cached_plan()
       && graph.plan_compile_count() == steady_compiles;
   }
@@ -801,15 +801,15 @@ hierro::Status run_frame_plan_cache() {
 
   const uint64_t before_dynamic = graph.plan_compile_count();
   reader.set_dynamic_read(preview);
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     !graph.last_frame_used_cached_plan() && graph.plan_compile_count() == before_dynamic + 1,
     "set_dynamic_read invalidates the FramePlan cache"
   );
 
   const uint64_t before_resize = graph.plan_compile_count();
-  RETURN_IF_ERROR(renderer->resize_headless({ 16, 16 }));
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->resize_headless({ 16, 16 }));
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     !graph.last_frame_used_cached_plan() && graph.plan_compile_count() == before_resize + 1,
     "headless resize invalidates the FramePlan cache"
@@ -822,7 +822,7 @@ hierro::Status run_frame_plan_cache() {
       hierro::ColorAttachment { added, hierro::LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } }
     )
     .on_execute(noop);
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   test::check(
     !graph.last_frame_used_cached_plan() && graph.plan_compile_count() == before_add + 1,
     "adding a target and pass invalidates the FramePlan cache"
@@ -833,7 +833,7 @@ hierro::Status run_frame_plan_cache() {
 hierro::Status run_pass_toggle_across_frames() {
   constexpr uint32_t W = 16;
   constexpr uint32_t H = 16;
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ W, H }));
   auto& graph = renderer->graph();
   const auto scratch = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
   const auto output = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm, { W, H });
@@ -852,7 +852,7 @@ hierro::Status run_pass_toggle_across_frames() {
                         );
   output_pass.on_execute(noop);
   const auto check_red = [&]() -> hierro::Status {
-    ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(output));
+    HIERRO_ASSIGN_OR_RETURN(auto pixels, renderer->readback<uint8_t>(output));
     bool red = pixels.size() == size_t(W) * H * 4;
     for (size_t i = 0; red && i < pixels.size(); i += 4) {
       red = pixels[i] == 255 && pixels[i + 1] == 0 && pixels[i + 2] == 0
@@ -862,13 +862,13 @@ hierro::Status run_pass_toggle_across_frames() {
     return hierro::Ok();
   };
 
-  RETURN_IF_ERROR(renderer->render_frame());
-  RETURN_IF_ERROR(check_red());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(check_red());
   output_pass.set_enabled(false);
-  RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   output_pass.set_enabled(true);
-  RETURN_IF_ERROR(renderer->render_frame());
-  RETURN_IF_ERROR(check_red());
+  HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+  HIERRO_RETURN_IF_ERROR(check_red());
   return hierro::Ok();
 }
 
@@ -1299,31 +1299,31 @@ hierro::Status run_render_extent() {
 } // namespace
 
 int suite_graph() {
-  EXIT_IF_ERROR(run_auxiliary_pipeline());
-  EXIT_IF_ERROR(run());
-  EXIT_IF_ERROR(run_debug_images());
-  EXIT_IF_ERROR(run_storage_target_scaled());
-  EXIT_IF_ERROR(run_copy_pass());
-  EXIT_IF_ERROR(run_named_blackboard());
-  EXIT_IF_ERROR(run_scaled_targets());
-  EXIT_IF_ERROR(run_msaa_target_and_resolve());
-  EXIT_IF_ERROR(run_access_invalidation(false));
-  EXIT_IF_ERROR(run_access_invalidation(true));
-  EXIT_IF_ERROR(run_multiple_depth_targets());
-  EXIT_IF_ERROR(run_attachment_load_ops());
-  EXIT_IF_ERROR(run_fixed_depth_extent());
-  EXIT_IF_ERROR(run_culling_keeps_load_producer());
-  EXIT_IF_ERROR(run_dead_pass_culling());
-  EXIT_IF_ERROR(run_dynamic_read());
-  EXIT_IF_ERROR(run_resource_cycle_diagnostics());
-  EXIT_IF_ERROR(run_phase_ordering());
-  EXIT_IF_ERROR(run_phase_explicit_ordering());
+  HIERRO_EXIT_IF_ERROR(run_auxiliary_pipeline());
+  HIERRO_EXIT_IF_ERROR(run());
+  HIERRO_EXIT_IF_ERROR(run_debug_images());
+  HIERRO_EXIT_IF_ERROR(run_storage_target_scaled());
+  HIERRO_EXIT_IF_ERROR(run_copy_pass());
+  HIERRO_EXIT_IF_ERROR(run_named_blackboard());
+  HIERRO_EXIT_IF_ERROR(run_scaled_targets());
+  HIERRO_EXIT_IF_ERROR(run_msaa_target_and_resolve());
+  HIERRO_EXIT_IF_ERROR(run_access_invalidation(false));
+  HIERRO_EXIT_IF_ERROR(run_access_invalidation(true));
+  HIERRO_EXIT_IF_ERROR(run_multiple_depth_targets());
+  HIERRO_EXIT_IF_ERROR(run_attachment_load_ops());
+  HIERRO_EXIT_IF_ERROR(run_fixed_depth_extent());
+  HIERRO_EXIT_IF_ERROR(run_culling_keeps_load_producer());
+  HIERRO_EXIT_IF_ERROR(run_dead_pass_culling());
+  HIERRO_EXIT_IF_ERROR(run_dynamic_read());
+  HIERRO_EXIT_IF_ERROR(run_resource_cycle_diagnostics());
+  HIERRO_EXIT_IF_ERROR(run_phase_ordering());
+  HIERRO_EXIT_IF_ERROR(run_phase_explicit_ordering());
   HIERRO_EXIT_IF_ERROR(run_render_extent());
   HIERRO_EXIT_IF_ERROR(run_barrier_plan_precision());
   HIERRO_EXIT_IF_ERROR(run_alias_plan_edge_cases());
-  EXIT_IF_ERROR(run_transient_aliasing());
-  EXIT_IF_ERROR(run_preserve_not_aliased());
-  EXIT_IF_ERROR(run_frame_plan_cache());
-  EXIT_IF_ERROR(run_pass_toggle_across_frames());
+  HIERRO_EXIT_IF_ERROR(run_transient_aliasing());
+  HIERRO_EXIT_IF_ERROR(run_preserve_not_aliased());
+  HIERRO_EXIT_IF_ERROR(run_frame_plan_cache());
+  HIERRO_EXIT_IF_ERROR(run_pass_toggle_across_frames());
   return 0;
 }

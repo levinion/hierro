@@ -923,7 +923,7 @@ namespace {
         font = font_assets->get(text.font_handle);
       }
       if (!font && text.font) {
-        font = const_cast<FontAtlas*>(text.font);
+        font = text.font;
       }
       if (!font && default_font) {
         font = &default_font->font;

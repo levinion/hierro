@@ -24,7 +24,7 @@ hierro::Status setup_frustum_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("frustum test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "frustum_cube"));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "frustum_cube"));
   auto& state = world.insert_resource<FrustumSceneState>();
   state.front = world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, -2.f } },
@@ -50,11 +50,11 @@ hierro::Status setup_occlusion_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("occlusion test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto plate_mesh,
     hierro::add_mesh(world, hierro::MeshData::quad(), "occlusion_plate")
   );
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto hidden_mesh,
     hierro::add_mesh(world, hierro::MeshData::cube(), "occlusion_hidden")
   );
@@ -79,7 +79,7 @@ hierro::Status setup_wall_self_occlusion_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("wall occlusion test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto wall_mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "wall_self"));
+  HIERRO_ASSIGN_OR_RETURN(auto wall_mesh, hierro::add_mesh(world, hierro::MeshData::cube(), "wall_self"));
   auto& state = world.insert_resource<WallSelfOcclusionState>();
   state.wall = world.spawn(
     hierro::Transform { .position = { 0.f, 0.f, 0.f }, .scale = { 6.f, 6.f, 0.4f } },
@@ -99,7 +99,7 @@ hierro::Status run_frustum_culling() {
   app.add_plugin<hierro::ScenePlugin>();
   app.add_plugin<hierro::FrustumCullingPlugin>();
   app.add_system(hierro::Stage::Startup, setup_frustum_scene);
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
 
   const auto& draws = app.world().resource<hierro::FrameDraws>();
   const auto& visible_draws = app.world().resource<hierro::VisibleDraws>();
@@ -136,7 +136,7 @@ hierro::Status run_occlusion_culling() {
   uint64_t last_generation = 0;
   bool monotonic = true;
   for (uint32_t frame = 0; frame < 2; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
     auto* active_render = world.try_resource<hierro::RenderDevice>();
     const uint64_t generation = active_render->get_renderer().occlusion_results().generation;
     monotonic = monotonic && generation >= last_generation;
@@ -148,7 +148,7 @@ hierro::Status run_occlusion_culling() {
     "a single occluded query frame does not hide a draw"
   );
   for (uint32_t frame = 0; frame < 2; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
     auto* active_render = world.try_resource<hierro::RenderDevice>();
     const uint64_t generation = active_render->get_renderer().occlusion_results().generation;
     monotonic = monotonic && generation >= last_generation;
@@ -177,7 +177,7 @@ hierro::Status run_occlusion_culling() {
   world.registry().get<hierro::MeshRenderer>(world.resource<OcclusionSceneState>().plate).visible =
     false;
   for (uint32_t frame = 0; frame < 4; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   const auto& recovered = world.resource<hierro::CullingStats>();
   test::check(
@@ -211,7 +211,7 @@ hierro::Status run_stale_occlusion_cleanup() {
   app.add_system(hierro::Stage::Startup, setup_occlusion_scene);
   auto& world = app.world();
   for (uint32_t frame = 0; frame < 4; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   auto& state = world.resource<OcclusionSceneState>();
   test::check(
@@ -222,7 +222,7 @@ hierro::Status run_stale_occlusion_cleanup() {
   world.registry().get<hierro::Transform>(state.camera) =
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 10.f });
   for (uint32_t frame = 0; frame < 3; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   bool hidden_candidate = false;
   const auto& away_draws = world.resource<hierro::FrameDraws>();
@@ -237,7 +237,7 @@ hierro::Status run_stale_occlusion_cleanup() {
 
   world.registry().get<hierro::Transform>(state.camera) =
     hierro::Transform::looking_at({ 0.f, 0.f, 5.f }, { 0.f, 0.f, 0.f });
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   bool hidden_visible = false;
   const auto& frame_draws = world.resource<hierro::FrameDraws>();
   const auto& frame_visible = world.resource<hierro::VisibleDraws>();
@@ -262,8 +262,8 @@ hierro::Status setup_hiz_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("Hi-Z test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(auto wall_mesh, hierro::add_mesh(world, hierro::MeshData::quad(), "hiz_wall"));
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(auto wall_mesh, hierro::add_mesh(world, hierro::MeshData::quad(), "hiz_wall"));
+  HIERRO_ASSIGN_OR_RETURN(
     auto hidden_mesh,
     hierro::add_mesh(world, hierro::MeshData::cube(), "hiz_hidden")
   );
@@ -319,7 +319,7 @@ hierro::Status run_hiz_culling_two_phase() {
   auto& world = app.world();
 
   for (uint32_t frame = 0; frame < 2; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   const auto* culling = world.try_resource<hierro::scene_internal::GpuCullingState>();
   test::check(culling && culling->active, "Hi-Z culling publishes active indirect draws");
@@ -353,9 +353,9 @@ hierro::Status run_hiz_culling_two_phase() {
   );
 
   world.registry().get<hierro::MeshRenderer>(world.resource<HiZSceneState>().wall).visible = false;
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   auto* render = world.try_resource<hierro::RenderDevice>();
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(color));
   uint32_t red_pixels = 0;
   for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
     if (
@@ -381,11 +381,11 @@ hierro::Status setup_hiz_large_projection_scene(hierro::World& world) {
   if (!render) {
     return hierro::FailedPrecondition("large Hi-Z projection test requires RenderPlugin");
   }
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto wall_mesh,
     hierro::add_mesh(world, hierro::MeshData::quad(), "hiz_large_wall")
   );
-  ASSIGN_OR_RETURN(
+  HIERRO_ASSIGN_OR_RETURN(
     auto hidden_mesh,
     hierro::add_mesh(world, hierro::MeshData::cube(), "hiz_large_hidden")
   );
@@ -441,7 +441,7 @@ hierro::Status run_hiz_large_projection_culling() {
   app.add_system(hierro::Stage::Startup, setup_hiz_large_projection_scene);
 
   for (uint32_t frame = 0; frame < 3; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   const auto* culling =
     app.world().try_resource<hierro::scene_internal::GpuCullingState>();
@@ -460,7 +460,7 @@ hierro::Status run_culling_topology() {
     app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
     app.add_plugin<hierro::ScenePlugin>();
     app.add_plugin<hierro::FrustumCullingPlugin>();
-    RETURN_IF_ERROR(app.finish());
+    HIERRO_RETURN_IF_ERROR(app.finish());
     test::check(app.has_plugin<hierro::FrustumCullingPlugin>(), "frustum-only topology builds");
   }
   {
@@ -469,7 +469,7 @@ hierro::Status run_culling_topology() {
     app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
     app.add_plugin<hierro::ScenePlugin>();
     app.add_plugin<hierro::OcclusionCullingPlugin>();
-    RETURN_IF_ERROR(app.finish());
+    HIERRO_RETURN_IF_ERROR(app.finish());
     test::check(app.has_plugin<hierro::OcclusionCullingPlugin>(), "occlusion-only topology builds");
   }
   {
@@ -480,7 +480,7 @@ hierro::Status run_culling_topology() {
     // Deliberately register the second layer before its soft dependency.
     app.add_plugin<hierro::OcclusionCullingPlugin>();
     app.add_plugin<hierro::FrustumCullingPlugin>();
-    RETURN_IF_ERROR(app.finish());
+    HIERRO_RETURN_IF_ERROR(app.finish());
     test::check(
       app.has_plugin<hierro::FrustumCullingPlugin>()
         && app.has_plugin<hierro::OcclusionCullingPlugin>(),
@@ -527,7 +527,7 @@ hierro::Status run_wall_self_occlusion() {
   auto& world = app.world();
   bool wall_always_visible = true;
   for (uint32_t frame = 0; frame < 8; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
     auto& camera_transform =
       world.registry().get<hierro::Transform>(world.resource<WallSelfOcclusionState>().camera);
     camera_transform.position.x = (frame & 1u) != 0u ? 0.0002f : -0.0002f;
@@ -611,13 +611,13 @@ hierro::Status run_bucket_count_helpers() {
 } // namespace
 
 int suite_culling() {
-  EXIT_IF_ERROR(run_frustum_culling());
-  EXIT_IF_ERROR(run_occlusion_culling());
-  EXIT_IF_ERROR(run_stale_occlusion_cleanup());
-  EXIT_IF_ERROR(run_culling_topology());
-  EXIT_IF_ERROR(run_hiz_culling_two_phase());
-  EXIT_IF_ERROR(run_hiz_large_projection_culling());
+  HIERRO_EXIT_IF_ERROR(run_frustum_culling());
+  HIERRO_EXIT_IF_ERROR(run_occlusion_culling());
+  HIERRO_EXIT_IF_ERROR(run_stale_occlusion_cleanup());
+  HIERRO_EXIT_IF_ERROR(run_culling_topology());
+  HIERRO_EXIT_IF_ERROR(run_hiz_culling_two_phase());
+  HIERRO_EXIT_IF_ERROR(run_hiz_large_projection_culling());
   HIERRO_EXIT_IF_ERROR(run_bucket_count_helpers());
-  EXIT_IF_ERROR(run_wall_self_occlusion());
+  HIERRO_EXIT_IF_ERROR(run_wall_self_occlusion());
   return 0;
 }

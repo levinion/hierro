@@ -17,7 +17,7 @@ struct GeometryPush {
 hierro::Status run() {
   constexpr uint32_t W = 32, H = 32;
 
-  ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
+  HIERRO_ASSIGN_OR_RETURN(auto r, hierro::Renderer::init_headless({ W, H }));
   const auto sphere = hierro::MeshData::sphere();
   test::check(
     sphere.vertices.size() == (32 + 1) * (16 + 1) && sphere.indices.size() == 32 * 16 * 6,
@@ -55,7 +55,7 @@ hierro::Status run() {
   hierro::BufferDesc tiny_desc;
   tiny_desc.size = 3;
   tiny_desc.usage = hierro::BufferUsage::eStorage;
-  ASSIGN_OR_RETURN(auto tiny_buffer, hierro::Buffer::create(*r, tiny_desc));
+  HIERRO_ASSIGN_OR_RETURN(auto tiny_buffer, hierro::Buffer::create(*r, tiny_desc));
   test::check(
     tiny_buffer->size() == 3 && tiny_buffer->mapped().size() == 3,
     "buffer reports logical size"
@@ -71,7 +71,7 @@ hierro::Status run() {
     { glm::vec3(-1.f, 3.f, 0.f), glm::vec3(1.f, 0.f, 0.f), glm::vec2(0.f, 1.f) },
   };
   mesh.indices = { 0, 1, 2 };
-  ASSIGN_OR_RETURN(auto geometry, r->create_geometry(std::move(mesh)));
+  HIERRO_ASSIGN_OR_RETURN(auto geometry, r->create_geometry(std::move(mesh)));
   auto address = geometry.address();
   test::check(
     address.verts != 0 && address.indices != 0 && address.index_count == 3,
@@ -91,7 +91,7 @@ hierro::Status run() {
 
   auto color = g.add_color_target(hierro::Format::eR8G8B8A8Unorm);
   auto& pass = g.add_pass("flat").write(color).clear_color(0.f, 0.f, 0.f, 1.f);
-  RETURN_IF_ERROR(pass.attach_pipeline("shaders/geometry.spv"));
+  HIERRO_RETURN_IF_ERROR(pass.attach_pipeline("shaders/geometry.spv"));
   test::check(pass.pipeline != nullptr, "attach_pipeline sets pipeline");
   pass.on_execute([address](hierro::RenderContext& ctx) -> hierro::Status {
     ctx.push_data(GeometryPush { address.verts, address.indices });
@@ -99,8 +99,8 @@ hierro::Status run() {
     return hierro::Ok();
   });
 
-  RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto snap, r->readback_image(color));
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto snap, r->readback_image(color));
   test::check(snap.width == W && snap.height == H, "readback extent");
   bool red = snap.pixels.size() == size_t(W) * H * 4;
   for (size_t i = 0; red && i < snap.pixels.size(); i += 4) {
@@ -113,7 +113,7 @@ hierro::Status run() {
   constexpr uint32_t fixed_height = 8;
   auto fixed = g.add_color_target(hierro::Format::eR8G8B8A8Unorm, { fixed_width, fixed_height });
   auto& fixed_pass = g.add_pass("fixed_extent").write(fixed).clear_color(0.f, 0.f, 1.f, 1.f);
-  RETURN_IF_ERROR(fixed_pass.attach_pipeline("shaders/geometry.spv"));
+  HIERRO_RETURN_IF_ERROR(fixed_pass.attach_pipeline("shaders/geometry.spv"));
   bool fixed_context_extent = false;
   fixed_pass.on_execute(
     [address, &fixed_context_extent](hierro::RenderContext& ctx) -> hierro::Status {
@@ -125,8 +125,8 @@ hierro::Status run() {
     }
   );
 
-  RETURN_IF_ERROR(r->render_frame());
-  ASSIGN_OR_RETURN(auto fixed_snap, r->readback_image(fixed));
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto fixed_snap, r->readback_image(fixed));
   test::check(
     fixed_snap.width == fixed_width && fixed_snap.height == fixed_height,
     "fixed-extent graphics pass renders at the target extent"
@@ -146,9 +146,9 @@ hierro::Status run() {
   blend_desc.shader = "shaders/geometry.spv";
   blend_desc.color_formats = { hierro::Format::eR8G8B8A8Unorm };
   blend_desc.graphics.blend = hierro::BlendMode::eNone;
-  ASSIGN_OR_RETURN(auto* blend_none, r->create_pipeline(blend_desc));
+  HIERRO_ASSIGN_OR_RETURN(auto* blend_none, r->create_pipeline(blend_desc));
   blend_desc.graphics.blend = hierro::BlendMode::eAlpha;
-  ASSIGN_OR_RETURN(auto* blend_alpha, r->create_pipeline(blend_desc));
+  HIERRO_ASSIGN_OR_RETURN(auto* blend_alpha, r->create_pipeline(blend_desc));
   test::check(
     blend_none != blend_alpha,
     "pipeline cache distinguishes different graphics pipeline states"
@@ -168,6 +168,6 @@ hierro::Status run() {
 } // namespace
 
 int suite_graphics() {
-  EXIT_IF_ERROR(run());
+  HIERRO_EXIT_IF_ERROR(run());
   return 0;
 }

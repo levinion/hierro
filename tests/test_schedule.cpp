@@ -57,7 +57,7 @@ hierro::Status run_world_access() {
         return hierro::Ok();
       }
     );
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(world.resource<float>() == 9.f, "world mutations update resources");
   test::check(world.resource<int>() == 13, "Commands are flushed at stage end");
   test::check(
@@ -114,7 +114,7 @@ hierro::Status run_set_topology_and_cycle() {
     .in_set<SetB>()
     .named("b");
   hierro::World world;
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(order == std::vector<std::string>({ "b", "a" }), "SystemSet after topology");
 
   hierro::Schedule cycle;
@@ -147,7 +147,7 @@ hierro::Status run_typed_system_ordering() {
         .named("first");
     first.before(second.id());
     hierro::World world;
-    RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+    HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
     test::check(
       before_order == std::vector<std::string>({ "first", "second" }),
       "SystemId::before orders a system before another"
@@ -169,7 +169,7 @@ hierro::Status run_typed_system_ordering() {
         .named("second");
     first.after(second.id());
     hierro::World world;
-    RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+    HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
     test::check(
       after_order == std::vector<std::string>({ "second", "first" }),
       "SystemId::after orders a system after another"
@@ -195,7 +195,7 @@ hierro::Status run_typed_system_ordering() {
         );
       })
       .then([&chain_order](hierro::World&) { chain_order.push_back("c"); });
-    RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+    HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
     test::check(
       chain_order == std::vector<std::string>({ "a", "b", "c" }),
       "then chains systems and flushes Commands between them"
@@ -229,7 +229,7 @@ hierro::Status run_nested_sets() {
     .in_set<ChildSet>();
 
   hierro::World world;
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(
     order == std::vector<std::string>({ "child", "other" }),
     "nested in_set inherits parent set ordering"
@@ -238,7 +238,7 @@ hierro::Status run_nested_sets() {
 
   enabled = false;
   order.clear();
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(
     order == std::vector<std::string>({ "other" }) && child_runs == 1,
     "nested in_set inherits parent set run_if"
@@ -271,7 +271,7 @@ hierro::Status run_conditions_and_states() {
     )
     .after(skipped_system.id());
   hierro::World world;
-  RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_stage(hierro::Stage::Update, world));
   test::check(!skipped && downstream, "run_if skips a system without blocking downstream");
 
   enum class GameState { Menu, Playing };
@@ -287,8 +287,8 @@ hierro::Status run_conditions_and_states() {
     }
     return hierro::Ok();
   });
-  RETURN_IF_ERROR(app.update());
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     transitions == std::vector<std::string>({ "exit_menu", "enter_playing" }),
     "States execute OnExit then OnEnter"
@@ -299,7 +299,7 @@ hierro::Status run_conditions_and_states() {
        hierro::Stage::Update,
        [&](hierro::World&) { in_playing = true; }
   ).run_if(hierro::in_state(GameState::Playing));
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(in_playing, "in_state gates systems on the current state");
   return hierro::Ok();
 }
@@ -311,11 +311,11 @@ hierro::Status run_fixed_update() {
   hierro::Schedule schedule;
   schedule.add_system(hierro::Stage::FixedUpdate, [&steps](hierro::World&) { ++steps; });
   world.resource<hierro::Time>().delta_seconds = 0.05f;
-  RETURN_IF_ERROR(schedule.run_frame(world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_frame(world));
   test::check(steps == 3, "FixedUpdate runs floor(delta/step) steps");
   steps = 0;
   world.resource<hierro::Time>().delta_seconds = 0.5f;
-  RETURN_IF_ERROR(schedule.run_frame(world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_frame(world));
   test::check(steps == 4, "FixedUpdate respects max_steps_per_frame");
   return hierro::Ok();
 }
@@ -358,8 +358,8 @@ hierro::Status run_change_tick_pruning() {
   schedule.add_system(hierro::Stage::Update, observe_tick);
   schedule.add_system(hierro::Stage::Update, observe_tick);
 
-  RETURN_IF_ERROR(schedule.run_frame(world));
-  RETURN_IF_ERROR(schedule.run_frame(world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_frame(world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_frame(world));
   test::check(
     observed_ticks.size() == 4 && observed_ticks[0] < observed_ticks[1]
       && observed_ticks[1] < observed_ticks[2] && observed_ticks[2] < observed_ticks[3],
@@ -370,7 +370,7 @@ hierro::Status run_change_tick_pruning() {
     "recent removals survive while the frame tick window is still open"
   );
 
-  RETURN_IF_ERROR(schedule.run_frame(world));
+  HIERRO_RETURN_IF_ERROR(schedule.run_frame(world));
   test::check(
     !tracker.any_removed_since(cursor),
     "stale removed entries are pruned once frame ticks advance past them"
@@ -446,16 +446,16 @@ hierro::Status run_async() {
 } // namespace
 
 int suite_schedule() {
-  EXIT_IF_ERROR(run_world_access());
-  EXIT_IF_ERROR(run_commands_structural());
-  EXIT_IF_ERROR(run_set_topology_and_cycle());
-  EXIT_IF_ERROR(run_typed_system_ordering());
-  EXIT_IF_ERROR(run_nested_sets());
-  EXIT_IF_ERROR(run_conditions_and_states());
-  EXIT_IF_ERROR(run_fixed_update());
-  EXIT_IF_ERROR(run_change_tick_pruning());
-  EXIT_IF_ERROR(run_serial_error_propagation());
-  EXIT_IF_ERROR(run_parallel_primitives());
-  EXIT_IF_ERROR(run_async());
+  HIERRO_EXIT_IF_ERROR(run_world_access());
+  HIERRO_EXIT_IF_ERROR(run_commands_structural());
+  HIERRO_EXIT_IF_ERROR(run_set_topology_and_cycle());
+  HIERRO_EXIT_IF_ERROR(run_typed_system_ordering());
+  HIERRO_EXIT_IF_ERROR(run_nested_sets());
+  HIERRO_EXIT_IF_ERROR(run_conditions_and_states());
+  HIERRO_EXIT_IF_ERROR(run_fixed_update());
+  HIERRO_EXIT_IF_ERROR(run_change_tick_pruning());
+  HIERRO_EXIT_IF_ERROR(run_serial_error_propagation());
+  HIERRO_EXIT_IF_ERROR(run_parallel_primitives());
+  HIERRO_EXIT_IF_ERROR(run_async());
   return 0;
 }

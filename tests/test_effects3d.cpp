@@ -11,10 +11,10 @@ bool finite_vec3(glm::vec3 value) {
 }
 
 hierro::Status run_material_tint_extract() {
-  ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 16, 16 }));
   hierro::World world;
   auto& resources = renderer->resources();
-  ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(world, resources, "tint_triangle", make_triangle()));
+  HIERRO_ASSIGN_OR_RETURN(auto mesh, make_mesh_asset(world, resources, "tint_triangle", make_triangle()));
   auto& materials = world.ensure_resource<hierro::Assets<hierro::StandardMaterial>>();
   hierro::StandardMaterial base;
   base.base_color = { 0.2f, 0.4f, 0.6f, 1.f };
@@ -43,7 +43,7 @@ hierro::Status run_material_tint_extract() {
     }
   );
 
-  RETURN_IF_ERROR(hierro::extract_scene(world.registry(), resources, 1.f));
+  HIERRO_RETURN_IF_ERROR(hierro::extract_scene(world.registry(), resources, 1.f));
   const auto& draws = world.resource<hierro::FrameDraws>();
   const hierro::DrawItem* plain_draw = nullptr;
   const hierro::DrawItem* tinted_draw = nullptr;
@@ -199,7 +199,7 @@ hierro::Status run_effects_plugin_smoke() {
   const auto color = add_test_color_target(app);
   add_scene_render_plugins(app, color);
   app.add_plugin<hierro::Effects3dPlugin>();
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
 
   app.world().spawn(
     hierro::Transform::looking_at({ 0.f, 0.f, 4.f }, { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }),
@@ -225,13 +225,13 @@ hierro::Status run_effects_plugin_smoke() {
   };
   ribbons.push_ribbon(points, true);
 
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   const auto& stats = app.world().resource<hierro::Effects3dStats>();
   test::check(
     stats.active_particles == 8 && stats.ribbon_vertices == 12 && stats.particle_draws == 1,
     "Effects3dPlugin extracts particles and ribbons for one instanced draw"
   );
-  RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     app.world().resource<hierro::Effects3dStats>().ribbon_vertices == 0,
     "Effects3dPlugin retires one-frame ribbons after extraction"
@@ -242,10 +242,10 @@ hierro::Status run_effects_plugin_smoke() {
 } // namespace
 
 int suite_effects3d() {
-  EXIT_IF_ERROR(run_material_tint_extract());
-  EXIT_IF_ERROR(run_particle_queue());
-  EXIT_IF_ERROR(run_ribbon_queue());
-  EXIT_IF_ERROR(run_post_process_defaults());
-  EXIT_IF_ERROR(run_effects_plugin_smoke());
+  HIERRO_EXIT_IF_ERROR(run_material_tint_extract());
+  HIERRO_EXIT_IF_ERROR(run_particle_queue());
+  HIERRO_EXIT_IF_ERROR(run_ribbon_queue());
+  HIERRO_EXIT_IF_ERROR(run_post_process_defaults());
+  HIERRO_EXIT_IF_ERROR(run_effects_plugin_smoke());
   return 0;
 }

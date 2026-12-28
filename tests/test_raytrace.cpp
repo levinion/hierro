@@ -37,7 +37,7 @@ hierro::Status run_raytrace_software() {
     if (!render) {
       return hierro::FailedPrecondition("raytrace test requires RenderPlugin");
     }
-    ASSIGN_OR_RETURN(
+    HIERRO_ASSIGN_OR_RETURN(
       auto mesh,
       hierro::add_mesh(world, hierro::MeshData::cube(), "raytrace_test_cube")
     );
@@ -64,13 +64,13 @@ hierro::Status run_raytrace_software() {
     return hierro::Ok();
   });
   for (uint32_t frame = 0; frame < 2; ++frame) {
-    RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
   }
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   if (!render) {
     return hierro::FailedPrecondition("raytrace test lost RenderDevice");
   }
-  ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(hierro::ImageId { 1 }));
   const size_t center = (size_t(H / 2) * readback.width + W / 2) * 4;
   const int r = readback.pixels[center];
   const int g = readback.pixels[center + 1];
@@ -107,9 +107,9 @@ hierro::Status run_default_plugins_raytrace() {
   config.windowed = false;
   config.render = hierro::RenderConfig { 8, 8 };
   config.renderer = hierro::MainRendererMode::RayTrace;
-  ASSIGN_OR_RETURN(auto default_builder, hierro::test_support::build_default_plugins(config));
+  HIERRO_ASSIGN_OR_RETURN(auto default_builder, hierro::test_support::build_default_plugins(config));
   app.add_plugins(std::move(default_builder));
-  RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.finish());
   test::check(
     app.has_plugin<hierro::RayTracingScenePlugin>(),
     "DefaultPlugins expands RayTracingScenePlugin"
@@ -133,8 +133,8 @@ hierro::Status run_default_plugins_raytrace() {
 } // namespace
 
 int suite_raytrace() {
-  EXIT_IF_ERROR(run_raytrace_software());
-  EXIT_IF_ERROR(run_raytrace_renderer_conflict());
-  EXIT_IF_ERROR(run_default_plugins_raytrace());
+  HIERRO_EXIT_IF_ERROR(run_raytrace_software());
+  HIERRO_EXIT_IF_ERROR(run_raytrace_renderer_conflict());
+  HIERRO_EXIT_IF_ERROR(run_default_plugins_raytrace());
   return 0;
 }
