@@ -1,21 +1,122 @@
 #include "hierro/core/transform_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/transform.hpp"
-#include <functional>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace hierro {
 namespace {
-  struct TransformChangeState {
-    ChangeCursor transform_cursor;
-    ChangeCursor parent_cursor;
-  };
 
-  bool has_valid_parent(const entt::registry& registry, entt::entity entity) {
-    const auto* parent = registry.try_get<Parent>(entity);
-    return parent && parent->entity != entt::null && registry.valid(parent->entity);
+struct TransformChangeState {
+  ChangeCursor transform_cursor;
+  ChangeCursor parent_cursor;
+};
+
+bool has_valid_parent(const entt::registry& registry, entt::entity entity) {
+  const auto* parent = registry.try_get<Parent>(entity);
+  return parent && parent->entity != entt::null && registry.valid(parent->entity);
+}
+
+// Computes world matrices from the local Transform and Parent chain. One
+// propagator is shared across a propagation pass so each entity is evaluated
+// at most once; visiting guards malformed parent cycles.
+class TransformPropagator {
+public:
+  explicit TransformPropagator(entt::registry& registry) : registry_(registry) {}
+
+  glm::mat4 update(entt::entity entity) {
+    if (!this->registry_.valid(entity)) {
+      return glm::mat4(1.f);
+    }
+    if (this->visited_.contains(entity)) {
+      return this->registry_.get<GlobalTransform>(entity).matrix;
+    }
+    if (!this->registry_.all_of<Transform, GlobalTransform>(entity)) {
+      return glm::mat4(1.f);
+    }
+    if (this->visiting_.contains(entity)) {
+      return glm::mat4(1.f);
+    }
+
+    this->visiting_.insert(entity);
+    const glm::mat4 local = this->registry_.get<Transform>(entity).matrix();
+    glm::mat4 world = local;
+    if (const auto* parent = this->registry_.try_get<Parent>(entity)) {
+      const auto parent_entity = parent->entity;
+      if (
+        parent_entity != entt::null && this->registry_.valid(parent_entity)
+        && this->registry_.all_of<Transform, GlobalTransform>(parent_entity)
+        && !this->visiting_.contains(parent_entity)
+      ) {
+        world = this->update(parent_entity) * local;
+      }
+    }
+    this->visiting_.erase(entity);
+    this->visited_.insert(entity);
+    this->registry_.get<GlobalTransform>(entity).matrix = world;
+    return world;
   }
+
+private:
+  entt::registry& registry_;
+  std::unordered_set<entt::entity> visited_;
+  std::unordered_set<entt::entity> visiting_;
+};
+
+void update_visibility_subtree(
+  entt::registry& registry,
+  entt::entity entity,
+  bool parent_visible,
+  std::unordered_set<entt::entity>& visited
+) {
+  if (!registry.valid(entity) || !visited.insert(entity).second) {
+    return;
+  }
+  bool own_visible = true;
+  if (const auto* visibility = registry.try_get<Visibility>(entity)) {
+    own_visible = *visibility != Visibility::Hidden;
+  }
+  const bool visible = parent_visible && own_visible;
+  registry.emplace_or_replace<InheritedVisibility>(entity, InheritedVisibility { visible });
+  if (const auto* children = registry.try_get<Children>(entity)) {
+    for (const auto child : children->entities) {
+      update_visibility_subtree(registry, child, visible, visited);
+    }
+  }
+}
+
+bool inherited_visibility(
+  const entt::registry& registry,
+  entt::entity entity,
+  std::unordered_map<entt::entity, bool>& cache,
+  std::unordered_set<entt::entity>& visiting
+) {
+  if (!registry.valid(entity)) {
+    return true;
+  }
+  if (const auto found = cache.find(entity); found != cache.end()) {
+    return found->second;
+  }
+  if (!visiting.insert(entity).second) {
+    return true;
+  }
+  bool own_visible = true;
+  if (const auto* visibility = registry.try_get<Visibility>(entity)) {
+    own_visible = *visibility != Visibility::Hidden;
+  }
+  bool parent_visible = true;
+  if (
+    const auto* parent = registry.try_get<Parent>(entity);
+    parent && parent->entity != entt::null
+  ) {
+    parent_visible = inherited_visibility(registry, parent->entity, cache, visiting);
+  }
+  visiting.erase(entity);
+  const bool visible = parent_visible && own_visible;
+  cache.emplace(entity, visible);
+  return visible;
+}
 
 } // namespace
 
@@ -24,44 +125,9 @@ void update_world_transforms(entt::registry& registry) {
     registry.emplace<GlobalTransform>(entity);
   }
 
-  std::unordered_set<entt::entity> visiting;
-  std::unordered_set<entt::entity> visited;
-
-  std::function<glm::mat4(entt::entity)> update = [&](entt::entity entity) -> glm::mat4 {
-    if (!registry.valid(entity)) {
-      return glm::mat4(1.f);
-    }
-    if (visited.contains(entity)) {
-      return registry.get<GlobalTransform>(entity).matrix;
-    }
-    if (!registry.all_of<Transform, GlobalTransform>(entity)) {
-      return glm::mat4(1.f);
-    }
-    if (visiting.contains(entity)) {
-      return glm::mat4(1.f);
-    }
-
-    visiting.insert(entity);
-    const glm::mat4 local = registry.get<Transform>(entity).matrix();
-    glm::mat4 world = local;
-    if (const auto* parent = registry.try_get<Parent>(entity)) {
-      const auto parent_entity = parent->entity;
-      if (
-        parent_entity != entt::null && registry.valid(parent_entity)
-        && registry.all_of<Transform, GlobalTransform>(parent_entity)
-        && !visiting.contains(parent_entity)
-      ) {
-        world = update(parent_entity) * local;
-      }
-    }
-    visiting.erase(entity);
-    visited.insert(entity);
-    registry.get<GlobalTransform>(entity).matrix = world;
-    return world;
-  };
-
+  TransformPropagator propagator(registry);
   for (auto entity : registry.view<Transform, GlobalTransform>()) {
-    update(entity);
+    propagator.update(entity);
   }
 }
 
@@ -132,33 +198,12 @@ void update_world_transforms_incremental(World& world) {
     }
   }
 
+  TransformPropagator propagator(registry);
   for (const auto entity : closure) {
     if (!registry.valid(entity)) {
       continue;
     }
-    std::unordered_set<entt::entity> visiting;
-    std::function<glm::mat4(entt::entity)> update = [&](entt::entity current) -> glm::mat4 {
-      if (!registry.valid(current) || !registry.all_of<Transform, GlobalTransform>(current)) {
-        return glm::mat4(1.f);
-      }
-      if (visiting.contains(current)) {
-        return glm::mat4(1.f);
-      }
-      visiting.insert(current);
-      const glm::mat4 local = registry.get<Transform>(current).matrix();
-      glm::mat4 result = local;
-      if (
-        const auto* parent = registry.try_get<Parent>(current); parent
-        && parent->entity != entt::null && registry.valid(parent->entity)
-        && registry.all_of<Transform, GlobalTransform>(parent->entity)
-      ) {
-        result = update(parent->entity) * local;
-      }
-      visiting.erase(current);
-      registry.get<GlobalTransform>(current).matrix = result;
-      return result;
-    };
-    update(entity);
+    propagator.update(entity);
   }
 
   transform_changes->advance(transform_cursor);
@@ -167,28 +212,11 @@ void update_world_transforms_incremental(World& world) {
 
 void update_visibility(entt::registry& registry) {
   std::unordered_set<entt::entity> visited;
-
-  std::function<void(entt::entity, bool)> visit = [&](entt::entity entity, bool parent_visible) {
-    if (!registry.valid(entity) || !visited.insert(entity).second) {
-      return;
-    }
-    bool own_visible = true;
-    if (const auto* visibility = registry.try_get<Visibility>(entity); visibility) {
-      own_visible = *visibility != Visibility::Hidden;
-    }
-    const bool visible = parent_visible && own_visible;
-    registry.emplace_or_replace<InheritedVisibility>(entity, InheritedVisibility { visible });
-    if (const auto* children = registry.try_get<Children>(entity); children) {
-      for (const auto child : children->entities) {
-        visit(child, visible);
-      }
-    }
-  };
-
   const auto& entities = registry.storage<entt::entity>();
+
   for (const auto entity : entities) {
     if (registry.valid(entity) && !has_valid_parent(registry, entity)) {
-      visit(entity, true);
+      update_visibility_subtree(registry, entity, true, visited);
     }
   }
 
@@ -197,42 +225,23 @@ void update_visibility(entt::registry& registry) {
   // Children cache still inherit Hidden/Visible state.
   std::unordered_map<entt::entity, bool> inherited_cache;
   std::unordered_set<entt::entity> inherited_visiting;
-  std::function<bool(entt::entity)> inherited_for = [&](entt::entity entity) -> bool {
-    if (!registry.valid(entity)) {
-      return true;
-    }
-    if (const auto found = inherited_cache.find(entity); found != inherited_cache.end()) {
-      return found->second;
-    }
-    if (!inherited_visiting.insert(entity).second) {
-      return true;
-    }
-    bool own_visible = true;
-    if (const auto* visibility = registry.try_get<Visibility>(entity); visibility) {
-      own_visible = *visibility != Visibility::Hidden;
-    }
-    bool parent_visible = true;
-    if (
-      const auto* parent = registry.try_get<Parent>(entity); parent && parent->entity != entt::null
-    ) {
-      parent_visible = inherited_for(parent->entity);
-    }
-    inherited_visiting.erase(entity);
-    const bool visible = parent_visible && own_visible;
-    inherited_cache.emplace(entity, visible);
-    return visible;
-  };
   for (const auto entity : entities) {
     if (!registry.valid(entity) || visited.contains(entity)) {
       continue;
     }
     bool parent_visible = true;
     if (
-      const auto* parent = registry.try_get<Parent>(entity); parent && parent->entity != entt::null
+      const auto* parent = registry.try_get<Parent>(entity);
+      parent && parent->entity != entt::null
     ) {
-      parent_visible = inherited_for(parent->entity);
+      parent_visible = inherited_visibility(
+        registry,
+        parent->entity,
+        inherited_cache,
+        inherited_visiting
+      );
     }
-    visit(entity, parent_visible);
+    update_visibility_subtree(registry, entity, parent_visible, visited);
   }
 }
 

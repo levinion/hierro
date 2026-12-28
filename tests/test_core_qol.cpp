@@ -124,6 +124,66 @@ hierro::Status run_required_components() {
   return hierro::Ok();
 }
 
+hierro::Status run_transform_propagation() {
+  hierro::App app;
+  app.add_plugin<hierro::TransformPlugin>();
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  auto& world = app.world();
+
+  const auto root = world.spawn(hierro::Transform::from_xyz(1.f, 0.f, 0.f));
+  const auto child = world.spawn(hierro::Transform::from_xyz(2.f, 0.f, 0.f));
+  const auto grandchild = world.spawn(hierro::Transform::from_xyz(3.f, 0.f, 0.f));
+  const auto leaf = world.spawn(hierro::Transform::from_xyz(4.f, 0.f, 0.f));
+  world.set_parent(child, root);
+  world.set_parent(grandchild, child);
+  world.set_parent(leaf, grandchild);
+
+  HIERRO_RETURN_IF_ERROR(app.update());
+  const auto global_x = [&](entt::entity entity) {
+    return world.get<hierro::GlobalTransform>(entity).matrix[3].x;
+  };
+  test::check(
+    approx(global_x(root), 1.f) && approx(global_x(child), 3.f)
+      && approx(global_x(grandchild), 6.f) && approx(global_x(leaf), 10.f),
+    "incremental transform propagation composes a multi-level chain"
+  );
+
+  world.modify<hierro::Transform>(root, [](hierro::Transform& transform) {
+    transform.position = { 5.f, 0.f, 0.f };
+  });
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    approx(global_x(root), 5.f) && approx(global_x(child), 7.f)
+      && approx(global_x(grandchild), 10.f) && approx(global_x(leaf), 14.f),
+    "moving a chain root updates every descendant in one frame"
+  );
+
+  const auto cycle_a = world.spawn(hierro::Transform::from_xyz(1.f, 0.f, 0.f));
+  const auto cycle_b = world.spawn(hierro::Transform::from_xyz(2.f, 0.f, 0.f));
+  world.registry().emplace_or_replace<hierro::Parent>(
+    cycle_a,
+    hierro::Parent { cycle_b }
+  );
+  world.registry().emplace_or_replace<hierro::Parent>(
+    cycle_b,
+    hierro::Parent { cycle_a }
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    world.registry().all_of<hierro::GlobalTransform>(cycle_a)
+      && world.registry().all_of<hierro::GlobalTransform>(cycle_b),
+    "incremental transform propagation terminates on Parent cycles"
+  );
+
+  hierro::update_world_transforms(world.registry());
+  test::check(
+    world.registry().all_of<hierro::GlobalTransform>(cycle_a)
+      && world.registry().all_of<hierro::GlobalTransform>(cycle_b),
+    "full transform propagation terminates on Parent cycles"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_time_and_timer() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.25f);
@@ -961,6 +1021,7 @@ hierro::Status run_frame_stats() {
 
 int suite_core_qol() {
   EXIT_IF_ERROR(run_required_components());
+  HIERRO_EXIT_IF_ERROR(run_transform_propagation());
   HIERRO_EXIT_IF_ERROR(run_time_and_timer());
   HIERRO_EXIT_IF_ERROR(run_frame_stats());
   EXIT_IF_ERROR(run_state_scoped());
