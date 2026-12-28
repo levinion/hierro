@@ -3,10 +3,10 @@
 #include <unistd.h>
 #include <utility>
 
-namespace hierro::ipc_detail {
+namespace hierro {
 
 // Minimal move-only owner for a Unix file descriptor. Closing in the
-// destructor keeps early returns and map erasure leak-free.
+// destructor keeps early returns and container erasure leak-free.
 class UniqueFd {
 public:
   UniqueFd() = default;
@@ -58,4 +58,4 @@ private:
   int fd_ = -1;
 };
 
-} // namespace hierro::ipc_detail
+} // namespace hierro

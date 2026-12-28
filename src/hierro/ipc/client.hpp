@@ -1,8 +1,8 @@
 #pragma once
 
 #include "hierro/core/status.hpp"
+#include "hierro/core/unique_fd.hpp"
 #include "hierro/ipc/server.hpp"
-#include "hierro/ipc/unique_fd.hpp"
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -34,18 +34,18 @@ public:
   void close();
   void set_timeout(int timeout_ms);
 
-  StatusOr<Json> call(std::string_view method, const Json& params = {});
-  StatusOr<Json> read_event();
+  StatusOr<IpcJson> call(std::string_view method, const IpcJson& params = {});
+  StatusOr<IpcJson> read_event();
 
 private:
   StatusOr<std::string> read_line();
   Status send_all(std::string_view data);
 
-  ipc_detail::UniqueFd fd_;
+  UniqueFd fd_;
   int timeout_ms_ = 5000;
   uint64_t next_id_ = 1;
   std::string buffer_;
-  std::deque<Json> pending_events_;
+  std::deque<IpcJson> pending_events_;
 };
 
 } // namespace hierro

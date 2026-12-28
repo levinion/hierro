@@ -1,7 +1,7 @@
 #pragma once
 
 #include "hierro/core/status.hpp"
-#include "hierro/ipc/unique_fd.hpp"
+#include "hierro/core/unique_fd.hpp"
 #include <cstdint>
 #include <functional>
 #include <glaze/json/generic_fwd.hpp>
@@ -14,7 +14,7 @@
 
 namespace hierro {
 
-using Json = glz::generic;
+using IpcJson = glz::generic;
 
 class IpcServer;
 
@@ -24,7 +24,7 @@ class IpcReplyFn {
 public:
   IpcReplyFn() = default;
 
-  void operator()(const Json& result) const;
+  void operator()(const IpcJson& result) const;
   void error(std::string message) const;
 
 private:
@@ -39,12 +39,13 @@ private:
 };
 
 // Line-delimited JSON-RPC server on a caller-supplied Unix domain socket path.
-// Methods are either synchronous (returning a StatusOr<Json>) or asynchronous
-// (receiving an IpcReplyFn that may be called from another thread).
+// Methods are either synchronous (returning a StatusOr<IpcJson>) or
+// asynchronous (receiving an IpcReplyFn that may be called from another
+// thread).
 class IpcServer {
 public:
-  using SyncHandler = std::function<StatusOr<Json>(const Json& params)>;
-  using AsyncHandler = std::function<void(const Json& params, IpcReplyFn reply)>;
+  using SyncHandler = std::function<StatusOr<IpcJson>(const IpcJson& params)>;
+  using AsyncHandler = std::function<void(const IpcJson& params, IpcReplyFn reply)>;
   using ClientHandler = std::function<void(int fd)>;
   using WriteStateHandler = std::function<void(int fd, bool writable)>;
 
@@ -82,7 +83,7 @@ public:
     return this->active_client_id_;
   }
 
-  void publish_event(std::string_view event_name, const Json& data);
+  void publish_event(std::string_view event_name, const IpcJson& data);
 
   void set_client_open_handler(ClientHandler handler);
   void set_client_close_handler(ClientHandler handler);
@@ -92,7 +93,7 @@ private:
   friend class IpcReplyFn;
 
   struct Client {
-    ipc_detail::UniqueFd fd;
+    UniqueFd fd;
     uint64_t id = 0;
     std::string input;
     std::string output;
@@ -109,13 +110,13 @@ private:
   void close_client(int fd);
   void read_client(Client& client);
   void dispatch_line(Client& client, std::string_view line);
-  void queue_response(uint64_t client_id, uint64_t request_id, const Json& result);
+  void queue_response(uint64_t client_id, uint64_t request_id, const IpcJson& result);
   void queue_error(uint64_t client_id, uint64_t request_id, std::string message);
   bool queue_line(Client& client, std::string line);
   bool flush_client(Client& client);
   void notify_write_state(int fd, bool writable);
 
-  ipc_detail::UniqueFd listen_fd_;
+  UniqueFd listen_fd_;
   std::string path_;
   uint64_t next_client_id_ = 1;
   uint64_t active_client_id_ = 0;

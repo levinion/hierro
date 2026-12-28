@@ -1,11 +1,10 @@
 #include "hierro/ipc/client.hpp"
 
-#include "hierro/ipc/json.hpp"
-#include "hierro/ipc/socket_util.hpp"
+#include "hierro/ipc/internal/json.hpp"
+#include "hierro/ipc/internal/socket_util.hpp"
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
-#include <optional>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -14,42 +13,20 @@
 
 namespace hierro {
 
-namespace {
-
-constexpr std::size_t kMaxLineSize = 1024 * 1024;
-
-std::optional<uint64_t> json_id(const Json& value) {
-  if (value.is_number()) {
-    const auto id = value.get<double>();
-    if (id >= 0 && id <= static_cast<double>(UINT64_MAX)) {
-      return static_cast<uint64_t>(id);
-    }
-  }
-  return {};
-}
-
-} // namespace
-
 StatusOr<IpcClient> IpcClient::connect(std::string_view socket_path) {
-  if (socket_path.empty()) {
-    return InvalidArgument("IPC socket path is empty");
+  const auto parsed_address = ipc_detail::make_unix_address(socket_path);
+  if (!parsed_address) {
+    return std::unexpected(parsed_address.error());
   }
+  sockaddr_un address = *parsed_address;
 
-  sockaddr_un address {};
-  address.sun_family = AF_UNIX;
-  if (socket_path.size() >= sizeof(address.sun_path)) {
-    return InvalidArgument("IPC socket path is too long");
-  }
-  std::memcpy(address.sun_path, socket_path.data(), socket_path.size());
-  address.sun_path[socket_path.size()] = '\0';
-
-  ipc_detail::UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
+  UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
   if (!fd.valid()) {
     return IoError(
       std::string("failed to create IPC client socket: ") + std::strerror(errno)
     );
   }
-  if (!ipc_detail::set_nonblocking_cloexec(fd.get())) {
+  if (!ipc_detail::configure_socket(fd.get())) {
     return IoError(
       std::string("failed to configure IPC client socket: ") + std::strerror(errno)
     );
@@ -101,11 +78,10 @@ void IpcClient::set_timeout(int timeout_ms) {
 Status IpcClient::send_all(std::string_view data) {
   std::size_t sent = 0;
   while (sent < data.size()) {
-    const auto n = ::send(
+    const auto n = ipc_detail::send_nosigpipe(
       this->fd_.get(),
       data.data() + sent,
-      data.size() - sent,
-      MSG_NOSIGNAL
+      data.size() - sent
     );
     if (n > 0) {
       sent += static_cast<std::size_t>(n);
@@ -139,7 +115,7 @@ StatusOr<std::string> IpcClient::read_line() {
       return line;
     }
 
-    if (this->buffer_.size() > kMaxLineSize) {
+    if (this->buffer_.size() > ipc_detail::max_line_size) {
       return IoError("IPC response line too large");
     }
 
@@ -169,13 +145,13 @@ StatusOr<std::string> IpcClient::read_line() {
   }
 }
 
-StatusOr<Json> IpcClient::call(std::string_view method, const Json& params) {
+StatusOr<IpcJson> IpcClient::call(std::string_view method, const IpcJson& params) {
   if (!this->connected()) {
     return NotInitialized("IPC client is not connected");
   }
 
   const uint64_t id = this->next_id_++;
-  Json request;
+  IpcJson request;
   request["id"] = id;
   request["method"] = std::string(method);
   request["params"] = params;
@@ -195,7 +171,7 @@ StatusOr<Json> IpcClient::call(std::string_view method, const Json& params) {
       return std::unexpected(response_line.error());
     }
 
-    Json response;
+    IpcJson response;
     if (!ipc_detail::parse_generic_json(*response_line, response)) {
       return IoError("invalid JSON from IPC server");
     }
@@ -209,7 +185,7 @@ StatusOr<Json> IpcClient::call(std::string_view method, const Json& params) {
     if (!response_id) {
       return IoError("IPC response is missing id");
     }
-    const auto value = json_id(*response_id);
+    const auto value = ipc_detail::json_id(*response_id);
     if (!value || *value != id) {
       this->pending_events_.push_back(std::move(response));
       continue;
@@ -231,11 +207,11 @@ StatusOr<Json> IpcClient::call(std::string_view method, const Json& params) {
     if (const auto* result = ipc_detail::object_member(response, "result")) {
       return *result;
     }
-    return Json {};
+    return IpcJson {};
   }
 }
 
-StatusOr<Json> IpcClient::read_event() {
+StatusOr<IpcJson> IpcClient::read_event() {
   if (!this->pending_events_.empty()) {
     auto event = std::move(this->pending_events_.front());
     this->pending_events_.pop_front();
@@ -250,7 +226,7 @@ StatusOr<Json> IpcClient::read_event() {
     return std::unexpected(line.error());
   }
 
-  Json event;
+  IpcJson event;
   if (!ipc_detail::parse_generic_json(*line, event)) {
     return IoError("invalid JSON from IPC server");
   }

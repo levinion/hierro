@@ -1,12 +1,11 @@
 #include "hierro/ipc/server.hpp"
 
-#include "hierro/ipc/json.hpp"
-#include "hierro/ipc/socket_util.hpp"
+#include "hierro/ipc/internal/json.hpp"
+#include "hierro/ipc/internal/socket_util.hpp"
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
-#include <optional>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -18,37 +17,25 @@ namespace hierro {
 
 namespace {
 
-constexpr std::size_t kMaxLineSize = 1024 * 1024;
-
-std::optional<uint64_t> json_id(const Json& value) {
-  if (value.is_number()) {
-    const auto id = value.get<double>();
-    if (id >= 0 && id <= static_cast<double>(UINT64_MAX)) {
-      return static_cast<uint64_t>(id);
-    }
-  }
-  return {};
-}
-
-uint64_t request_id_value(const Json& request) {
+uint64_t request_id_value(const IpcJson& request) {
   if (const auto* id = ipc_detail::object_member(request, "id")) {
-    if (const auto value = json_id(*id)) {
+    if (const auto value = ipc_detail::json_id(*id)) {
       return *value;
     }
   }
   return 0;
 }
 
-Json ok_response(const Json& id, const Json& result) {
-  return Json {
+IpcJson ok_response(const IpcJson& id, const IpcJson& result) {
+  return IpcJson {
     { "id", id },
     { "ok", true },
     { "result", result },
   };
 }
 
-Json error_response(const Json& id, std::string_view message) {
-  return Json {
+IpcJson error_response(const IpcJson& id, std::string_view message) {
+  return IpcJson {
     { "id", id },
     { "ok", false },
     { "error", std::string(message) },
@@ -61,7 +48,7 @@ Json error_response(const Json& id, std::string_view message) {
 // dead -- EACCES, a full backlog -- counts as live so a second server can
 // never take over a running instance's socket.
 bool ipc_socket_is_live(const sockaddr_un& address) {
-  ipc_detail::UniqueFd probe(::socket(AF_UNIX, SOCK_STREAM, 0));
+  UniqueFd probe(::socket(AF_UNIX, SOCK_STREAM, 0));
   // Fail closed: without a probe socket we cannot prove the path is dead, so
   // refuse to replace it rather than risk stealing a live server's socket.
   if (!probe.valid()) {
@@ -94,17 +81,11 @@ IpcServer::~IpcServer() {
 
 Status IpcServer::listen(std::string path) {
   this->close();
-  if (path.empty()) {
-    return InvalidArgument("IPC socket path is empty");
+  const auto parsed_address = ipc_detail::make_unix_address(path);
+  if (!parsed_address) {
+    return std::unexpected(parsed_address.error());
   }
-
-  sockaddr_un address {};
-  address.sun_family = AF_UNIX;
-  if (path.size() >= sizeof(address.sun_path)) {
-    return InvalidArgument("IPC socket path is too long");
-  }
-  std::memcpy(address.sun_path, path.data(), path.size());
-  address.sun_path[path.size()] = '\0';
+  sockaddr_un address = *parsed_address;
 
   // Refuse to replace a socket that a live process still serves. An
   // unconditional unlink() would let a second server steal a running
@@ -120,13 +101,13 @@ Status IpcServer::listen(std::string path) {
     }
   }
 
-  ipc_detail::UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
+  UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
   if (!fd.valid()) {
     return IoError(
       std::string("failed to create IPC socket: ") + std::strerror(errno)
     );
   }
-  if (!ipc_detail::set_nonblocking_cloexec(fd.get())) {
+  if (!ipc_detail::configure_socket(fd.get())) {
     return IoError(
       std::string("failed to configure IPC socket: ") + std::strerror(errno)
     );
@@ -253,8 +234,8 @@ void IpcServer::accept_clients() {
       break;
     }
 
-    ipc_detail::UniqueFd accepted(fd);
-    if (!ipc_detail::set_nonblocking_cloexec(accepted.get())) {
+    UniqueFd accepted(fd);
+    if (!ipc_detail::configure_socket(accepted.get())) {
       continue;
     }
     Client client;
@@ -297,11 +278,10 @@ bool IpcServer::queue_line(Client& client, std::string line) {
 
 bool IpcServer::flush_client(Client& client) {
   while (!client.output.empty()) {
-    const auto n = ::send(
+    const auto n = ipc_detail::send_nosigpipe(
       client.fd.get(),
       client.output.data(),
-      client.output.size(),
-      MSG_NOSIGNAL
+      client.output.size()
     );
     if (n > 0) {
       client.output.erase(0, static_cast<std::size_t>(n));
@@ -324,7 +304,7 @@ bool IpcServer::flush_client(Client& client) {
 void IpcServer::queue_response(
   uint64_t client_id,
   uint64_t request_id,
-  const Json& result
+  const IpcJson& result
 ) {
   std::scoped_lock lock(this->mutex_->value);
   for (auto& [_, client] : this->clients_) {
@@ -332,7 +312,7 @@ void IpcServer::queue_response(
       continue;
     }
     auto line = ipc_detail::stringify_generic_json(
-      ok_response(Json(request_id), result)
+      ok_response(IpcJson(request_id), result)
     );
     if (!line.empty()) {
       this->queue_line(client, std::move(line));
@@ -352,7 +332,7 @@ void IpcServer::queue_error(
       continue;
     }
     auto line = ipc_detail::stringify_generic_json(
-      error_response(Json(request_id), message)
+      error_response(IpcJson(request_id), message)
     );
     if (!line.empty()) {
       this->queue_line(client, std::move(line));
@@ -362,9 +342,9 @@ void IpcServer::queue_error(
 }
 
 void IpcServer::dispatch_line(Client& client, std::string_view line) {
-  Json request;
+  IpcJson request;
   if (!ipc_detail::parse_generic_json(line, request) || !request.is_object()) {
-    const Json id(uint64_t { 0 });
+    const IpcJson id(uint64_t { 0 });
     auto response = ipc_detail::stringify_generic_json(
       error_response(id, "invalid JSON request")
     );
@@ -378,7 +358,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
   const auto* method = ipc_detail::object_member(request, "method");
   if (!method || !method->is_string()) {
     auto response = ipc_detail::stringify_generic_json(
-      error_response(Json(id), "missing method")
+      error_response(IpcJson(id), "missing method")
     );
     if (!response.empty()) {
       this->queue_line(client, std::move(response));
@@ -386,14 +366,14 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
     return;
   }
 
-  const Json* params = ipc_detail::object_member(request, "params");
-  static const Json empty_params;
+  const IpcJson* params = ipc_detail::object_member(request, "params");
+  static const IpcJson empty_params;
 
   auto method_name = method->get<std::string>();
   auto it = this->methods_.find(method_name);
   if (it == this->methods_.end()) {
     auto response = ipc_detail::stringify_generic_json(
-      error_response(Json(id), "unknown method: " + method_name)
+      error_response(IpcJson(id), "unknown method: " + method_name)
     );
     if (!response.empty()) {
       this->queue_line(client, std::move(response));
@@ -425,7 +405,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
 
   this->active_client_id_ = 0;
   auto response = ipc_detail::stringify_generic_json(
-    error_response(Json(id), "method has no handler")
+    error_response(IpcJson(id), "method has no handler")
   );
   if (!response.empty()) {
     this->queue_line(client, std::move(response));
@@ -459,7 +439,7 @@ void IpcServer::read_client(Client& client) {
     if (client.discarding) {
       const auto newline = client.input.find('\n');
       if (newline == std::string::npos) {
-        if (client.input.size() > kMaxLineSize) {
+        if (client.input.size() > ipc_detail::max_line_size) {
           client.input.clear();
         }
         break;
@@ -471,9 +451,9 @@ void IpcServer::read_client(Client& client) {
 
     const auto newline = client.input.find('\n');
     if (newline == std::string::npos) {
-      if (client.input.size() > kMaxLineSize) {
+      if (client.input.size() > ipc_detail::max_line_size) {
         auto response = ipc_detail::stringify_generic_json(
-          error_response(Json(uint64_t { 0 }), "request line too large")
+          error_response(IpcJson(uint64_t { 0 }), "request line too large")
         );
         if (!response.empty() && !this->queue_line(client, std::move(response))) {
           return;
@@ -486,9 +466,9 @@ void IpcServer::read_client(Client& client) {
 
     auto line = client.input.substr(0, newline);
     client.input.erase(0, newline + 1);
-    if (line.size() > kMaxLineSize) {
+    if (line.size() > ipc_detail::max_line_size) {
       auto response = ipc_detail::stringify_generic_json(
-        error_response(Json(uint64_t { 0 }), "request line too large")
+        error_response(IpcJson(uint64_t { 0 }), "request line too large")
       );
       if (!response.empty() && !this->queue_line(client, std::move(response))) {
         return;
@@ -579,9 +559,9 @@ void IpcServer::poll_once(int timeout_ms) {
   }
 }
 
-void IpcServer::publish_event(std::string_view event_name, const Json& data) {
+void IpcServer::publish_event(std::string_view event_name, const IpcJson& data) {
   auto line = ipc_detail::stringify_generic_json(
-    Json {
+    IpcJson {
       { "event", std::string(event_name) },
       { "data", data },
     }
@@ -608,7 +588,7 @@ void IpcServer::publish_event(std::string_view event_name, const Json& data) {
   }
 }
 
-void IpcReplyFn::operator()(const Json& result) const {
+void IpcReplyFn::operator()(const IpcJson& result) const {
   if (this->server_) {
     this->server_->queue_response(this->client_id_, this->request_id_, result);
   }

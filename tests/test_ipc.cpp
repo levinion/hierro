@@ -1,5 +1,5 @@
 #include "hierro/ipc.hpp"
-#include "hierro/ipc/unique_fd.hpp"
+#include "hierro/core/unique_fd.hpp"
 
 #include "check.hpp"
 #include "test_runner.hpp"
@@ -54,8 +54,8 @@ private:
   std::thread thread_;
 };
 
-hierro::ipc_detail::UniqueFd raw_connect(std::string_view path) {
-  hierro::ipc_detail::UniqueFd connection(::socket(AF_UNIX, SOCK_STREAM, 0));
+hierro::UniqueFd raw_connect(std::string_view path) {
+  hierro::UniqueFd connection(::socket(AF_UNIX, SOCK_STREAM, 0));
   if (!connection.valid()) {
     return connection;
   }
@@ -91,21 +91,21 @@ std::string raw_read_line(int fd, int timeout_ms) {
 }
 
 void register_base_methods(hierro::IpcServer& server) {
-  server.register_method("ping", [](const hierro::Json&) {
-    return hierro::StatusOr<hierro::Json>(hierro::Json {
+  server.register_method("ping", [](const hierro::IpcJson&) {
+    return hierro::StatusOr<hierro::IpcJson>(hierro::IpcJson {
       { "pong", true },
       { "version", "hierro-ipc-test" },
     });
   });
-  server.register_method("echo", [](const hierro::Json& params) {
-    return hierro::StatusOr<hierro::Json>(params);
+  server.register_method("echo", [](const hierro::IpcJson& params) {
+    return hierro::StatusOr<hierro::IpcJson>(params);
   });
-  server.register_method("methods", [&server](const hierro::Json&) {
-    hierro::Json::array_t names;
+  server.register_method("methods", [&server](const hierro::IpcJson&) {
+    hierro::IpcJson::array_t names;
     for (auto& name : server.methods()) {
       names.emplace_back(std::move(name));
     }
-    return hierro::StatusOr<hierro::Json>(hierro::Json(std::move(names)));
+    return hierro::StatusOr<hierro::IpcJson>(hierro::IpcJson(std::move(names)));
   });
 }
 
@@ -136,7 +136,7 @@ hierro::Status run_sync_methods() {
     "sync ping returns a structured result"
   );
 
-  const auto echo = client->call("echo", hierro::Json { { "value", 42 } });
+  const auto echo = client->call("echo", hierro::IpcJson { { "value", 42 } });
   test::check(
     echo && (*echo)["value"].get<double>() == 42.0,
     "sync echo forwards params"
@@ -147,7 +147,7 @@ hierro::Status run_sync_methods() {
   bool has_echo = false;
   bool has_methods = false;
   if (methods && methods->is_array()) {
-    for (const auto& name : methods->get<hierro::Json::array_t>()) {
+    for (const auto& name : methods->get<hierro::IpcJson::array_t>()) {
       if (!name.is_string()) {
         continue;
       }
@@ -202,7 +202,7 @@ hierro::Status run_malformed_json() {
     return hierro::Ok();
   }
   constexpr std::string_view malformed = "{not valid json}\n";
-  const auto sent = ::send(raw.get(), malformed.data(), malformed.size(), MSG_NOSIGNAL);
+  const auto sent = ::send(raw.get(), malformed.data(), malformed.size(), 0);
   test::check(
     sent == static_cast<ssize_t>(malformed.size()),
     "malformed request bytes were sent"
@@ -210,7 +210,7 @@ hierro::Status run_malformed_json() {
   const auto line = raw_read_line(raw.get(), 2000);
   raw.reset();
 
-  hierro::Json response;
+  hierro::IpcJson response;
   const bool parsed = line.empty() ? false : !glz::read_json(response, line);
   test::check(
     parsed && response.is_object() && response["ok"].is_boolean()
@@ -238,10 +238,10 @@ hierro::Status run_async_reply() {
   HIERRO_RETURN_IF_ERROR(server.listen(path));
   server.register_async_method(
     "async.echo",
-    [](const hierro::Json& params, hierro::IpcReplyFn reply) {
+    [](const hierro::IpcJson& params, hierro::IpcReplyFn reply) {
       std::thread([params, reply = std::move(reply)]() mutable {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        reply(hierro::Json { { "echo", params } });
+        reply(hierro::IpcJson { { "echo", params } });
       }).detach();
     }
   );
@@ -252,7 +252,7 @@ hierro::Status run_async_reply() {
   if (!client) {
     return std::unexpected(client.error());
   }
-  const auto result = client->call("async.echo", hierro::Json { { "value", 42 } });
+  const auto result = client->call("async.echo", hierro::IpcJson { { "value", 42 } });
   test::check(
     result && (*result)["echo"]["value"].get<double>() == 42.0,
     "async method delivers a delayed reply"
@@ -267,11 +267,11 @@ hierro::Status run_events() {
   hierro::IpcServer server;
   HIERRO_RETURN_IF_ERROR(server.listen(path));
   register_base_methods(server);
-  server.register_method("subscribe", [&server](const hierro::Json& params) {
+  server.register_method("subscribe", [&server](const hierro::IpcJson& params) {
     std::vector<std::string> events;
-    if (const auto* object = params.get_if<hierro::Json::object_t>()) {
+    if (const auto* object = params.get_if<hierro::IpcJson::object_t>()) {
       if (const auto it = object->find("events"); it != object->end()) {
-        if (const auto* list = it->second.get_if<hierro::Json::array_t>()) {
+        if (const auto* list = it->second.get_if<hierro::IpcJson::array_t>()) {
           for (const auto& event : *list) {
             if (event.is_string()) {
               events.push_back(event.get<std::string>());
@@ -281,17 +281,17 @@ hierro::Status run_events() {
       }
     }
     if (events.empty()) {
-      return hierro::StatusOr<hierro::Json>(
+      return hierro::StatusOr<hierro::IpcJson>(
         hierro::InvalidArgument("missing events")
       );
     }
     server.subscribe(server.current_client_id(), events);
-    hierro::Json::array_t subscribed;
+    hierro::IpcJson::array_t subscribed;
     for (auto& event : events) {
       subscribed.emplace_back(std::move(event));
     }
-    return hierro::StatusOr<hierro::Json>(hierro::Json {
-      { "subscribed", hierro::Json(std::move(subscribed)) },
+    return hierro::StatusOr<hierro::IpcJson>(hierro::IpcJson {
+      { "subscribed", hierro::IpcJson(std::move(subscribed)) },
     });
   });
   Driver driver(server);
@@ -309,7 +309,7 @@ hierro::Status run_events() {
 
   const auto result = subscribed->call(
     "subscribe",
-    hierro::Json { { "events", hierro::Json { "alpha" } } }
+    hierro::IpcJson { { "events", hierro::IpcJson { "alpha" } } }
   );
   test::check(result.has_value(), "client subscribes to a named event");
   test::check(
@@ -319,7 +319,7 @@ hierro::Status run_events() {
 
   const auto wildcard_result = wildcard->call(
     "subscribe",
-    hierro::Json { { "events", hierro::Json { "*" } } }
+    hierro::IpcJson { { "events", hierro::IpcJson { "*" } } }
   );
   test::check(wildcard_result.has_value(), "client subscribes to all events");
   test::check(
@@ -329,7 +329,7 @@ hierro::Status run_events() {
 
   test::check(plain->call("ping").has_value(), "plain client stays unsubscribed");
 
-  server.publish_event("alpha", hierro::Json { { "value", 1 } });
+  server.publish_event("alpha", hierro::IpcJson { { "value", 1 } });
 
   const auto alpha = subscribed->read_event();
   test::check(
@@ -403,7 +403,7 @@ hierro::Status run_socket_live_and_stale() {
   const auto stale_path = socket_path("stale");
   remove_socket(stale_path);
   {
-    hierro::ipc_detail::UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
+    hierro::UniqueFd fd(::socket(AF_UNIX, SOCK_STREAM, 0));
     test::check(fd.valid(), "stale socket fixture opens a socket");
     if (fd.valid()) {
       sockaddr_un address {};

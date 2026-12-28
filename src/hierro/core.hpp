@@ -26,3 +26,4 @@
 #include "hierro/core/status.hpp"
 #include "hierro/core/surface_provider.hpp"
 #include "hierro/core/types.hpp"
+#include "hierro/core/unique_fd.hpp"
