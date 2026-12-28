@@ -230,78 +230,70 @@ std::optional<PickingHit> raycast_scene(World& world, const Ray& ray, RenderLaye
   return closest;
 }
 
-std::string_view PickingPlugin::name() const {
-  return "picking";
-}
+namespace {
+  void draw_picking_debug_panel(World& w, DebugUi& ui) {
+    auto* state = w.try_resource<PickingState>();
+    if (!state) {
+      return;
+    }
+    ui.checkbox("Enabled", state->enabled);
+    const auto describe = [&w](const std::optional<PickingHit>& hit) {
+      if (!hit) {
+        return std::string("none");
+      }
+      std::string name = "entity " + std::to_string(entt::to_integral(hit->entity));
+      if (const auto* entity_name = w.registry().try_get<Name>(hit->entity); entity_name) {
+        name = entity_name->value;
+      }
+      return name + "  (" + std::to_string(hit->point.x) + ", " + std::to_string(hit->point.y)
+        + ", " + std::to_string(hit->point.z) + ")";
+    };
+    ui.text("Hovered: " + describe(state->hovered));
+    ui.text("Selected: " + describe(state->selected));
+    if (!state->selected || !w.registry().valid(state->selected->entity)) {
+      return;
+    }
+    const auto entity = state->selected->entity;
+    auto* transform = w.registry().try_get<Transform>(entity);
+    if (transform) {
+      bool changed = false;
+      changed =
+        ui.drag_float("Position X", transform->position.x, 0.05f, -1000.f, 1000.f) || changed;
+      changed =
+        ui.drag_float("Position Y", transform->position.y, 0.05f, -1000.f, 1000.f) || changed;
+      changed =
+        ui.drag_float("Position Z", transform->position.z, 0.05f, -1000.f, 1000.f) || changed;
+      changed = ui.drag_float("Scale X", transform->scale.x, 0.05f, 0.001f, 1000.f) || changed;
+      changed = ui.drag_float("Scale Y", transform->scale.y, 0.05f, 0.001f, 1000.f) || changed;
+      changed = ui.drag_float("Scale Z", transform->scale.z, 0.05f, 0.001f, 1000.f) || changed;
+      if (changed) {
+        w.mark_changed<Transform>(entity);
+      }
+    }
+    bool visible = true;
+    if (const auto* inherited = w.registry().try_get<InheritedVisibility>(entity); inherited) {
+      visible = inherited->visible;
+    }
+    if (ui.checkbox("Visible", visible)) {
+      w.registry().emplace_or_replace<Visibility>(
+        entity,
+        visible ? Visibility::Visible : Visibility::Hidden
+      );
+      w.mark_changed<Transform>(entity);
+    }
+  }
 
-std::vector<PluginId> PickingPlugin::requires_plugins() const {
-  return { plugin_id<InputPlugin>(), plugin_id<ScenePlugin>(), plugin_id<TransformPlugin>() };
-}
-
-hierro::Status PickingPlugin::build(App& app) {
-  app.world().ensure_resource<PickingState>();
-  app.world().ensure_resource<Events<EntityPickedEvent>>();
-  app.add_system(Stage::Startup, [](World& world) {
+  void register_picking_debug_panel(World& world) {
     register_debug_panel_if_present(
       world,
       "Picking & Entity",
       200,
       false,
-      [](World& w, DebugUi& ui) {
-        auto* state = w.try_resource<PickingState>();
-        if (!state) {
-          return;
-        }
-        ui.checkbox("Enabled", state->enabled);
-        const auto describe = [&w](const std::optional<PickingHit>& hit) {
-          if (!hit) {
-            return std::string("none");
-          }
-          std::string name = "entity " + std::to_string(entt::to_integral(hit->entity));
-          if (const auto* entity_name = w.registry().try_get<Name>(hit->entity); entity_name) {
-            name = entity_name->value;
-          }
-          return name + "  (" + std::to_string(hit->point.x) + ", " + std::to_string(hit->point.y)
-            + ", " + std::to_string(hit->point.z) + ")";
-        };
-        ui.text("Hovered: " + describe(state->hovered));
-        ui.text("Selected: " + describe(state->selected));
-        if (!state->selected || !w.registry().valid(state->selected->entity)) {
-          return;
-        }
-        const auto entity = state->selected->entity;
-        auto* transform = w.registry().try_get<Transform>(entity);
-        if (transform) {
-          bool changed = false;
-          changed =
-            ui.drag_float("Position X", transform->position.x, 0.05f, -1000.f, 1000.f) || changed;
-          changed =
-            ui.drag_float("Position Y", transform->position.y, 0.05f, -1000.f, 1000.f) || changed;
-          changed =
-            ui.drag_float("Position Z", transform->position.z, 0.05f, -1000.f, 1000.f) || changed;
-          changed = ui.drag_float("Scale X", transform->scale.x, 0.05f, 0.001f, 1000.f) || changed;
-          changed = ui.drag_float("Scale Y", transform->scale.y, 0.05f, 0.001f, 1000.f) || changed;
-          changed = ui.drag_float("Scale Z", transform->scale.z, 0.05f, 0.001f, 1000.f) || changed;
-          if (changed) {
-            w.mark_changed<Transform>(entity);
-          }
-        }
-        bool visible = true;
-        if (const auto* inherited = w.registry().try_get<InheritedVisibility>(entity); inherited) {
-          visible = inherited->visible;
-        }
-        if (ui.checkbox("Visible", visible)) {
-          w.registry().emplace_or_replace<Visibility>(
-            entity,
-            visible ? Visibility::Visible : Visibility::Hidden
-          );
-          w.mark_changed<Transform>(entity);
-        }
-      }
+      [](World& w, DebugUi& ui) { draw_picking_debug_panel(w, ui); }
     );
-  });
+  }
 
-  app.add_system(Stage::Update, [](World& world) {
+  void update_picking(World& world) {
     auto* state = world.try_resource<PickingState>();
     auto* input = world.try_resource<Input>();
     auto* camera = world.try_resource<FrameCamera>();
@@ -339,10 +331,8 @@ hierro::Status PickingPlugin::build(App& app) {
       std::max(1.f, float(display_extent.height) / content_scale)
     );
     const glm::vec2 target_cursor = input->mouse_position()
-      * glm::vec2(
-        float(target_extent.width) / display_logical_extent.x,
-        float(target_extent.height) / display_logical_extent.y
-      );
+      * glm::vec2(float(target_extent.width) / display_logical_extent.x,
+                  float(target_extent.height) / display_logical_extent.y);
     const auto ray = screen_point_to_ray(*camera, target_cursor, target_extent);
     state->hovered = raycast_scene(world, ray, camera->layers);
     if (input->just_pressed(MouseButton::Left)) {
@@ -369,7 +359,22 @@ hierro::Status PickingPlugin::build(App& app) {
         }
       }
     }
-  });
+  }
+} // namespace
+
+std::string_view PickingPlugin::name() const {
+  return "picking";
+}
+
+std::vector<PluginId> PickingPlugin::requires_plugins() const {
+  return { plugin_id<InputPlugin>(), plugin_id<ScenePlugin>(), plugin_id<TransformPlugin>() };
+}
+
+hierro::Status PickingPlugin::build(App& app) {
+  app.world().ensure_resource<PickingState>();
+  app.world().ensure_resource<Events<EntityPickedEvent>>();
+  app.add_system(Stage::Startup, [](World& world) { register_picking_debug_panel(world); });
+  app.add_system(Stage::Update, [](World& world) { update_picking(world); });
   return hierro::Ok();
 }
 

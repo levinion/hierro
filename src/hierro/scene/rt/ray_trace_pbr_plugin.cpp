@@ -69,7 +69,7 @@ namespace {
     return hash_bytes(hash, &value, sizeof(value));
   }
 
-  uint64_t camera_signature(const FrameCamera& camera, uint32_t width, uint32_t height) {
+  uint64_t compute_camera_signature(const FrameCamera& camera, uint32_t width, uint32_t height) {
     uint64_t hash = 1469598103934665603ull;
     hash = hash_bytes(hash, &camera.view, sizeof(camera.view));
     hash = hash_bytes(hash, &camera.proj, sizeof(camera.proj));
@@ -78,7 +78,7 @@ namespace {
     return hash;
   }
 
-  uint64_t lighting_signature(
+  uint64_t compute_lighting_signature(
     const FrameLights& lights,
     const Environment& environment,
     const FrameEnvironmentMap& environment_map
@@ -104,6 +104,51 @@ namespace {
       length_sq > 1e-6f ? glm::normalize(direction) : glm::vec3(0.f, -1.f, 0.f);
     return glm::vec4(value, 0.f);
   }
+
+  void draw_ray_trace_debug_panel(World& w, DebugUi& ui) {
+    auto* settings = w.try_resource<RayTraceSettings>();
+    if (!settings) {
+      return;
+    }
+    std::array<std::string_view, 3> presets { "Draft", "Balanced", "Quality" };
+    int preset = static_cast<int>(settings->preset);
+    if (ui.combo("Preset", preset, presets)) {
+      apply_preset(*settings, static_cast<RayTracePreset>(preset));
+    }
+    std::array<std::string_view, 3> backends { "Auto", "Hardware", "Software" };
+    int backend = static_cast<int>(settings->requested_backend);
+    if (ui.combo("Backend", backend, backends)) {
+      settings->requested_backend = static_cast<RayTraceBackend>(backend);
+    }
+    int bounces = static_cast<int>(settings->max_bounces);
+    if (ui.slider_int("Max bounces", bounces, 1, 4)) {
+      settings->max_bounces = static_cast<uint32_t>(bounces);
+    }
+    int samples = static_cast<int>(settings->samples_per_pixel);
+    if (ui.slider_int("Samples / pixel", samples, 1, 4)) {
+      settings->samples_per_pixel = static_cast<uint32_t>(samples);
+    }
+    ui.checkbox("Accumulation", settings->enable_accumulation);
+    if (ui.button("Reset accumulation")) {
+      settings->reset_accumulation = true;
+    }
+    if (const auto* stats = w.try_resource<RayTraceStats>(); stats) {
+      ui.text(
+        stats->active_backend == RayTraceBackend::Hardware ? "Backend: Hardware"
+                                                           : "Backend: Software"
+      );
+      ui.text(
+        "Instances: " + std::to_string(stats->instance_count)
+        + "  Accum: " + std::to_string(stats->accum_frames)
+      );
+    }
+  }
+
+  void register_ray_trace_debug_panel(World& world) {
+    register_debug_panel_if_present(world, "Ray Tracing", 170, false, [](World& w, DebugUi& ui) {
+      draw_ray_trace_debug_panel(w, ui);
+    });
+  }
 } // namespace
 
 struct RayTracePbrPlugin::State {
@@ -117,6 +162,15 @@ struct RayTracePbrPlugin::State {
   uint64_t frame_index = 0;
   ImageId accum {};
   ImageId output {};
+
+  hierro::Status setup(World& world, const RayTracePbrConfig& config);
+  hierro::Status render(
+    RenderContext& ctx,
+    World& world,
+    Pipeline* hardware_pipeline,
+    ImageId accum,
+    ImageId output
+  );
 };
 
 RayTracePbrPlugin::RayTracePbrPlugin(RayTracePbrConfig config) :
@@ -137,6 +191,161 @@ std::vector<PluginId> RayTracePbrPlugin::requires_plugins() const {
   };
 }
 
+hierro::Status RayTracePbrPlugin::State::setup(World& world, const RayTracePbrConfig& config) {
+  auto* render = world.try_resource<RenderDevice>();
+  if (!render) {
+    return hierro::Ok();
+  }
+  auto& graph = render->graph();
+  auto& renderer = render->get_renderer();
+  auto& targets = world.ensure_resource<SceneTargets>();
+
+  const auto accum = graph.add_storage_target(config.hdr_format);
+  const auto output = graph.add_storage_target(config.hdr_format);
+  graph.export_image(accum);
+  targets.base_hdr_color = output;
+  targets.hdr_color = output;
+  auto& outputs = world.ensure_resource<RenderOutputs>();
+  outputs.scene_color = output;
+  this->accum = accum;
+  this->output = output;
+
+  const bool hardware = renderer.ray_query_enabled();
+  const bool hardware_shader = hardware && std::filesystem::exists(config.hw_shader_path);
+
+  auto* world_ptr = &world;
+  auto& pass = graph.add_pass("raytrace_pbr");
+  pass.set_phase(render_phases::kMainOpaque);
+  targets.main_pass = pass.id();
+  pass.read(accum);
+  pass.write(output);
+  HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline(config.sw_shader_path, "compMain"));
+  Pipeline* hardware_pipeline = nullptr;
+  if (hardware_shader) {
+    auto created = pass.create_compute_pipeline(config.hw_shader_path, "compMain");
+    if (created) {
+      hardware_pipeline = *created;
+    }
+  }
+  pass.on_execute(
+    [this, world_ptr, accum, output, hardware_pipeline](RenderContext& ctx) -> hierro::Status {
+      return this->render(ctx, *world_ptr, hardware_pipeline, accum, output);
+    }
+  );
+
+  auto& accum_copy = graph.add_copy_pass("raytrace_accum_copy", output, accum);
+  accum_copy.set_phase(render_phases::kMainOpaque);
+  targets.main_phase2_pass = accum_copy.id();
+  return hierro::Ok();
+}
+
+hierro::Status RayTracePbrPlugin::State::render(
+  RenderContext& ctx,
+  World& world,
+  Pipeline* hardware_pipeline,
+  ImageId accum,
+  ImageId output
+) {
+  const auto& camera = world.resource<FrameCamera>();
+  const auto& lights = world.resource<FrameLights>();
+  const auto& environment = world.resource<Environment>();
+  const auto& environment_map = world.resource<FrameEnvironmentMap>();
+  auto& settings = world.resource<RayTraceSettings>();
+  auto& data = world.ensure_resource<SceneRayTracingData>();
+  auto& stats = world.ensure_resource<RayTraceStats>();
+  const auto extent = ctx.extent();
+  const uint32_t width = std::max(extent.width, 1u);
+  const uint32_t height = std::max(extent.height, 1u);
+  const uint64_t next_camera = compute_camera_signature(camera, width, height);
+  const uint64_t next_lighting = compute_lighting_signature(lights, environment, environment_map);
+  uint64_t next_scene =
+    hash_value(hash_value(1469598103934665603ull, data.instances_buffer), data.instance_count);
+  next_scene = hash_value(next_scene, data.active_backend);
+  next_scene = hash_value(next_scene, settings.samples_per_pixel);
+  next_scene = hash_value(next_scene, settings.max_bounces);
+
+  const bool reset = settings.reset_accumulation || !settings.enable_accumulation
+    || !this->accumulation_valid || next_camera != this->camera_signature
+    || next_lighting != this->lighting_signature || next_scene != this->scene_signature;
+  if (reset) {
+    this->accum_frames = 1;
+  } else {
+    this->accum_frames = std::min(this->accum_frames + 1u, 4096u);
+  }
+  this->camera_signature = next_camera;
+  this->lighting_signature = next_lighting;
+  this->scene_signature = next_scene;
+  this->width = width;
+  this->height = height;
+  this->accumulation_valid = true;
+  if (settings.reset_accumulation) {
+    settings.reset_accumulation = false;
+  }
+
+  stats.active_backend = data.active_backend;
+  if (data.active_backend == RayTraceBackend::Hardware && hardware_pipeline) {
+    HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(hardware_pipeline));
+  }
+  stats.accum_frames = this->accum_frames;
+  stats.instance_count = data.instance_count;
+  stats.total_triangles = data.total_triangles;
+
+  const glm::vec3 sun_dir = -glm::vec3(normalized_direction(lights.directional_dir));
+  RayTraceUbo ubo;
+  ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
+  ubo.view = camera.view;
+  ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
+  ubo.camera_params = glm::vec4(
+    camera.near_plane,
+    camera.far_plane,
+    camera.aspect_ratio,
+    std::tan(glm::radians(camera.fov_y_deg) * 0.5f)
+  );
+  ubo.sun_direction = glm::vec4(sun_dir, settings.sun_angular_radius);
+  ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
+  ubo.background_color = glm::vec4(environment.background_color, 1.f);
+  if (environment_map.valid) {
+    ubo.env_cubemap_tex = environment_map.cubemap.texture;
+    ubo.env_cubemap_sampler = environment_map.cubemap.sampler;
+    ubo.env_max_mip = environment_map.max_mip;
+    ubo.env_intensity = environment_map.intensity;
+    ubo.env_rotation = environment_map.rotation;
+  }
+  ubo.params = glm::vec4(
+    float(std::clamp(settings.max_bounces, 1u, 4u)),
+    float(std::clamp(settings.samples_per_pixel, 1u, 4u)),
+    float(this->accum_frames),
+    this->accum_frames > 1 ? 1.f : 0.f
+  );
+  const uint32_t local_count =
+    std::min<uint32_t>(lights.local_lights.size(), FrameLights::kMaxLocalLights);
+  ubo.params1 =
+    glm::vec4(float(this->frame_index), float(width), float(height), float(local_count));
+  for (uint32_t i = 0; i < local_count; ++i) {
+    ubo.local_lights[i] = lights.local_lights[i];
+  }
+  HIERRO_ASSIGN_OR_RETURN(auto history, ctx.sampled(accum));
+  HIERRO_ASSIGN_OR_RETURN(uint32_t output_image, ctx.storage(output));
+  HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
+  ctx.push_data(
+    RayTracePush {
+      data.instances_buffer,
+      data.tlas_nodes,
+      data.tlas_instance_indices,
+      data.tlas_descriptor,
+      data.instance_count,
+      data.total_triangles,
+      history.image,
+      history.sampler,
+      output_image,
+      ubo_address,
+    }
+  );
+  HIERRO_RETURN_IF_ERROR(ctx.dispatch_2d(width, height, 8, 8));
+  ++this->frame_index;
+  return hierro::Ok();
+}
+
 hierro::Status RayTracePbrPlugin::build(App& app) {
   if (app.world().has_resource<MainRendererPluginMarker>()) {
     return hierro::InvalidArgument("a main renderer plugin is already registered");
@@ -144,198 +353,13 @@ hierro::Status RayTracePbrPlugin::build(App& app) {
   app.world().ensure_resource<MainRendererPluginMarker>();
   app.world().ensure_resource<RayTraceSettings>();
   app.world().ensure_resource<RayTraceStats>();
-  app.add_system(Stage::Startup, [](World& world) {
-    register_debug_panel_if_present(world, "Ray Tracing", 170, false, [](World& w, DebugUi& ui) {
-      auto* settings = w.try_resource<RayTraceSettings>();
-      if (!settings) {
-        return;
-      }
-      std::array<std::string_view, 3> presets { "Draft", "Balanced", "Quality" };
-      int preset = static_cast<int>(settings->preset);
-      if (ui.combo("Preset", preset, presets)) {
-        apply_preset(*settings, static_cast<RayTracePreset>(preset));
-      }
-      std::array<std::string_view, 3> backends { "Auto", "Hardware", "Software" };
-      int backend = static_cast<int>(settings->requested_backend);
-      if (ui.combo("Backend", backend, backends)) {
-        settings->requested_backend = static_cast<RayTraceBackend>(backend);
-      }
-      int bounces = static_cast<int>(settings->max_bounces);
-      if (ui.slider_int("Max bounces", bounces, 1, 4)) {
-        settings->max_bounces = static_cast<uint32_t>(bounces);
-      }
-      int samples = static_cast<int>(settings->samples_per_pixel);
-      if (ui.slider_int("Samples / pixel", samples, 1, 4)) {
-        settings->samples_per_pixel = static_cast<uint32_t>(samples);
-      }
-      ui.checkbox("Accumulation", settings->enable_accumulation);
-      if (ui.button("Reset accumulation")) {
-        settings->reset_accumulation = true;
-      }
-      if (const auto* stats = w.try_resource<RayTraceStats>(); stats) {
-        ui.text(
-          stats->active_backend == RayTraceBackend::Hardware ? "Backend: Hardware"
-                                                             : "Backend: Software"
-        );
-        ui.text(
-          "Instances: " + std::to_string(stats->instance_count)
-          + "  Accum: " + std::to_string(stats->accum_frames)
-        );
-      }
-    });
-  });
-
-  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
-    auto* render = world.try_resource<RenderDevice>();
-    if (!render) {
-      return hierro::Ok();
-    }
-    auto& graph = render->graph();
-    auto& renderer = render->get_renderer();
-    auto& targets = world.ensure_resource<SceneTargets>();
-
-    const auto accum = graph.add_storage_target(this->config_.hdr_format);
-    const auto output = graph.add_storage_target(this->config_.hdr_format);
-    graph.export_image(accum);
-    targets.base_hdr_color = output;
-    targets.hdr_color = output;
-    auto& outputs = world.ensure_resource<RenderOutputs>();
-    outputs.scene_color = output;
-    this->state_->accum = accum;
-    this->state_->output = output;
-
-    const bool hardware = renderer.ray_query_enabled();
-    const bool hardware_shader = hardware && std::filesystem::exists(this->config_.hw_shader_path);
-
-    auto* world_ptr = &world;
-    auto& pass = graph.add_pass("raytrace_pbr");
-    pass.set_phase(render_phases::kMainOpaque);
-    targets.main_pass = pass.id();
-    pass.read(accum);
-    pass.write(output);
-    HIERRO_RETURN_IF_ERROR(pass.attach_compute_pipeline(this->config_.sw_shader_path, "compMain"));
-    Pipeline* hardware_pipeline = nullptr;
-    if (hardware_shader) {
-      auto created = pass.create_compute_pipeline(this->config_.hw_shader_path, "compMain");
-      if (created) {
-        hardware_pipeline = *created;
-      }
-    }
-    pass.on_execute(
-      [this, world_ptr, accum, output, hardware_pipeline](RenderContext& ctx) -> hierro::Status {
-        const auto& camera = world_ptr->resource<FrameCamera>();
-        const auto& lights = world_ptr->resource<FrameLights>();
-        const auto& environment = world_ptr->resource<Environment>();
-        const auto& environment_map = world_ptr->resource<FrameEnvironmentMap>();
-        auto& settings = world_ptr->resource<RayTraceSettings>();
-        auto& data = world_ptr->ensure_resource<SceneRayTracingData>();
-        auto& stats = world_ptr->ensure_resource<RayTraceStats>();
-        const auto extent = ctx.extent();
-        const uint32_t width = std::max(extent.width, 1u);
-        const uint32_t height = std::max(extent.height, 1u);
-        const uint64_t next_camera = camera_signature(camera, width, height);
-        const uint64_t next_lighting = lighting_signature(lights, environment, environment_map);
-        uint64_t next_scene = hash_value(
-          hash_value(1469598103934665603ull, data.instances_buffer),
-          data.instance_count
-        );
-        next_scene = hash_value(next_scene, data.active_backend);
-        next_scene = hash_value(next_scene, settings.samples_per_pixel);
-        next_scene = hash_value(next_scene, settings.max_bounces);
-
-        const bool reset = settings.reset_accumulation || !settings.enable_accumulation
-          || !this->state_->accumulation_valid || next_camera != this->state_->camera_signature
-          || next_lighting != this->state_->lighting_signature
-          || next_scene != this->state_->scene_signature;
-        if (reset) {
-          this->state_->accum_frames = 1;
-        } else {
-          this->state_->accum_frames = std::min(this->state_->accum_frames + 1u, 4096u);
-        }
-        this->state_->camera_signature = next_camera;
-        this->state_->lighting_signature = next_lighting;
-        this->state_->scene_signature = next_scene;
-        this->state_->width = width;
-        this->state_->height = height;
-        this->state_->accumulation_valid = true;
-        if (settings.reset_accumulation) {
-          settings.reset_accumulation = false;
-        }
-
-        stats.active_backend = data.active_backend;
-        if (data.active_backend == RayTraceBackend::Hardware && hardware_pipeline) {
-          HIERRO_RETURN_IF_ERROR(ctx.bind_pipeline(hardware_pipeline));
-        }
-        stats.accum_frames = this->state_->accum_frames;
-        stats.instance_count = data.instance_count;
-        stats.total_triangles = data.total_triangles;
-
-        const glm::vec3 sun_dir = -glm::vec3(normalized_direction(lights.directional_dir));
-        RayTraceUbo ubo;
-        ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
-        ubo.view = camera.view;
-        ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
-        ubo.camera_params = glm::vec4(
-          camera.near_plane,
-          camera.far_plane,
-          camera.aspect_ratio,
-          std::tan(glm::radians(camera.fov_y_deg) * 0.5f)
-        );
-        ubo.sun_direction = glm::vec4(sun_dir, settings.sun_angular_radius);
-        ubo.sun_color = glm::vec4(lights.directional_color * lights.directional_intensity, 1.f);
-        ubo.background_color = glm::vec4(environment.background_color, 1.f);
-        if (environment_map.valid) {
-          ubo.env_cubemap_tex = environment_map.cubemap.texture;
-          ubo.env_cubemap_sampler = environment_map.cubemap.sampler;
-          ubo.env_max_mip = environment_map.max_mip;
-          ubo.env_intensity = environment_map.intensity;
-          ubo.env_rotation = environment_map.rotation;
-        }
-        ubo.params = glm::vec4(
-          float(std::clamp(settings.max_bounces, 1u, 4u)),
-          float(std::clamp(settings.samples_per_pixel, 1u, 4u)),
-          float(this->state_->accum_frames),
-          this->state_->accum_frames > 1 ? 1.f : 0.f
-        );
-        const uint32_t local_count =
-          std::min<uint32_t>(lights.local_lights.size(), FrameLights::kMaxLocalLights);
-        ubo.params1 = glm::vec4(
-          float(this->state_->frame_index),
-          float(width),
-          float(height),
-          float(local_count)
-        );
-        for (uint32_t i = 0; i < local_count; ++i) {
-          ubo.local_lights[i] = lights.local_lights[i];
-        }
-        HIERRO_ASSIGN_OR_RETURN(auto history, ctx.sampled(accum));
-        HIERRO_ASSIGN_OR_RETURN(uint32_t output_image, ctx.storage(output));
-        HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-        ctx.push_data(
-          RayTracePush {
-            data.instances_buffer,
-            data.tlas_nodes,
-            data.tlas_instance_indices,
-            data.tlas_descriptor,
-            data.instance_count,
-            data.total_triangles,
-            history.image,
-            history.sampler,
-            output_image,
-            ubo_address,
-          }
-        );
-        HIERRO_RETURN_IF_ERROR(ctx.dispatch_2d(width, height, 8, 8));
-        ++this->state_->frame_index;
-        return hierro::Ok();
-      }
-    );
-
-    auto& accum_copy = graph.add_copy_pass("raytrace_accum_copy", output, accum);
-    accum_copy.set_phase(render_phases::kMainOpaque);
-    targets.main_phase2_pass = accum_copy.id();
-    return hierro::Ok();
-  }).in_set<render_startup_sets::MainRenderer>();
+  app.add_system(Stage::Startup, [](World& world) { register_ray_trace_debug_panel(world); });
+  app
+    .add_system(
+      Stage::Startup,
+      [this](World& world) -> hierro::Status { return this->state_->setup(world, this->config_); }
+    )
+    .in_set<render_startup_sets::MainRenderer>();
   return hierro::Ok();
 }
 
