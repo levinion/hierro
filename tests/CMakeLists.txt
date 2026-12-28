@@ -117,6 +117,12 @@ target_link_libraries(hierro_test_status_macros PRIVATE hierro::core)
 target_compile_definitions(hierro_test_status_macros PRIVATE HIERRO_NO_SHORT_MACROS)
 hierro_register_test(hierro_test_status_macros)
 
+if(TARGET hierro::ipc)
+  add_executable(hierro_test_ipc test_ipc.cpp)
+  target_link_libraries(hierro_test_ipc PRIVATE hierro::ipc)
+  hierro_register_test(hierro_test_ipc)
+endif()
+
 # ---- render (public API only; links ONLY hierro) ---------------------------
 # Must not link hierro::vulkan_native or include VMA: this is the compile-time
 # gate for public API Vulkan isolation.
@@ -296,6 +302,9 @@ add_dependencies(hierro_tests
   hierro_test_status_macros
   hierro_test_render
   hierro_test_native_interop)
+if(TARGET hierro_test_ipc)
+  add_dependencies(hierro_tests hierro_test_ipc)
+endif()
 foreach(_test_target
   hierro_test_window
   hierro_test_ui

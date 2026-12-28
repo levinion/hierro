@@ -13,6 +13,7 @@ option(HIERRO_BUILD_SCENE "Build optional EnTT-backed scene module" ON)
 option(HIERRO_BUILD_EXAMPLES "Build example executables" ON)
 option(HIERRO_BUILD_DEBUG_UI "Build native debug overlay module" ON)
 option(HIERRO_BUILD_AUDIO "Build miniaudio audio module" ON)
+option(HIERRO_BUILD_IPC "Build optional Unix-socket JSON-RPC IPC module" ON)
 option(HIERRO_BUILD_PHYSICS2D "Build optional Box2D v3 2D physics module" ON)
 option(HIERRO_ENABLE_LTO "Enable Link-Time Optimization (IPO/LTO)" OFF)
 
@@ -83,10 +84,36 @@ if(HIERRO_BUILD_AUDIO)
     DOWNLOAD_ONLY YES
   )
 endif()
+if(HIERRO_BUILD_IPC)
+  find_package(glaze CONFIG QUIET)
+  if(TARGET glaze::glaze)
+    set(HIERRO_GLAZE_TARGET glaze::glaze)
+  else()
+    find_path(GLAZE_INCLUDE_DIR glaze/glaze.hpp)
+    if(NOT GLAZE_INCLUDE_DIR)
+      CPMAddPackage(
+        NAME glaze
+        GITHUB_REPOSITORY stephenberry/glaze
+        GIT_TAG v9.1.0
+        GIT_SHALLOW TRUE
+        DOWNLOAD_ONLY YES
+      )
+      set(GLAZE_INCLUDE_DIR "${glaze_SOURCE_DIR}/include")
+    endif()
+    add_library(glaze::glaze INTERFACE IMPORTED GLOBAL)
+    set_target_properties(glaze::glaze PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${GLAZE_INCLUDE_DIR}"
+    )
+    set(HIERRO_GLAZE_TARGET glaze::glaze)
+  endif()
+endif()
 
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/core)
 if(HIERRO_BUILD_AUDIO)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/audio)
+endif()
+if(HIERRO_BUILD_IPC)
+  add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/ipc)
 endif()
 if(HIERRO_BUILD_WINDOW)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/window)
@@ -138,6 +165,7 @@ foreach(_target
   hierro_debug
   hierro_app
   hierro_physics2d
+  hierro_ipc
   stb_image
   box2d
   VulkanMemoryAllocator
@@ -217,6 +245,16 @@ set(HIERRO_PC_REQUIRES_PRIVATE "")
 set(HIERRO_PC_LIBS "")
 configure_file(cmake/hierro.pc.in ${CMAKE_CURRENT_BINARY_DIR}/hierro.pc @ONLY)
 
+if(HIERRO_BUILD_IPC)
+  set(HIERRO_PC_NAME "hierro-ipc")
+  set(HIERRO_PC_DESCRIPTION "Hierro Unix-socket JSON-RPC IPC module")
+  set(HIERRO_PC_REQUIRES "hierro-core")
+  set(HIERRO_PC_REQUIRES_PRIVATE "")
+  set(HIERRO_PC_LIBS "-lhierro_ipc -lhierro_core")
+  set(HIERRO_PC_CFLAGS "-DGLM_ENABLE_EXPERIMENTAL -DGLM_FORCE_DEPTH_ZERO_TO_ONE")
+  configure_file(cmake/hierro.pc.in ${CMAKE_CURRENT_BINARY_DIR}/hierro-ipc.pc @ONLY)
+endif()
+
 install(
   FILES
     ${CMAKE_CURRENT_BINARY_DIR}/hierro-core.pc
@@ -225,3 +263,9 @@ install(
     ${CMAKE_CURRENT_BINARY_DIR}/hierro.pc
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
 )
+if(HIERRO_BUILD_IPC)
+  install(
+    FILES ${CMAKE_CURRENT_BINARY_DIR}/hierro-ipc.pc
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+  )
+endif()
