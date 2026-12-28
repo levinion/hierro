@@ -287,6 +287,625 @@ struct UiPanelContext::Impl {
   Popup popup {};
   bool popup_consumed = false;
   bool* visible = nullptr;
+
+  glm::vec2 clamp_panel_size(glm::vec2 value) const {
+    const float min_w = std::min(260.f, this->viewport.x);
+    const float min_h = std::min(180.f, this->viewport.y);
+    const float max_w = std::max(min_w, this->viewport.x);
+    const float max_h = std::max(min_h, this->viewport.y);
+    return glm::vec2(std::clamp(value.x, min_w, max_w), std::clamp(value.y, min_h, max_h));
+  }
+
+  glm::vec2 clamp_panel_position(glm::vec2 value, glm::vec2 panel_size) const {
+    const float max_x = std::max(0.f, this->viewport.x - panel_size.x);
+    const float max_y = std::max(0.f, this->viewport.y - panel_size.y);
+    return glm::vec2(std::clamp(value.x, 0.f, max_x), std::clamp(value.y, 0.f, max_y));
+  }
+
+  glm::vec2 update_panel_drag_and_resize() {
+    const glm::vec2 active_size = this->state->panel_size;
+    glm::vec2 active_display_size(
+      active_size.x,
+      this->state->minimized ? kPanelHeader : active_size.y
+    );
+    if (this->state->active_id == this->drag_id) {
+      if (this->input && this->mouse_down()) {
+        this->state->panel_pos =
+          this->clamp_panel_position(this->mouse - this->state->drag_offset, active_display_size);
+        if (this->capture) {
+          this->capture->want_mouse = true;
+        }
+      } else {
+        this->state->active_id = 0;
+      }
+    } else if (this->state->active_id == this->resize_id) {
+      if (this->input && this->mouse_down()) {
+        this->state->panel_size = this->clamp_panel_size(
+          this->mouse + this->state->resize_offset - this->state->panel_pos
+        );
+        this->state->panel_pos = this->clamp_panel_position(
+          this->state->panel_pos,
+          glm::vec2(
+            this->state->panel_size.x,
+            this->state->minimized ? kPanelHeader : this->state->panel_size.y
+          )
+        );
+        if (this->capture) {
+          this->capture->want_mouse = true;
+        }
+      } else {
+        this->state->active_id = 0;
+      }
+    }
+    return active_display_size;
+  }
+
+  void handle_title_buttons(bool& should_close) {
+    const auto pre_close_rect = physical_rect(
+      this->state->panel_pos.x + this->state->panel_size.x - 32.f,
+      this->state->panel_pos.y + 5.f,
+      24.f,
+      24.f,
+      this->scale
+    );
+    const auto pre_minimize_rect = physical_rect(
+      this->state->panel_pos.x + this->state->panel_size.x - 60.f,
+      this->state->panel_pos.y + 5.f,
+      24.f,
+      24.f,
+      this->scale
+    );
+    const bool pre_close_hovered = UiHitTestQueue::rounded_rect_contains(
+      pre_close_rect,
+      glm::vec4(7.f * this->scale),
+      this->mouse_physical
+    );
+    const bool pre_minimize_hovered = UiHitTestQueue::rounded_rect_contains(
+      pre_minimize_rect,
+      glm::vec4(7.f * this->scale),
+      this->mouse_physical
+    );
+    if (this->clicked(pre_minimize_hovered)) {
+      this->state->minimized = !this->state->minimized;
+      this->state->active_id = 0;
+    } else if (this->clicked(pre_close_hovered)) {
+      if (this->visible) {
+        *this->visible = false;
+      }
+      should_close = true;
+    }
+  }
+
+  void draw_panel_chrome(std::string_view title, const UiRect& panel_rect) {
+    const glm::vec2 panel_pos = this->state->panel_pos;
+    const glm::vec2 panel_size = this->state->panel_size;
+    this->builder = std::make_unique<UiBuilder>(ui_layer::kDebug);
+    this->builder->add_backdrop_blur(
+      panel_rect,
+      glm::vec4(12.f * this->scale),
+      12.f * this->scale,
+      0x55101820u,
+      1.f,
+      0xffffff24u
+    );
+    this->builder->add_shadow(
+      panel_rect,
+      glm::vec4(12.f * this->scale),
+      glm::vec2(0.f, 6.f * this->scale),
+      16.f * this->scale,
+      0x00000099u
+    );
+    this->builder->add_rounded_rect(
+      panel_rect,
+      glm::vec4(12.f * this->scale),
+      0x0f141cc8u,
+      1.f * this->scale,
+      0xffffff24u
+    );
+    this->draw_text(
+      truncate_to_width(this->font, title, panel_size.x - 92.f),
+      panel_pos.x + 14.f,
+      panel_pos.y + (kPanelHeader - this->font_height()) * 0.5f,
+      0xffffffffu,
+      0.f
+    );
+    if (!this->state->minimized) {
+      this->draw_rect(
+        panel_pos.x + kPanelPadding,
+        panel_pos.y + kPanelHeader - 1.f,
+        panel_size.x - kPanelPadding * 2.f,
+        1.f,
+        0.f,
+        0xffffff12u
+      );
+    }
+
+    this->hits->submit(
+      UiHitRegion {
+        .id = this->panel_id,
+        .z_layer = ui_layer::kDebug,
+        .bounds = panel_rect,
+        .corner_radii = glm::vec4(12.f * this->scale),
+        .clip = {},
+        .opaque_to_pointer = true,
+      }
+    );
+    const auto close_rect = physical_rect(
+      panel_pos.x + panel_size.x - 32.f,
+      panel_pos.y + 5.f,
+      24.f,
+      24.f,
+      this->scale
+    );
+    const auto minimize_rect = physical_rect(
+      panel_pos.x + panel_size.x - 60.f,
+      panel_pos.y + 5.f,
+      24.f,
+      24.f,
+      this->scale
+    );
+    const bool close_hovered = UiHitTestQueue::rounded_rect_contains(
+      close_rect,
+      glm::vec4(7.f * this->scale),
+      this->mouse_physical
+    );
+    const bool minimize_hovered = UiHitTestQueue::rounded_rect_contains(
+      minimize_rect,
+      glm::vec4(7.f * this->scale),
+      this->mouse_physical
+    );
+    this->builder->add_rounded_rect(
+      close_rect,
+      glm::vec4(7.f * this->scale),
+      close_hovered ? 0xffffff33u : 0xffffff12u
+    );
+    this->builder->add_rounded_rect(
+      minimize_rect,
+      glm::vec4(7.f * this->scale),
+      minimize_hovered ? 0xffffff33u : 0xffffff12u
+    );
+    this->draw_text(
+      "x",
+      panel_pos.x + panel_size.x - 25.f,
+      panel_pos.y + 6.f,
+      0xffffffffu,
+      0.f
+    );
+    this->draw_text(
+      this->state->minimized ? "+" : "-",
+      panel_pos.x + panel_size.x - 53.f,
+      panel_pos.y + 6.f,
+      0xffffffffu,
+      0.f
+    );
+    this->hits->submit(
+      UiHitRegion {
+        .id = this->close_id,
+        .z_layer = ui_layer::kDebug,
+        .bounds = close_rect,
+        .corner_radii = glm::vec4(7.f * this->scale),
+        .clip = {},
+        .opaque_to_pointer = true,
+      }
+    );
+    this->hits->submit(
+      UiHitRegion {
+        .id = this->minimize_id,
+        .z_layer = ui_layer::kDebug,
+        .bounds = minimize_rect,
+        .corner_radii = glm::vec4(7.f * this->scale),
+        .clip = {},
+        .opaque_to_pointer = true,
+      }
+    );
+
+    const bool title_hovered =
+      this->hovered(panel_pos.x + 8.f, panel_pos.y + 4.f, panel_size.x - 72.f, 26.f, 8.f)
+      && !close_hovered && !minimize_hovered;
+    if (this->input && this->input->just_pressed(MouseButton::Left) && title_hovered) {
+      this->state->active_id = this->drag_id;
+      this->state->drag_offset = this->mouse - panel_pos;
+      if (this->capture) {
+        this->capture->want_mouse = true;
+      }
+    }
+  }
+
+  void draw_resize_handle(glm::vec2 panel_pos, glm::vec2 panel_size) {
+    const float handle_x = panel_pos.x + panel_size.x - 15.f;
+    const float handle_y = panel_pos.y + panel_size.y - 15.f;
+    const bool resize_hovered = this->hovered(
+      panel_pos.x + panel_size.x - 20.f,
+      panel_pos.y + panel_size.y - 20.f,
+      20.f,
+      20.f
+    );
+    this->draw_rect(
+      handle_x,
+      handle_y,
+      11.f,
+      1.f,
+      0.f,
+      resize_hovered ? 0x8ec5ffbbu : 0xffffff33u
+    );
+    this->draw_rect(
+      handle_x + 4.f,
+      handle_y + 4.f,
+      7.f,
+      1.f,
+      0.f,
+      resize_hovered ? 0x8ec5ffbbu : 0xffffff33u
+    );
+    this->draw_rect(
+      handle_x + 8.f,
+      handle_y + 8.f,
+      3.f,
+      1.f,
+      0.f,
+      resize_hovered ? 0x8ec5ffbbu : 0xffffff33u
+    );
+    this->hits->submit(
+      UiHitRegion {
+        .id = this->resize_id,
+        .z_layer = ui_layer::kDebug,
+        .bounds = physical_rect(
+          panel_pos.x + panel_size.x - 20.f,
+          panel_pos.y + panel_size.y - 20.f,
+          20.f,
+          20.f,
+          this->scale
+        ),
+        .corner_radii = {},
+        .clip = {},
+        .opaque_to_pointer = true,
+      }
+    );
+    if (
+      this->input && this->input->just_pressed(MouseButton::Left)
+      && this->hovered(
+        panel_pos.x + panel_size.x - 20.f,
+        panel_pos.y + panel_size.y - 20.f,
+        20.f,
+        20.f
+      )
+    ) {
+      this->state->active_id = this->resize_id;
+      this->state->resize_offset = panel_pos + panel_size - this->mouse;
+      if (this->capture) {
+        this->capture->want_mouse = true;
+      }
+    }
+  }
+
+  void draw_guides_and_scrollbar(
+    float content_height,
+    float viewport,
+    float max_scroll
+  ) {
+    this->state->scroll_y = std::clamp(this->state->scroll_y, 0.f, max_scroll);
+    const float bottom = this->content_end();
+    for (auto& guide : this->guides) {
+      if (guide.end < 0.f) {
+        guide.end = bottom;
+      }
+      const float guide_end = std::max(guide.y, guide.end);
+      if (guide_end > guide.y) {
+        this->draw_rect(guide.x, guide.y, 2.f, guide_end - guide.y, 0.f, 0xffffff1cu);
+      }
+    }
+    this->builder->pop_clip();
+    if (content_height > viewport && viewport > 0.f) {
+      const int32_t track_width = std::max(2, int32_t(4.f * this->scale));
+      const int32_t track_x = int32_t((this->content_x + this->content_width - 4.f) * this->scale);
+      const int32_t track_y = int32_t(this->content_y * this->scale);
+      const int32_t track_height = std::max(1, int32_t(viewport * this->scale));
+      const float thumb_height = std::min(
+        float(track_height),
+        std::max(20.f * this->scale, float(track_height) * viewport / content_height)
+      );
+      const int32_t thumb_y = track_y
+        + int32_t((float(track_height) - thumb_height)
+                  * (this->state->scroll_y / std::max(0.0001f, max_scroll)));
+      this->builder->add_rounded_rect(
+        UiRect { track_x, track_y, uint32_t(track_width), uint32_t(track_height) },
+        glm::vec4(float(track_width) * 0.5f),
+        0xffffff18u
+      );
+      this->builder->add_rounded_rect(
+        UiRect {
+          track_x,
+          thumb_y,
+          uint32_t(track_width),
+          uint32_t(std::max(1.f, thumb_height)),
+        },
+        glm::vec4(float(track_width) * 0.5f),
+        0xffffff66u
+      );
+    }
+  }
+
+  void draw_combo_popup() {
+    const int32_t popup_z = ui_layer::kDebug + 20;
+    UiBuilder popup_builder(popup_z);
+    const auto popup_rect = physical_rect(
+      this->popup.x,
+      this->popup.y,
+      this->popup.width,
+      this->popup.height,
+      this->scale
+    );
+    popup_builder.add_shadow(
+      popup_rect,
+      glm::vec4(8.f * this->scale),
+      glm::vec2(0.f, 4.f * this->scale),
+      10.f * this->scale,
+      0x00000099u
+    );
+    popup_builder.add_rounded_rect(
+      popup_rect,
+      glm::vec4(8.f * this->scale),
+      0x161c26f2u,
+      1.f * this->scale,
+      0xffffff2cu
+    );
+    const auto popup_clip = physical_rect(
+      this->popup.x + 4.f,
+      this->popup.y + 4.f,
+      this->popup.width - 8.f,
+      this->popup.height - 8.f,
+      this->scale
+    );
+    this->hits->submit(
+      UiHitRegion {
+        .id = this->popup.id,
+        .z_layer = popup_z,
+        .bounds = popup_rect,
+        .corner_radii = glm::vec4(8.f * this->scale),
+        .clip = {},
+        .opaque_to_pointer = true,
+      }
+    );
+    popup_builder.push_clip(popup_clip);
+    for (size_t i = 0; i < this->popup.items.size(); ++i) {
+      const float item_y =
+        this->popup.y + 4.f + float(i) * 24.f - this->popup.scroll;
+      if (item_y + 24.f < this->popup.y || item_y > this->popup.y + this->popup.height) {
+        continue;
+      }
+      const bool item_hover =
+        this->hovered(this->popup.x + 4.f, item_y, this->popup.width - 8.f, 24.f, 4.f);
+      this->capture_hover(item_hover);
+      popup_builder.add_rounded_rect(
+        physical_rect(
+          this->popup.x + 4.f,
+          item_y,
+          this->popup.width - 8.f,
+          24.f,
+          this->scale
+        ),
+        glm::vec4(4.f * this->scale),
+        item_hover ? 0x4c8bf5ffu : 0x161c26ffu
+      );
+      const auto label = truncate_to_width(
+        this->font,
+        this->popup.items[i],
+        this->popup.width - 24.f
+      );
+      if (this->font && this->font->valid()) {
+        popup_builder.add_text_scaled(
+          *this->font,
+          glm::vec2(
+            (this->popup.x + 12.f) * this->scale,
+            (item_y + 2.f) * this->scale
+          ),
+          label,
+          0xffffffffu,
+          (this->popup.width - 24.f) * this->scale,
+          this->scale
+        );
+      }
+      this->hits->submit(
+        UiHitRegion {
+          .id = this->popup.id ^ (0x9e3779b97f4a7c15ull * (i + 1)),
+          .z_layer = popup_z,
+          .bounds = physical_rect(
+            this->popup.x + 4.f,
+            item_y,
+            this->popup.width - 8.f,
+            24.f,
+            this->scale
+          ),
+          .corner_radii = glm::vec4(4.f * this->scale),
+          .clip = {},
+          .opaque_to_pointer = true,
+        }
+      );
+    }
+    popup_builder.pop_clip();
+    popup_builder.submit(*this->queue);
+    this->capture_hover(this->popup_contains_pointer());
+    this->popup = {};
+  }
+
+  void ensure_text_codepoints(std::string_view text) {
+    if (text.empty() || !this->font) {
+      return;
+    }
+    if (auto* render = this->world.try_resource<RenderDevice>(); render) {
+      auto* font = const_cast<FontAtlas*>(this->font);
+      (void)font->ensure_codepoints(render->resources(), decode_utf8(text));
+    }
+  }
+
+  void insert_text_codepoints(
+    std::string& value,
+    size_t& cursor,
+    std::span<const uint32_t> codepoints
+  ) {
+    for (const uint32_t codepoint : codepoints) {
+      if (codepoint < 0x20u || codepoint == 0x7Fu) {
+        continue;
+      }
+      const auto encoded = encode_utf8(codepoint);
+      if (value.size() + encoded.size() > 256u) {
+        continue;
+      }
+      value.insert(cursor, encoded);
+      cursor += encoded.size();
+      if (this->font) {
+        if (auto* render = this->world.try_resource<RenderDevice>(); render) {
+          const std::array<uint32_t, 1> missing { codepoint };
+          (void)const_cast<FontAtlas*>(this->font)->ensure_codepoints(
+            render->resources(),
+            missing
+          );
+        }
+      }
+    }
+  }
+
+  bool handle_text_input_keys(
+    uint64_t text_input_id,
+    std::string& value,
+    bool& submitted
+  ) {
+    if (this->capture) {
+      this->capture->want_keyboard = true;
+    }
+    auto& cursor = this->state->text_input_cursor;
+    cursor = std::min(cursor, value.size());
+    const bool command = this->input->pressed(Key::LeftControl)
+      || this->input->pressed(Key::RightControl) || this->input->pressed(Key::LeftSuper)
+      || this->input->pressed(Key::RightSuper);
+    auto& clipboard = this->world.ensure_resource<Clipboard>();
+    if (command && this->input->just_pressed(Key::C)) {
+      clipboard.write(value);
+    }
+    if (command && this->input->just_pressed(Key::V)) {
+      const auto pasted = decode_utf8(clipboard.read());
+      this->insert_text_codepoints(value, cursor, pasted);
+      return true;
+    }
+    if (this->input->just_pressed(Key::Escape)) {
+      if (this->state->active_text_input_id == text_input_id) {
+        this->state->active_text_input_id = 0;
+      }
+    } else {
+      if (this->input->just_pressed(Key::Home)) {
+        cursor = 0;
+      }
+      if (this->input->just_pressed(Key::End)) {
+        cursor = value.size();
+      }
+      if (this->input->just_pressed(Key::Left) && cursor > 0) {
+        cursor = utf8_prev_boundary(value, cursor);
+      }
+      if (this->input->just_pressed(Key::Right) && cursor < value.size()) {
+        cursor = utf8_next_boundary(value, cursor);
+      }
+      if (this->input->just_pressed(Key::Backspace) && cursor > 0) {
+        const size_t previous = utf8_prev_boundary(value, cursor);
+        value.erase(previous, cursor - previous);
+        cursor = previous;
+      }
+      if (this->input->just_pressed(Key::Delete) && cursor < value.size()) {
+        const size_t next = utf8_next_boundary(value, cursor);
+        value.erase(cursor, next - cursor);
+      }
+      if (this->input->just_pressed(Key::Enter)) {
+        submitted = true;
+      }
+      if (!command) {
+        this->insert_text_codepoints(value, cursor, this->input->text_inputs());
+      }
+    }
+    return false;
+  }
+
+  void draw_text_cursor(
+    const std::string& value,
+    size_t cursor,
+    float text_x,
+    float text_y,
+    float text_width
+  ) {
+    if (!this->font || !this->font->valid()) {
+      return;
+    }
+    const auto prefix =
+      this->font->measure_text(value.substr(0, std::min(cursor, value.size())));
+    const float cursor_x = std::min(text_x + prefix.x, text_x + text_width);
+    double seconds = 0.0;
+    if (const auto* time = this->world.try_resource<Time>(); time) {
+      seconds = time->elapsed_seconds;
+    }
+    if (std::fmod(seconds, 1.0) < 0.55) {
+      this->draw_rect(cursor_x, text_y, 1.f, 16.f, 0.f, 0xffffffddu);
+    }
+  }
+
+  bool handle_combo_popup_interaction(
+    uint64_t combo_id,
+    bool is_open,
+    bool hover,
+    std::span<const std::string_view> items,
+    float popup_x,
+    float popup_y,
+    float popup_width,
+    float popup_height
+  ) {
+    bool inside_popup = false;
+    const float total_height = float(items.size()) * 24.f + 8.f;
+    if (is_open && !items.empty()) {
+      inside_popup = this->mouse.x >= popup_x && this->mouse.x <= popup_x + popup_width
+        && this->mouse.y >= popup_y && this->mouse.y <= popup_y + popup_height;
+      const float max_popup_scroll = std::max(0.f, total_height - popup_height);
+      if (
+        inside_popup && this->input && this->input->scroll_delta().y != 0.f
+        && max_popup_scroll > 0.f
+      ) {
+        this->state->popup_scroll = std::clamp(
+          this->state->popup_scroll - this->input->scroll_delta().y * 28.f,
+          0.f,
+          max_popup_scroll
+        );
+        this->capture_hover(true);
+        this->popup_consumed = true;
+      }
+      if (inside_popup) {
+        this->popup_consumed = true;
+        const float item_y = this->mouse.y - popup_y - 4.f + this->state->popup_scroll;
+        const int item_index = int(std::floor(item_y / 24.f));
+        if (
+          this->input && this->input->just_released(MouseButton::Left) && item_index >= 0
+          && size_t(item_index) < items.size()
+        ) {
+          const float local_y = item_y - float(item_index) * 24.f;
+          if (local_y >= 0.f && local_y <= 24.f) {
+            this->state->pending_combo_id = combo_id;
+            this->state->pending_combo_value = item_index;
+            this->state->open_combo_id = 0;
+            this->state->popup_scroll = 0.f;
+            inside_popup = false;
+          }
+        }
+      }
+      if (
+        this->input && this->input->just_pressed(MouseButton::Left) && !inside_popup && !hover
+      ) {
+        this->state->open_combo_id = 0;
+      }
+    }
+    if (this->clicked(hover)) {
+      if (this->state->open_combo_id == combo_id) {
+        this->state->open_combo_id = 0;
+      } else {
+        this->state->open_combo_id = combo_id;
+        this->state->popup_scroll = 0.f;
+      }
+    }
+    return inside_popup;
+  }
 };
 
 UiPanelContext::UiPanelContext(World& world, UiWidgetState& state) :
@@ -357,93 +976,24 @@ void UiPanelContext::begin_panel(
   if (impl.state->panel_size.x < 0.f) {
     impl.state->panel_size = size;
   }
-  const auto clamp_size = [&](glm::vec2 value) {
-    const float min_w = std::min(260.f, impl.viewport.x);
-    const float min_h = std::min(180.f, impl.viewport.y);
-    const float max_w = std::max(min_w, impl.viewport.x);
-    const float max_h = std::max(min_h, impl.viewport.y);
-    return glm::vec2(std::clamp(value.x, min_w, max_w), std::clamp(value.y, min_h, max_h));
-  };
-  impl.state->panel_size = clamp_size(impl.state->panel_size);
-  const auto clamp_position = [&](glm::vec2 value, glm::vec2 panel_size) {
-    const float max_x = std::max(0.f, impl.viewport.x - panel_size.x);
-    const float max_y = std::max(0.f, impl.viewport.y - panel_size.y);
-    return glm::vec2(std::clamp(value.x, 0.f, max_x), std::clamp(value.y, 0.f, max_y));
-  };
+  impl.state->panel_size = impl.clamp_panel_size(impl.state->panel_size);
   impl.panel_id = this->id(title);
   impl.drag_id = impl.panel_id ^ 0x6a09e667f3bcc909ull;
   impl.minimize_id = impl.panel_id ^ 0x510e527fade682d1ull;
   impl.close_id = impl.panel_id ^ 0xbb67ae8584caa73bull;
   impl.resize_id = impl.panel_id ^ 0x9b05688c2b3e6c1full;
 
-  glm::vec2 active_size = impl.state->panel_size;
-  glm::vec2 active_display_size(
-    active_size.x,
-    impl.state->minimized ? kPanelHeader : active_size.y
-  );
-  if (impl.state->active_id == impl.drag_id) {
-    if (impl.input && impl.mouse_down()) {
-      impl.state->panel_pos =
-        clamp_position(impl.mouse - impl.state->drag_offset, active_display_size);
-      if (impl.capture) {
-        impl.capture->want_mouse = true;
-      }
-    } else {
-      impl.state->active_id = 0;
-    }
-  } else if (impl.state->active_id == impl.resize_id) {
-    if (impl.input && impl.mouse_down()) {
-      impl.state->panel_size =
-        clamp_size(impl.mouse + impl.state->resize_offset - impl.state->panel_pos);
-      impl.state->panel_pos = clamp_position(
-        impl.state->panel_pos,
-        glm::vec2(
-          impl.state->panel_size.x,
-          impl.state->minimized ? kPanelHeader : impl.state->panel_size.y
-        )
-      );
-      if (impl.capture) {
-        impl.capture->want_mouse = true;
-      }
-    } else {
-      impl.state->active_id = 0;
-    }
-  }
-  const auto pre_close_rect = physical_rect(
-    impl.state->panel_pos.x + impl.state->panel_size.x - 32.f,
-    impl.state->panel_pos.y + 5.f,
-    24.f,
-    24.f,
-    impl.scale
-  );
-  const auto pre_minimize_rect = physical_rect(
-    impl.state->panel_pos.x + impl.state->panel_size.x - 60.f,
-    impl.state->panel_pos.y + 5.f,
-    24.f,
-    24.f,
-    impl.scale
-  );
-  const bool pre_close_hovered = UiHitTestQueue::rounded_rect_contains(
-    pre_close_rect,
-    glm::vec4(7.f * impl.scale),
-    impl.mouse_physical
-  );
-  const bool pre_minimize_hovered = UiHitTestQueue::rounded_rect_contains(
-    pre_minimize_rect,
-    glm::vec4(7.f * impl.scale),
-    impl.mouse_physical
-  );
-  if (impl.clicked(pre_minimize_hovered)) {
-    impl.state->minimized = !impl.state->minimized;
-    impl.state->active_id = 0;
-    active_display_size.y = impl.state->minimized ? kPanelHeader : impl.state->panel_size.y;
-  } else if (impl.clicked(pre_close_hovered)) {
-    if (impl.visible) {
-      *impl.visible = false;
-    }
+  const bool was_minimized = impl.state->minimized;
+  glm::vec2 active_display_size = impl.update_panel_drag_and_resize();
+  bool should_close = false;
+  impl.handle_title_buttons(should_close);
+  if (should_close) {
     return;
   }
-  impl.state->panel_pos = clamp_position(impl.state->panel_pos, active_display_size);
+  if (impl.state->minimized != was_minimized) {
+    active_display_size.y = impl.state->minimized ? kPanelHeader : impl.state->panel_size.y;
+  }
+  impl.state->panel_pos = impl.clamp_panel_position(impl.state->panel_pos, active_display_size);
 
   const glm::vec2 panel_pos = impl.state->panel_pos;
   const glm::vec2 panel_size = impl.state->panel_size;
@@ -466,175 +1016,9 @@ void UiPanelContext::begin_panel(
     }
   }
 
-  impl.builder = std::make_unique<UiBuilder>(ui_layer::kDebug);
-  impl.builder->add_backdrop_blur(
-    panel_rect,
-    glm::vec4(12.f * impl.scale),
-    12.f * impl.scale,
-    0x55101820u,
-    1.f,
-    0xffffff24u
-  );
-  impl.builder->add_shadow(
-    panel_rect,
-    glm::vec4(12.f * impl.scale),
-    glm::vec2(0.f, 6.f * impl.scale),
-    16.f * impl.scale,
-    0x00000099u
-  );
-  impl.builder->add_rounded_rect(
-    panel_rect,
-    glm::vec4(12.f * impl.scale),
-    0x0f141cc8u,
-    1.f * impl.scale,
-    0xffffff24u
-  );
-  impl.draw_text(
-    truncate_to_width(impl.font, title, panel_size.x - 92.f),
-    panel_pos.x + 14.f,
-    panel_pos.y + (kPanelHeader - impl.font_height()) * 0.5f,
-    0xffffffffu,
-    0.f
-  );
+  impl.draw_panel_chrome(title, panel_rect);
   if (!impl.state->minimized) {
-    impl.draw_rect(
-      panel_pos.x + kPanelPadding,
-      panel_pos.y + kPanelHeader - 1.f,
-      panel_size.x - kPanelPadding * 2.f,
-      1.f,
-      0.f,
-      0xffffff12u
-    );
-  }
-
-  impl.hits->submit(
-    UiHitRegion {
-      .id = impl.panel_id,
-      .z_layer = ui_layer::kDebug,
-      .bounds = panel_rect,
-      .corner_radii = glm::vec4(12.f * impl.scale),
-      .clip = {},
-      .opaque_to_pointer = true,
-    }
-  );
-  const auto close_rect =
-    physical_rect(panel_pos.x + panel_size.x - 32.f, panel_pos.y + 5.f, 24.f, 24.f, impl.scale);
-  const auto minimize_rect =
-    physical_rect(panel_pos.x + panel_size.x - 60.f, panel_pos.y + 5.f, 24.f, 24.f, impl.scale);
-  const bool close_hovered = UiHitTestQueue::rounded_rect_contains(
-    close_rect,
-    glm::vec4(7.f * impl.scale),
-    impl.mouse_physical
-  );
-  const bool minimize_hovered = UiHitTestQueue::rounded_rect_contains(
-    minimize_rect,
-    glm::vec4(7.f * impl.scale),
-    impl.mouse_physical
-  );
-  impl.builder->add_rounded_rect(
-    close_rect,
-    glm::vec4(7.f * impl.scale),
-    close_hovered ? 0xffffff33u : 0xffffff12u
-  );
-  impl.builder->add_rounded_rect(
-    minimize_rect,
-    glm::vec4(7.f * impl.scale),
-    minimize_hovered ? 0xffffff33u : 0xffffff12u
-  );
-  impl.draw_text("x", panel_pos.x + panel_size.x - 25.f, panel_pos.y + 6.f, 0xffffffffu, 0.f);
-  impl.draw_text(
-    impl.state->minimized ? "+" : "-",
-    panel_pos.x + panel_size.x - 53.f,
-    panel_pos.y + 6.f,
-    0xffffffffu,
-    0.f
-  );
-  impl.hits->submit(
-    UiHitRegion {
-      .id = impl.close_id,
-      .z_layer = ui_layer::kDebug,
-      .bounds = close_rect,
-      .corner_radii = glm::vec4(7.f * impl.scale),
-      .clip = {},
-      .opaque_to_pointer = true,
-    }
-  );
-  impl.hits->submit(
-    UiHitRegion {
-      .id = impl.minimize_id,
-      .z_layer = ui_layer::kDebug,
-      .bounds = minimize_rect,
-      .corner_radii = glm::vec4(7.f * impl.scale),
-      .clip = {},
-      .opaque_to_pointer = true,
-    }
-  );
-
-  const bool title_hovered =
-    impl.hovered(panel_pos.x + 8.f, panel_pos.y + 4.f, panel_size.x - 72.f, 26.f, 8.f)
-    && !close_hovered && !minimize_hovered;
-  if (impl.input && impl.input->just_pressed(MouseButton::Left) && title_hovered) {
-    impl.state->active_id = impl.drag_id;
-    impl.state->drag_offset = impl.mouse - panel_pos;
-    if (impl.capture) {
-      impl.capture->want_mouse = true;
-    }
-  }
-
-  if (!impl.state->minimized) {
-    const float handle_x = panel_pos.x + panel_size.x - 15.f;
-    const float handle_y = panel_pos.y + panel_size.y - 15.f;
-    const bool resize_hovered =
-      impl
-        .hovered(panel_pos.x + panel_size.x - 20.f, panel_pos.y + panel_size.y - 20.f, 20.f, 20.f);
-    impl.draw_rect(handle_x, handle_y, 11.f, 1.f, 0.f, resize_hovered ? 0x8ec5ffbbu : 0xffffff33u);
-    impl.draw_rect(
-      handle_x + 4.f,
-      handle_y + 4.f,
-      7.f,
-      1.f,
-      0.f,
-      resize_hovered ? 0x8ec5ffbbu : 0xffffff33u
-    );
-    impl.draw_rect(
-      handle_x + 8.f,
-      handle_y + 8.f,
-      3.f,
-      1.f,
-      0.f,
-      resize_hovered ? 0x8ec5ffbbu : 0xffffff33u
-    );
-    impl.hits->submit(
-      UiHitRegion {
-        .id = impl.resize_id,
-        .z_layer = ui_layer::kDebug,
-        .bounds = physical_rect(
-          panel_pos.x + panel_size.x - 20.f,
-          panel_pos.y + panel_size.y - 20.f,
-          20.f,
-          20.f,
-          impl.scale
-        ),
-        .corner_radii = {},
-        .clip = {},
-        .opaque_to_pointer = true,
-      }
-    );
-    if (
-      impl.input && impl.input->just_pressed(MouseButton::Left)
-      && impl.hovered(
-        panel_pos.x + panel_size.x - 20.f,
-        panel_pos.y + panel_size.y - 20.f,
-        20.f,
-        20.f
-      )
-    ) {
-      impl.state->active_id = impl.resize_id;
-      impl.state->resize_offset = panel_pos + panel_size - impl.mouse;
-      if (impl.capture) {
-        impl.capture->want_mouse = true;
-      }
-    }
+    impl.draw_resize_handle(panel_pos, panel_size);
   }
 
   impl.content_x = panel_pos.x + kPanelPadding;
@@ -668,126 +1052,11 @@ void UiPanelContext::end_panel() {
       std::max(0.f, impl.content_used - (impl.content_used > 0.f ? kRowGap : 0.f));
     const float viewport = std::max(0.f, impl.content_bottom - impl.content_y);
     const float max_scroll = std::max(0.f, content_height - viewport);
-    impl.state->scroll_y = std::clamp(impl.state->scroll_y, 0.f, max_scroll);
-    const float bottom = impl.content_end();
-    for (auto& guide : impl.guides) {
-      if (guide.end < 0.f) {
-        guide.end = bottom;
-      }
-      const float guide_end = std::max(guide.y, guide.end);
-      if (guide_end > guide.y) {
-        impl.draw_rect(guide.x, guide.y, 2.f, guide_end - guide.y, 0.f, 0xffffff1cu);
-      }
-    }
-    impl.builder->pop_clip();
-    if (content_height > viewport && viewport > 0.f) {
-      const int32_t track_width = std::max(2, int32_t(4.f * impl.scale));
-      const int32_t track_x = int32_t((impl.content_x + impl.content_width - 4.f) * impl.scale);
-      const int32_t track_y = int32_t(impl.content_y * impl.scale);
-      const int32_t track_height = std::max(1, int32_t(viewport * impl.scale));
-      const float thumb_height = std::min(
-        float(track_height),
-        std::max(20.f * impl.scale, float(track_height) * viewport / content_height)
-      );
-      const int32_t thumb_y = track_y
-        + int32_t((float(track_height) - thumb_height)
-                  * (impl.state->scroll_y / std::max(0.0001f, max_scroll)));
-      impl.builder->add_rounded_rect(
-        UiRect { track_x, track_y, uint32_t(track_width), uint32_t(track_height) },
-        glm::vec4(float(track_width) * 0.5f),
-        0xffffff18u
-      );
-      impl.builder->add_rounded_rect(
-        UiRect {
-          track_x,
-          thumb_y,
-          uint32_t(track_width),
-          uint32_t(std::max(1.f, thumb_height)),
-        },
-        glm::vec4(float(track_width) * 0.5f),
-        0xffffff66u
-      );
-    }
+    impl.draw_guides_and_scrollbar(content_height, viewport, max_scroll);
   }
   impl.builder->submit(*impl.queue);
-
   if (impl.popup.open) {
-    const int32_t popup_z = ui_layer::kDebug + 20;
-    UiBuilder popup(popup_z);
-    const auto popup_rect =
-      physical_rect(impl.popup.x, impl.popup.y, impl.popup.width, impl.popup.height, impl.scale);
-    popup.add_shadow(
-      popup_rect,
-      glm::vec4(8.f * impl.scale),
-      glm::vec2(0.f, 4.f * impl.scale),
-      10.f * impl.scale,
-      0x00000099u
-    );
-    popup.add_rounded_rect(
-      popup_rect,
-      glm::vec4(8.f * impl.scale),
-      0x161c26f2u,
-      1.f * impl.scale,
-      0xffffff2cu
-    );
-    const auto popup_clip = physical_rect(
-      impl.popup.x + 4.f,
-      impl.popup.y + 4.f,
-      impl.popup.width - 8.f,
-      impl.popup.height - 8.f,
-      impl.scale
-    );
-    impl.hits->submit(
-      UiHitRegion {
-        .id = impl.popup.id,
-        .z_layer = popup_z,
-        .bounds = popup_rect,
-        .corner_radii = glm::vec4(8.f * impl.scale),
-        .clip = {},
-        .opaque_to_pointer = true,
-      }
-    );
-    popup.push_clip(popup_clip);
-    for (size_t i = 0; i < impl.popup.items.size(); ++i) {
-      const float item_y = impl.popup.y + 4.f + float(i) * 24.f - impl.popup.scroll;
-      if (item_y + 24.f < impl.popup.y || item_y > impl.popup.y + impl.popup.height) {
-        continue;
-      }
-      const bool item_hover =
-        impl.hovered(impl.popup.x + 4.f, item_y, impl.popup.width - 8.f, 24.f, 4.f);
-      impl.capture_hover(item_hover);
-      popup.add_rounded_rect(
-        physical_rect(impl.popup.x + 4.f, item_y, impl.popup.width - 8.f, 24.f, impl.scale),
-        glm::vec4(4.f * impl.scale),
-        item_hover ? 0x4c8bf5ffu : 0x161c26ffu
-      );
-      const auto label = truncate_to_width(impl.font, impl.popup.items[i], impl.popup.width - 24.f);
-      if (impl.font && impl.font->valid()) {
-        popup.add_text_scaled(
-          *impl.font,
-          glm::vec2((impl.popup.x + 12.f) * impl.scale, (item_y + 2.f) * impl.scale),
-          label,
-          0xffffffffu,
-          (impl.popup.width - 24.f) * impl.scale,
-          impl.scale
-        );
-      }
-      impl.hits->submit(
-        UiHitRegion {
-          .id = impl.popup.id ^ (0x9e3779b97f4a7c15ull * (i + 1)),
-          .z_layer = popup_z,
-          .bounds =
-            physical_rect(impl.popup.x + 4.f, item_y, impl.popup.width - 8.f, 24.f, impl.scale),
-          .corner_radii = glm::vec4(4.f * impl.scale),
-          .clip = {},
-          .opaque_to_pointer = true,
-        }
-      );
-    }
-    popup.pop_clip();
-    popup.submit(*impl.queue);
-    impl.capture_hover(impl.popup_contains_pointer());
-    impl.popup = {};
+    impl.draw_combo_popup();
   }
   impl.capture_hover(impl.hover_panel || impl.state->active_id != 0);
   impl.panel_open = false;
@@ -1068,18 +1337,8 @@ bool UiPanelContext::text_input(
     impl.capture_hover(true);
     return false;
   }
-  if (impl.font) {
-    if (auto* render = impl.world.try_resource<RenderDevice>(); render) {
-      auto* font = const_cast<FontAtlas*>(impl.font);
-      const auto ensure = [&](std::string_view text) {
-        if (!text.empty()) {
-          (void)font->ensure_codepoints(render->resources(), decode_utf8(text));
-        }
-      };
-      ensure(value);
-      ensure(placeholder);
-    }
-  }
+  impl.ensure_text_codepoints(value);
+  impl.ensure_text_codepoints(placeholder);
   const float y = impl.row_top();
   const float left = impl.content_left();
   const float available = impl.content_available_width();
@@ -1125,101 +1384,17 @@ bool UiPanelContext::text_input(
   }
   bool submitted = false;
   if (active && impl.input) {
-    if (impl.capture) {
-      impl.capture->want_keyboard = true;
-    }
-    auto& cursor = impl.state->text_input_cursor;
-    cursor = std::min(cursor, value.size());
-    const bool command = impl.input->pressed(Key::LeftControl)
-      || impl.input->pressed(Key::RightControl) || impl.input->pressed(Key::LeftSuper)
-      || impl.input->pressed(Key::RightSuper);
-    auto& clipboard = impl.world.ensure_resource<Clipboard>();
-    if (command && impl.input->just_pressed(Key::C)) {
-      clipboard.write(value);
-    }
-    if (command && impl.input->just_pressed(Key::V)) {
-      for (const uint32_t codepoint : decode_utf8(clipboard.read())) {
-        if (codepoint < 0x20u || codepoint == 0x7Fu) {
-          continue;
-        }
-        const auto encoded = encode_utf8(codepoint);
-        if (value.size() + encoded.size() > 256u) {
-          continue;
-        }
-        value.insert(cursor, encoded);
-        cursor += encoded.size();
-        if (impl.font) {
-          if (auto* render = impl.world.try_resource<RenderDevice>(); render) {
-            const std::array<uint32_t, 1> missing { codepoint };
-            (void)const_cast<FontAtlas*>(impl.font)->ensure_codepoints(
-              render->resources(),
-              missing
-            );
-          }
-        }
-      }
+    if (impl.handle_text_input_keys(text_input_id, value, submitted)) {
       return submitted;
     }
-    if (impl.input->just_pressed(Key::Escape)) {
-      impl.state->active_text_input_id = 0;
-    } else {
-      if (impl.input->just_pressed(Key::Home)) {
-        cursor = 0;
-      }
-      if (impl.input->just_pressed(Key::End)) {
-        cursor = value.size();
-      }
-      if (impl.input->just_pressed(Key::Left) && cursor > 0) {
-        cursor = utf8_prev_boundary(value, cursor);
-      }
-      if (impl.input->just_pressed(Key::Right) && cursor < value.size()) {
-        cursor = utf8_next_boundary(value, cursor);
-      }
-      if (impl.input->just_pressed(Key::Backspace) && cursor > 0) {
-        const size_t previous = utf8_prev_boundary(value, cursor);
-        value.erase(previous, cursor - previous);
-        cursor = previous;
-      }
-      if (impl.input->just_pressed(Key::Delete) && cursor < value.size()) {
-        const size_t next = utf8_next_boundary(value, cursor);
-        value.erase(cursor, next - cursor);
-      }
-      if (impl.input->just_pressed(Key::Enter)) {
-        submitted = true;
-      }
-      if (!command) {
-        for (const uint32_t codepoint : impl.input->text_inputs()) {
-          if (codepoint < 0x20u || codepoint == 0x7Fu) {
-            continue;
-          }
-          const auto encoded = encode_utf8(codepoint);
-          if (value.size() + encoded.size() > 256u) {
-            continue;
-          }
-          value.insert(cursor, encoded);
-          cursor += encoded.size();
-          if (impl.font) {
-            if (auto* render = impl.world.try_resource<RenderDevice>(); render) {
-              const std::array<uint32_t, 1> missing { codepoint };
-              (void)const_cast<FontAtlas*>(impl.font)->ensure_codepoints(
-                render->resources(),
-                missing
-              );
-            }
-          }
-        }
-      }
-    }
     if (impl.state->active_text_input_id == text_input_id && impl.font && impl.font->valid()) {
-      const auto prefix = impl.font->measure_text(value.substr(0, std::min(cursor, value.size())));
-      const float cursor_x = std::min(text_x + prefix.x, text_x + text_width);
-      double seconds = 0.0;
-      if (const auto* time = impl.world.try_resource<Time>(); time) {
-        seconds = time->elapsed_seconds;
-      }
-      if (std::fmod(seconds, 1.0) < 0.55) {
-        impl.draw_rect(cursor_x, y + 5.f, 1.f, 16.f, 0.f, 0xffffffddu);
-      }
+      impl.draw_text_cursor(
+        value,
+        impl.state->text_input_cursor,
+        text_x,
+        y + 5.f,
+        text_width
+      );
     }
   }
   impl.advance(28.f);
@@ -1344,52 +1519,16 @@ bool UiPanelContext::combo(
   float popup_width = width;
   const float total_height = float(items.size()) * 24.f + 8.f;
   float popup_height = std::min(240.f, total_height);
-  bool inside_popup = false;
-  if (is_open && !items.empty()) {
-    inside_popup = impl.mouse.x >= popup_x && impl.mouse.x <= popup_x + popup_width
-      && impl.mouse.y >= popup_y && impl.mouse.y <= popup_y + popup_height;
-    const float max_popup_scroll = std::max(0.f, total_height - popup_height);
-    if (
-      inside_popup && impl.input && impl.input->scroll_delta().y != 0.f && max_popup_scroll > 0.f
-    ) {
-      impl.state->popup_scroll = std::clamp(
-        impl.state->popup_scroll - impl.input->scroll_delta().y * 28.f,
-        0.f,
-        max_popup_scroll
-      );
-      impl.capture_hover(true);
-      impl.popup_consumed = true;
-    }
-    if (inside_popup) {
-      impl.popup_consumed = true;
-      const float item_y = impl.mouse.y - popup_y - 4.f + impl.state->popup_scroll;
-      const int item_index = int(std::floor(item_y / 24.f));
-      if (
-        impl.input && impl.input->just_released(MouseButton::Left) && item_index >= 0
-        && size_t(item_index) < items.size()
-      ) {
-        const float local_y = item_y - float(item_index) * 24.f;
-        if (local_y >= 0.f && local_y <= 24.f) {
-          impl.state->pending_combo_id = combo_id;
-          impl.state->pending_combo_value = item_index;
-          impl.state->open_combo_id = 0;
-          impl.state->popup_scroll = 0.f;
-          inside_popup = false;
-        }
-      }
-    }
-    if (impl.input && impl.input->just_pressed(MouseButton::Left) && !inside_popup && !hover) {
-      impl.state->open_combo_id = 0;
-    }
-  }
-  if (impl.clicked(hover)) {
-    if (impl.state->open_combo_id == combo_id) {
-      impl.state->open_combo_id = 0;
-    } else {
-      impl.state->open_combo_id = combo_id;
-      impl.state->popup_scroll = 0.f;
-    }
-  }
+  const bool inside_popup = impl.handle_combo_popup_interaction(
+    combo_id,
+    is_open,
+    hover,
+    items,
+    popup_x,
+    popup_y,
+    popup_width,
+    popup_height
+  );
   if (impl.state->open_combo_id == combo_id && !items.empty() && !changed) {
     impl.popup.open = true;
     impl.popup.id = combo_id;
