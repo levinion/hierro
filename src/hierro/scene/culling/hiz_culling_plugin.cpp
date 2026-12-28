@@ -20,57 +20,30 @@
 namespace hierro {
 namespace {
   constexpr uint32_t kHiZLevels = 6;
-} // namespace
 
-struct HiZCullingPlugin::State {
-  std::array<ImageId, kHiZLevels> hiz_prev {};
-  bool available = false;
-};
-
-HiZCullingPlugin::HiZCullingPlugin(HiZCullingConfig config) :
-  config_(std::move(config)),
-  state_(std::make_unique<State>()) {}
-
-HiZCullingPlugin::~HiZCullingPlugin() = default;
-
-std::string_view HiZCullingPlugin::name() const {
-  return "hiz_culling";
-}
-
-std::vector<PluginId> HiZCullingPlugin::requires_plugins() const {
-  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>(), plugin_id<HiZPlugin>() };
-}
-
-std::vector<PluginId> HiZCullingPlugin::after_plugins() const {
-  return { plugin_id<FrustumCullingPlugin>() };
-}
-
-hierro::Status HiZCullingPlugin::build(App& app) {
-  if (app.world().has_resource<OcclusionCullingPluginMarker>()) {
-    return hierro::InvalidArgument("an occlusion culling plugin is already registered");
+  void draw_hiz_culling_debug_panel(World& w, DebugUi& ui) {
+    auto* settings = w.try_resource<HiZCullingSettings>();
+    if (!settings) {
+      return;
+    }
+    ui.checkbox("Enabled", settings->enabled);
+    if (const auto* stats = w.try_resource<CullingStats>(); stats) {
+      ui.text(
+        "Total: " + std::to_string(stats->total_draws)
+        + "  Visible: " + std::to_string(stats->visible_draws)
+      );
+      ui.text("Occlusion culled: " + std::to_string(stats->occlusion_culled));
+    }
   }
-  app.world().ensure_resource<OcclusionCullingPluginMarker>();
-  app.world().ensure_resource<CullingStats>();
-  app.world().ensure_resource<HiZCullingSettings>();
-  app.world().ensure_resource<OcclusionCullingInfo>().two_phase_hiz = true;
-  app.add_system(Stage::Startup, [](World& world) {
-    register_debug_panel_if_present(world, "Hi-Z Culling", 122, false, [](World& w, DebugUi& ui) {
-      auto* settings = w.try_resource<HiZCullingSettings>();
-      if (!settings) {
-        return;
-      }
-      ui.checkbox("Enabled", settings->enabled);
-      if (const auto* stats = w.try_resource<CullingStats>(); stats) {
-        ui.text(
-          "Total: " + std::to_string(stats->total_draws)
-          + "  Visible: " + std::to_string(stats->visible_draws)
-        );
-        ui.text("Occlusion culled: " + std::to_string(stats->occlusion_culled));
-      }
-    });
-  });
 
-  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
+  void register_hiz_culling_debug_panel(World& world) {
+    register_debug_panel_if_present(world, "Hi-Z Culling", 122, false, [](World& w, DebugUi& ui) {
+      draw_hiz_culling_debug_panel(w, ui);
+    });
+  }
+
+  template<typename State>
+  hierro::Status setup_hiz_culling(World& world, std::unique_ptr<State>& state) {
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
       return hierro::Ok();
@@ -84,17 +57,17 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     auto& hiz_targets = world.ensure_resource<HiZTargets>();
     const auto depth = targets.main_depth;
     if (
-      depth == ImageId{} || targets.msaa_color != ImageId{}
+      depth == ImageId {} || targets.msaa_color != ImageId {}
       || hiz_targets.levels.size() < kHiZLevels
     ) {
       graph.add_diagnostic(
-        depth == ImageId{} ? "hiz_culling skipped: missing scene depth"
-                           : "hiz_culling skipped: MSAA or missing Hi-Z levels"
+        depth == ImageId {} ? "hiz_culling skipped: missing scene depth"
+                            : "hiz_culling skipped: MSAA or missing Hi-Z levels"
       );
-      this->state_->available = false;
+      state->available = false;
       return hierro::Ok();
     }
-    this->state_ = std::make_unique<State>();
+    state = std::make_unique<State>();
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
       gpu_state->hiz[i] = hiz_targets.levels[i];
     }
@@ -102,17 +75,14 @@ hierro::Status HiZCullingPlugin::build(App& app) {
     hiz_targets.prev_levels.clear();
     hiz_targets.prev_passes.clear();
     for (uint32_t i = 0; i < kHiZLevels; ++i) {
-      this->state_->hiz_prev[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, 2u << i);
-      graph.set_debug_name(
-        this->state_->hiz_prev[i],
-        "scene.hiz.prev." + std::to_string(i)
-      );
-      hiz_targets.prev_levels.push_back(this->state_->hiz_prev[i]);
-      gpu_state->hiz_prev[i] = this->state_->hiz_prev[i];
+      state->hiz_prev[i] = graph.add_color_target_scaled(Format::eR32G32Sfloat, 2u << i);
+      graph.set_debug_name(state->hiz_prev[i], "scene.hiz.prev." + std::to_string(i));
+      hiz_targets.prev_levels.push_back(state->hiz_prev[i]);
+      gpu_state->hiz_prev[i] = state->hiz_prev[i];
       auto& copy = graph.add_copy_pass(
         "hiz_copy_prev_" + std::to_string(i),
         hiz_targets.levels[i],
-        this->state_->hiz_prev[i]
+        state->hiz_prev[i]
       );
       hiz_targets.prev_passes.push_back(copy.id());
       copy.set_phase(render_phases::kGBuffer);
@@ -167,29 +137,72 @@ hierro::Status HiZCullingPlugin::build(App& app) {
         lighting->after(*main_phase2);
       }
     }
-    this->state_->available = true;
+    state->available = true;
     return hierro::Ok();
-  })
+  }
+
+  hierro::Status sync_hiz_culling_previous_passes(World& world) {
+    auto* render = world.try_resource<RenderDevice>();
+    auto* targets = world.try_resource<HiZTargets>();
+    if (!render || !targets) {
+      return hierro::Ok();
+    }
+    const auto* culling = world.try_resource<scene_internal::GpuCullingState>();
+    const bool enabled = culling && culling->created && culling->hiz_active;
+    auto& graph = render->graph();
+    for (const auto id : targets->prev_passes) {
+      if (auto* pass = graph.pass(id); pass) {
+        pass->set_enabled(enabled);
+      }
+    }
+    return hierro::Ok();
+  }
+} // namespace
+
+struct HiZCullingPlugin::State {
+  std::array<ImageId, kHiZLevels> hiz_prev {};
+  bool available = false;
+};
+
+HiZCullingPlugin::HiZCullingPlugin(HiZCullingConfig config) :
+  config_(std::move(config)),
+  state_(std::make_unique<State>()) {}
+
+HiZCullingPlugin::~HiZCullingPlugin() = default;
+
+std::string_view HiZCullingPlugin::name() const {
+  return "hiz_culling";
+}
+
+std::vector<PluginId> HiZCullingPlugin::requires_plugins() const {
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>(), plugin_id<HiZPlugin>() };
+}
+
+std::vector<PluginId> HiZCullingPlugin::after_plugins() const {
+  return { plugin_id<FrustumCullingPlugin>() };
+}
+
+hierro::Status HiZCullingPlugin::build(App& app) {
+  if (app.world().has_resource<OcclusionCullingPluginMarker>()) {
+    return hierro::InvalidArgument("an occlusion culling plugin is already registered");
+  }
+  app.world().ensure_resource<OcclusionCullingPluginMarker>();
+  app.world().ensure_resource<CullingStats>();
+  app.world().ensure_resource<HiZCullingSettings>();
+  app.world().ensure_resource<OcclusionCullingInfo>().two_phase_hiz = true;
+  app.add_system(Stage::Startup, [](World& world) { register_hiz_culling_debug_panel(world); });
+  app
+    .add_system(
+      Stage::Startup,
+      [this](World& world) -> hierro::Status { return setup_hiz_culling(world, this->state_); }
+    )
     .in_set<render_startup_sets::PostMain>()
     .after<HiZPlugin>();
-
   app
-    .add_system(Stage::RenderExtract, [](World& world) -> hierro::Status {
-      auto* render = world.try_resource<RenderDevice>();
-      auto* targets = world.try_resource<HiZTargets>();
-      if (!render || !targets) {
-        return hierro::Ok();
-      }
-      const auto* culling = world.try_resource<scene_internal::GpuCullingState>();
-      const bool enabled = culling && culling->created && culling->hiz_active;
-      auto& graph = render->graph();
-      for (const auto id : targets->prev_passes) {
-        if (auto* pass = graph.pass(id); pass) {
-          pass->set_enabled(enabled);
-        }
-      }
-      return hierro::Ok();
-    })
+    .add_system(
+      Stage::RenderExtract,
+      [](World& world) -> hierro::Status { return sync_hiz_culling_previous_passes(world); }
+    )
     .after<ExtractCullingSet>();
   return hierro::Ok();
 }
