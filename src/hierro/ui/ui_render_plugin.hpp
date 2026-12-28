@@ -9,6 +9,15 @@
 
 namespace hierro {
 
+class AssetServer;
+class Canvas2D;
+class RenderContext;
+class RenderGraph;
+class World;
+struct UiBlurRegion;
+struct UiDrawCmd;
+struct UiDrawList;
+
 struct UiRenderConfig {
   ImageId target = ImageId::swapchain();
   std::filesystem::path blur_shader_path = "shaders/hierro_ui_blur.spv";
@@ -30,6 +39,35 @@ public:
   hierro::Status build(App& app) override;
 
 private:
+  void register_font_loader(AssetServer& server);
+  hierro::Status load_default_font(World& world);
+  void update_hit_test_capture(World& world);
+  void sync_blur_pass_state(World& world);
+  hierro::Status setup_render_passes(World& world);
+  hierro::Status add_blur_pass(
+    RenderGraph& graph,
+    World& world,
+    std::string name,
+    ImageId source,
+    ImageId destination,
+    uint32_t source_divisor,
+    uint32_t mode
+  );
+  hierro::Status execute_ui_overlay(World& world, RenderContext& ctx);
+  hierro::Status draw_blur_region(
+    Canvas2D& canvas,
+    RenderContext& ctx,
+    const UiBlurRegion& region,
+    float screen_width,
+    float screen_height
+  );
+  hierro::Status draw_ui_command(
+    Canvas2D& canvas,
+    RenderContext& ctx,
+    const UiDrawList& list,
+    const UiDrawCmd& command
+  );
+
   UiRenderConfig config_;
   struct State;
   std::unique_ptr<State> state_;

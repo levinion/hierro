@@ -83,6 +83,11 @@ namespace {
       color.a,
     };
   }
+
+  bool is_usable_blur_source(RenderGraph& graph, ImageId image, ImageId target) {
+    return image != ImageId{} && image != ImageId::swapchain() && image != target
+      && graph.image_samples(image) == SampleCount::e1;
+  }
 } // namespace
 
 struct UiRenderPlugin::State {
@@ -114,68 +119,89 @@ std::vector<PluginId> UiRenderPlugin::requires_plugins() const {
 }
 
 hierro::Status UiRenderPlugin::build(App& app) {
-  app.world().ensure_resource<UiDrawQueue>();
-  app.world().ensure_resource<Assets<FontAtlas>>();
-  if (auto* server = app.world().try_resource<AssetServer>(); server) {
-    const float pixel_height = std::max(this->config_.font_size, 1.f);
-    server->register_loader<FontAtlas, FontAtlas>(
-      { ".ttf", ".otf" },
-      [pixel_height](const std::filesystem::path& path) -> hierro::StatusOr<FontAtlas> {
-        return FontAtlas::parse_file(path, pixel_height);
-      },
-      [](World& world, FontAtlas&& parsed, Handle<FontAtlas> handle)
-        -> hierro::StatusOr<FontAtlas> {
-        auto* render = world.try_resource<RenderDevice>();
-        if (!render) {
-          return hierro::FailedPrecondition("FontAtlas commit requires RenderDevice");
-        }
-        auto& resources = render->resources();
-        HIERRO_RETURN_IF_ERROR(parsed.upload(resources));
-        if (auto* assets = world.try_resource<Assets<FontAtlas>>(); assets) {
-          if (auto* previous = assets->get(handle); previous) {
-            previous->release_textures(resources);
-          }
-        }
-        return std::move(parsed);
-      }
-    );
+  World& world = app.world();
+  world.ensure_resource<UiDrawQueue>();
+  world.ensure_resource<Assets<FontAtlas>>();
+  if (auto* server = world.try_resource<AssetServer>(); server) {
+    this->register_font_loader(*server);
   }
-  app.world().ensure_resource<UiInputCapture>();
-  app.world().ensure_resource<UiHitTestQueue>();
-  app.world().ensure_resource<UiFocusState>();
-  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
-    auto* render = world.try_resource<RenderDevice>();
-    if (!render || world.has_resource<UiDefaultFont>()) {
-      return hierro::Ok();
+  world.ensure_resource<UiInputCapture>();
+  world.ensure_resource<UiHitTestQueue>();
+  world.ensure_resource<UiFocusState>();
+
+  app.add_system(Stage::Startup, [this](World& target) -> hierro::Status {
+    return this->load_default_font(target);
+  });
+  app.add_system(Stage::First, [](World& target) {
+    target.resource<UiDrawQueue>().clear();
+    target.resource<UiHitTestQueue>().clear();
+    if (auto* capture = target.try_resource<UiInputCapture>(); capture) {
+      capture->want_mouse = false;
+      const auto* focus = target.try_resource<UiFocusState>();
+      capture->want_keyboard = focus && focus->focused != entt::null;
     }
-    auto content_scale = 1.f;
-    if (
-      auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>(); surface && *surface
-    ) {
-      content_scale = std::max((*surface)->content_scale(), 0.0001f);
-    }
-    std::optional<FontAtlas> selected;
-    if (!this->config_.font_path.empty()) {
-      std::error_code error;
-      if (std::filesystem::is_regular_file(this->config_.font_path, error) && !error) {
-        auto ttf = FontAtlas::load_ttf(
-          render->resources(),
-          this->config_.font_path,
-          std::max(this->config_.font_size, 1.f) * content_scale,
-          {},
-          1.f / content_scale
-        );
-        if (ttf) {
-          selected.emplace(std::move(*ttf));
+  });
+  app.add_system(Stage::PostUpdate, [](World& target) { update_ui_tree(target); });
+  app.add_system(Stage::PostUpdate, [this](World& target) {
+    this->update_hit_test_capture(target);
+  });
+  app.add_system(Stage::PostUpdate, [this](World& target) {
+    this->sync_blur_pass_state(target);
+  });
+  app
+    .add_system(
+      Stage::Startup,
+      [this](World& target) -> hierro::Status {
+        return this->setup_render_passes(target);
+      }
+    )
+    .in_set<render_startup_sets::Ui>();
+  return hierro::Ok();
+}
+
+void UiRenderPlugin::register_font_loader(AssetServer& server) {
+  const float pixel_height = std::max(this->config_.font_size, 1.f);
+  server.register_loader<FontAtlas, FontAtlas>(
+    { ".ttf", ".otf" },
+    [pixel_height](const std::filesystem::path& path) -> hierro::StatusOr<FontAtlas> {
+      return FontAtlas::parse_file(path, pixel_height);
+    },
+    [](World& world, FontAtlas&& parsed, Handle<FontAtlas> handle)
+      -> hierro::StatusOr<FontAtlas> {
+      auto* render = world.try_resource<RenderDevice>();
+      if (!render) {
+        return hierro::FailedPrecondition("FontAtlas commit requires RenderDevice");
+      }
+      auto& resources = render->resources();
+      HIERRO_RETURN_IF_ERROR(parsed.upload(resources));
+      if (auto* assets = world.try_resource<Assets<FontAtlas>>(); assets) {
+        if (auto* previous = assets->get(handle); previous) {
+          previous->release_textures(resources);
         }
       }
+      return std::move(parsed);
     }
-    if (!selected && ui::kEmbeddedDefaultFontSize > 0u) {
-      const auto embedded =
-        std::span<const uint8_t>(ui::kEmbeddedDefaultFont, ui::kEmbeddedDefaultFontSize);
-      auto ttf = FontAtlas::load_ttf_memory(
+  );
+}
+
+hierro::Status UiRenderPlugin::load_default_font(World& world) {
+  auto* render = world.try_resource<RenderDevice>();
+  if (!render || world.has_resource<UiDefaultFont>()) {
+    return hierro::Ok();
+  }
+  auto content_scale = 1.f;
+  if (
+    auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>(); surface && *surface
+  ) {
+    content_scale = std::max((*surface)->content_scale(), 0.0001f);
+  }
+  std::optional<FontAtlas> selected;
+  if (!this->config_.font_path.empty()) {
+    std::error_code error;
+    if (std::filesystem::is_regular_file(this->config_.font_path, error) && !error) {
+      auto ttf = FontAtlas::load_ttf(
         render->resources(),
-        embedded,
+        this->config_.font_path,
         std::max(this->config_.font_size, 1.f) * content_scale,
         {},
         1.f / content_scale
@@ -184,392 +210,439 @@ hierro::Status UiRenderPlugin::build(App& app) {
         selected.emplace(std::move(*ttf));
       }
     }
-    if (!selected) {
-      auto builtin = FontAtlas::create_builtin_bitmap(render->resources(), 1);
-      if (!builtin) {
-        return std::unexpected(builtin.error());
-      }
-      selected.emplace(std::move(*builtin));
+  }
+  if (!selected && ui::kEmbeddedDefaultFontSize > 0u) {
+    const auto embedded =
+      std::span<const uint8_t>(ui::kEmbeddedDefaultFont, ui::kEmbeddedDefaultFontSize);
+    auto ttf = FontAtlas::load_ttf_memory(
+      render->resources(),
+      embedded,
+      std::max(this->config_.font_size, 1.f) * content_scale,
+      {},
+      1.f / content_scale
+    );
+    if (ttf) {
+      selected.emplace(std::move(*ttf));
     }
-    for (const auto& fallback_path : this->config_.fallback_font_paths) {
-      std::error_code error;
-      if (!std::filesystem::is_regular_file(fallback_path, error) || error) {
-        continue;
-      }
-      auto fallback = FontAtlas::load_ttf(
-        render->resources(),
-        fallback_path,
-        std::max(this->config_.font_size, 1.f) * content_scale,
-        {},
-        1.f / content_scale
+  }
+  if (!selected) {
+    auto builtin = FontAtlas::create_builtin_bitmap(render->resources(), 1);
+    if (!builtin) {
+      return std::unexpected(builtin.error());
+    }
+    selected.emplace(std::move(*builtin));
+  }
+  for (const auto& fallback_path : this->config_.fallback_font_paths) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(fallback_path, error) || error) {
+      continue;
+    }
+    auto fallback = FontAtlas::load_ttf(
+      render->resources(),
+      fallback_path,
+      std::max(this->config_.font_size, 1.f) * content_scale,
+      {},
+      1.f / content_scale
+    );
+    if (fallback) {
+      selected->add_fallback(std::move(*fallback));
+    }
+  }
+  world.insert_resource<UiDefaultFont>(UiDefaultFont { std::move(*selected) });
+  return hierro::Ok();
+}
+
+void UiRenderPlugin::update_hit_test_capture(World& world) {
+  auto* input = world.try_resource<Input>();
+  auto* hits = world.try_resource<UiHitTestQueue>();
+  auto* capture = world.try_resource<UiInputCapture>();
+  float content_scale = 1.f;
+  if (
+    auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>(); surface && *surface
+  ) {
+    content_scale = std::max((*surface)->content_scale(), 0.0001f);
+  }
+  if (
+    input && hits && capture
+    && hits->hit_test(input->mouse_position() * content_scale).has_value()
+  ) {
+    capture->want_mouse = true;
+  }
+}
+
+void UiRenderPlugin::sync_blur_pass_state(World& world) {
+  if (!this->state_) {
+    return;
+  }
+  const auto* queue = world.try_resource<UiDrawQueue>();
+  const bool enabled =
+    this->state_->blur_out != ImageId{} && queue && !queue->blur_regions.empty();
+  auto* render = world.try_resource<RenderDevice>();
+  if (!render) {
+    return;
+  }
+  auto& graph = render->graph();
+  if (auto* pass = graph.pass(this->state_->blur_down); pass) {
+    pass->set_enabled(enabled);
+  }
+  if (auto* pass = graph.pass(this->state_->blur_mid); pass) {
+    pass->set_enabled(enabled);
+  }
+  if (auto* pass = graph.pass(this->state_->blur_up); pass) {
+    pass->set_enabled(enabled);
+  }
+}
+
+hierro::Status UiRenderPlugin::add_blur_pass(
+  RenderGraph& graph,
+  World& world,
+  std::string name,
+  ImageId source,
+  ImageId destination,
+  uint32_t source_divisor,
+  uint32_t mode
+) {
+  const bool is_down = name == "ui_blur_down";
+  const bool is_mid = name == "ui_blur_mid";
+  auto& blur = graph.add_pass(std::move(name));
+  if (is_down) {
+    this->state_->blur_down = blur.id();
+  } else if (is_mid) {
+    this->state_->blur_mid = blur.id();
+  } else {
+    this->state_->blur_up = blur.id();
+  }
+  blur.set_phase(render_phases::kUiOverlay);
+  blur.read(source);
+  blur.write_color(ColorAttachment { destination, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
+  HIERRO_RETURN_IF_ERROR(blur.attach_pipeline(
+    this->config_.blur_shader_path,
+    GraphicsPipelineState { .cull_mode = CullMode::eNone }
+  ));
+  blur.set_enabled(false);
+  World* world_ptr = &world;
+  blur.on_execute(
+    [world_ptr, source, source_divisor, mode](RenderContext& ctx) -> hierro::Status {
+      HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(source));
+      const auto extent = world_ptr->resource<RenderDevice>().graph().render_extent();
+      BlurPush push;
+      push.src_tex = sampled.image;
+      push.src_samp = sampled.sampler;
+      push.texel_size = glm::vec2(
+        float(source_divisor) / float(std::max(extent.width, 1u)),
+        float(source_divisor) / float(std::max(extent.height, 1u))
       );
-      if (fallback) {
-        selected->add_fallback(std::move(*fallback));
-      }
-    }
-    world.insert_resource<UiDefaultFont>(UiDefaultFont { std::move(*selected) });
-    return hierro::Ok();
-  });
-  app.add_system(Stage::First, [](World& world) {
-    world.resource<UiDrawQueue>().clear();
-    world.resource<UiHitTestQueue>().clear();
-    if (auto* capture = world.try_resource<UiInputCapture>(); capture) {
-      capture->want_mouse = false;
-      const auto* focus = world.try_resource<UiFocusState>();
-      capture->want_keyboard = focus && focus->focused != entt::null;
-    }
-  });
-  app.add_system(Stage::PostUpdate, [](World& world) { update_ui_tree(world); });
-  app.add_system(Stage::PostUpdate, [](World& world) {
-    auto* input = world.try_resource<Input>();
-    auto* hits = world.try_resource<UiHitTestQueue>();
-    auto* capture = world.try_resource<UiInputCapture>();
-    float content_scale = 1.f;
-    if (
-      auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>(); surface && *surface
-    ) {
-      content_scale = std::max((*surface)->content_scale(), 0.0001f);
-    }
-    if (
-      input && hits && capture
-      && hits->hit_test(input->mouse_position() * content_scale).has_value()
-    ) {
-      capture->want_mouse = true;
-    }
-  });
-  app.add_system(Stage::PostUpdate, [this](World& world) {
-    if (!this->state_) {
-      return;
-    }
-    const auto* queue = world.try_resource<UiDrawQueue>();
-    const bool enabled =
-      this->state_->blur_out != ImageId{} && queue && !queue->blur_regions.empty();
-    auto* render = world.try_resource<RenderDevice>();
-    if (!render) {
-      return;
-    }
-    auto& graph = render->graph();
-    if (auto* pass = graph.pass(this->state_->blur_down); pass) {
-      pass->set_enabled(enabled);
-    }
-    if (auto* pass = graph.pass(this->state_->blur_mid); pass) {
-      pass->set_enabled(enabled);
-    }
-    if (auto* pass = graph.pass(this->state_->blur_up); pass) {
-      pass->set_enabled(enabled);
-    }
-  });
-  app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
-    auto* render = world.try_resource<RenderDevice>();
-    if (!render) {
+      push.mode = mode;
+      ctx.push_data(push);
+      ctx.draw(3);
       return hierro::Ok();
     }
-    if (!this->state_->canvas) {
-      this->state_->canvas = std::make_unique<Canvas2D>(render->get_renderer());
-    }
-    auto& graph = render->graph();
-    auto* world_ptr = &world;
+  );
+  return hierro::Ok();
+}
 
-    const auto& outputs = world.ensure_resource<RenderOutputs>();
-    const auto valid_blur_source = [&](ImageId image) -> bool {
-      return image != ImageId{} && image != ImageId::swapchain()
-        && image != this->config_.target && graph.image_samples(image) == SampleCount::e1;
-    };
-    ImageId blur_source = this->config_.blur_input;
-    if (!valid_blur_source(blur_source)) {
-      blur_source = outputs.scene_color;
-    }
-    if (valid_blur_source(blur_source)) {
-      this->state_->blur_source = blur_source;
-      const Format blur_format = graph.image_format(blur_source);
-      this->state_->blur_src = graph.add_color_target_scaled(blur_format, 2);
-      this->state_->blur_mid_image = graph.add_color_target_scaled(blur_format, 4);
-      this->state_->blur_out = graph.add_color_target_scaled(blur_format, 2);
-      graph.set_debug_name(this->state_->blur_src, "ui.blur.src");
-      graph.set_debug_name(this->state_->blur_mid_image, "ui.blur.mid");
-      graph.set_debug_name(this->state_->blur_out, "ui.blur.out");
-
-      const auto make_blur_pass = [&](
-                                    std::string name,
-                                    ImageId source,
-                                    ImageId destination,
-                                    uint32_t source_divisor,
-                                    uint32_t mode
-                                  ) -> hierro::Status {
-        const bool is_down = name == "ui_blur_down";
-        const bool is_mid = name == "ui_blur_mid";
-        auto& blur = graph.add_pass(std::move(name));
-        if (is_down) {
-          this->state_->blur_down = blur.id();
-        } else if (is_mid) {
-          this->state_->blur_mid = blur.id();
-        } else {
-          this->state_->blur_up = blur.id();
-        }
-        blur.set_phase(render_phases::kUiOverlay);
-        blur.read(source);
-        blur.write_color(ColorAttachment { destination, LoadOp::eClear, { 0.f, 0.f, 0.f, 1.f } });
-        HIERRO_RETURN_IF_ERROR(blur.attach_pipeline(
-          this->config_.blur_shader_path,
-          GraphicsPipelineState { .cull_mode = CullMode::eNone }
-        ));
-        blur.set_enabled(false);
-        blur.on_execute(
-          [world_ptr, source, source_divisor, mode](RenderContext& ctx) -> hierro::Status {
-            HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(source));
-            const auto extent = world_ptr->resource<RenderDevice>().graph().render_extent();
-            BlurPush push;
-            push.src_tex = sampled.image;
-            push.src_samp = sampled.sampler;
-            push.texel_size = glm::vec2(
-              float(source_divisor) / float(std::max(extent.width, 1u)),
-              float(source_divisor) / float(std::max(extent.height, 1u))
-            );
-            push.mode = mode;
-            ctx.push_data(push);
-            ctx.draw(3);
-            return hierro::Ok();
-          }
-        );
-        return hierro::Ok();
-      };
-
-      HIERRO_RETURN_IF_ERROR(
-        make_blur_pass("ui_blur_down", blur_source, this->state_->blur_src, 1, 0)
-      );
-      HIERRO_RETURN_IF_ERROR(
-        make_blur_pass("ui_blur_mid", this->state_->blur_src, this->state_->blur_mid_image, 2, 0)
-      );
-      HIERRO_RETURN_IF_ERROR(
-        make_blur_pass("ui_blur_up", this->state_->blur_mid_image, this->state_->blur_out, 4, 1)
-      );
-    }
-    auto& pass = graph.add_pass("ui_overlay");
-    this->state_->overlay_pass = pass.id();
-    auto& mutable_outputs = world.ensure_resource<RenderOutputs>();
-    mutable_outputs.ui_overlay_pass = pass.id();
-    pass.set_phase(render_phases::kUiOverlay);
-    pass.write_color(ColorAttachment { this->config_.target, LoadOp::eLoad, {} });
-    for (const auto id : outputs.ui_dependencies) {
-      if (auto* dependency = graph.pass(id); dependency) {
-        pass.after(*dependency);
-      }
-    }
-    if (this->state_->blur_out != ImageId{}) {
-      pass.read(this->state_->blur_out);
-    }
-    for (const auto image : outputs.ui_readable_images) {
-      if (
-        image != ImageId{} && image != ImageId::swapchain()
-        && image != this->config_.target && graph.image_samples(image) == SampleCount::e1
-      ) {
-        pass.read(image);
-      }
-    }
-    pass.on_execute(
-      [this, world_ptr](RenderContext& ctx) -> hierro::Status {
-        auto& queue = world_ptr->resource<UiDrawQueue>();
-        queue.sort();
-        if (!this->state_->canvas) {
-          return hierro::FailedPrecondition("ui_overlay requires Canvas2D");
-        }
-        Canvas2D& canvas = *this->state_->canvas;
-        const auto extent = ctx.extent();
-        const float screen_width = float(std::max(extent.width, 1u));
-        const float screen_height = float(std::max(extent.height, 1u));
-        canvas.begin(extent);
-
-        const auto draw_blur_region = [&](const UiBlurRegion& region) -> hierro::Status {
-          if (
-            this->state_->blur_out == ImageId{} || region.bounds.width == 0
-            || region.bounds.height == 0
-          ) {
-            return hierro::Ok();
-          }
-          HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(this->state_->blur_out));
-          canvas.clear_scissors();
-          const Rect2DF dst {
-            float(region.bounds.x),
-            float(region.bounds.y),
-            float(region.bounds.width),
-            float(region.bounds.height),
-          };
-          const Rect2DF src {
-            dst.x / screen_width,
-            dst.y / screen_height,
-            dst.width / screen_width,
-            dst.height / screen_height,
-          };
-          TextureDrawOptions options;
-          options.src = src;
-          options.tint = unpack_linear_rgba_u32(region.tint_rgba);
-          options.corner_radii = region.corner_radii;
-          options.premultiplied_source = false;
-          canvas.draw_texture(
-            TextureHandles { sampled.image, sampled.sampler },
-            Extent2D { 1, 1 },
-            dst,
-            options
-          );
-          if (region.border_width > 0.f) {
-            canvas.draw_rect_border(
-              dst,
-              region.corner_radii,
-              region.border_width,
-              unpack_linear_border_rgba_u32(region.border_rgba)
-            );
-          }
-          return hierro::Ok();
-        };
-
-        struct RenderEvent {
-          int32_t z_layer = 0;
-          bool blur = false;
-          size_t index = 0;
-        };
-        std::vector<RenderEvent> events;
-        events.reserve(queue.batches.size() + queue.blur_regions.size());
-        for (size_t i = 0; i < queue.batches.size(); ++i) {
-          events.push_back(RenderEvent { queue.batches[i].z_layer, false, i });
-        }
-        for (size_t i = 0; i < queue.blur_regions.size(); ++i) {
-          events.push_back(RenderEvent { queue.blur_regions[i].z_layer, true, i });
-        }
-        std::stable_sort(
-          events.begin(),
-          events.end(),
-          [](const RenderEvent& a, const RenderEvent& b) {
-            if (a.z_layer != b.z_layer) {
-              return a.z_layer < b.z_layer;
-            }
-            return a.blur && !b.blur;
-          }
-        );
-
-        for (const auto& event : events) {
-          if (event.blur) {
-            HIERRO_RETURN_IF_ERROR(draw_blur_region(queue.blur_regions[event.index]));
-            continue;
-          }
-          auto& list = queue.batches[event.index].list;
-          if (list.vertices.empty() || list.indices.empty()) {
-            continue;
-          }
-          for (const auto& command : list.commands) {
-            if (command.index_count < 6 || command.vertex_offset < 0) {
-              continue;
-            }
-            const size_t vertex_base = static_cast<size_t>(command.vertex_offset);
-            if (vertex_base + 4 > list.vertices.size()) {
-              continue;
-            }
-            const UiVertex& v0 = list.vertices[vertex_base];
-            const UiVertex& v2 = list.vertices[vertex_base + 2];
-            const Rect2DF quad_dst {
-              v0.pos.x,
-              v0.pos.y,
-              v2.pos.x - v0.pos.x,
-              v2.pos.y - v0.pos.y,
-            };
-            const Rect2DF uv_src {
-              v0.uv.x,
-              v0.uv.y,
-              v2.uv.x - v0.uv.x,
-              v2.uv.y - v0.uv.y,
-            };
-            const glm::vec4 linear_color = unpack_linear_packed(v0.color);
-
-            if (command.scissor.width == 0 || command.scissor.height == 0) {
-              canvas.clear_scissors();
-            } else {
-              const std::array<Rect2D, 1> scissors {
-                Rect2D {
-                  command.scissor.x,
-                  command.scissor.y,
-                  command.scissor.width,
-                  command.scissor.height,
-                },
-              };
-              canvas.set_scissors(scissors);
-            }
-
-            SampledImage command_texture = command.texture;
-            if (command.graph_image != ImageId{}) {
-              HIERRO_ASSIGN_OR_RETURN(command_texture, ctx.sampled(command.graph_image));
-            }
-            const uint32_t flags = command.flags;
-            const bool text_alpha_mask =
-              (flags & static_cast<uint32_t>(UiDrawFlags::TextAlphaMask)) != 0u;
-            const bool sdf_shadow =
-              (flags & static_cast<uint32_t>(UiDrawFlags::SdfShadow)) != 0u;
-            const bool rounded =
-              (flags & static_cast<uint32_t>(UiDrawFlags::SdfRoundedRect)) != 0u;
-            const bool premultiplied =
-              (flags & static_cast<uint32_t>(UiDrawFlags::PremultipliedAlpha)) != 0u;
-            const bool has_texture =
-              command_texture.image != UINT32_MAX && command_texture.sampler != UINT32_MAX;
-
-            if (text_alpha_mask) {
-              if (has_texture) {
-                TextureDrawOptions options;
-                options.src = uv_src;
-                options.tint = linear_color;
-                options.alpha_mask = true;
-                canvas.draw_texture(
-                  TextureHandles { command_texture.image, command_texture.sampler },
-                  Extent2D { 1, 1 },
-                  quad_dst,
-                  options
-                );
-              } else {
-                canvas.draw_rect(quad_dst, linear_color);
-              }
-            } else if (sdf_shadow) {
-              canvas.draw_rect_shadow(
-                Rect2DF {
-                  command.rect_bounds.x,
-                  command.rect_bounds.y,
-                  command.rect_bounds.z,
-                  command.rect_bounds.w,
-                },
-                command.corner_radii,
-                command.shadow_softness,
-                linear_color
-              );
-            } else if (has_texture) {
-              TextureDrawOptions options;
-              options.src = uv_src;
-              options.tint = linear_color;
-              options.corner_radii = rounded ? command.corner_radii : glm::vec4 { 0.f };
-              options.premultiplied_source = premultiplied;
-              canvas.draw_texture(
-                TextureHandles { command_texture.image, command_texture.sampler },
-                Extent2D { 1, 1 },
-                quad_dst,
-                options
-              );
-            } else {
-              if (rounded) {
-                canvas.draw_rect_rounded(quad_dst, command.corner_radii, linear_color);
-              } else {
-                canvas.draw_rect(quad_dst, linear_color);
-              }
-              if (rounded && command.border_width > 0.f) {
-                canvas.draw_rect_border(
-                  quad_dst,
-                  command.corner_radii,
-                  command.border_width,
-                  srgb_vec4_to_linear(command.border_color)
-                );
-              }
-            }
-          }
-        }
-        return canvas.flush(ctx);
-      }
-    );
+hierro::Status UiRenderPlugin::setup_render_passes(World& world) {
+  auto* render = world.try_resource<RenderDevice>();
+  if (!render) {
     return hierro::Ok();
-  }).in_set<render_startup_sets::Ui>();
+  }
+  if (!this->state_->canvas) {
+    this->state_->canvas = std::make_unique<Canvas2D>(render->get_renderer());
+  }
+  auto& graph = render->graph();
+
+  const auto& outputs = world.ensure_resource<RenderOutputs>();
+  ImageId blur_source = this->config_.blur_input;
+  if (!is_usable_blur_source(graph, blur_source, this->config_.target)) {
+    blur_source = outputs.scene_color;
+  }
+  if (is_usable_blur_source(graph, blur_source, this->config_.target)) {
+    this->state_->blur_source = blur_source;
+    const Format blur_format = graph.image_format(blur_source);
+    this->state_->blur_src = graph.add_color_target_scaled(blur_format, 2);
+    this->state_->blur_mid_image = graph.add_color_target_scaled(blur_format, 4);
+    this->state_->blur_out = graph.add_color_target_scaled(blur_format, 2);
+    graph.set_debug_name(this->state_->blur_src, "ui.blur.src");
+    graph.set_debug_name(this->state_->blur_mid_image, "ui.blur.mid");
+    graph.set_debug_name(this->state_->blur_out, "ui.blur.out");
+
+    HIERRO_RETURN_IF_ERROR(this->add_blur_pass(
+      graph,
+      world,
+      "ui_blur_down",
+      blur_source,
+      this->state_->blur_src,
+      1,
+      0
+    ));
+    HIERRO_RETURN_IF_ERROR(this->add_blur_pass(
+      graph,
+      world,
+      "ui_blur_mid",
+      this->state_->blur_src,
+      this->state_->blur_mid_image,
+      2,
+      0
+    ));
+    HIERRO_RETURN_IF_ERROR(this->add_blur_pass(
+      graph,
+      world,
+      "ui_blur_up",
+      this->state_->blur_mid_image,
+      this->state_->blur_out,
+      4,
+      1
+    ));
+  }
+
+  auto& pass = graph.add_pass("ui_overlay");
+  this->state_->overlay_pass = pass.id();
+  auto& mutable_outputs = world.ensure_resource<RenderOutputs>();
+  mutable_outputs.ui_overlay_pass = pass.id();
+  pass.set_phase(render_phases::kUiOverlay);
+  pass.write_color(ColorAttachment { this->config_.target, LoadOp::eLoad, {} });
+  for (const auto id : outputs.ui_dependencies) {
+    if (auto* dependency = graph.pass(id); dependency) {
+      pass.after(*dependency);
+    }
+  }
+  if (this->state_->blur_out != ImageId{}) {
+    pass.read(this->state_->blur_out);
+  }
+  for (const auto image : outputs.ui_readable_images) {
+    if (is_usable_blur_source(graph, image, this->config_.target)) {
+      pass.read(image);
+    }
+  }
+  World* world_ptr = &world;
+  pass.on_execute(
+    [this, world_ptr](RenderContext& ctx) -> hierro::Status {
+      return this->execute_ui_overlay(*world_ptr, ctx);
+    }
+  );
+  return hierro::Ok();
+}
+
+hierro::Status UiRenderPlugin::execute_ui_overlay(World& world, RenderContext& ctx) {
+  auto& queue = world.resource<UiDrawQueue>();
+  queue.sort();
+  if (!this->state_->canvas) {
+    return hierro::FailedPrecondition("ui_overlay requires Canvas2D");
+  }
+  Canvas2D& canvas = *this->state_->canvas;
+  const auto extent = ctx.extent();
+  const float screen_width = float(std::max(extent.width, 1u));
+  const float screen_height = float(std::max(extent.height, 1u));
+  canvas.begin(extent);
+
+  struct RenderEvent {
+    int32_t z_layer = 0;
+    bool blur = false;
+    size_t index = 0;
+  };
+  std::vector<RenderEvent> events;
+  events.reserve(queue.batches.size() + queue.blur_regions.size());
+  for (size_t i = 0; i < queue.batches.size(); ++i) {
+    events.push_back(RenderEvent { queue.batches[i].z_layer, false, i });
+  }
+  for (size_t i = 0; i < queue.blur_regions.size(); ++i) {
+    events.push_back(RenderEvent { queue.blur_regions[i].z_layer, true, i });
+  }
+  std::stable_sort(
+    events.begin(),
+    events.end(),
+    [](const RenderEvent& a, const RenderEvent& b) {
+      if (a.z_layer != b.z_layer) {
+        return a.z_layer < b.z_layer;
+      }
+      return a.blur && !b.blur;
+    }
+  );
+
+  for (const auto& event : events) {
+    if (event.blur) {
+      HIERRO_RETURN_IF_ERROR(this->draw_blur_region(
+        canvas,
+        ctx,
+        queue.blur_regions[event.index],
+        screen_width,
+        screen_height
+      ));
+      continue;
+    }
+    auto& list = queue.batches[event.index].list;
+    if (list.vertices.empty() || list.indices.empty()) {
+      continue;
+    }
+    for (const auto& command : list.commands) {
+      HIERRO_RETURN_IF_ERROR(this->draw_ui_command(canvas, ctx, list, command));
+    }
+  }
+  return canvas.flush(ctx);
+}
+
+hierro::Status UiRenderPlugin::draw_blur_region(
+  Canvas2D& canvas,
+  RenderContext& ctx,
+  const UiBlurRegion& region,
+  float screen_width,
+  float screen_height
+) {
+  if (
+    this->state_->blur_out == ImageId{} || region.bounds.width == 0
+    || region.bounds.height == 0
+  ) {
+    return hierro::Ok();
+  }
+  HIERRO_ASSIGN_OR_RETURN(auto sampled, ctx.sampled(this->state_->blur_out));
+  canvas.clear_scissors();
+  const Rect2DF dst {
+    float(region.bounds.x),
+    float(region.bounds.y),
+    float(region.bounds.width),
+    float(region.bounds.height),
+  };
+  const Rect2DF src {
+    dst.x / screen_width,
+    dst.y / screen_height,
+    dst.width / screen_width,
+    dst.height / screen_height,
+  };
+  TextureDrawOptions options;
+  options.src = src;
+  options.tint = unpack_linear_rgba_u32(region.tint_rgba);
+  options.corner_radii = region.corner_radii;
+  options.premultiplied_source = false;
+  canvas.draw_texture(
+    TextureHandles { sampled.image, sampled.sampler },
+    Extent2D { 1, 1 },
+    dst,
+    options
+  );
+  if (region.border_width > 0.f) {
+    canvas.draw_rect_border(
+      dst,
+      region.corner_radii,
+      region.border_width,
+      unpack_linear_border_rgba_u32(region.border_rgba)
+    );
+  }
+  return hierro::Ok();
+}
+
+hierro::Status UiRenderPlugin::draw_ui_command(
+  Canvas2D& canvas,
+  RenderContext& ctx,
+  const UiDrawList& list,
+  const UiDrawCmd& command
+) {
+  if (command.index_count < 6 || command.vertex_offset < 0) {
+    return hierro::Ok();
+  }
+  const size_t vertex_base = static_cast<size_t>(command.vertex_offset);
+  if (vertex_base + 4 > list.vertices.size()) {
+    return hierro::Ok();
+  }
+  const UiVertex& v0 = list.vertices[vertex_base];
+  const UiVertex& v2 = list.vertices[vertex_base + 2];
+  const Rect2DF quad_dst {
+    v0.pos.x,
+    v0.pos.y,
+    v2.pos.x - v0.pos.x,
+    v2.pos.y - v0.pos.y,
+  };
+  const Rect2DF uv_src {
+    v0.uv.x,
+    v0.uv.y,
+    v2.uv.x - v0.uv.x,
+    v2.uv.y - v0.uv.y,
+  };
+  const glm::vec4 linear_color = unpack_linear_packed(v0.color);
+
+  if (command.scissor.width == 0 || command.scissor.height == 0) {
+    canvas.clear_scissors();
+  } else {
+    const std::array<Rect2D, 1> scissors {
+      Rect2D {
+        command.scissor.x,
+        command.scissor.y,
+        command.scissor.width,
+        command.scissor.height,
+      },
+    };
+    canvas.set_scissors(scissors);
+  }
+
+  SampledImage command_texture = command.texture;
+  if (command.graph_image != ImageId{}) {
+    HIERRO_ASSIGN_OR_RETURN(command_texture, ctx.sampled(command.graph_image));
+  }
+  const uint32_t flags = command.flags;
+  const bool text_alpha_mask =
+    (flags & static_cast<uint32_t>(UiDrawFlags::TextAlphaMask)) != 0u;
+  const bool sdf_shadow =
+    (flags & static_cast<uint32_t>(UiDrawFlags::SdfShadow)) != 0u;
+  const bool rounded =
+    (flags & static_cast<uint32_t>(UiDrawFlags::SdfRoundedRect)) != 0u;
+  const bool premultiplied =
+    (flags & static_cast<uint32_t>(UiDrawFlags::PremultipliedAlpha)) != 0u;
+  const bool has_texture =
+    command_texture.image != UINT32_MAX && command_texture.sampler != UINT32_MAX;
+
+  if (text_alpha_mask) {
+    if (has_texture) {
+      TextureDrawOptions options;
+      options.src = uv_src;
+      options.tint = linear_color;
+      options.alpha_mask = true;
+      canvas.draw_texture(
+        TextureHandles { command_texture.image, command_texture.sampler },
+        Extent2D { 1, 1 },
+        quad_dst,
+        options
+      );
+    } else {
+      canvas.draw_rect(quad_dst, linear_color);
+    }
+  } else if (sdf_shadow) {
+    canvas.draw_rect_shadow(
+      Rect2DF {
+        command.rect_bounds.x,
+        command.rect_bounds.y,
+        command.rect_bounds.z,
+        command.rect_bounds.w,
+      },
+      command.corner_radii,
+      command.shadow_softness,
+      linear_color
+    );
+  } else if (has_texture) {
+    TextureDrawOptions options;
+    options.src = uv_src;
+    options.tint = linear_color;
+    options.corner_radii = rounded ? command.corner_radii : glm::vec4 { 0.f };
+    options.premultiplied_source = premultiplied;
+    canvas.draw_texture(
+      TextureHandles { command_texture.image, command_texture.sampler },
+      Extent2D { 1, 1 },
+      quad_dst,
+      options
+    );
+  } else {
+    if (rounded) {
+      canvas.draw_rect_rounded(quad_dst, command.corner_radii, linear_color);
+    } else {
+      canvas.draw_rect(quad_dst, linear_color);
+    }
+    if (rounded && command.border_width > 0.f) {
+      canvas.draw_rect_border(
+        quad_dst,
+        command.corner_radii,
+        command.border_width,
+        srgb_vec4_to_linear(command.border_color)
+      );
+    }
+  }
   return hierro::Ok();
 }
 
