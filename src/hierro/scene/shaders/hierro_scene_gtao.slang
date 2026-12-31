@@ -15,6 +15,8 @@ struct Push {
   uint depth_samp;
   uint normal_tex;
   uint normal_samp;
+  uint hiz_tex;
+  uint hiz_samp;
   GtaoUbo* ubo;
 };
 
@@ -41,17 +43,23 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 float4 fragMain(FullscreenVSOut input) : SV_Target {
   const GtaoUbo ubo = *push.ubo;
   if (ubo.params1.w < 0.5) {
-    return float4(1.0, 1.0, 1.0, 1.0);
+    return float4(1.0, 0.0, 0.0, 1.0);
   }
   Texture2D<float4> depth_texture = hierro_texture(push.depth_tex);
   SamplerState depth_sampler = hierro_sampler(push.depth_samp);
   const float depth =
     depth_texture.SampleLevel(depth_sampler, input.uv, 0.0).r;
   if (depth <= 1e-5) {
-    return float4(1.0, 1.0, 1.0, 1.0);
+    return float4(1.0, 0.0, 0.0, 1.0);
   }
 
   const float3 view_pos = reconstruct_view(ubo.inv_proj, input.uv, depth);
+  // Clamp before storing into the R16G16F raw target to avoid fp16 +inf
+  // (which would produce NaN depth weights in gtao_blur).
+  const float center_linear = min(
+    linearize_depth(depth, ubo.screen.z, ubo.screen.w),
+    65000.0
+  );
   const float3 normal = safe_normalize(
     hierro_texture(push.normal_tex)
       .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz,
@@ -97,8 +105,15 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       if (any(sample_uv < 0.0) || any(sample_uv > 1.0)) {
         continue;
       }
-      const float scene_depth =
-        depth_texture.SampleLevel(depth_sampler, sample_uv, 0.0).r;
+      float scene_depth;
+      if (push.hiz_tex != 0xffffffffu) {
+        // scene.hiz.0.g stores the 2x2 maximum depth (nearest surface under
+        // Infinite Reversed-Z), sampled from the half-resolution Hi-Z target.
+        scene_depth = hierro_texture(push.hiz_tex)
+                        .SampleLevel(hierro_sampler(push.hiz_samp), sample_uv, 0.0).g;
+      } else {
+        scene_depth = depth_texture.SampleLevel(depth_sampler, sample_uv, 0.0).r;
+      }
       if (scene_depth <= 1e-5) {
         continue;
       }
@@ -125,5 +140,5 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float normalized_occlusion = occlusion / max(weight_sum, 1e-4);
   float ao = 1.0 - saturate(normalized_occlusion * max(ubo.params0.y, 0.0));
   ao = pow(saturate(ao), max(ubo.params0.z, 0.01));
-  return float4(ao, ao, ao, 1.0);
+  return float4(ao, center_linear, 0.0, 1.0);
 }

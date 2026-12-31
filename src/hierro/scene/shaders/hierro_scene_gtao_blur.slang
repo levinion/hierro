@@ -13,10 +13,6 @@ struct GtaoUbo {
 struct Push {
   uint raw_tex;
   uint raw_samp;
-  uint depth_tex;
-  uint depth_samp;
-  uint normal_tex;
-  uint normal_samp;
   GtaoUbo* ubo;
 };
 
@@ -34,24 +30,9 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   Texture2D<float4> raw = hierro_texture(push.raw_tex);
   SamplerState raw_sampler = hierro_sampler(push.raw_samp);
   const float4 center = raw.SampleLevel(raw_sampler, input.uv, 0.0);
-  if (ubo.params0.w <= 0.5) {
+  if (center.g <= 1e-5 || ubo.params0.w <= 0.5) {
     return float4(center.r, center.r, center.r, 1.0);
   }
-
-  Texture2D<float4> depth_texture = hierro_texture(push.depth_tex);
-  SamplerState depth_sampler = hierro_sampler(push.depth_samp);
-  Texture2D<float4> normal_texture = hierro_texture(push.normal_tex);
-  SamplerState normal_sampler = hierro_sampler(push.normal_samp);
-  const float center_depth = depth_texture.SampleLevel(depth_sampler, input.uv, 0.0).r;
-  if (center_depth <= 1e-5) {
-    return float4(center.r, center.r, center.r, 1.0);
-  }
-  const float center_linear =
-    linearize_depth(center_depth, ubo.screen.z, ubo.screen.w);
-  const float3 center_normal = unit_normal(
-    normal_texture.SampleLevel(normal_sampler, input.uv, 0.0).xyz,
-    float3(0.0, 1.0, 0.0)
-  );
   const float2 tap = ubo.screen.xy;
   float sum = 0.0;
   float weight_sum = 0.0;
@@ -60,29 +41,18 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     [unroll]
     for (int x = -1; x <= 1; ++x) {
       const float2 uv = input.uv + float2(float(x), float(y)) * tap * 1.5;
-      const float neighbor_depth = depth_texture.SampleLevel(depth_sampler, uv, 0.0).r;
-      if (neighbor_depth <= 1e-5) {
+      const float4 neighbor = raw.SampleLevel(raw_sampler, uv, 0.0);
+      if (neighbor.g <= 1e-5) {
         continue;
       }
-      const float neighbor_linear =
-        linearize_depth(neighbor_depth, ubo.screen.z, ubo.screen.w);
       const float depth_weight = bilateral_depth_weight(
-        center_linear,
-        neighbor_linear,
+        center.g,
+        neighbor.g,
         ubo.params0.x * 0.1
       );
-      const float3 neighbor_normal = unit_normal(
-        normal_texture.SampleLevel(normal_sampler, uv, 0.0).xyz,
-        float3(0.0, 1.0, 0.0)
-      );
-      const float normal_weight = bilateral_normal_weight(
-        center_normal,
-        neighbor_normal,
-        8.0
-      );
       const float spatial_weight = exp(-0.18 * float(x * x + y * y));
-      const float weight = depth_weight * normal_weight * spatial_weight;
-      sum += raw.SampleLevel(raw_sampler, uv, 0.0).r * weight;
+      const float weight = depth_weight * spatial_weight;
+      sum += neighbor.r * weight;
       weight_sum += weight;
     }
   }

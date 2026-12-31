@@ -408,6 +408,7 @@ hierro::Status run_debug_registration_and_presets() {
       );
     };
     test::check(has_panel("Camera & Environment"), "ScenePlugin registers its debug panel");
+    test::check(has_panel("Quality Preset"), "ScenePlugin registers its quality preset panel");
     test::check(has_panel("Asset Server"), "AssetPlugin registers its debug panel");
     test::check(has_panel("Frustum Culling"), "FrustumCullingPlugin registers its debug panel");
     test::check(has_panel("Hi-Z Culling"), "HiZCullingPlugin registers its debug panel");

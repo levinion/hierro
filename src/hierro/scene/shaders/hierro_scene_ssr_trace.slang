@@ -42,15 +42,16 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   if (depth <= 1e-5) {
     return float4(0.0, 0.0, 0.0, 0.0);
   }
-  const float3 world = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
-  const float3 view_dir = normalize(ubo.camera_pos.xyz - world);
   float3 normal;
   float roughness = 0.6;
   if (push.normal_tex != 0xffffffffu && ubo.params1.x > 0.5) {
     const float4 normal_roughness = hierro_texture(push.normal_tex)
                                       .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0);
-    normal = normalize(normal_roughness.xyz);
     roughness = clamp(normal_roughness.a, 0.04, 1.0);
+    if (roughness > ubo.params0.z) {
+      return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    normal = normalize(normal_roughness.xyz);
   } else {
     normal = reconstruct_depth_normal(
       hierro_texture(push.depth_tex),
@@ -61,6 +62,8 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       ubo.camera_pos.xyz
     );
   }
+  const float3 world = reconstruct_world(ubo.inv_view_proj, input.uv, depth);
+  const float3 view_dir = normalize(ubo.camera_pos.xyz - world);
   if (roughness > ubo.params0.z) {
     return float4(0.0, 0.0, 0.0, 0.0);
   }

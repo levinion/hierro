@@ -8,6 +8,7 @@
 #include "hierro/scene/scene_aov.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/scene_startup_sets.hpp"
+#include "hierro/scene/render_quality.hpp"
 #include "hierro/scene/scene_targets.hpp"
 #include "hierro/scene/free_camera_plugin.hpp"
 #include "hierro/scene/orbit_camera_plugin.hpp"

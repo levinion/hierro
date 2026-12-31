@@ -7,6 +7,7 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
+#include "hierro/scene/post/hiz_targets.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
@@ -33,22 +34,20 @@ namespace {
     uint32_t depth_samp = UINT32_MAX;
     uint32_t normal_tex = UINT32_MAX;
     uint32_t normal_samp = UINT32_MAX;
+    uint32_t hiz_tex = UINT32_MAX;
+    uint32_t hiz_samp = UINT32_MAX;
     GpuAddress ubo = 0;
   };
 
-  static_assert(sizeof(GtaoPush) == 24);
+  static_assert(sizeof(GtaoPush) == 32);
 
   struct GtaoBlurPush {
     uint32_t raw_tex = UINT32_MAX;
     uint32_t raw_samp = UINT32_MAX;
-    uint32_t depth_tex = UINT32_MAX;
-    uint32_t depth_samp = UINT32_MAX;
-    uint32_t normal_tex = UINT32_MAX;
-    uint32_t normal_samp = UINT32_MAX;
     GpuAddress ubo = 0;
   };
 
-  static_assert(sizeof(GtaoBlurPush) == 32);
+  static_assert(sizeof(GtaoBlurPush) == 16);
 
   GtaoUbo make_ubo(
     World& world,
@@ -178,8 +177,11 @@ hierro::Status GtaoPlugin::build(App& app) {
       graph.add_diagnostic("gtao skipped: missing deferred depth or normal G-Buffer");
       return hierro::Ok();
     }
+    const auto* hiz_targets = world.try_resource<HiZTargets>();
+    const auto hiz =
+      hiz_targets && !hiz_targets->levels.empty() ? hiz_targets->levels[0] : ImageId{};
     auto* world_ptr = &world;
-    const auto raw = graph.add_color_target_scaled(this->config_.ao_format, 2);
+    const auto raw = graph.add_color_target_scaled(Format::eR16G16F, 2);
     const auto filtered = graph.add_color_target_scaled(this->config_.ao_format, 2);
     gtao_targets.ao_filtered = filtered;
     graph.set_debug_name(raw, "scene.ao.raw");
@@ -189,13 +191,16 @@ hierro::Status GtaoPlugin::build(App& app) {
     ao.set_phase(render_phases::kPreLighting);
     this->pass_ = ao.id();
     ao.read(depth, normal);
-    ao.write_color(ColorAttachment { raw, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
+    if (hiz != ImageId{}) {
+      ao.read(hiz);
+    }
+    ao.write_color(ColorAttachment { raw, LoadOp::eClear, { 1.f, 0.f, 0.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(ao.attach_pipeline(
       this->config_.shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
     ao.on_execute(
-      [world_ptr, this, depth, normal](RenderContext& ctx) -> hierro::Status {
+      [world_ptr, this, depth, normal, hiz](RenderContext& ctx) -> hierro::Status {
         const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
         const auto* settings = camera_entity != entt::null
           ? world_ptr->registry().try_get<AmbientOcclusion>(camera_entity)
@@ -208,15 +213,19 @@ hierro::Status GtaoPlugin::build(App& app) {
         const auto ubo =
           make_ubo(*world_ptr, *settings, this->frame_index_, ctx.extent());
         HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-        ctx.push_data(
-          GtaoPush {
-            depth_image.image,
-            depth_image.sampler,
-            normal_image.image,
-            normal_image.sampler,
-            ubo_address,
-          }
-        );
+        GtaoPush push {
+          .depth_tex = depth_image.image,
+          .depth_samp = depth_image.sampler,
+          .normal_tex = normal_image.image,
+          .normal_samp = normal_image.sampler,
+          .ubo = ubo_address,
+        };
+        if (hiz != ImageId{}) {
+          HIERRO_ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(hiz));
+          push.hiz_tex = hiz_image.image;
+          push.hiz_samp = hiz_image.sampler;
+        }
+        ctx.push_data(push);
         ctx.draw(3);
         ++this->frame_index_;
         return hierro::Ok();
@@ -227,14 +236,14 @@ hierro::Status GtaoPlugin::build(App& app) {
     blur.set_phase(render_phases::kPreLighting);
     this->blur_pass_ = blur.id();
     blur.after(ao);
-    blur.read(raw, depth, normal);
+    blur.read(raw);
     blur.write_color(ColorAttachment { filtered, LoadOp::eClear, { 1.f, 1.f, 1.f, 1.f } });
     HIERRO_RETURN_IF_ERROR(blur.attach_pipeline(
       this->config_.blur_shader_path,
       GraphicsPipelineState { .cull_mode = CullMode::eNone }
     ));
     blur.on_execute(
-      [world_ptr, this, raw, depth, normal](
+      [world_ptr, this, raw](
         RenderContext& ctx
       ) -> hierro::Status {
         const auto camera_entity = scene_internal::find_primary_camera_entity(*world_ptr);
@@ -245,8 +254,6 @@ hierro::Status GtaoPlugin::build(App& app) {
           return hierro::Ok();
         }
         HIERRO_ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
-        HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
-        HIERRO_ASSIGN_OR_RETURN(auto normal_image, ctx.sampled(normal));
         auto ubo =
           make_ubo(*world_ptr, *settings, this->frame_index_, ctx.extent());
         ubo.params0.w = settings->bilateral_blur ? 1.f : 0.f;
@@ -255,10 +262,6 @@ hierro::Status GtaoPlugin::build(App& app) {
           GtaoBlurPush {
             raw_image.image,
             raw_image.sampler,
-            depth_image.image,
-            depth_image.sampler,
-            normal_image.image,
-            normal_image.sampler,
             ubo_address,
           }
         );
@@ -278,7 +281,8 @@ hierro::Status GtaoPlugin::build(App& app) {
     }
     return hierro::Ok();
   })
-    .in_set<render_startup_sets::PostMain>();
+    .in_set<render_startup_sets::PostMain>()
+    .after<HiZBuildSet>();
   return hierro::Ok();
 }
 

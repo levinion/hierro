@@ -12,6 +12,7 @@
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <algorithm>
+#include <cmath>
 #include <unordered_set>
 #include <format>
 
@@ -509,8 +510,7 @@ hierro::Status RenderGraph::Impl::execute(
 ) {
   const hierro::Extent2D display_ext =
     external ? external->extent : this->renderer_->get_extent();
-  const hierro::Extent2D render_ext =
-    this->render_extent_ ? *this->render_extent_ : display_ext;
+  const hierro::Extent2D render_ext = this->resolve_render_extent(display_ext);
   this->last_frame_used_cached_plan_ = false;
   if (
     !this->last_frame_extent_ || *this->last_frame_extent_ != display_ext
@@ -762,10 +762,11 @@ void RenderGraph::set_render_extent(std::optional<Extent2D> extent) {
   if (extent && extent->width == 0 && extent->height == 0) {
     extent.reset();
   }
-  if (this->impl_->render_extent_ == extent) {
+  if (this->impl_->render_extent_ == extent && this->impl_->render_scale_ == 1.0f) {
     return;
   }
   this->impl_->render_extent_ = extent;
+  this->impl_->render_scale_ = 1.0f;
   this->impl_->clear_frame_plan_cache();
 }
 
@@ -775,6 +776,24 @@ Extent2D RenderGraph::render_extent() const {
 
 std::optional<Extent2D> RenderGraph::explicit_render_extent() const {
   return this->impl_->render_extent_;
+}
+
+void RenderGraph::set_render_scale(float scale) {
+  if (!std::isfinite(scale) || scale <= 0.0f) {
+    return;
+  }
+  const float clamped = std::clamp(scale, 0.25f, 2.0f);
+  const bool changed =
+    this->impl_->render_scale_ != clamped || this->impl_->render_extent_.has_value();
+  this->impl_->render_scale_ = clamped;
+  this->impl_->render_extent_.reset();
+  if (changed) {
+    this->impl_->clear_frame_plan_cache();
+  }
+}
+
+float RenderGraph::render_scale() const {
+  return this->impl_->render_scale_;
 }
 
 std::vector<RenderGraph::FramePlanBarrierInfo> RenderGraph::last_compiled_barriers() const {

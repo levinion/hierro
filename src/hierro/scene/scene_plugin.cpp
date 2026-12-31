@@ -1,4 +1,5 @@
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/render_quality.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/log.hpp"
 #include "hierro/core/time.hpp"
@@ -498,6 +499,29 @@ hierro::Status ScenePlugin::build(App& app) {
   app.add_system(Stage::Startup, [](World& target) {
     register_debug_panel_if_present(
       target, "Camera & Environment", 100, false, draw_camera_environment_panel
+    );
+  });
+  app.add_system(Stage::Startup, [](World& target) {
+    register_debug_panel_if_present(
+      target,
+      "Quality Preset",
+      175,
+      false,
+      [](World& world, DebugUi& ui) {
+        static constexpr std::array<std::string_view, 3> kQualityLabels {
+          "Low",
+          "Medium",
+          "High",
+        };
+        const auto* state = world.try_resource<RenderQualityState>();
+        const auto current = state ? state->preset : RenderQuality::High;
+        int preset_index = static_cast<int>(current);
+        if (ui.combo("Quality Preset", preset_index, kQualityLabels)) {
+          if (preset_index >= 0 && preset_index < 3) {
+            apply_render_quality(world, static_cast<RenderQuality>(preset_index));
+          }
+        }
+      }
     );
   });
 

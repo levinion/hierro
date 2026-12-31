@@ -21,7 +21,9 @@ uint hash(uint2 p) {
   return h ^ (h >> 16);
 }
 
-float life_next(Texture2D<float4> src, uint2 tid, uint2 dim) {
+// Pass the texture slot index rather than a Texture2D value: Slang debug
+// info emits an invalid image-typed OpUndef for such parameters.
+float life_next(uint src_idx, uint2 tid, uint2 dim) {
   int w = int(dim.x);
   int h = int(dim.y);
   // Dead-border semantics: out-of-range neighbours count as dead.
@@ -37,10 +39,10 @@ float life_next(Texture2D<float4> src, uint2 tid, uint2 dim) {
       if (p.x < 0 || p.y < 0 || p.x >= w || p.y >= h) {
         continue;
       }
-      n += int(src.Load(int3(p, 0)).r + 0.5);
+      n += int(hierro_texture(src_idx).Load(int3(p, 0)).r + 0.5);
     }
   }
-  float alive = src.Load(int3(int2(tid), 0)).r;
+  float alive = hierro_texture(src_idx).Load(int3(int2(tid), 0)).r;
   return alive > 0.5 ? ((n == 2 || n == 3) ? 1.0 : 0.0)
                      : (n == 3 ? 1.0 : 0.0);
 }
@@ -73,7 +75,6 @@ void compMain(uint3 tid : SV_DispatchThreadID) {
   if (push.step == 0) {
     return;
   }
-  Texture2D<float4> src = hierro_texture(push.src_img);
-  float next = life_next(src, tid.xy, push.dim);
+  float next = life_next(push.src_img, tid.xy, push.dim);
   dst[tid.xy] = float4(next, next, next, 1.0);
 }

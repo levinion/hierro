@@ -24,7 +24,7 @@ struct SsrResolveSet {};
 struct ScreenSpaceReflections {
   bool enabled = true;
   float intensity = 1.0f;
-  float max_roughness = 0.65f;
+  float max_roughness = 0.45f;
   float max_distance = 25.f;
   float thickness = 0.5f;
   uint32_t max_steps = 16;

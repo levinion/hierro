@@ -4,6 +4,12 @@
 #include "hierro/scene/pbr_plugin.hpp"
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/contact_shadows_plugin.hpp"
+#include "hierro/scene/render_quality.hpp"
+#if HIERRO_ENABLE_DEBUG_TOOLS && defined(HIERRO_HAS_IPC)
+  #include "hierro/debug/debug_overlay_plugin.hpp"
+  #include "hierro/ipc/remote_plugin.hpp"
+  #include "hierro/ui/ui_render_plugin.hpp"
+#endif
 
 namespace {
 
@@ -371,6 +377,18 @@ hierro::Status run_camera_effect_opt_in() {
       hiz != nullptr && !hiz->enabled(),
       "HiZ idles again when screen-space reflections are removed"
     );
+    app.world().registry().emplace<hierro::AmbientOcclusion>(camera_entity);
+    HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+    test::check(
+      hiz != nullptr && hiz->enabled(),
+      "HiZ stays active when the camera only enables GTAO"
+    );
+    app.world().registry().remove<hierro::AmbientOcclusion>(camera_entity);
+    HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::RenderExtract, app.world()));
+    test::check(
+      hiz != nullptr && !hiz->enabled(),
+      "HiZ idles again when GTAO is removed"
+    );
   }
   return hierro::Ok();
 }
@@ -431,6 +449,39 @@ hierro::Status run_full_deferred_hiz_effects() {
   if (render) {
     HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(output_color));
     test::check(!readback.pixels.empty(), "full Deferred + HiZ + effects renders a frame");
+    const auto& graph = render->graph();
+    const auto& hiz_targets = app.world().resource<hierro::HiZTargets>();
+    hierro::ImageId raw_ao {};
+    for (const auto& entry : graph.debug_images()) {
+      if (entry.name == "scene.ao.raw") {
+        raw_ao = entry.id;
+        break;
+      }
+    }
+    const auto infos = graph.pass_infos();
+    const hierro::RenderGraph::PassInfo* gtao_info = nullptr;
+    const hierro::RenderGraph::PassInfo* blur_info = nullptr;
+    for (const auto& info : infos) {
+      if (info.name == "gtao") {
+        gtao_info = &info;
+      } else if (info.name == "gtao_blur") {
+        blur_info = &info;
+      }
+    }
+    const auto reads = [](const hierro::RenderGraph::PassInfo* info, hierro::ImageId id) {
+      return info
+        && std::find(info->reads.begin(), info->reads.end(), id) != info->reads.end();
+    };
+    test::check(
+      raw_ao != hierro::ImageId{}
+        && graph.image_format(raw_ao) == hierro::Format::eR16G16F
+        && !hiz_targets.levels.empty() && reads(gtao_info, hiz_targets.levels[0]),
+      "GTAO stores linear depth in raw AO and reads the half-resolution Hi-Z level"
+    );
+    test::check(
+      blur_info && blur_info->reads.size() == 1 && blur_info->reads.front() == raw_ao,
+      "GTAO blur reads only the raw AO texture"
+    );
   }
   HIERRO_RETURN_IF_ERROR(app.update());
   return hierro::Ok();
@@ -814,6 +865,169 @@ hierro::Status run_color_chain_resolution() {
   return hierro::Ok();
 }
 
+hierro::Status run_render_quality_presets() {
+  hierro::ScreenSpaceReflections ssr_defaults;
+  test::check(
+    ssr_defaults.max_roughness == 0.45f,
+    "Screen-space reflections default max roughness is 0.45"
+  );
+  test::check(
+    hierro::render_quality_name(hierro::RenderQuality::Low) == "low"
+      && hierro::render_quality_name(hierro::RenderQuality::Medium) == "medium"
+      && hierro::render_quality_name(hierro::RenderQuality::High) == "high",
+    "RenderQuality names are lowercase protocol tokens"
+  );
+  test::check(
+    hierro::parse_render_quality("low") == hierro::RenderQuality::Low
+      && hierro::parse_render_quality("MEDIUM") == hierro::RenderQuality::Medium
+      && hierro::parse_render_quality("High") == hierro::RenderQuality::High
+      && !hierro::parse_render_quality("ultra").has_value(),
+    "render quality parser is case-insensitive and rejects unknown presets"
+  );
+
+  hierro::World world;
+  const auto primary = world.spawn(
+    hierro::Camera {},
+    hierro::AmbientOcclusion {
+      .slice_count = 1,
+      .steps_per_slice = 2,
+      .bilateral_blur = false,
+    },
+    hierro::ContactShadows {},
+    hierro::ScreenSpaceReflections {},
+    hierro::ScreenSpaceGi {}
+  );
+  const auto secondary = world.spawn(
+    hierro::Camera { .order = 1 },
+    hierro::AmbientOcclusion {}
+  );
+  const auto& registry = world.registry();
+
+  hierro::apply_render_quality(world, hierro::RenderQuality::Low);
+  const auto& low_ao = registry.get<hierro::AmbientOcclusion>(primary);
+  const auto& low_shadow = registry.get<hierro::ContactShadows>(primary);
+  const auto& low_ssr = registry.get<hierro::ScreenSpaceReflections>(primary);
+  const auto& low_ssgi = registry.get<hierro::ScreenSpaceGi>(primary);
+  test::check(
+    world.resource<hierro::RenderQualityState>().preset == hierro::RenderQuality::Low
+      && low_ao.enabled && low_ao.slice_count == 1 && low_ao.steps_per_slice == 3
+      && low_ao.bilateral_blur && !low_shadow.enabled && low_ssr.enabled
+      && low_ssr.max_steps == 8 && low_ssr.max_roughness == 0.30f && !low_ssgi.enabled,
+    "Low quality applies the low-cost effect parameters"
+  );
+  test::check(
+    registry.get<hierro::AmbientOcclusion>(secondary).slice_count == 3,
+    "quality presets only modify the primary camera"
+  );
+
+  hierro::apply_render_quality(world, hierro::RenderQuality::Medium);
+  const auto& medium_ao = registry.get<hierro::AmbientOcclusion>(primary);
+  const auto& medium_shadow = registry.get<hierro::ContactShadows>(primary);
+  const auto& medium_ssr = registry.get<hierro::ScreenSpaceReflections>(primary);
+  const auto& medium_ssgi = registry.get<hierro::ScreenSpaceGi>(primary);
+  test::check(
+    world.resource<hierro::RenderQualityState>().preset == hierro::RenderQuality::Medium
+      && medium_ao.slice_count == 2 && medium_ao.steps_per_slice == 3
+      && medium_shadow.enabled && medium_shadow.max_steps == 8
+      && medium_ssr.max_steps == 12 && medium_ssr.max_roughness == 0.40f
+      && medium_ssgi.enabled && medium_ssgi.max_steps == 8,
+    "Medium quality applies the balanced effect parameters"
+  );
+
+  hierro::apply_render_quality(world, hierro::RenderQuality::High);
+  const auto& high_ao = registry.get<hierro::AmbientOcclusion>(primary);
+  const auto& high_shadow = registry.get<hierro::ContactShadows>(primary);
+  const auto& high_ssr = registry.get<hierro::ScreenSpaceReflections>(primary);
+  const auto& high_ssgi = registry.get<hierro::ScreenSpaceGi>(primary);
+  test::check(
+    world.resource<hierro::RenderQualityState>().preset == hierro::RenderQuality::High
+      && high_ao.slice_count == 3 && high_ao.steps_per_slice == 4
+      && high_shadow.max_steps == 16 && high_ssr.max_steps == 16
+      && high_ssr.max_roughness == 0.55f && high_ssgi.max_steps == 12,
+    "High quality applies the full effect parameters"
+  );
+
+  hierro::World sparse;
+  const auto sparse_camera = sparse.spawn(hierro::Camera {}, hierro::AmbientOcclusion {});
+  hierro::apply_render_quality(sparse, hierro::RenderQuality::Medium);
+  test::check(
+    sparse.registry().get<hierro::AmbientOcclusion>(sparse_camera).slice_count == 2
+      && !sparse.registry().all_of<hierro::ContactShadows>(sparse_camera)
+      && !sparse.registry().all_of<hierro::ScreenSpaceReflections>(sparse_camera)
+      && !sparse.registry().all_of<hierro::ScreenSpaceGi>(sparse_camera),
+    "quality presets do not create unmounted effect components"
+  );
+  return hierro::Ok();
+}
+
+#if HIERRO_ENABLE_DEBUG_TOOLS && defined(HIERRO_HAS_IPC)
+hierro::Status run_render_scale_remote_rpc() {
+  hierro::App app;
+  app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .enabled = false });
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 160, 90 });
+  app.add_plugin<hierro::UiRenderPlugin>();
+  app.add_plugin<hierro::DebugOverlayPlugin>();
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  auto* remote = app.world().try_resource<hierro::RemoteServer>();
+  test::check(remote != nullptr, "render scale RPC test has RemoteServer");
+  if (!remote) {
+    return hierro::Ok();
+  }
+  const auto missing = remote->call(
+    "render/set_scale",
+    hierro::IpcJson { { "other", 1.0 } }
+  );
+  test::check(
+    !missing && missing.error().code == hierro::Code::InvalidArgument,
+    "render/set_scale requires a scale parameter"
+  );
+  const auto non_numeric = remote->call(
+    "render/set_scale",
+    hierro::IpcJson { { "scale", "half" } }
+  );
+  const auto too_small = remote->call(
+    "render/set_scale",
+    hierro::IpcJson { { "scale", 0.24 } }
+  );
+  const auto too_large = remote->call(
+    "render/set_scale",
+    hierro::IpcJson { { "scale", 2.01 } }
+  );
+  test::check(
+    !non_numeric && non_numeric.error().code == hierro::Code::InvalidArgument
+      && !too_small && too_small.error().code == hierro::Code::InvalidArgument
+      && !too_large && too_large.error().code == hierro::Code::InvalidArgument,
+    "render/set_scale rejects non-numeric and out-of-range values"
+  );
+  const auto result = remote->call(
+    "render/set_scale",
+    hierro::IpcJson { { "scale", 0.5 } }
+  );
+  bool extents_ok = false;
+  if (result && result->is_object()) {
+    const auto* extent = hierro::ipc_json::member(*result, "render_extent");
+    if (extent && extent->is_array()) {
+      const auto& values = extent->get<hierro::IpcJson::array_t>();
+      extents_ok = values.size() == 2 && values[0].get<double>() == 80.0
+        && values[1].get<double>() == 45.0;
+    }
+  }
+  test::check(
+    result && (*result)["ok"].get<bool>()
+      && std::abs((*result)["scale"].get<double>() - 0.5) < 0.0001 && extents_ok,
+    "render/set_scale updates the graph and returns scale and render extent"
+  );
+  const auto stats = remote->call("render/stats");
+  test::check(
+    stats && (*stats)["render_scale"].is_number()
+      && std::abs((*stats)["render_scale"].get<double>() - 0.5) < 0.0001,
+    "render/stats reports the active render scale"
+  );
+  return hierro::Ok();
+}
+#endif
+
 } // namespace
 
 int suite_deferred_effects() {
@@ -823,5 +1037,9 @@ int suite_deferred_effects() {
   HIERRO_EXIT_IF_ERROR(run_deferred_aov_contract());
   HIERRO_EXIT_IF_ERROR(run_hdr_chain_wiring());
   HIERRO_EXIT_IF_ERROR(run_color_chain_resolution());
+  HIERRO_EXIT_IF_ERROR(run_render_quality_presets());
+#if HIERRO_ENABLE_DEBUG_TOOLS && defined(HIERRO_HAS_IPC)
+  HIERRO_EXIT_IF_ERROR(run_render_scale_remote_rpc());
+#endif
   return 0;
 }

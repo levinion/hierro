@@ -3,6 +3,7 @@
 #include "hierro/scene/culling/hiz_culling_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
+#include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/core/app.hpp"
@@ -137,7 +138,8 @@ hierro::Status HiZPlugin::build(App& app) {
         if (!needed && camera != entt::null) {
           const auto* ssr = world.registry().try_get<ScreenSpaceReflections>(camera);
           const auto* ssgi = world.registry().try_get<ScreenSpaceGi>(camera);
-          needed = (ssr && ssr->enabled) || (ssgi && ssgi->enabled);
+          const auto* ao = world.registry().try_get<AmbientOcclusion>(camera);
+          needed = (ssr && ssr->enabled) || (ssgi && ssgi->enabled) || (ao && ao->enabled);
         }
         auto& graph = render->graph();
         const auto& hiz_targets = world.ensure_resource<HiZTargets>();

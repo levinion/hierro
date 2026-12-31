@@ -2,6 +2,7 @@
 #include "hierro/render/render_resolution.hpp"
 #include "check.hpp"
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -1308,6 +1309,86 @@ hierro::Status run_render_extent() {
     test::check(
       pass_extent == hierro::Extent2D { 1600, 900 },
       "native resolution is restored on the next frame"
+    );
+  }
+
+  {
+    HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 1600, 900 }));
+    auto& graph = renderer->graph();
+    test::check(
+      graph.render_scale() == 1.0f && graph.render_extent() == hierro::Extent2D { 1600, 900 },
+      "render scale defaults to 100 percent"
+    );
+    graph.set_render_scale(0.5f);
+    test::check(
+      graph.render_scale() == 0.5f && !graph.explicit_render_extent().has_value()
+        && graph.render_extent() == hierro::Extent2D { 800, 450 },
+      "render scale computes the internal render extent"
+    );
+    graph.set_render_scale(0.75f);
+    test::check(
+      graph.render_extent() == hierro::Extent2D { 1200, 675 },
+      "render scale supports fractional scales"
+    );
+    graph.set_render_scale(0.1f);
+    test::check(
+      graph.render_scale() == 0.25f && graph.render_extent() == hierro::Extent2D { 400, 225 },
+      "render scale clamps values below 0.25"
+    );
+    graph.set_render_scale(3.0f);
+    test::check(
+      graph.render_scale() == 2.0f && graph.render_extent() == hierro::Extent2D { 3200, 1800 },
+      "render scale clamps values above 2.0"
+    );
+    graph.set_render_scale(0.0f);
+    graph.set_render_scale(-0.5f);
+    graph.set_render_scale(std::numeric_limits<float>::quiet_NaN());
+    graph.set_render_scale(std::numeric_limits<float>::infinity());
+    test::check(
+      graph.render_scale() == 2.0f && graph.render_extent() == hierro::Extent2D { 3200, 1800 },
+      "invalid render scales are ignored"
+    );
+    graph.set_render_extent(hierro::Extent2D { 800, 450 });
+    test::check(
+      graph.render_scale() == 1.0f
+        && graph.explicit_render_extent() == hierro::Extent2D { 800, 450 }
+        && graph.render_extent() == hierro::Extent2D { 800, 450 },
+      "explicit render extent resets render scale to 100 percent"
+    );
+    graph.set_render_scale(0.5f);
+    test::check(
+      graph.render_scale() == 0.5f && !graph.explicit_render_extent().has_value()
+        && graph.render_extent() == hierro::Extent2D { 800, 450 },
+      "render scale clears the explicit render extent"
+    );
+    graph.set_render_extent(std::nullopt);
+    test::check(
+      graph.render_scale() == 1.0f && graph.render_extent() == hierro::Extent2D { 1600, 900 },
+      "resetting native render extent resets render scale"
+    );
+
+    graph.set_render_scale(0.5f);
+    const auto color = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    graph.add_pass("render_scale_target")
+      .write_color(hierro::ColorAttachment {
+        color,
+        hierro::LoadOp::eClear,
+        { 0.25f, 0.5f, 0.75f, 1.f },
+      });
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    HIERRO_ASSIGN_OR_RETURN(auto scaled_half, renderer->readback_image(color));
+    test::check(
+      scaled_half.width == 800 && scaled_half.height == 450,
+      "render scale resizes dynamic targets on execute"
+    );
+    const uint64_t compiled_before = graph.plan_compile_count();
+    graph.set_render_scale(0.75f);
+    HIERRO_RETURN_IF_ERROR(renderer->render_frame());
+    HIERRO_ASSIGN_OR_RETURN(auto scaled_three_quarters, renderer->readback_image(color));
+    test::check(
+      graph.plan_compile_count() > compiled_before && scaled_three_quarters.width == 1200
+        && scaled_three_quarters.height == 675,
+      "changing render scale invalidates and recompiles the frame plan"
     );
   }
   return hierro::Ok();

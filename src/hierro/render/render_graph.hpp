@@ -47,6 +47,10 @@ public:
   void set_render_extent(std::optional<Extent2D> extent);
   Extent2D render_extent() const;
   std::optional<Extent2D> explicit_render_extent() const;
+  // Internal render resolution scale in [0.25, 2.0], independent of explicit
+  // render extent; setting a valid scale clears any explicit extent.
+  void set_render_scale(float scale);
+  float render_scale() const;
 
   // Dynamic target whose size follows the internal render extent divided by
   // divisor (clamped to at least one pixel).

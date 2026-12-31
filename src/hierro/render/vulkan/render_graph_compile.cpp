@@ -1880,8 +1880,7 @@ hierro::Status RenderGraph::Impl::build_frame_plan(
 
   const hierro::Extent2D display_extent =
     external ? external->extent : this->renderer_->get_extent();
-  const hierro::Extent2D render_extent =
-    this->render_extent_ ? *this->render_extent_ : display_extent;
+  const hierro::Extent2D render_extent = this->resolve_render_extent(display_extent);
   initialize_frame_plan(*this, swapchain_image, external);
 
   const std::span<Image*> table(this->image_table_);

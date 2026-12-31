@@ -37,6 +37,8 @@ vk::Format to_vk(Format f) {
       return vk::Format::eD16Unorm;
     case Format::eD32SfloatS8Uint:
       return vk::Format::eD32SfloatS8Uint;
+    case Format::eR16G16F:
+      return vk::Format::eR16G16Sfloat;
     default:
       hierro::log::warn("render", "to_vk: unmapped Format {}", static_cast<uint32_t>(f));
       return vk::Format::eUndefined;
@@ -75,6 +77,8 @@ Format from_vk(vk::Format f) {
       return Format::eD16Unorm;
     case vk::Format::eD32SfloatS8Uint:
       return Format::eD32SfloatS8Uint;
+    case vk::Format::eR16G16Sfloat:
+      return Format::eR16G16F;
     default:
       hierro::log::warn("render", "from_vk: unmapped vk::Format {}", static_cast<int>(f));
       return Format::eUndefined;

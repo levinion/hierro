@@ -147,6 +147,7 @@ struct RenderGraph::Impl {
   }
 
   hierro::Extent2D render_extent() const;
+  hierro::Extent2D resolve_render_extent(hierro::Extent2D display_ext) const;
 
   Pass& add_pass(std::string name);
   Pass* pass(PassId id);
@@ -240,6 +241,7 @@ struct RenderGraph::Impl {
   std::optional<hierro::Extent2D> last_frame_extent_;
   std::optional<hierro::Extent2D> last_frame_render_extent_;
   std::optional<hierro::Extent2D> render_extent_;
+  float render_scale_ = 1.0f;
   std::vector<Image*> image_table_;
   std::vector<std::string> diagnostics_;
   std::vector<RenderGraph::PassInfo> pass_infos_;

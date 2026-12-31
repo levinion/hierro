@@ -97,6 +97,31 @@ void draw_render_resolution_combo(RenderGraph& graph, DebugUi& ui) {
   }
 }
 
+void draw_render_scale_combo(RenderGraph& graph, DebugUi& ui) {
+  static constexpr std::array<std::string_view, 5> kScaleLabels {
+    "100%",
+    "85%",
+    "75%",
+    "67%",
+    "50%",
+  };
+  static constexpr std::array<float, 5> kScaleValues { 1.0f, 0.85f, 0.75f, 0.67f, 0.5f };
+  int scale_index = -1;
+  if (!graph.explicit_render_extent()) {
+    for (size_t i = 0; i < kScaleValues.size(); ++i) {
+      if (std::fabs(graph.render_scale() - kScaleValues[i]) < 0.0001f) {
+        scale_index = static_cast<int>(i);
+        break;
+      }
+    }
+  }
+  if (ui.combo("Render Scale", scale_index, kScaleLabels)) {
+    if (scale_index >= 0 && size_t(scale_index) < kScaleValues.size()) {
+      graph.set_render_scale(kScaleValues[size_t(scale_index)]);
+    }
+  }
+}
+
 void draw_present_mode_combo(Renderer& renderer, DebugUi& ui) {
   static constexpr std::array<std::string_view, 3> kPresentModeLabels {
     "Fifo",
@@ -202,6 +227,7 @@ void draw_performance_panel(
   auto& graph = render->graph();
   ui.text(format_extents(renderer.get_extent(), graph.render_extent()));
   draw_render_resolution_combo(graph, ui);
+  draw_render_scale_combo(graph, ui);
   draw_present_mode_combo(renderer, ui);
 
   const auto stats = render->resources().stats();
@@ -378,6 +404,7 @@ void register_render_remote_methods(RemoteServer& remote) {
       result["render_present_ms"] = double(cpu_timings.present_ms);
       result["display_extent"] = extent_array(renderer.get_extent());
       result["render_extent"] = extent_array(graph.render_extent());
+      result["render_scale"] = double(graph.render_scale());
       result["present_mode"] = std::string(present_mode_name(renderer.present_mode()));
       result["gpu_timings_supported"] = renderer.gpu_timings_supported();
       result["gpu_frame_ms"] = double(renderer.gpu_frame_ms());
@@ -443,6 +470,30 @@ void register_render_remote_methods(RemoteServer& remote) {
       IpcJson result;
       result["ok"] = true;
       result["native"] = native;
+      return result;
+    }
+  );
+  remote.register_method(
+    "render/set_scale",
+    [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
+      auto* render = world.try_resource<RenderDevice>();
+      if (!render) {
+        return FailedPrecondition("render/set_scale requires RenderDevice");
+      }
+      const auto* scale_value = ipc_json::member(params, "scale");
+      if (!scale_value || !scale_value->is_number()) {
+        return InvalidArgument("render/set_scale requires a numeric scale");
+      }
+      const double scale = scale_value->get<double>();
+      if (!std::isfinite(scale) || scale < 0.25 || scale > 2.0) {
+        return InvalidArgument("render/set_scale scale must be within [0.25, 2.0]");
+      }
+      auto& graph = render->graph();
+      graph.set_render_scale(static_cast<float>(scale));
+      IpcJson result;
+      result["ok"] = true;
+      result["scale"] = double(graph.render_scale());
+      result["render_extent"] = extent_array(graph.render_extent());
       return result;
     }
   );

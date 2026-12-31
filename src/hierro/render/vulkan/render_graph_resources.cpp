@@ -11,6 +11,7 @@
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <string>
 
@@ -209,8 +210,27 @@ ImageId RenderGraph::Impl::add_texture(std::string_view name, Texture& texture) 
   return id;
 }
 
+hierro::Extent2D RenderGraph::Impl::resolve_render_extent(hierro::Extent2D display_ext) const {
+  if (this->render_extent_) {
+    return *this->render_extent_;
+  }
+  if (this->render_scale_ != 1.0f) {
+    return {
+      std::max(
+        1u,
+        static_cast<uint32_t>(std::lround(float(display_ext.width) * this->render_scale_))
+      ),
+      std::max(
+        1u,
+        static_cast<uint32_t>(std::lround(float(display_ext.height) * this->render_scale_))
+      ),
+    };
+  }
+  return display_ext;
+}
+
 hierro::Extent2D RenderGraph::Impl::render_extent() const {
-  return this->render_extent_ ? *this->render_extent_ : this->renderer_->get_extent();
+  return this->resolve_render_extent(this->renderer_->get_extent());
 }
 
 ImageId RenderGraph::Impl::add_target(vk::Format vk_fmt, vk::ImageUsageFlags usage) {

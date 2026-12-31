@@ -23,6 +23,26 @@ void setup_scene(hierro::World& world) {
     remote->register_component<hierro::ScreenSpaceGi>("ScreenSpaceGi");
     remote->register_component<hierro::TemporalAntiAliasing>("TemporalAntiAliasing");
     remote->register_component<hierro::Bloom>("Bloom");
+    remote->register_method(
+      "render/set_quality",
+      [](hierro::World& world, const hierro::IpcJson& params)
+        -> hierro::StatusOr<hierro::IpcJson> {
+        const auto* preset_value = hierro::ipc_json::member(params, "preset");
+        if (!preset_value || !preset_value->is_string()) {
+          return hierro::InvalidArgument("render/set_quality requires a string preset");
+        }
+        const auto preset_text = preset_value->get<std::string>();
+        const auto parsed = hierro::parse_render_quality(preset_text);
+        if (!parsed) {
+          return hierro::InvalidArgument("unknown quality preset: " + preset_text);
+        }
+        hierro::apply_render_quality(world, *parsed);
+        hierro::IpcJson result;
+        result["ok"] = true;
+        result["preset"] = std::string(hierro::render_quality_name(*parsed));
+        return result;
+      }
+    );
   }
 #endif
   auto& assets = world.resource<hierro::AssetServer>();
@@ -51,6 +71,7 @@ void setup_scene(hierro::World& world) {
     hierro::Transform::from_xyz(-2.1f, 0.04f, 0.75f).with_scale(0.011f),
     hierro::SceneRoot { fox }
   );
+  hierro::apply_render_quality(world, hierro::RenderQuality::High);
 
   auto& hud = world.ensure_resource<Hud>();
   hud.fps = world.spawn(
