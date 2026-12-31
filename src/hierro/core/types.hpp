@@ -55,6 +55,8 @@ enum class Format : uint32_t {
   eA2B10G10R10UnormPack32, // DRM_FORMAT_ABGR2101010 / XBGR2101010
   eA2R10G10B10UnormPack32, // DRM_FORMAT_ARGB2101010 / XRGB2101010
   eR16G16F, // two-channel half float (GTAO raw ao + linear depth)
+  eR8G8Unorm, // two-channel 8-bit
+  eR16Sfloat, // single-channel half float
 };
 
 struct MeshAddress {

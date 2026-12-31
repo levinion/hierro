@@ -4,6 +4,10 @@ add_library(hierro::scene ALIAS hierro_scene)
 target_include_directories(hierro_scene PUBLIC ${HIERRO_ROOT_DIR}/src)
 target_include_directories(hierro_scene PRIVATE ${cgltf_SOURCE_DIR})
 target_link_libraries(hierro_scene PUBLIC hierro::core hierro PRIVATE stb_image)
+if(TARGET hierro::ipc)
+  target_link_libraries(hierro_scene PRIVATE hierro::ipc)
+  target_compile_definitions(hierro_scene PRIVATE HIERRO_HAS_IPC=1)
+endif()
 target_compile_options(hierro_scene PRIVATE
   ${HIERRO_WARNINGS}
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>

@@ -6,6 +6,7 @@
 #include "hierro/ipc/remote_plugin.hpp"
 #include "hierro/render/render_device.hpp"
 #include "hierro/render/renderer.hpp"
+#include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/render/vulkan/renderer_internal.hpp"
 #include <algorithm>
 #include <array>
@@ -53,8 +54,58 @@ namespace {
     return format == Format::eR8G8B8A8Unorm || format == Format::eR8G8B8A8Srgb;
   }
 
+  bool is_float1(Format format) {
+    return format == Format::eR16Sfloat || format == Format::eR32Sfloat;
+  }
+
+  bool is_float2(Format format) {
+    return format == Format::eR16G16F || format == Format::eR32G32Sfloat;
+  }
+
   bool is_float4(Format format) {
     return format == Format::eR16G16B16A16F || format == Format::eR32G32B32A32F;
+  }
+
+  const char* format_name(Format format) {
+    switch (format) {
+      case Format::eUndefined:
+        return "Undefined";
+      case Format::eR8Unorm:
+        return "R8Unorm";
+      case Format::eR8G8B8A8Unorm:
+        return "R8G8B8A8Unorm";
+      case Format::eR8G8B8A8Srgb:
+        return "R8G8B8A8Srgb";
+      case Format::eB8G8R8A8Unorm:
+        return "B8G8R8A8Unorm";
+      case Format::eB8G8R8A8Srgb:
+        return "B8G8R8A8Srgb";
+      case Format::eR16G16B16A16F:
+        return "R16G16B16A16F";
+      case Format::eR32G32B32A32F:
+        return "R32G32B32A32F";
+      case Format::eR32G32Sfloat:
+        return "R32G32F";
+      case Format::eR32Sfloat:
+        return "R32F";
+      case Format::eD32Sfloat:
+        return "D32F";
+      case Format::eD16Unorm:
+        return "D16Unorm";
+      case Format::eD32SfloatS8Uint:
+        return "D32S8";
+      case Format::eA2B10G10R10UnormPack32:
+        return "A2B10G10R10UnormPack32";
+      case Format::eA2R10G10B10UnormPack32:
+        return "A2R10G10B10UnormPack32";
+      case Format::eR16G16F:
+        return "R16G16F";
+      case Format::eR8G8Unorm:
+        return "R8G8Unorm";
+      case Format::eR16Sfloat:
+        return "R16F";
+    }
+    return "Unknown";
   }
 
   uint8_t linear_to_srgb_byte(float value) {
@@ -66,6 +117,11 @@ namespace {
       ? 12.92f * linear
       : 1.055f * std::pow(linear, 1.f / 2.4f) - 0.055f;
     return static_cast<uint8_t>(std::lround(std::clamp(encoded, 0.f, 1.f) * 255.f));
+  }
+
+  uint8_t tonemap_to_srgb(float raw) {
+    const float sanitized = std::isfinite(raw) ? std::max(raw, 0.f) : 0.f;
+    return linear_to_srgb_byte(sanitized / (1.f + sanitized));
   }
 
   struct NumericSummary {
@@ -148,6 +204,12 @@ void register_render_remote_methods(RemoteServer& remote) {
       result["gpu_timings_supported"] = renderer.gpu_timings_supported();
       result["gpu_frame_ms"] = double(renderer.gpu_frame_ms());
       result["total_gpu_ms"] = double(renderer.total_gpu_ms());
+      const auto resource_stats = render->resources().stats();
+      IpcJson resources;
+      resources["meshes"] = IpcJson(resource_stats.meshes);
+      resources["textures"] = IpcJson(resource_stats.textures);
+      resources["buffers"] = IpcJson(resource_stats.buffers);
+      result["resources"] = std::move(resources);
       IpcJson::array_t pass_timings;
       for (const auto& timing : renderer.pass_timings()) {
         IpcJson entry;
@@ -166,7 +228,8 @@ void register_render_remote_methods(RemoteServer& remote) {
       if (!render || !render->renderer) {
         return FailedPrecondition("render/graph requires RenderDevice");
       }
-      const auto& graph = render->graph();
+      auto& renderer = render->get_renderer();
+      auto& graph = render->graph();
       IpcJson result;
       IpcJson::array_t passes;
       for (const auto& pass : graph.pass_infos()) {
@@ -177,6 +240,31 @@ void register_render_remote_methods(RemoteServer& remote) {
         passes.emplace_back(std::move(entry));
       }
       result["passes"] = IpcJson(std::move(passes));
+      IpcJson::array_t images;
+      if (renderer.is_headless()) {
+        IpcJson swapchain;
+        swapchain["name"] = "swapchain";
+        swapchain["format"] = std::string(format_name(graph.image_format(ImageId::swapchain())));
+        swapchain["extent"] = extent_array(renderer.get_extent());
+        swapchain["samples"] = IpcJson(uint32_t(1));
+        images.emplace_back(std::move(swapchain));
+      }
+      for (const auto& image : graph.debug_images()) {
+        IpcJson entry;
+        entry["name"] = image.name;
+        entry["format"] = std::string(format_name(graph.image_format(image.id)));
+        auto extent = RendererInternal::transfer(renderer).image_extent(graph, image.id);
+        if (extent) {
+          entry["extent"] = extent_array(Extent2D { extent->width, extent->height });
+        } else if (const auto fixed = graph.image_extent(image.id); fixed) {
+          entry["extent"] = extent_array(*fixed);
+        } else {
+          entry["extent"] = extent_array(Extent2D { 0, 0 });
+        }
+        entry["samples"] = IpcJson(static_cast<uint32_t>(graph.image_samples(image.id)));
+        images.emplace_back(std::move(entry));
+      }
+      result["images"] = IpcJson(std::move(images));
       result["diagnostics"] = ipc_json::string_array(graph.diagnostics());
       return result;
     }
@@ -268,6 +356,47 @@ void register_render_remote_methods(RemoteServer& remote) {
     }
   );
   remote.register_method(
+    "render/reload_shaders",
+    [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
+      auto* render = world.try_resource<RenderDevice>();
+      if (!render || !render->renderer) {
+        return FailedPrecondition("render/reload_shaders requires RenderDevice");
+      }
+      bool force = false;
+      if (const auto* force_value = ipc_json::member(params, "force"); force_value) {
+        if (!force_value->is_boolean()) {
+          return InvalidArgument("render/reload_shaders 'force' must be a boolean");
+        }
+        force = force_value->get<bool>();
+      }
+      auto& renderer = render->get_renderer();
+      uint32_t reloaded = 0;
+      uint32_t failed = 0;
+      std::string last_error;
+      auto result = renderer.reload_modified_pipelines(force);
+      if (!result) {
+        failed = 1;
+        last_error = result.error().message;
+      } else {
+        reloaded = result->reloaded_pipelines;
+        failed = result->failed_pipelines;
+        last_error = result->last_error;
+      }
+      if (auto* status = world.try_resource<ShaderHotReloadStatus>(); status) {
+        status->last_reloaded_count = reloaded;
+        status->last_failed_count = failed;
+        status->last_error = last_error;
+        status->total_reloads += reloaded;
+      }
+      IpcJson result_json;
+      result_json["ok"] = failed == 0;
+      result_json["reloaded"] = IpcJson(reloaded);
+      result_json["failed"] = IpcJson(failed);
+      result_json["last_error"] = last_error;
+      return result_json;
+    }
+  );
+  remote.register_method(
     "render/screenshot",
     [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
       auto* render = world.try_resource<RenderDevice>();
@@ -330,6 +459,7 @@ void register_render_remote_methods(RemoteServer& remote) {
         return ResourceExhausted("render/screenshot: image is too large to encode");
       }
       std::vector<uint8_t> pixels;
+      const size_t pixel_count = size_t(width) * height;
       if (is_rgba8(format) || is_bgra8(format)) {
         HIERRO_ASSIGN_OR_RETURN(auto image, renderer.readback_image(target));
         if (image.width != width || image.height != height) {
@@ -341,19 +471,64 @@ void register_render_remote_methods(RemoteServer& remote) {
             std::swap(pixels[i], pixels[i + 2]);
           }
         }
+      } else if (format == Format::eR8Unorm) {
+        HIERRO_ASSIGN_OR_RETURN(auto raw, renderer.readback<uint8_t>(target));
+        if (raw.size() < pixel_count) {
+          return Internal("render/screenshot: R8 readback size mismatch");
+        }
+        pixels.resize(pixel_count * 4);
+        for (size_t i = 0; i < pixel_count; ++i) {
+          pixels[i * 4 + 0] = raw[i];
+          pixels[i * 4 + 1] = raw[i];
+          pixels[i * 4 + 2] = raw[i];
+          pixels[i * 4 + 3] = 255;
+        }
+      } else if (format == Format::eR8G8Unorm) {
+        HIERRO_ASSIGN_OR_RETURN(auto raw, renderer.readback<uint8_t>(target));
+        if (raw.size() < pixel_count * 2) {
+          return Internal("render/screenshot: RG8 readback size mismatch");
+        }
+        pixels.resize(pixel_count * 4);
+        for (size_t i = 0; i < pixel_count; ++i) {
+          pixels[i * 4 + 0] = raw[i * 2 + 0];
+          pixels[i * 4 + 1] = raw[i * 2 + 1];
+          pixels[i * 4 + 2] = 0;
+          pixels[i * 4 + 3] = 255;
+        }
+      } else if (is_float1(format)) {
+        HIERRO_ASSIGN_OR_RETURN(auto floats, renderer.readback<float>(target));
+        if (floats.size() < pixel_count) {
+          return Internal("render/screenshot: float R readback size mismatch");
+        }
+        pixels.resize(pixel_count * 4);
+        for (size_t i = 0; i < pixel_count; ++i) {
+          const uint8_t gray = tonemap_to_srgb(floats[i]);
+          pixels[i * 4 + 0] = gray;
+          pixels[i * 4 + 1] = gray;
+          pixels[i * 4 + 2] = gray;
+          pixels[i * 4 + 3] = 255;
+        }
+      } else if (is_float2(format)) {
+        HIERRO_ASSIGN_OR_RETURN(auto floats, renderer.readback<float>(target));
+        if (floats.size() < pixel_count * 2) {
+          return Internal("render/screenshot: float RG readback size mismatch");
+        }
+        pixels.resize(pixel_count * 4);
+        for (size_t i = 0; i < pixel_count; ++i) {
+          pixels[i * 4 + 0] = tonemap_to_srgb(floats[i * 2 + 0]);
+          pixels[i * 4 + 1] = tonemap_to_srgb(floats[i * 2 + 1]);
+          pixels[i * 4 + 2] = 0;
+          pixels[i * 4 + 3] = 255;
+        }
       } else if (is_float4(format)) {
         HIERRO_ASSIGN_OR_RETURN(auto floats, renderer.readback<float>(target));
-        const size_t pixel_count = size_t(width) * height;
         if (floats.size() < pixel_count * 4) {
           return Internal("render/screenshot: float readback size mismatch");
         }
         pixels.resize(pixel_count * 4);
         for (size_t i = 0; i < pixel_count; ++i) {
           for (size_t channel = 0; channel < 3; ++channel) {
-            const float raw = floats[i * 4 + channel];
-            const float sanitized = std::isfinite(raw) ? std::max(raw, 0.f) : 0.f;
-            const float tonemapped = sanitized / (1.f + sanitized);
-            pixels[i * 4 + channel] = linear_to_srgb_byte(tonemapped);
+            pixels[i * 4 + channel] = tonemap_to_srgb(floats[i * 4 + channel]);
           }
           pixels[i * 4 + 3] = 255;
         }

@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace hierro {
 namespace {
@@ -101,6 +102,15 @@ DefaultPlugins DefaultPlugins::headless(Extent2D extent) const {
   return copy;
 }
 
+#ifdef HIERRO_HAS_IPC
+DefaultPlugins DefaultPlugins::remote(RemoteConfig config) const {
+  DefaultPlugins copy = *this;
+  copy.remote_explicit_ = true;
+  copy.remote_config_ = std::move(config);
+  return copy;
+}
+#endif
+
 PluginGroupBuilder DefaultPlugins::build() const {
   bool headless = this->headless_;
   if (env_is_truthy(std::getenv("HIERRO_HEADLESS"))) {
@@ -146,8 +156,20 @@ PluginGroupBuilder DefaultPlugins::build() const {
     .add<ShaderHotReloadPlugin>()
     .add<PbrPlugin>()
     .add<UiRenderPlugin>();
+#ifdef HIERRO_HAS_IPC
+  RemoteConfig remote_config = this->remote_config_;
+  if (!this->remote_explicit_) {
+    const char* socket_env = std::getenv("HIERRO_REMOTE_SOCKET");
+    const bool socket_env_set = socket_env != nullptr && *socket_env != '\0';
+    remote_config.enabled =
+      env_is_truthy(std::getenv("HIERRO_REMOTE")) || socket_env_set || headless;
+  }
+  builder.add<RemotePlugin>(std::move(remote_config));
+#endif
 #ifdef HIERRO_DEBUG_UI
-  add_debug_plugins(builder);
+  if (!headless) {
+    add_debug_plugins(builder);
+  }
 #endif
   if (headless) {
     builder.disable<WindowPlugin>();

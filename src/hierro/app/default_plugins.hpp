@@ -6,6 +6,9 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/pbr_plugin.hpp"
 #include "hierro/window/window_plugin.hpp"
+#ifdef HIERRO_HAS_IPC
+  #include "hierro/ipc/remote_plugin.hpp"
+#endif
 #include <string_view>
 
 namespace hierro {
@@ -19,11 +22,20 @@ public:
   // Enables windowless headless rendering without a SurfaceProvider.
   DefaultPlugins headless(Extent2D extent = Extent2D { 1280, 720 }) const;
 
+#ifdef HIERRO_HAS_IPC
+  // Explicitly enables and configures the remote IPC server.
+  DefaultPlugins remote(RemoteConfig config = {}) const;
+#endif
+
   PluginGroupBuilder build() const override;
 
 private:
   bool headless_ = false;
   Extent2D headless_extent_ { 1280, 720 };
+#ifdef HIERRO_HAS_IPC
+  bool remote_explicit_ = false;
+  RemoteConfig remote_config_ {};
+#endif
 };
 
 } // namespace hierro

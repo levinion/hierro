@@ -25,6 +25,10 @@ namespace {
   struct ReadbackTraits<uint8_t> {
     static hierro::StatusOr<uint32_t> bytes_per_pixel(vk::Format format) {
       switch (format) {
+        case vk::Format::eR8Unorm:
+          return 1;
+        case vk::Format::eR8G8Unorm:
+          return 2;
         case vk::Format::eR8G8B8A8Unorm:
         case vk::Format::eR8G8B8A8Srgb:
         case vk::Format::eB8G8R8A8Unorm:
@@ -35,13 +39,13 @@ namespace {
         default:
           return hierro::Unsupported(
             "readback<uint8_t>: unsupported image format " + std::to_string((int)format)
-            + " (need 8-bit RGBA/BGRA or 10-bit packed)"
+            + " (need 8-bit R/RG/RGBA/BGRA or 10-bit packed)"
           );
       }
     }
 
     static std::vector<uint8_t>
-    decode(const uint8_t* bytes, size_t count, uint32_t bytes_per_pixel) {
+    decode(const uint8_t* bytes, size_t count, uint32_t bytes_per_pixel, vk::Format) {
       return std::vector<uint8_t>(bytes, bytes + count * bytes_per_pixel);
     }
   };
@@ -78,27 +82,44 @@ namespace {
   struct ReadbackTraits<float> {
     static hierro::StatusOr<uint32_t> bytes_per_pixel(vk::Format format) {
       switch (format) {
-        case vk::Format::eR32G32B32A32Sfloat:
-          return 16;
+        case vk::Format::eR16Sfloat:
+          return 2;
+        case vk::Format::eR32Sfloat:
+        case vk::Format::eR16G16Sfloat:
+          return 4;
+        case vk::Format::eR32G32Sfloat:
         case vk::Format::eR16G16B16A16Sfloat:
           return 8;
+        case vk::Format::eR32G32B32A32Sfloat:
+          return 16;
         default:
           return hierro::Unsupported(
             "readback<float>: unsupported image format " + std::to_string((int)format)
-            + " (need RGBA32F or RGBA16F)"
+            + " (need R16F/R32F/RG16F/RG32F/RGBA16F/RGBA32F)"
           );
       }
     }
 
-    static std::vector<float> decode(const uint8_t* bytes, size_t count, uint32_t bytes_per_pixel) {
-      std::vector<float> out(count * 4, 0.f);
-      if (bytes_per_pixel == 16) {
-        std::memcpy(out.data(), bytes, count * 16);
-      } else {
-        auto* halfs = reinterpret_cast<const uint16_t*>(bytes);
-        for (size_t i = 0; i < out.size(); i++) {
-          out[i] = half_to_float(halfs[i]);
-        }
+    static std::vector<float> decode(
+      const uint8_t* bytes,
+      size_t count,
+      uint32_t bytes_per_pixel,
+      vk::Format format
+    ) {
+      if (format == vk::Format::eR32Sfloat || format == vk::Format::eR32G32Sfloat
+          || format == vk::Format::eR32G32B32A32Sfloat) {
+        const size_t total_floats = (count * bytes_per_pixel) / sizeof(float);
+        std::vector<float> out(total_floats, 0.f);
+        std::memcpy(out.data(), bytes, total_floats * sizeof(float));
+        return out;
+      }
+      const size_t channels = format == vk::Format::eR16G16B16A16Sfloat
+        ? 4u
+        : (format == vk::Format::eR16G16Sfloat ? 2u : 1u);
+      const auto* halfs = reinterpret_cast<const uint16_t*>(bytes);
+      std::vector<float> out(count * channels, 0.f);
+      for (size_t i = 0; i < out.size(); ++i) {
+        out[i] = half_to_float(halfs[i]);
       }
       return out;
     }
@@ -1866,7 +1887,8 @@ TransferManager::readback_images(std::span<const ImageId> ids, RenderGraph& grap
       ReadbackTraits<T>::decode(
         mapped.data() + copy.offset,
         size_t(copy.width) * copy.height,
-        copy.bytes_per_pixel
+        copy.bytes_per_pixel,
+        copy.image->image_view_info.format
       )
     );
   }

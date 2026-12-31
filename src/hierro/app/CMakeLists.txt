@@ -11,6 +11,10 @@ if(TARGET hierro::debug)
   target_link_libraries(hierro_app PUBLIC hierro::debug)
   target_compile_definitions(hierro_app PRIVATE HIERRO_DEBUG_UI=1)
 endif()
+if(TARGET hierro::ipc)
+  target_link_libraries(hierro_app PUBLIC hierro::ipc)
+  target_compile_definitions(hierro_app PUBLIC HIERRO_HAS_IPC=1)
+endif()
 target_compile_options(hierro_app PRIVATE
   ${HIERRO_WARNINGS}
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>

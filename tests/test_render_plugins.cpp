@@ -7,6 +7,10 @@ using hierro::test_support::DefaultPluginsOptions;
 #include "hierro/core/debug_panel.hpp"
 #include "hierro/scene.hpp"
 #include "hierro/debug/debug_overlay_plugin.hpp"
+#if defined(HIERRO_HAS_IPC)
+  #include "hierro/ipc/remote_plugin.hpp"
+  #include <unistd.h>
+#endif
 
 namespace {
 
@@ -2570,6 +2574,20 @@ hierro::Status run_default_plugins_builder_headless() {
     !app.has_plugin<hierro::WindowPlugin>() && !app.world().has_resource<hierro::Window>(),
     "DefaultPlugins::headless omits WindowPlugin"
   );
+#if HIERRO_ENABLE_DEBUG_TOOLS
+  test::check(
+    !app.has_plugin<hierro::DebugOverlayPlugin>(),
+    "DefaultPlugins::headless omits DebugOverlayPlugin"
+  );
+#endif
+#if defined(HIERRO_HAS_IPC)
+  auto* headless_remote = app.world().try_resource<hierro::RemoteServer>();
+  test::check(
+    app.has_plugin<hierro::RemotePlugin>() && headless_remote != nullptr
+      && !headless_remote->ipc().path().empty(),
+    "DefaultPlugins::headless auto-registers and listens on RemotePlugin"
+  );
+#endif
   auto* render = app.world().try_resource<hierro::RenderDevice>();
   test::check(
     render != nullptr && render->get_renderer().is_headless()
@@ -2583,6 +2601,52 @@ hierro::Status run_default_plugins_builder_headless() {
     render != nullptr && render->get_renderer().get_extent().width == 128,
     "DefaultPlugins::headless renders without opening a window"
   );
+#if defined(HIERRO_HAS_IPC)
+  {
+    hierro::App windowless_app;
+    windowless_app.add_plugins(
+      hierro::DefaultPlugins {}
+        .disable<hierro::WindowPlugin>()
+        .set<hierro::RenderPlugin>(
+          hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm }
+        )
+    );
+    HIERRO_RETURN_IF_ERROR(windowless_app.finish());
+    auto* remote = windowless_app.world().try_resource<hierro::RemoteServer>();
+    test::check(
+      windowless_app.has_plugin<hierro::RemotePlugin>() && remote != nullptr
+        && remote->ipc().path().empty(),
+      "DefaultPlugins registers RemotePlugin without listening by default"
+    );
+  }
+  {
+    const auto path =
+      "/tmp/hierro-default-remote-" + std::to_string(::getpid()) + ".sock";
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    hierro::App remote_app;
+    remote_app.add_plugins(
+      hierro::DefaultPlugins {}
+        .remote(hierro::RemoteConfig { .socket_path = path })
+        .disable<hierro::WindowPlugin>()
+        .set<hierro::RenderPlugin>(
+          hierro::RenderConfig { 16, 16, hierro::Format::eR8G8B8A8Unorm }
+        )
+    );
+    HIERRO_RETURN_IF_ERROR(remote_app.finish());
+    auto* remote = remote_app.world().try_resource<hierro::RemoteServer>();
+    test::check(
+      remote != nullptr && remote->ipc().path() == path && std::filesystem::exists(path),
+      "DefaultPlugins::remote explicitly enables socket listening"
+    );
+    HIERRO_RETURN_IF_ERROR(remote_app.shutdown());
+    test::check(
+      !std::filesystem::exists(path),
+      "explicit DefaultPlugins remote socket is cleaned up on shutdown"
+    );
+    std::filesystem::remove(path, error);
+  }
+#endif
   return hierro::Ok();
 }
 

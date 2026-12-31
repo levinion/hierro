@@ -3,9 +3,6 @@
 #include <hierro/default_plugins.hpp>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
-#ifdef HIERRO_HAS_IPC
-  #include <hierro/ipc/remote_plugin.hpp>
-#endif
 #include <hierro/ui/ui_components.hpp>
 
 namespace {
@@ -14,37 +11,6 @@ struct Hud {
 };
 
 void setup_scene(hierro::World& world) {
-#ifdef HIERRO_HAS_IPC
-  if (auto* remote = world.try_resource<hierro::RemoteServer>()) {
-    remote->register_component<hierro::Transform>("Transform");
-    remote->register_component<hierro::AmbientOcclusion>("AmbientOcclusion");
-    remote->register_component<hierro::ContactShadows>("ContactShadows");
-    remote->register_component<hierro::ScreenSpaceReflections>("ScreenSpaceReflections");
-    remote->register_component<hierro::ScreenSpaceGi>("ScreenSpaceGi");
-    remote->register_component<hierro::TemporalAntiAliasing>("TemporalAntiAliasing");
-    remote->register_component<hierro::Bloom>("Bloom");
-    remote->register_method(
-      "render/set_quality",
-      [](hierro::World& world, const hierro::IpcJson& params)
-        -> hierro::StatusOr<hierro::IpcJson> {
-        const auto* preset_value = hierro::ipc_json::member(params, "preset");
-        if (!preset_value || !preset_value->is_string()) {
-          return hierro::InvalidArgument("render/set_quality requires a string preset");
-        }
-        const auto preset_text = preset_value->get<std::string>();
-        const auto parsed = hierro::parse_render_quality(preset_text);
-        if (!parsed) {
-          return hierro::InvalidArgument("unknown quality preset: " + preset_text);
-        }
-        hierro::apply_render_quality(world, *parsed);
-        hierro::IpcJson result;
-        result["ok"] = true;
-        result["preset"] = std::string(hierro::render_quality_name(*parsed));
-        return result;
-      }
-    );
-  }
-#endif
   auto& assets = world.resource<hierro::AssetServer>();
   const auto env =
     assets.load<hierro::EnvironmentMapAsset>(world, "env/venice_sunset_1k.hdr");
@@ -126,9 +92,6 @@ int main() {
   hierro::App app;
   app.add_plugins(std::move(plugins))
     .add_plugin<hierro::FreeCameraPlugin>()
-#ifdef HIERRO_HAS_IPC
-    .add_plugin<hierro::RemotePlugin>()
-#endif
     .add_system(hierro::Stage::Startup, setup_scene)
     .add_system(hierro::Stage::Update, update_hud)
     .add_system(hierro::Stage::Update, quit_on_escape);

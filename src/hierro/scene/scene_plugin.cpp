@@ -1,5 +1,16 @@
 #include "hierro/scene/scene_plugin.hpp"
 #include "hierro/scene/render_quality.hpp"
+#include "hierro/scene/post/contact_shadows_plugin.hpp"
+#include "hierro/scene/post/gtao_plugin.hpp"
+#include "hierro/scene/post/post_process_plugin.hpp"
+#include "hierro/scene/post/ssgi_plugin.hpp"
+#include "hierro/scene/post/ssr_plugin.hpp"
+#include "hierro/scene/post/taa_plugin.hpp"
+#include "hierro/core/transform.hpp"
+#ifdef HIERRO_HAS_IPC
+  #include "hierro/ipc/json_helpers.hpp"
+  #include "hierro/ipc/remote_plugin.hpp"
+#endif
 #include "hierro/core/app.hpp"
 #include "hierro/core/log.hpp"
 #include "hierro/core/time.hpp"
@@ -436,6 +447,37 @@ hierro::Status run_scene_extract(World& world) {
   return extract_scene(world.registry(), render->resources(), aspect);
 }
 
+#ifdef HIERRO_HAS_IPC
+void register_scene_remote_methods(RemoteServer& remote) {
+  remote.register_component<Transform>("Transform");
+  remote.register_component<AmbientOcclusion>("AmbientOcclusion");
+  remote.register_component<ContactShadows>("ContactShadows");
+  remote.register_component<ScreenSpaceReflections>("ScreenSpaceReflections");
+  remote.register_component<ScreenSpaceGi>("ScreenSpaceGi");
+  remote.register_component<TemporalAntiAliasing>("TemporalAntiAliasing");
+  remote.register_component<Bloom>("Bloom");
+  remote.register_method(
+    "render/set_quality",
+    [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
+      const auto* preset_value = ipc_json::member(params, "preset");
+      if (!preset_value || !preset_value->is_string()) {
+        return InvalidArgument("render/set_quality requires a string preset");
+      }
+      const auto preset_text = preset_value->get<std::string>();
+      const auto parsed = parse_render_quality(preset_text);
+      if (!parsed) {
+        return InvalidArgument("unknown quality preset: " + preset_text);
+      }
+      apply_render_quality(world, *parsed);
+      IpcJson result;
+      result["ok"] = true;
+      result["preset"] = std::string(render_quality_name(*parsed));
+      return result;
+    }
+  );
+}
+#endif
+
 hierro::Status resolve_scene_color_chain(World& world) {
   auto* render = world.try_resource<RenderDevice>();
   if (!render) {
@@ -500,6 +542,16 @@ hierro::Status ScenePlugin::build(App& app) {
     register_debug_panel_if_present(
       target, "Camera & Environment", 100, false, draw_camera_environment_panel
     );
+  });
+  app.add_system(Stage::Startup, [](World& target) -> hierro::Status {
+#ifdef HIERRO_HAS_IPC
+    if (auto* remote = target.try_resource<RemoteServer>()) {
+      register_scene_remote_methods(*remote);
+    }
+#else
+    (void)target;
+#endif
+    return hierro::Ok();
   });
   app.add_system(Stage::Startup, [](World& target) {
     register_debug_panel_if_present(

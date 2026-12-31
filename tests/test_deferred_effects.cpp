@@ -8,6 +8,7 @@
 #include "hierro/scene/render_quality.hpp"
 #if defined(HIERRO_HAS_IPC)
   #include "hierro/ipc/remote_plugin.hpp"
+  #include "hierro/render/shader_hot_reload_plugin.hpp"
   #include <unistd.h>
 #endif
 
@@ -1067,6 +1068,14 @@ hierro::Status run_render_scale_remote_rpc() {
     stats && (*stats)["headless"].get<bool>(),
     "render/stats reports headless mode"
   );
+  const auto* resources = stats ? hierro::ipc_json::member(*stats, "resources") : nullptr;
+  test::check(
+    resources && resources->is_object() && resources->contains("meshes")
+      && resources->contains("textures") && resources->contains("buffers")
+      && (*resources)["meshes"].is_number() && (*resources)["textures"].is_number()
+      && (*resources)["buffers"].is_number(),
+    "render/stats reports GPU resource counts"
+  );
   return hierro::Ok();
 }
 
@@ -1103,6 +1112,7 @@ hierro::Status run_render_remote_agent_tools() {
   app.add_plugin<hierro::RenderPlugin>(
     hierro::RenderConfig { 64, 48, hierro::Format::eR8G8B8A8Unorm }
   );
+  app.add_plugin<hierro::ShaderHotReloadPlugin>();
   app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
     auto* render = world.try_resource<hierro::RenderDevice>();
     if (!render || !render->renderer) {
@@ -1125,6 +1135,27 @@ hierro::Status run_render_remote_agent_tools() {
       hierro::ColorAttachment { hdr, hierro::LoadOp::eClear, { 4.f, 0.f, 0.f, 1.f } }
     );
     hdr_pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
+    const auto r8 = graph.add_color_target(hierro::Format::eR8Unorm);
+    graph.set_debug_name(r8, "test.r8");
+    graph.export_image(r8);
+    auto& r8_pass = graph.add_pass("r8_clear").write_color(
+      hierro::ColorAttachment { r8, hierro::LoadOp::eClear, { 0.5f, 0.f, 0.f, 1.f } }
+    );
+    r8_pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
+    const auto rg8 = graph.add_color_target(hierro::Format::eR8G8Unorm);
+    graph.set_debug_name(rg8, "test.rg8");
+    graph.export_image(rg8);
+    auto& rg8_pass = graph.add_pass("rg8_clear").write_color(
+      hierro::ColorAttachment { rg8, hierro::LoadOp::eClear, { 0.25f, 0.75f, 0.f, 1.f } }
+    );
+    rg8_pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
+    const auto rg16 = graph.add_color_target(hierro::Format::eR16G16F);
+    graph.set_debug_name(rg16, "test.rg16");
+    graph.export_image(rg16);
+    auto& rg16_pass = graph.add_pass("rg16_clear").write_color(
+      hierro::ColorAttachment { rg16, hierro::LoadOp::eClear, { 0.25f, 0.5f, 0.f, 1.f } }
+    );
+    rg16_pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
     return hierro::Ok();
   });
   HIERRO_RETURN_IF_ERROR(app.finish());
@@ -1148,6 +1179,37 @@ hierro::Status run_render_remote_agent_tools() {
     stats && (*stats)["headless"].get<bool>() && extent_ok,
     "render/stats reports headless output extent"
   );
+  const auto graph_info = remote->call("render/graph");
+  bool images_ok = false;
+  if (graph_info) {
+    const auto* images = hierro::ipc_json::member(*graph_info, "images");
+    if (images && images->is_array()) {
+      const auto& array = images->get<hierro::IpcJson::array_t>();
+      const auto find_image = [&](std::string_view name) -> const hierro::IpcJson* {
+        for (const auto& item : array) {
+          if (item.is_object() && item.contains("name") && item["name"].is_string()
+              && item["name"].get<std::string>() == name) {
+            return &item;
+          }
+        }
+        return nullptr;
+      };
+      const auto* swapchain = find_image("swapchain");
+      const auto* mid = find_image("test.mid");
+      const auto* r8 = find_image("test.r8");
+      const auto* rg8 = find_image("test.rg8");
+      const auto* rg16 = find_image("test.rg16");
+      images_ok = !array.empty() && array.front()["name"].get<std::string>() == "swapchain"
+        && swapchain && swapchain->contains("format") && swapchain->contains("extent")
+        && swapchain->contains("samples")
+        && mid && (*mid)["format"].get<std::string>() == "R8G8B8A8Unorm"
+        && mid->contains("extent") && (*mid)["samples"].get<double>() == 1.0
+        && r8 && (*r8)["format"].get<std::string>() == "R8Unorm"
+        && rg8 && (*rg8)["format"].get<std::string>() == "R8G8Unorm"
+        && rg16 && (*rg16)["format"].get<std::string>() == "R16G16F";
+    }
+  }
+  test::check(images_ok, "render/graph lists capturable images with format and extent");
 
   const auto missing_path = remote->call("render/screenshot");
   const auto missing_path_with_image = remote->call(
@@ -1164,10 +1226,13 @@ hierro::Status run_render_remote_agent_tools() {
   const auto swap_path = std::filesystem::path("/tmp") / ("hierro-test-swap-" + suffix + ".png");
   const auto mid_path = std::filesystem::path("/tmp") / ("hierro-test-mid-" + suffix + ".png");
   const auto hdr_path = std::filesystem::path("/tmp") / ("hierro-test-hdr-" + suffix + ".png");
+  const auto r8_path = std::filesystem::path("/tmp") / ("hierro-test-r8-" + suffix + ".png");
+  const auto rg8_path = std::filesystem::path("/tmp") / ("hierro-test-rg8-" + suffix + ".png");
+  const auto rg16_path = std::filesystem::path("/tmp") / ("hierro-test-rg16-" + suffix + ".png");
   std::error_code remove_error;
-  std::filesystem::remove(swap_path, remove_error);
-  std::filesystem::remove(mid_path, remove_error);
-  std::filesystem::remove(hdr_path, remove_error);
+  for (const auto& path : { swap_path, mid_path, hdr_path, r8_path, rg8_path, rg16_path }) {
+    std::filesystem::remove(path, remove_error);
+  }
 
   const auto invalid_image = remote->call(
     "render/screenshot",
@@ -1215,6 +1280,51 @@ hierro::Status run_render_remote_agent_tools() {
     hdr_shot && (*hdr_shot)["image"].get<std::string>() == "test.hdr"
       && png_header_matches(hdr_path, 64, 48),
     "render/screenshot tone-maps an intermediate HDR target"
+  );
+  const auto r8_shot = remote->call(
+    "render/screenshot",
+    hierro::IpcJson { { "path", r8_path.string() }, { "image", "test.r8" } }
+  );
+  const auto rg8_shot = remote->call(
+    "render/screenshot",
+    hierro::IpcJson { { "path", rg8_path.string() }, { "image", "test.rg8" } }
+  );
+  const auto rg16_shot = remote->call(
+    "render/screenshot",
+    hierro::IpcJson { { "path", rg16_path.string() }, { "image", "test.rg16" } }
+  );
+  test::check(
+    r8_shot && rg8_shot && rg16_shot
+      && png_header_matches(r8_path, 64, 48)
+      && png_header_matches(rg8_path, 64, 48)
+      && png_header_matches(rg16_path, 64, 48),
+    "render/screenshot expands 1/2-channel LDR and HDR intermediate targets"
+  );
+
+  const auto reload = remote->call("render/reload_shaders");
+  const auto reload_force = remote->call(
+    "render/reload_shaders",
+    hierro::IpcJson { { "force", true } }
+  );
+  const auto bad_reload = remote->call(
+    "render/reload_shaders",
+    hierro::IpcJson { { "force", "yes" } }
+  );
+  const auto* reload_status = app.world().try_resource<hierro::ShaderHotReloadStatus>();
+  bool reload_ok = reload && reload_force && (*reload)["ok"].get<bool>()
+    && (*reload_force)["ok"].get<bool>()
+    && (*reload)["reloaded"].is_number() && (*reload)["failed"].is_number()
+    && (*reload)["last_error"].is_string();
+  if (reload_ok && reload_status) {
+    reload_ok = reload_status->last_reloaded_count
+        == static_cast<uint32_t>((*reload_force)["reloaded"].get<double>())
+      && reload_status->last_failed_count
+        == static_cast<uint32_t>((*reload_force)["failed"].get<double>())
+      && reload_status->last_error == (*reload_force)["last_error"].get<std::string>();
+  }
+  test::check(
+    reload_ok && !bad_reload && bad_reload.error().code == hierro::Code::InvalidArgument,
+    "render/reload_shaders reloads and updates ShaderHotReloadStatus"
   );
 
   const auto benchmark = remote->call(
@@ -1275,9 +1385,55 @@ hierro::Status run_render_remote_agent_tools() {
     quit && (*quit)["ok"].get<bool>() && exits && !exits->empty(),
     "app/quit sends AppExit"
   );
-  std::filesystem::remove(swap_path, remove_error);
-  std::filesystem::remove(mid_path, remove_error);
-  std::filesystem::remove(hdr_path, remove_error);
+  for (const auto& path : { swap_path, mid_path, hdr_path, r8_path, rg8_path, rg16_path }) {
+    std::filesystem::remove(path, remove_error);
+  }
+  return hierro::Ok();
+}
+
+hierro::Status run_scene_remote_autoregistration() {
+  hierro::App app;
+  app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .enabled = false });
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
+  app.add_plugin<hierro::ScenePlugin>();
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  auto* remote = app.world().try_resource<hierro::RemoteServer>();
+  if (!remote) {
+    test::check(false, "scene remote autoregistration has RemoteServer");
+    return hierro::Ok();
+  }
+  const auto names = remote->registry().component_names();
+  const auto has_component = [&](std::string_view name) {
+    return std::find(names.begin(), names.end(), name) != names.end();
+  };
+  test::check(
+    has_component("Transform") && has_component("AmbientOcclusion")
+      && has_component("ContactShadows") && has_component("ScreenSpaceReflections")
+      && has_component("ScreenSpaceGi") && has_component("TemporalAntiAliasing")
+      && has_component("Bloom"),
+    "ScenePlugin auto-registers core scene components"
+  );
+  const auto low = remote->call(
+    "render/set_quality",
+    hierro::IpcJson { { "preset", "low" } }
+  );
+  const auto medium = remote->call(
+    "render/set_quality",
+    hierro::IpcJson { { "preset", "MEDIUM" } }
+  );
+  const auto invalid = remote->call(
+    "render/set_quality",
+    hierro::IpcJson { { "preset", "ultra" } }
+  );
+  const auto* quality_state = app.world().try_resource<hierro::RenderQualityState>();
+  test::check(
+    low && medium && (*low)["preset"].get<std::string>() == "low"
+      && (*medium)["preset"].get<std::string>() == "medium"
+      && quality_state && quality_state->preset == hierro::RenderQuality::Medium
+      && !invalid && invalid.error().code == hierro::Code::InvalidArgument,
+    "ScenePlugin auto-registers render/set_quality"
+  );
   return hierro::Ok();
 }
 #endif
@@ -1295,6 +1451,7 @@ int suite_deferred_effects() {
 #if defined(HIERRO_HAS_IPC)
   HIERRO_EXIT_IF_ERROR(run_render_scale_remote_rpc());
   HIERRO_EXIT_IF_ERROR(run_render_remote_agent_tools());
+  HIERRO_EXIT_IF_ERROR(run_scene_remote_autoregistration());
 #endif
   return 0;
 }
