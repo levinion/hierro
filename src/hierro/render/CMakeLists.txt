@@ -2,6 +2,7 @@ file(GLOB_RECURSE RENDER_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/vulka
 list(APPEND RENDER_SRC
   ${CMAKE_CURRENT_SOURCE_DIR}/present_mode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/render_resolution.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/render_remote.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/canvas_2d.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/shader_hot_reload_plugin.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/texture_asset.cpp
@@ -50,6 +51,13 @@ endif()
 
 target_link_libraries(hierro PUBLIC hierro::core glm::glm)
 target_link_libraries(hierro PRIVATE stb_image VulkanMemoryAllocator)
+if(TARGET hierro::ipc)
+  target_link_libraries(hierro PRIVATE hierro::ipc)
+  target_compile_definitions(hierro PRIVATE HIERRO_HAS_IPC=1)
+  if(DEFINED stb_truetype_SOURCE_DIR)
+    target_include_directories(hierro PRIVATE ${stb_truetype_SOURCE_DIR})
+  endif()
+endif()
 target_include_directories(hierro PRIVATE ${VulkanMemoryAllocator_SOURCE_DIR}/include)
 
 # Keep a real build target for SDK/minimal-build checks while exposing the

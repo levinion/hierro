@@ -40,7 +40,7 @@ find_package(glm REQUIRED)
 include(${HIERRO_ROOT_DIR}/cmake/CPM.cmake)
 CPMAddPackage("gh:skypjack/entt#v3.14.0")
 CPMAddPackage("gh:levinion/stb_image#main")
-if(HIERRO_BUILD_UI)
+if(HIERRO_BUILD_UI OR HIERRO_BUILD_IPC)
   CPMAddPackage(
     NAME stb_truetype
     GITHUB_REPOSITORY nothings/stb

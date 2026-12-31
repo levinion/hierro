@@ -6,10 +6,9 @@
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/contact_shadows_plugin.hpp"
 #include "hierro/scene/render_quality.hpp"
-#if HIERRO_ENABLE_DEBUG_TOOLS && defined(HIERRO_HAS_IPC)
-  #include "hierro/debug/debug_overlay_plugin.hpp"
+#if defined(HIERRO_HAS_IPC)
   #include "hierro/ipc/remote_plugin.hpp"
-  #include "hierro/ui/ui_render_plugin.hpp"
+  #include <unistd.h>
 #endif
 
 namespace {
@@ -1002,13 +1001,11 @@ hierro::Status run_render_quality_presets() {
   return hierro::Ok();
 }
 
-#if HIERRO_ENABLE_DEBUG_TOOLS && defined(HIERRO_HAS_IPC)
+#if defined(HIERRO_HAS_IPC)
 hierro::Status run_render_scale_remote_rpc() {
   hierro::App app;
   app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .enabled = false });
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 160, 90 });
-  app.add_plugin<hierro::UiRenderPlugin>();
-  app.add_plugin<hierro::DebugOverlayPlugin>();
   HIERRO_RETURN_IF_ERROR(app.finish());
   HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
   auto* remote = app.world().try_resource<hierro::RemoteServer>();
@@ -1066,6 +1063,221 @@ hierro::Status run_render_scale_remote_rpc() {
       && std::abs((*stats)["render_scale"].get<double>() - 0.5) < 0.0001,
     "render/stats reports the active render scale"
   );
+  test::check(
+    stats && (*stats)["headless"].get<bool>(),
+    "render/stats reports headless mode"
+  );
+  return hierro::Ok();
+}
+
+bool png_header_matches(
+  const std::filesystem::path& path,
+  uint32_t width,
+  uint32_t height
+) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    return false;
+  }
+  unsigned char bytes[24] {};
+  input.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
+  if (!input) {
+    return false;
+  }
+  const unsigned char signature[8] { 137, 80, 78, 71, 13, 10, 26, 10 };
+  for (size_t i = 0; i < sizeof(signature); ++i) {
+    if (bytes[i] != signature[i]) {
+      return false;
+    }
+  }
+  const auto read_be32 = [](const unsigned char* data) {
+    return (uint32_t(data[0]) << 24) | (uint32_t(data[1]) << 16)
+      | (uint32_t(data[2]) << 8) | uint32_t(data[3]);
+  };
+  return read_be32(bytes + 16) == width && read_be32(bytes + 20) == height;
+}
+
+hierro::Status run_render_remote_agent_tools() {
+  hierro::App app;
+  app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .enabled = false });
+  app.add_plugin<hierro::RenderPlugin>(
+    hierro::RenderConfig { 64, 48, hierro::Format::eR8G8B8A8Unorm }
+  );
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render || !render->renderer) {
+      return hierro::FailedPrecondition("agent tools test requires RenderDevice");
+    }
+    auto& graph = render->graph();
+    auto& swap = graph.add_pass("swap_clear").write_swapchain().clear_color(0.f, 1.f, 0.f, 1.f);
+    swap.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
+    const auto mid = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    graph.set_debug_name(mid, "test.mid");
+    graph.export_image(mid);
+    auto& mid_pass = graph.add_pass("mid_clear").write_color(
+      hierro::ColorAttachment { mid, hierro::LoadOp::eClear, { 0.f, 0.f, 1.f, 1.f } }
+    );
+    mid_pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
+    const auto hdr = graph.add_color_target(hierro::Format::eR16G16B16A16F);
+    graph.set_debug_name(hdr, "test.hdr");
+    graph.export_image(hdr);
+    auto& hdr_pass = graph.add_pass("hdr_clear").write_color(
+      hierro::ColorAttachment { hdr, hierro::LoadOp::eClear, { 4.f, 0.f, 0.f, 1.f } }
+    );
+    hdr_pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
+    return hierro::Ok();
+  });
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  auto* remote = app.world().try_resource<hierro::RemoteServer>();
+  test::check(remote != nullptr, "agent tools test has RemoteServer");
+  if (!remote) {
+    return hierro::Ok();
+  }
+  HIERRO_RETURN_IF_ERROR(app.update());
+  const auto stats = remote->call("render/stats");
+  bool extent_ok = false;
+  if (stats) {
+    const auto* display = hierro::ipc_json::member(*stats, "display_extent");
+    if (display && display->is_array()) {
+      const auto& values = display->get<hierro::IpcJson::array_t>();
+      extent_ok = values.size() == 2 && values[0].get<double>() == 64.0
+        && values[1].get<double>() == 48.0;
+    }
+  }
+  test::check(
+    stats && (*stats)["headless"].get<bool>() && extent_ok,
+    "render/stats reports headless output extent"
+  );
+
+  const auto missing_path = remote->call("render/screenshot");
+  const auto missing_path_with_image = remote->call(
+    "render/screenshot",
+    hierro::IpcJson { { "image", "test.mid" } }
+  );
+  test::check(
+    !missing_path && !missing_path_with_image
+      && missing_path.error().code == hierro::Code::InvalidArgument
+      && missing_path_with_image.error().code == hierro::Code::InvalidArgument,
+    "render/screenshot validates required parameters"
+  );
+  const auto suffix = std::to_string(::getpid());
+  const auto swap_path = std::filesystem::path("/tmp") / ("hierro-test-swap-" + suffix + ".png");
+  const auto mid_path = std::filesystem::path("/tmp") / ("hierro-test-mid-" + suffix + ".png");
+  const auto hdr_path = std::filesystem::path("/tmp") / ("hierro-test-hdr-" + suffix + ".png");
+  std::error_code remove_error;
+  std::filesystem::remove(swap_path, remove_error);
+  std::filesystem::remove(mid_path, remove_error);
+  std::filesystem::remove(hdr_path, remove_error);
+
+  const auto invalid_image = remote->call(
+    "render/screenshot",
+    hierro::IpcJson {
+      { "path", swap_path.string() },
+      { "image", "does.not.exist" },
+    }
+  );
+  test::check(
+    !invalid_image && invalid_image.error().code == hierro::Code::InvalidArgument,
+    "render/screenshot rejects unknown image names"
+  );
+  const auto swap_shot = remote->call(
+    "render/screenshot",
+    hierro::IpcJson { { "path", swap_path.string() } }
+  );
+  test::check(
+    swap_shot && (*swap_shot)["ok"].get<bool>()
+      && (*swap_shot)["image"].get<std::string>() == "swapchain"
+      && (*swap_shot)["width"].get<double>() == 64.0
+      && (*swap_shot)["height"].get<double>() == 48.0
+      && png_header_matches(swap_path, 64, 48),
+    "render/screenshot captures the headless final frame"
+  );
+  const auto mid_shot = remote->call(
+    "render/screenshot",
+    hierro::IpcJson {
+      { "path", mid_path.string() },
+      { "image", "test.mid" },
+    }
+  );
+  test::check(
+    mid_shot && (*mid_shot)["image"].get<std::string>() == "test.mid"
+      && png_header_matches(mid_path, 64, 48),
+    "render/screenshot captures an intermediate LDR target"
+  );
+  const auto hdr_shot = remote->call(
+    "render/screenshot",
+    hierro::IpcJson {
+      { "path", hdr_path.string() },
+      { "image", "test.hdr" },
+    }
+  );
+  test::check(
+    hdr_shot && (*hdr_shot)["image"].get<std::string>() == "test.hdr"
+      && png_header_matches(hdr_path, 64, 48),
+    "render/screenshot tone-maps an intermediate HDR target"
+  );
+
+  const auto benchmark = remote->call(
+    "render/benchmark",
+    hierro::IpcJson {
+      { "warmup", 2 },
+      { "frames", 4 },
+    }
+  );
+  bool benchmark_shape_ok = false;
+  if (benchmark) {
+    const auto* gpu_stats = hierro::ipc_json::member(*benchmark, "gpu_frame_ms");
+    const auto* total_stats = hierro::ipc_json::member(*benchmark, "total_gpu_ms");
+    const auto* passes = hierro::ipc_json::member(*benchmark, "passes");
+    const auto has_summary = [](const hierro::IpcJson* value) {
+      if (!value || !value->is_object()) {
+        return false;
+      }
+      return value->contains("mean") && value->contains("median") && value->contains("p95")
+        && value->contains("min") && value->contains("max");
+    };
+    benchmark_shape_ok =
+      (*benchmark)["warmup"].get<double>() == 2.0
+      && (*benchmark)["frames"].get<double>() == 4.0
+      && (*benchmark)["headless"].get<bool>()
+      && has_summary(gpu_stats) && has_summary(total_stats)
+      && passes && passes->is_array() && !passes->get<hierro::IpcJson::array_t>().empty();
+    if (benchmark_shape_ok) {
+      const auto& pass = passes->get<hierro::IpcJson::array_t>().front();
+      benchmark_shape_ok = pass.is_object() && pass.contains("name")
+        && pass["mean_ms"].is_number() && pass["median_ms"].is_number()
+        && pass["p95_ms"].is_number();
+    }
+  }
+  test::check(benchmark_shape_ok, "render/benchmark returns frame and pass summaries");
+  const auto bad_warmup = remote->call(
+    "render/benchmark",
+    hierro::IpcJson { { "warmup", 501 } }
+  );
+  const auto bad_frames_low = remote->call(
+    "render/benchmark",
+    hierro::IpcJson { { "frames", 0 } }
+  );
+  const auto bad_frames_high = remote->call(
+    "render/benchmark",
+    hierro::IpcJson { { "frames", 1001 } }
+  );
+  test::check(
+    !bad_warmup && bad_warmup.error().code == hierro::Code::InvalidArgument
+      && !bad_frames_low && bad_frames_low.error().code == hierro::Code::InvalidArgument
+      && !bad_frames_high && bad_frames_high.error().code == hierro::Code::InvalidArgument,
+    "render/benchmark rejects out-of-range parameters"
+  );
+
+  const auto quit = remote->call("app/quit");
+  const auto* exits = app.world().try_resource<hierro::Events<hierro::AppExit>>();
+  test::check(
+    quit && (*quit)["ok"].get<bool>() && exits && !exits->empty(),
+    "app/quit sends AppExit"
+  );
+  std::filesystem::remove(swap_path, remove_error);
+  std::filesystem::remove(mid_path, remove_error);
+  std::filesystem::remove(hdr_path, remove_error);
   return hierro::Ok();
 }
 #endif
@@ -1080,8 +1292,9 @@ int suite_deferred_effects() {
   HIERRO_EXIT_IF_ERROR(run_hdr_chain_wiring());
   HIERRO_EXIT_IF_ERROR(run_color_chain_resolution());
   HIERRO_EXIT_IF_ERROR(run_render_quality_presets());
-#if HIERRO_ENABLE_DEBUG_TOOLS && defined(HIERRO_HAS_IPC)
+#if defined(HIERRO_HAS_IPC)
   HIERRO_EXIT_IF_ERROR(run_render_scale_remote_rpc());
+  HIERRO_EXIT_IF_ERROR(run_render_remote_agent_tools());
 #endif
   return 0;
 }

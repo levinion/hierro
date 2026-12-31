@@ -18,6 +18,9 @@
 namespace hierro {
 
 bool RenderGraph::Impl::is_initialized(ImageId id) const {
+  if (id == ImageId::swapchain()) {
+    return this->renderer_->is_headless() && this->headless_swapchain_initialized_;
+  }
   return id != ImageId{} && id.id < this->initialized_images_.size()
     && this->initialized_images_[id.id] != 0;
 }
@@ -76,6 +79,12 @@ RenderGraph::Impl::buffer_entry(BufferId id) const {
 }
 
 Image* RenderGraph::Impl::image_of(ImageId id) {
+  if (id == ImageId::swapchain()) {
+    if (!this->renderer_->is_headless()) {
+      return nullptr;
+    }
+    return RendererInternal::scheduler(*this->renderer_).headless_output();
+  }
   auto* entry = this->find(id);
   if (!entry) {
     return nullptr;

@@ -2554,6 +2554,38 @@ hierro::Status run_environment_cubemap_seams() {
   return hierro::Ok();
 }
 
+hierro::Status run_default_plugins_builder_headless() {
+  hierro::App app;
+  app.add_plugins(hierro::DefaultPlugins {}.headless({ 128, 128 }));
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    world.spawn(
+      hierro::Transform::from_xyz(0.f, 0.f, 3.f),
+      hierro::Camera::perspective(60.f, 0.1f, 100.f),
+      hierro::DirectionalLight {}
+    );
+    return hierro::Ok();
+  });
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  test::check(
+    !app.has_plugin<hierro::WindowPlugin>() && !app.world().has_resource<hierro::Window>(),
+    "DefaultPlugins::headless omits WindowPlugin"
+  );
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  test::check(
+    render != nullptr && render->get_renderer().is_headless()
+      && render->get_renderer().get_extent().width == 128
+      && render->get_renderer().get_extent().height == 128,
+    "DefaultPlugins::headless configures the headless render extent"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    render != nullptr && render->get_renderer().get_extent().width == 128,
+    "DefaultPlugins::headless renders without opening a window"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_render_plugins() {
@@ -2603,5 +2635,6 @@ int suite_render_plugins() {
   HIERRO_EXIT_IF_ERROR(run_resource_ref_counts());
   HIERRO_EXIT_IF_ERROR(run_mesh_asset_lifecycle());
   HIERRO_EXIT_IF_ERROR(run_scene_resource_gc());
+  HIERRO_EXIT_IF_ERROR(run_default_plugins_builder_headless());
   return 0;
 }

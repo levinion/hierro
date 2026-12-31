@@ -24,6 +24,7 @@ namespace hierro {
 
 inline constexpr uint32_t kMaxFramesInFlight = 3;
 
+class Image;
 class RenderGraph;
 class TransferManager;
 
@@ -99,6 +100,8 @@ public:
     const ExternalRenderSync& sync = {}
   );
   hierro::Status recreate_swapchain(RenderGraph& graph);
+  hierro::Status recreate_headless_output();
+  Image* headless_output() const;
   void set_initial_present_mode(PresentMode mode);
   PresentMode present_mode() const;
   hierro::Status set_present_mode(PresentMode mode, RenderGraph& graph);
@@ -192,6 +195,7 @@ private:
   GpuContext* gpu_;
   TransferManager* transfer_ = nullptr;
   std::unique_ptr<Swapchain> swapchain_;
+  std::unique_ptr<Image> headless_output_;
 
   vk::raii::CommandPool command_pool_ = nullptr;
   std::vector<vk::raii::CommandBuffer> command_buffers_;

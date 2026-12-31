@@ -1,6 +1,7 @@
 #include "hierro/ipc/remote_plugin.hpp"
 
 #include "hierro/core/app.hpp"
+#include "hierro/core/events.hpp"
 #include "hierro/core/log.hpp"
 #include <algorithm>
 #include <cmath>
@@ -321,6 +322,15 @@ void register_core_methods(RemoteServer& server) {
       auto names = server.ipc().methods();
       std::sort(names.begin(), names.end());
       return ipc_json::string_array(names);
+    }
+  );
+  server.register_method(
+    "app/quit",
+    [](World& world, const IpcJson&) -> StatusOr<IpcJson> {
+      world.send_event(AppExit { 0 });
+      IpcJson result;
+      result["ok"] = true;
+      return result;
     }
   );
   server.register_method(

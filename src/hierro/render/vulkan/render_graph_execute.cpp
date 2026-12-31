@@ -555,6 +555,7 @@ hierro::Status RenderGraph::Impl::execute(
   // once cb.end() succeeds.
   this->active_initialized_scratch_ = this->initialized_images_;
   auto& active_initialized = this->active_initialized_scratch_;
+  bool wrote_swapchain = false;
   for (auto& pass_plan : plan.passes) {
     auto* pass = pass_plan.pass;
     if (
@@ -591,6 +592,10 @@ hierro::Status RenderGraph::Impl::execute(
     RendererInternal::scheduler(*this->renderer_)
       .end_gpu_pass(cb, timing_index, is_compute, is_copy);
     for (auto id : PassInternal::get(*pass).image_writes) {
+      if (id == ImageId::swapchain()) {
+        wrote_swapchain = true;
+        continue;
+      }
       // Swapchain content is initialized for later passes in this frame, but
       // must not leak into the cross-frame initialized_images_ set.
       if (id != ImageId{} && id.id < active_initialized.size()) {
@@ -614,6 +619,9 @@ hierro::Status RenderGraph::Impl::execute(
   }
   VK_RETURN_IF_ERROR(cb.end());
   commit_frame_state(*this, plan, swapchain_image);
+  if (swapchain_image && wrote_swapchain && this->renderer_->is_headless()) {
+    this->headless_swapchain_initialized_ = true;
+  }
   return hierro::Ok();
 }
 

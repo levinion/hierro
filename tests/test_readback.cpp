@@ -41,12 +41,36 @@ hierro::Status run() {
     "readback_all permits duplicate image IDs"
   );
 
-  auto& bad_pass = g.add_pass("bad").write_swapchain();
-  bad_pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
-  auto st = r->render_frame();
+  auto& swap_pass = g.add_pass("swapchain-clear").write_swapchain().clear_color(0.f, 1.f, 0.f, 1.f);
+  swap_pass.on_execute([](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); });
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto swapchain_snap, r->readback_image(hierro::ImageId::swapchain()));
   test::check(
-    !st.has_value() && st.error().code == hierro::Code::FailedPrecondition,
-    "swapchain target in headless rejected"
+    swapchain_snap.width == 64 && swapchain_snap.height == 64
+      && swapchain_snap.pixels.size() == 64 * 64 * 4
+      && swapchain_snap.pixels[0] == 0 && swapchain_snap.pixels[1] == 255
+      && swapchain_snap.pixels[2] == 0 && swapchain_snap.pixels[3] == 255,
+    "headless swapchain target renders and reads back clear-green pixels"
+  );
+  HIERRO_ASSIGN_OR_RETURN(auto swapchain_raw, r->readback<uint8_t>(hierro::ImageId::swapchain()));
+  test::check(
+    swapchain_raw.size() == 64 * 64 * 4 && swapchain_raw[0] == 0 && swapchain_raw[1] == 255,
+    "headless swapchain readback<uint8_t> matches readback_image"
+  );
+
+  HIERRO_RETURN_IF_ERROR(r->resize_headless({ 32, 48 }));
+  test::check(
+    r->get_extent().width == 32 && r->get_extent().height == 48,
+    "resize_headless updates the headless extent"
+  );
+  HIERRO_RETURN_IF_ERROR(r->render_frame());
+  HIERRO_ASSIGN_OR_RETURN(auto resized_snap, r->readback_image(hierro::ImageId::swapchain()));
+  test::check(
+    resized_snap.width == 32 && resized_snap.height == 48
+      && resized_snap.pixels.size() == 32 * 48 * 4
+      && resized_snap.pixels[0] == 0 && resized_snap.pixels[1] == 255
+      && resized_snap.pixels[2] == 0 && resized_snap.pixels[3] == 255,
+    "headless swapchain readback follows resize_headless"
   );
 
   return hierro::Ok();

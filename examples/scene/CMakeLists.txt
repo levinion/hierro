@@ -16,3 +16,10 @@ if(TARGET hierro::ipc)
 endif()
 target_compile_definitions(scene PRIVATE
   HIERRO_EXAMPLE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../assets")
+# Also expose the canonical smoke-test binary path while keeping the existing
+# examples/scene/scene output for backwards compatibility.
+add_custom_command(TARGET scene POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/examples"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "$<TARGET_FILE:scene>" "${CMAKE_BINARY_DIR}/examples/hierro_example_scene"
+  VERBATIM)

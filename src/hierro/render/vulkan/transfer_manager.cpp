@@ -3,6 +3,7 @@
 #include "hierro/render/vulkan/gpu_context.hpp"
 #include "hierro/render/vulkan/vulkan_internal.hpp"
 #include "hierro/render/vulkan/render_graph_internal.hpp"
+#include "hierro/render/renderer.hpp"
 #include "hierro/render/vertex.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/render/vulkan/texture_data.hpp"
@@ -427,12 +428,22 @@ std::optional<vk::ImageMemoryBarrier2> transition_graph_image_to_transfer_src(
   ImageId id,
   vk::Image image
 ) {
-  auto& states = RenderGraphInternal::get(graph).current_image_states_;
-  if (id.id >= states.size()) {
-    states.resize(id.id + 1);
+  auto& impl = RenderGraphInternal::get(graph);
+  RenderGraph::Impl::ImageTracingState current {};
+  if (id == ImageId::swapchain()) {
+    for (const auto& [candidate, state] : impl.swapchain_states_) {
+      if (candidate == image) {
+        current = state;
+        break;
+      }
+    }
+  } else {
+    if (id.id >= impl.current_image_states_.size()) {
+      impl.current_image_states_.resize(id.id + 1);
+    }
+    current = impl.current_image_states_[id.id];
   }
   const auto transfer_read = transfer_read_image_state();
-  RenderGraph::Impl::ImageTracingState current = states[id.id];
   return RenderGraph::Impl::transition_barrier(
     current,
     transfer_read,
@@ -443,11 +454,26 @@ std::optional<vk::ImageMemoryBarrier2> transition_graph_image_to_transfer_src(
 }
 
 void mark_graph_image_transfer_src(RenderGraph& graph, ImageId id) {
-  auto& states = RenderGraphInternal::get(graph).current_image_states_;
-  if (id.id >= states.size()) {
-    states.resize(id.id + 1);
+  auto& impl = RenderGraphInternal::get(graph);
+  const auto transfer_read = transfer_read_image_state();
+  if (id == ImageId::swapchain()) {
+    auto* image = impl.image_of(id);
+    if (!image) {
+      return;
+    }
+    for (auto& [candidate, state] : impl.swapchain_states_) {
+      if (candidate == image->image) {
+        state = transfer_read;
+        return;
+      }
+    }
+    impl.swapchain_states_.emplace_back(image->image, transfer_read);
+    return;
   }
-  states[id.id] = transfer_read_image_state();
+  if (id.id >= impl.current_image_states_.size()) {
+    impl.current_image_states_.resize(id.id + 1);
+  }
+  impl.current_image_states_[id.id] = transfer_read;
 }
 
 void record_texture_readback(
@@ -1634,6 +1660,19 @@ hierro::StatusOr<Geometry> TransferManager::upload_geometry(MeshData parsed) {
 
 hierro::StatusOr<vk::Extent2D>
 TransferManager::image_extent(const RenderGraph& graph, ImageId id) const {
+  if (id == ImageId::swapchain()) {
+    auto* renderer = RenderGraphInternal::get(graph).renderer_;
+    if (!renderer || !renderer->is_headless()) {
+      return hierro::FailedPrecondition(
+        "readback: swapchain image is only readable in headless mode"
+      );
+    }
+    const auto extent = renderer->get_extent();
+    if (extent.width == 0 || extent.height == 0) {
+      return hierro::Internal("readback: headless swapchain has zero extent");
+    }
+    return vk::Extent2D { extent.width, extent.height };
+  }
   auto* entry = RenderGraphInternal::get(graph).find(id);
   if (!entry) {
     return hierro::NotFound(RenderGraphInternal::get(graph).describe(id) + ": missing image info");

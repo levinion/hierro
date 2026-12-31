@@ -5,6 +5,10 @@
 #include "hierro/render/texture_asset.hpp"
 #include "hierro/render/mesh_asset.hpp"
 #include "hierro/core/surface_provider.hpp"
+#ifdef HIERRO_HAS_IPC
+  #include "hierro/ipc/remote_plugin.hpp"
+  #include "hierro/render/render_remote.hpp"
+#endif
 #include <utility>
 
 namespace hierro {
@@ -72,6 +76,16 @@ hierro::Status RenderPlugin::build(App& app) {
     if (render && render->renderer) {
       render->renderer->wait_idle();
     }
+    return hierro::Ok();
+  });
+  app.add_system(Stage::Startup, [](World& world) -> hierro::Status {
+#ifdef HIERRO_HAS_IPC
+    if (auto* remote = world.try_resource<RemoteServer>()) {
+      register_render_remote_methods(*remote);
+    }
+#else
+    (void)world;
+#endif
     return hierro::Ok();
   });
   return hierro::Ok();

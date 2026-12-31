@@ -254,7 +254,12 @@ hierro::Status Renderer::resize_headless(hierro::Extent2D extent) {
   if (this->has_surface()) {
     return hierro::Unsupported("Renderer::resize_headless: renderer has a swapchain");
   }
+  this->impl_->scheduler->wait_idle();
   this->impl_->gpu->headless_extent = extent;
+  HIERRO_RETURN_IF_ERROR(this->impl_->scheduler->recreate_headless_output());
+  auto& graph_impl = RenderGraphInternal::get(*this->impl_->graph);
+  graph_impl.reset_swapchain_states();
+  graph_impl.clear_frame_plan_cache();
   return hierro::Ok();
 }
 

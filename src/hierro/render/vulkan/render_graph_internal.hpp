@@ -143,6 +143,7 @@ struct RenderGraph::Impl {
 
   void reset_swapchain_states() {
     this->swapchain_states_.clear();
+    this->headless_swapchain_initialized_ = false;
     this->clear_frame_plan_cache();
   }
 
@@ -224,6 +225,7 @@ struct RenderGraph::Impl {
   uint32_t next_image_id_ = 1;
   std::vector<ImageTracingState> current_image_states_;
   std::vector<std::pair<vk::Image, ImageTracingState>> swapchain_states_;
+  bool headless_swapchain_initialized_ = false;
   std::vector<uint8_t> initialized_images_;
   std::vector<std::optional<RegisteredBuffer>> registered_buffers_;
   uint32_t next_buffer_id_ = 1;

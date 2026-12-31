@@ -6,9 +6,6 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
-#ifdef HIERRO_HAS_IPC
-  #include "hierro/ipc/remote_plugin.hpp"
-#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -356,181 +353,6 @@ void render_debug_overlay_window(World& world, DebugUiTree& ui_tree) {
   }
 }
 
-#ifdef HIERRO_HAS_IPC
-IpcJson extent_array(Extent2D extent) {
-  IpcJson::array_t values;
-  values.emplace_back(extent.width);
-  values.emplace_back(extent.height);
-  return IpcJson(std::move(values));
-}
-
-const char* present_mode_name(PresentMode mode) {
-  switch (mode) {
-    case PresentMode::eFifo:
-      return "fifo";
-    case PresentMode::eImmediate:
-      return "immediate";
-    case PresentMode::eMailbox:
-      return "mailbox";
-    case PresentMode::eAuto:
-      return "auto";
-  }
-  return "auto";
-}
-
-void register_render_remote_methods(RemoteServer& remote) {
-  remote.register_method(
-    "render/stats",
-    [](World& world, const IpcJson&) -> StatusOr<IpcJson> {
-      auto* render = world.try_resource<RenderDevice>();
-      if (!render) {
-        return FailedPrecondition("render/stats requires RenderDevice");
-      }
-      const auto* stats = world.try_resource<FrameStats>();
-      auto& renderer = render->get_renderer();
-      auto& graph = render->graph();
-      IpcJson result;
-      result["fps_avg"] = stats ? double(stats->fps_avg) : 0.0;
-      result["fps_min"] = stats ? double(stats->fps_min) : 0.0;
-      result["fps_max"] = stats ? double(stats->fps_max) : 0.0;
-      result["frame_ms"] = stats ? double(stats->frame_ms) : 0.0;
-      result["cpu_update_ms"] = stats ? double(stats->cpu_update_ms) : 0.0;
-      result["cpu_extract_ms"] = stats ? double(stats->cpu_extract_ms) : 0.0;
-      result["cpu_render_ms"] = stats ? double(stats->cpu_render_ms) : 0.0;
-      const auto cpu_timings = renderer.cpu_timings();
-      result["render_wait_ms"] = double(cpu_timings.wait_ms);
-      result["render_record_ms"] = double(cpu_timings.record_ms);
-      result["render_submit_ms"] = double(cpu_timings.submit_ms);
-      result["render_present_ms"] = double(cpu_timings.present_ms);
-      result["display_extent"] = extent_array(renderer.get_extent());
-      result["render_extent"] = extent_array(graph.render_extent());
-      result["render_scale"] = double(graph.render_scale());
-      result["present_mode"] = std::string(present_mode_name(renderer.present_mode()));
-      result["gpu_timings_supported"] = renderer.gpu_timings_supported();
-      result["gpu_frame_ms"] = double(renderer.gpu_frame_ms());
-      result["total_gpu_ms"] = double(renderer.total_gpu_ms());
-      IpcJson::array_t pass_timings;
-      for (const auto& timing : renderer.pass_timings()) {
-        IpcJson entry;
-        entry["name"] = timing.name;
-        entry["gpu_ms"] = double(timing.gpu_ms);
-        pass_timings.emplace_back(std::move(entry));
-      }
-      result["pass_timings"] = IpcJson(std::move(pass_timings));
-      return result;
-    }
-  );
-  remote.register_method(
-    "render/graph",
-    [](World& world, const IpcJson&) -> StatusOr<IpcJson> {
-      auto* render = world.try_resource<RenderDevice>();
-      if (!render) {
-        return FailedPrecondition("render/graph requires RenderDevice");
-      }
-      const auto& graph = render->graph();
-      IpcJson result;
-      IpcJson::array_t passes;
-      for (const auto& pass : graph.pass_infos()) {
-        IpcJson entry;
-        entry["name"] = pass.name;
-        entry["enabled"] = pass.enabled;
-        entry["culled"] = pass.culled;
-        passes.emplace_back(std::move(entry));
-      }
-      result["passes"] = IpcJson(std::move(passes));
-      result["diagnostics"] = ipc_json::string_array(graph.diagnostics());
-      return result;
-    }
-  );
-  remote.register_method(
-    "render/set_resolution",
-    [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
-      auto* render = world.try_resource<RenderDevice>();
-      if (!render) {
-        return FailedPrecondition("render/set_resolution requires RenderDevice");
-      }
-      const auto* width = ipc_json::member(params, "width");
-      const auto* height = ipc_json::member(params, "height");
-      if (!width || !height) {
-        return InvalidArgument("render/set_resolution requires width and height");
-      }
-      const auto parsed_width = ipc_json::uint32(*width);
-      const auto parsed_height = ipc_json::uint32(*height);
-      if (!parsed_width || !parsed_height) {
-        return InvalidArgument("width and height must be non-negative integers");
-      }
-      const bool native = *parsed_width == 0 && *parsed_height == 0;
-      if (!native && (*parsed_width == 0 || *parsed_height == 0)) {
-        return InvalidArgument("width and height must both be zero (native) or both positive");
-      }
-      render->graph().set_render_extent(
-        native ? std::nullopt
-               : std::optional<Extent2D> { Extent2D { *parsed_width, *parsed_height } }
-      );
-      IpcJson result;
-      result["ok"] = true;
-      result["native"] = native;
-      return result;
-    }
-  );
-  remote.register_method(
-    "render/set_scale",
-    [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
-      auto* render = world.try_resource<RenderDevice>();
-      if (!render) {
-        return FailedPrecondition("render/set_scale requires RenderDevice");
-      }
-      const auto* scale_value = ipc_json::member(params, "scale");
-      if (!scale_value || !scale_value->is_number()) {
-        return InvalidArgument("render/set_scale requires a numeric scale");
-      }
-      const double scale = scale_value->get<double>();
-      if (!std::isfinite(scale) || scale < 0.25 || scale > 2.0) {
-        return InvalidArgument("render/set_scale scale must be within [0.25, 2.0]");
-      }
-      auto& graph = render->graph();
-      graph.set_render_scale(static_cast<float>(scale));
-      IpcJson result;
-      result["ok"] = true;
-      result["scale"] = double(graph.render_scale());
-      result["render_extent"] = extent_array(graph.render_extent());
-      return result;
-    }
-  );
-  remote.register_method(
-    "render/set_present_mode",
-    [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
-      auto* render = world.try_resource<RenderDevice>();
-      if (!render) {
-        return FailedPrecondition("render/set_present_mode requires RenderDevice");
-      }
-      const auto* mode_value = ipc_json::member(params, "mode");
-      if (!mode_value || !mode_value->is_string()) {
-        return InvalidArgument("render/set_present_mode requires a string mode");
-      }
-      const auto mode_text = mode_value->get<std::string>();
-      PresentMode mode {};
-      if (mode_text == "fifo") {
-        mode = PresentMode::eFifo;
-      } else if (mode_text == "immediate") {
-        mode = PresentMode::eImmediate;
-      } else if (mode_text == "mailbox") {
-        mode = PresentMode::eMailbox;
-      } else if (mode_text == "auto") {
-        mode = PresentMode::eAuto;
-      } else {
-        return InvalidArgument("unknown present mode: " + mode_text);
-      }
-      HIERRO_RETURN_IF_ERROR(render->get_renderer().set_present_mode(mode));
-      IpcJson result;
-      result["ok"] = true;
-      result["mode"] = mode_text;
-      return result;
-    }
-  );
-}
-#endif
-
 } // namespace
 
 hierro::Status DebugOverlayPlugin::build(App& app) {
@@ -560,11 +382,6 @@ hierro::Status DebugOverlayPlugin::build(App& app) {
         ui
       );
     });
-#ifdef HIERRO_HAS_IPC
-    if (auto* remote = world.try_resource<RemoteServer>()) {
-      register_render_remote_methods(*remote);
-    }
-#endif
     return hierro::Ok();
   });
   return hierro::Ok();

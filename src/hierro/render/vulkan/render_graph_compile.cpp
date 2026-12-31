@@ -1239,10 +1239,14 @@ void finalize_swapchain_present(
   }
   auto& plan = impl.frame_plan_;
   auto& cur = ensure_swapchain_state(plan.next_swapchain_states, swapchain_image->image);
+  const bool headless = !external && impl.renderer_->is_headless();
   const ImageTracingState final_state {
-    vk::PipelineStageFlagBits2::eBottomOfPipe,
-    vk::AccessFlagBits2::eNone,
-    external ? external->final_layout : vk::ImageLayout::ePresentSrcKHR,
+    headless ? vk::PipelineStageFlagBits2::eTransfer
+             : vk::PipelineStageFlagBits2::eBottomOfPipe,
+    headless ? vk::AccessFlagBits2::eTransferRead : vk::AccessFlagBits2::eNone,
+    external ? external->final_layout
+      : headless ? vk::ImageLayout::eTransferSrcOptimal
+                 : vk::ImageLayout::ePresentSrcKHR,
   };
   auto barrier = RenderGraph::Impl::transition_barrier(
     cur,

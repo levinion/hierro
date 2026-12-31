@@ -4,6 +4,7 @@
 #include "hierro/render/vulkan/swapchain.hpp"
 #include "hierro/render/vulkan/vk_result.hpp"
 #include "hierro/render/vulkan/image.hpp"
+#include "hierro/render/vulkan/format.hpp"
 #include "hierro/render/renderer.hpp"
 #include <array>
 #include <chrono>
@@ -49,6 +50,10 @@ bool FrameScheduler::has_surface() const {
 
 Swapchain* FrameScheduler::swapchain() const {
   return this->swapchain_.get();
+}
+
+Image* FrameScheduler::headless_output() const {
+  return this->headless_output_.get();
 }
 
 void FrameScheduler::wait_idle() {
@@ -337,10 +342,47 @@ void FrameScheduler::reset_swapchain() {
   this->swapchain_.reset();
 }
 
+hierro::Status FrameScheduler::recreate_headless_output() {
+  if (!this->gpu_->is_headless()) {
+    return hierro::Ok();
+  }
+  const auto extent = this->gpu_->headless_extent;
+  if (extent.width == 0 || extent.height == 0) {
+    return hierro::InvalidArgument("recreate_headless_output: extent must be non-zero");
+  }
+  auto info = vk::ImageCreateInfo()
+                .setImageType(vk::ImageType::e2D)
+                .setExtent({ extent.width, extent.height, 1 })
+                .setMipLevels(1)
+                .setArrayLayers(1)
+                .setFormat(to_vk(this->gpu_->headless_format))
+                .setTiling(vk::ImageTiling::eOptimal)
+                .setInitialLayout(vk::ImageLayout::eUndefined)
+                .setUsage(
+                  vk::ImageUsageFlagBits::eColorAttachment
+                  | vk::ImageUsageFlagBits::eTransferSrc
+                )
+                .setSamples(vk::SampleCountFlagBits::e1)
+                .setSharingMode(vk::SharingMode::eExclusive);
+  HIERRO_ASSIGN_OR_RETURN(this->headless_output_, Image::init(*this->gpu_, info));
+  this->gpu_->device->set_name(
+    this->headless_output_->image,
+    "rt:headless.swapchain"
+  );
+  this->gpu_->device->set_name(
+    *this->headless_output_->image_view,
+    "rt:headless.swapchain.view"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status FrameScheduler::init() {
   auto* surface = this->gpu_->surface_provider.get();
   if (this->gpu_->has_surface() && surface && !surface->is_minimized()) {
     HIERRO_ASSIGN_OR_RETURN(this->swapchain_, Swapchain::init(*this->gpu_, this->present_mode_));
+  }
+  if (this->gpu_->is_headless()) {
+    HIERRO_RETURN_IF_ERROR(this->recreate_headless_output());
   }
   for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
     HIERRO_ASSIGN_OR_RETURN(
@@ -1015,7 +1057,9 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
   if (this->command_buffers_.empty() || this->in_flight_fences_.empty()) {
     return hierro::NotInitialized("render_once: renderer not initialized");
   }
+  const auto wait_start = std::chrono::steady_clock::now();
   HIERRO_RETURN_IF_ERROR(this->begin_frame("render_once"));
+  float wait_ms = elapsed_ms(wait_start);
 
   auto& command_buffer = this->command_buffers_[this->frame_index_];
   std::vector<std::unique_ptr<BufferInternal>> retired_stagings;
@@ -1026,12 +1070,19 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
     }
     return hierro::Ok();
   };
-  auto execute_status =
-    RenderGraphInternal::get(graph).execute(command_buffer, nullptr, nullptr, pre_record);
+  const auto record_start = std::chrono::steady_clock::now();
+  auto execute_status = RenderGraphInternal::get(graph).execute(
+    command_buffer,
+    this->headless_output_.get(),
+    nullptr,
+    pre_record
+  );
   if (!execute_status) {
     this->recording_ = false;
     return std::unexpected(execute_status.error());
   }
+  const float record_ms = elapsed_ms(record_start);
+  const auto submit_start = std::chrono::steady_clock::now();
   HIERRO_ASSIGN_OR_RETURN(
     auto serial,
     this->reset_fence_and_submit(
@@ -1041,11 +1092,19 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
       retired_stagings
     )
   );
+  const float submit_ms = elapsed_ms(submit_start);
   // Headless rendering waits on the submission fence immediately; publish
   // query availability one frame earlier so RenderExtract can consume it.
+  const auto fence_wait_start = std::chrono::steady_clock::now();
   HIERRO_RETURN_IF_ERROR(
     this->wait_submitted_frame(serial, "render_once: submit", false)
   );
+  wait_ms += elapsed_ms(fence_wait_start);
+  if (this->gpu_timings_supported()) {
+    this->collect_gpu_timings(this->frame_index_);
+    this->submitted_frame_[this->frame_index_] = false;
+  }
+  this->update_cpu_timings(wait_ms, record_ms, submit_ms, 0.f);
   this->frame_index_ = (this->frame_index_ + 1) % kMaxFramesInFlight;
   return hierro::Ok();
 }

@@ -216,7 +216,8 @@ hierro::Status run_remote_core_methods_memory() {
       && std::find(names.begin(), names.end(), "world/despawn") != names.end()
       && std::find(names.begin(), names.end(), "world/resource/get") != names.end()
       && std::find(names.begin(), names.end(), "world/resource/set") != names.end()
-      && std::find(names.begin(), names.end(), "world/subscribe") != names.end();
+      && std::find(names.begin(), names.end(), "world/subscribe") != names.end()
+      && std::find(names.begin(), names.end(), "app/quit") != names.end();
   }
   test::check(methods_sorted, "hierro/methods returns sorted method names");
   test::check(has_core_methods, "hierro/methods includes all BRP core methods");
@@ -399,6 +400,12 @@ hierro::Status run_remote_core_methods_memory() {
   test::check(
     !remove_dead && remove_dead.error().code == hierro::Code::NotFound,
     "world/remove rejects a despawned entity with NotFound"
+  );
+  const auto quit = remote->call("app/quit");
+  const auto* exits = app.world().try_resource<hierro::Events<hierro::AppExit>>();
+  test::check(
+    quit && (*quit)["ok"].get<bool>() && exits && !exits->empty(),
+    "app/quit sends AppExit"
   );
   return hierro::Ok();
 }
