@@ -32,12 +32,12 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 
 float3 sample_hdr(float2 uv, bool has_bloom, float bloom_intensity) {
   float3 raw_hdr = hierro_texture(push.scene_tex)
-                     .Sample(hierro_sampler(push.scene_samp), uv)
+                     .SampleLevel(hierro_sampler(push.scene_samp), uv, 0.0)
                      .rgb;
   float3 hdr = all(isfinite(raw_hdr)) ? max(raw_hdr, 0.0) : float3(0.0);
   if (has_bloom) {
     const float3 raw_bloom = hierro_texture(push.bloom_tex)
-                               .Sample(hierro_sampler(push.bloom_samp), uv)
+                               .SampleLevel(hierro_sampler(push.bloom_samp), uv, 0.0)
                                .rgb;
     const float3 bloom = all(isfinite(raw_bloom)) ? max(raw_bloom, 0.0) : float3(0.0);
     hdr += bloom * bloom_intensity;

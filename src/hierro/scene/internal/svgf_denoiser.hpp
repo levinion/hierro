@@ -60,7 +60,7 @@ struct SvgfOutputs {
 
 struct alignas(16) SvgfTemporalUbo {
   glm::mat4 inv_view_proj { 1.f };
-  glm::mat4 prev_view_proj { 1.f };
+  glm::mat4 reproject { 1.f };
   glm::vec4 camera_pos { 0.f };
   glm::vec4 params0 { 0.f }; // near_plane, far_plane, history_valid, max_history
   glm::vec4 params1 { 0.f }; // min_alpha, sigma_depth, sigma_normal, sigma_luma
@@ -149,7 +149,7 @@ namespace svgf_detail {
 
     SvgfTemporalUbo ubo;
     ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
-    ubo.prev_view_proj = state.prev_view_proj;
+    ubo.reproject = state.prev_view_proj * ubo.inv_view_proj;
     ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
     ubo.params0 = glm::vec4(
       camera.near_plane,

@@ -67,6 +67,16 @@ float2 reproject_prev_uv(
   return prev_ndc * 0.5 + 0.5;
 }
 
+float2 reproject_prev_uv_matrix(float4x4 reproject, float2 uv, float depth) {
+  const float2 ndc = uv * 2.0 - 1.0;
+  const float4 prev_clip = mul(reproject, float4(ndc, depth, 1.0));
+  if (prev_clip.w <= 1e-5) {
+    return float2(-1.0, -1.0);
+  }
+  const float2 prev_ndc = prev_clip.xy / prev_clip.w;
+  return prev_ndc * 0.5 + 0.5;
+}
+
 bool is_history_valid(
   float2 prev_uv,
   float curr_linear,

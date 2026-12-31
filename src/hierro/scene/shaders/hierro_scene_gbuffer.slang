@@ -35,8 +35,7 @@ struct GpuSceneDraw {
 };
 
 struct GbufferFrame {
-  float4x4 view;
-  float4x4 proj;
+  float4x4 view_proj;
 };
 
 struct Push {
@@ -50,10 +49,9 @@ Push push;
 struct VSOut {
   float4 pos : SV_Position;
   float2 uv : TEXCOORD0;
-  float3 world_pos : TEXCOORD1;
-  float3 normal : TEXCOORD2;
-  float4 world_tangent : TEXCOORD3;
-  nointerpolation uint draw_id : TEXCOORD4;
+  float3 normal : TEXCOORD1;
+  float4 world_tangent : TEXCOORD2;
+  nointerpolation uint draw_id : TEXCOORD3;
 };
 
 [shader("vertex")] VSOut
@@ -62,21 +60,24 @@ vertMain(uint vid : SV_VertexID, uint base_instance : SV_StartInstanceLocation) 
   const GbufferFrame frame = *push.frame;
   const uint vertex_index = draw.indices[vid];
   Vertex v = draw.verts[vertex_index];
-  const float4x4 skin = compute_skin_matrix(
-    draw.skin_weights_address,
-    draw.joint_matrices_address,
-    draw.skinning_valid,
-    vertex_index
-  );
-  const float4 local_pos = mul(skin, float4(v.pos[0], v.pos[1], v.pos[2], 1.0));
-  const float3 local_normal = mul((float3x3)skin, float3(v.normal[0], v.normal[1], v.normal[2]));
-  const float3 local_tangent =
-    mul((float3x3)skin, float3(v.tangent[0], v.tangent[1], v.tangent[2]));
+  float4 local_pos = float4(v.pos[0], v.pos[1], v.pos[2], 1.0);
+  float3 local_normal = float3(v.normal[0], v.normal[1], v.normal[2]);
+  float3 local_tangent = float3(v.tangent[0], v.tangent[1], v.tangent[2]);
+  if (draw.skinning_valid != 0) {
+    const float4x4 skin = compute_skin_matrix(
+      draw.skin_weights_address,
+      draw.joint_matrices_address,
+      draw.skinning_valid,
+      vertex_index
+    );
+    local_pos = mul(skin, local_pos);
+    local_normal = mul((float3x3)skin, local_normal);
+    local_tangent = mul((float3x3)skin, local_tangent);
+  }
   float4 world = mul(draw.model, float4(local_pos.xyz, 1.0));
   VSOut o;
-  o.pos = mul(frame.proj, mul(frame.view, world));
+  o.pos = mul(frame.view_proj, world);
   o.uv = float2(v.uv[0], v.uv[1]);
-  o.world_pos = world.xyz;
   o.normal = normalize(mul((float3x3)draw.normal_matrix, local_normal));
   float3 tangent = mul((float3x3)draw.normal_matrix, local_tangent);
   const float tangent_length = length(tangent);

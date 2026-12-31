@@ -4,7 +4,7 @@
 
 struct SvgfTemporalUbo {
   float4x4 inv_view_proj;
-  float4x4 prev_view_proj;
+  float4x4 reproject;
   float4 camera_pos;
   float4 params0; // near_plane, far_plane, history_valid, max_history
   float4 params1; // min_alpha, sigma_depth, sigma_normal, sigma_luma
@@ -119,12 +119,7 @@ SvgfTemporalOut fragMain(FullscreenVSOut input) {
   float m2 = curr_luma * curr_luma;
 
   if (ubo.params0.z > 0.5) {
-    const float2 prev_uv = reproject_prev_uv(
-      ubo.inv_view_proj,
-      ubo.prev_view_proj,
-      input.uv,
-      curr_depth
-    );
+    const float2 prev_uv = reproject_prev_uv_matrix(ubo.reproject, input.uv, curr_depth);
     if (all(prev_uv >= 0.0) && all(prev_uv <= 1.0)) {
       const float4 prev_geo = hierro_texture(push.history_geo_tex)
                                 .SampleLevel(

@@ -70,8 +70,7 @@ SsTraceHit trace_screen_ray(
   float previous_t = 0.0;
   float hit_t = 0.0;
   bool found = false;
-  float previous_ray = linearize_depth(start_z, near_plane, far_plane);
-  float previous_scene = previous_ray;
+  bool previous_in_front = true;
   for (uint i = 0u; i < steps; ++i) {
     const float t = clamp((float(i) + 0.5 + jitter) / float(max(steps, 1u)), 0.0, 0.9999);
     const float2 uv = lerp(start_uv, end_uv, t);
@@ -79,24 +78,31 @@ SsTraceHit trace_screen_ray(
       break;
     }
     const float scene_depth = hiz_tex.SampleLevel(hiz_sampler, uv, 0.0).r;
-    const float ray_depth = lerp(start_z, end_z, t);
-    const float linear_ray = linearize_depth(ray_depth, near_plane, far_plane);
     if (scene_depth <= 1e-5) {
       previous_t = t;
-      previous_ray = linear_ray;
-      previous_scene = far_plane;
+      previous_in_front = true;
       continue;
     }
-    const float linear_scene = linearize_depth(scene_depth, near_plane, far_plane);
-    const bool crossed = previous_ray <= previous_scene && linear_ray > linear_scene;
-    if (linear_ray > linear_scene && (linear_ray - linear_scene < thickness || crossed)) {
-      found = true;
-      hit_t = t;
-      break;
+    const float ray_depth = lerp(start_z, end_z, t);
+    if (ray_depth < scene_depth) {
+      if (previous_in_front) {
+        found = true;
+        hit_t = t;
+        break;
+      }
+      const float linear_ray = linearize_depth(ray_depth, near_plane, far_plane);
+      const float linear_scene = linearize_depth(scene_depth, near_plane, far_plane);
+      if (linear_ray - linear_scene < thickness) {
+        found = true;
+        hit_t = t;
+        break;
+      }
+      previous_in_front = false;
+      previous_t = t;
+    } else {
+      previous_in_front = true;
+      previous_t = t;
     }
-    previous_t = t;
-    previous_ray = linear_ray;
-    previous_scene = linear_scene;
   }
   if (!found) {
     return result;
@@ -113,8 +119,7 @@ SsTraceHit trace_screen_ray(
       continue;
     }
     const float ray_depth = lerp(start_z, end_z, middle);
-    if (linearize_depth(ray_depth, near_plane, far_plane)
-      > linearize_depth(scene_depth, near_plane, far_plane)) {
+    if (ray_depth < scene_depth) {
       high = middle;
     } else {
       low = middle;

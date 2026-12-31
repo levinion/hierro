@@ -32,8 +32,12 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 
 float3 sample_source(float2 uv, uint tex, uint sampler_index) {
   return sanitize_color(
-    hierro_texture(tex).Sample(hierro_sampler(sampler_index), uv).rgb
+    hierro_texture(tex).SampleLevel(hierro_sampler(sampler_index), uv, 0.0).rgb
   );
+}
+
+float3 sample_filtered(float2 uv, uint tex, uint sampler_index) {
+  return hierro_texture(tex).SampleLevel(hierro_sampler(sampler_index), uv, 0.0).rgb;
 }
 
 float luminance(float3 color) {
@@ -74,19 +78,19 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
 
   if (push.mode == 1u) {
     // 13-tap Jimenez-style downsample.
-    const float3 c = sample_source(input.uv, push.src_tex, push.src_samp) * 0.125;
-    const float3 n = sample_source(input.uv + float2(0.0, -2.0) * texel, push.src_tex, push.src_samp);
-    const float3 s = sample_source(input.uv + float2(0.0, 2.0) * texel, push.src_tex, push.src_samp);
-    const float3 e = sample_source(input.uv + float2(2.0, 0.0) * texel, push.src_tex, push.src_samp);
-    const float3 w = sample_source(input.uv + float2(-2.0, 0.0) * texel, push.src_tex, push.src_samp);
-    const float3 nw = sample_source(input.uv + float2(-1.0, -1.0) * texel, push.src_tex, push.src_samp);
-    const float3 ne = sample_source(input.uv + float2(1.0, -1.0) * texel, push.src_tex, push.src_samp);
-    const float3 sw = sample_source(input.uv + float2(-1.0, 1.0) * texel, push.src_tex, push.src_samp);
-    const float3 se = sample_source(input.uv + float2(1.0, 1.0) * texel, push.src_tex, push.src_samp);
-    const float3 nn = sample_source(input.uv + float2(0.0, -1.0) * texel, push.src_tex, push.src_samp);
-    const float3 ss = sample_source(input.uv + float2(0.0, 1.0) * texel, push.src_tex, push.src_samp);
-    const float3 ee = sample_source(input.uv + float2(1.0, 0.0) * texel, push.src_tex, push.src_samp);
-    const float3 ww = sample_source(input.uv + float2(-1.0, 0.0) * texel, push.src_tex, push.src_samp);
+    const float3 c = sample_filtered(input.uv, push.src_tex, push.src_samp) * 0.125;
+    const float3 n = sample_filtered(input.uv + float2(0.0, -2.0) * texel, push.src_tex, push.src_samp);
+    const float3 s = sample_filtered(input.uv + float2(0.0, 2.0) * texel, push.src_tex, push.src_samp);
+    const float3 e = sample_filtered(input.uv + float2(2.0, 0.0) * texel, push.src_tex, push.src_samp);
+    const float3 w = sample_filtered(input.uv + float2(-2.0, 0.0) * texel, push.src_tex, push.src_samp);
+    const float3 nw = sample_filtered(input.uv + float2(-1.0, -1.0) * texel, push.src_tex, push.src_samp);
+    const float3 ne = sample_filtered(input.uv + float2(1.0, -1.0) * texel, push.src_tex, push.src_samp);
+    const float3 sw = sample_filtered(input.uv + float2(-1.0, 1.0) * texel, push.src_tex, push.src_samp);
+    const float3 se = sample_filtered(input.uv + float2(1.0, 1.0) * texel, push.src_tex, push.src_samp);
+    const float3 nn = sample_filtered(input.uv + float2(0.0, -1.0) * texel, push.src_tex, push.src_samp);
+    const float3 ss = sample_filtered(input.uv + float2(0.0, 1.0) * texel, push.src_tex, push.src_samp);
+    const float3 ee = sample_filtered(input.uv + float2(1.0, 0.0) * texel, push.src_tex, push.src_samp);
+    const float3 ww = sample_filtered(input.uv + float2(-1.0, 0.0) * texel, push.src_tex, push.src_samp);
     const float3 result = c + n * 0.0625 + s * 0.0625 + e * 0.0625 + w * 0.0625
       + (nw + ne + sw + se) * 0.125
       + (nn + ss + ee + ww) * 0.0625;
@@ -95,18 +99,20 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
 
   // 9-tap tent upsample, added to the same-resolution downsample.
   float3 sum = float3(0.0, 0.0, 0.0);
-  float weight_sum = 0.0;
+  [unroll]
   for (int y = -1; y <= 1; ++y) {
+    [unroll]
     for (int x = -1; x <= 1; ++x) {
-      const float weight = 1.0 / (1.0 + abs(float(x)) + abs(float(y)));
-      sum += sample_source(
+      const float weight = (x == 0 && y == 0) ? 0.1875
+        : (x == 0 || y == 0)              ? 0.09375
+                                          : 0.0625;
+      sum += sample_filtered(
         input.uv + float2(x, y) * texel,
         push.src_tex,
         push.src_samp
       ) * weight;
-      weight_sum += weight;
     }
   }
-  const float3 base = sample_source(input.uv, push.aux_tex, push.aux_samp);
-  return float4(sanitize_color(sum / max(weight_sum, 1e-5) + base), 1.0);
+  const float3 base = sample_filtered(input.uv, push.aux_tex, push.aux_samp);
+  return float4(sanitize_color(sum + base), 1.0);
 }

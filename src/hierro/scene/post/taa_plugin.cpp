@@ -27,13 +27,12 @@ namespace {
   }
 
   struct alignas(16) TaaUbo {
-    glm::mat4 inv_view_proj { 1.f };
-    glm::mat4 prev_view_proj { 1.f };
+    glm::mat4 reproject { 1.f };
     glm::vec4 params0 { 0.f }; // x=jitter.x, y=jitter.y, z=blend, w=enabled
     glm::vec4 params1 { 0.f }; // x=history_valid, y=mode
   };
 
-  static_assert(sizeof(TaaUbo) == 160);
+  static_assert(sizeof(TaaUbo) == 96);
 
   struct TaaPush {
     uint32_t current_tex = UINT32_MAX;
@@ -189,8 +188,7 @@ hierro::Status execute_taa_resolve(
   HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
   HIERRO_ASSIGN_OR_RETURN(auto history, ctx.sampled(taa_history));
   TaaUbo ubo;
-  ubo.inv_view_proj = glm::inverse(camera.proj * camera.view);
-  ubo.prev_view_proj = temporal.prev_view_proj_unjittered;
+  ubo.reproject = temporal.prev_view_proj_unjittered * glm::inverse(camera.proj * camera.view);
   ubo.params0 = glm::vec4(
     temporal.jitter_ndc.x,
     temporal.jitter_ndc.y,

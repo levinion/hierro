@@ -2,8 +2,7 @@
 #include "hierro_scene_screen.slang"
 
 struct TaaUbo {
-  float4x4 inv_view_proj;
-  float4x4 prev_view_proj;
+  float4x4 reproject;
   float4 params0; // x=jitter.x, y=jitter.y, z=blend, w=enabled
   float4 params1; // x=history_valid, y=mode
 };
@@ -35,7 +34,7 @@ FullscreenVSOut vertMain(uint vid : SV_VertexID) {
 float3 sample_current(float2 uv) {
   return sanitize_color(
     hierro_texture(push.current_tex)
-      .Sample(hierro_sampler(push.current_samp), uv)
+      .SampleLevel(hierro_sampler(push.current_samp), uv, 0.0)
       .rgb
   );
 }
@@ -82,14 +81,10 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     return float4(current, 1.0);
   }
 
-  const float depth =
-    hierro_texture(push.depth_tex).Sample(hierro_sampler(push.depth_samp), current_uv).r;
-  const float3 world_pos = reconstruct_world(
-    ubo.inv_view_proj,
-    input.uv,
-    depth <= 1e-5 ? 1e-5 : depth
-  );
-  const float4 prev = mul(ubo.prev_view_proj, float4(world_pos, 1.0));
+  const float depth = hierro_texture(push.depth_tex)
+                        .SampleLevel(hierro_sampler(push.depth_samp), current_uv, 0.0).r;
+  const float2 ndc = input.uv * 2.0 - 1.0;
+  const float4 prev = mul(ubo.reproject, float4(ndc, depth <= 1e-5 ? 1e-5 : depth, 1.0));
   if (prev.w <= 1e-5) {
     return float4(current, 1.0);
   }
@@ -100,18 +95,22 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
 
   const float2 offset = float2(ubo.params1.z, ubo.params1.w);
   const float3 current_tm = tonemap_reinhard(current);
-  float3 sum_color = float3(0.0, 0.0, 0.0);
-  float3 sum_sq = float3(0.0, 0.0, 0.0);
+  const float3 center_ycocg = rgb_to_ycocg(current_tm);
+  float3 sum_color = center_ycocg;
+  float3 sum_sq = center_ycocg * center_ycocg;
+  [unroll]
   for (int y = -1; y <= 1; ++y) {
+    [unroll]
     for (int x = -1; x <= 1; ++x) {
+      if (x == 0 && y == 0) {
+        continue;
+      }
       const float2 tap_uv = clamp(
         current_uv + float2(float(x), float(y)) * offset,
         float2(0.0, 0.0),
         float2(1.0, 1.0)
       );
-      const float3 tap = (x == 0 && y == 0)
-        ? rgb_to_ycocg(current_tm)
-        : rgb_to_ycocg(tonemap_reinhard(sample_current(tap_uv)));
+      const float3 tap = rgb_to_ycocg(tonemap_reinhard(sample_current(tap_uv)));
       sum_color += tap;
       sum_sq += tap * tap;
     }
@@ -126,7 +125,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float3 min_color = mean_color - 1.25 * stddev;
   const float3 max_color = mean_color + 1.25 * stddev;
   const float3 history_raw = hierro_texture(push.history_tex)
-                               .Sample(hierro_sampler(push.history_samp), prev_uv)
+                               .SampleLevel(hierro_sampler(push.history_samp), prev_uv, 0.0)
                                .rgb;
   const float3 history = all(isfinite(history_raw)) ? max(history_raw, 0.0) : current;
   const float3 history_ycocg = clamp(rgb_to_ycocg(tonemap_reinhard(history)), min_color, max_color);

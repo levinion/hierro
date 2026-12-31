@@ -26,11 +26,10 @@
 namespace hierro {
 namespace {
   struct alignas(16) GbufferFrame {
-    glm::mat4 view { 1.f };
-    glm::mat4 proj { 1.f };
+    glm::mat4 view_proj { 1.f };
   };
 
-  static_assert(sizeof(GbufferFrame) == 128);
+  static_assert(sizeof(GbufferFrame) == 64);
 
   struct alignas(16) DeferredLightingUbo {
     glm::mat4 inv_view_proj { 1.f };
@@ -314,7 +313,7 @@ hierro::Status execute_gbuffer_pass(
   if (table_count == 0) {
     return hierro::Ok();
   }
-  GbufferFrame frame { camera.view, camera.proj };
+  GbufferFrame frame { camera.proj * camera.view };
   HIERRO_ASSIGN_OR_RETURN(auto frame_address, ctx.upload_transient(frame));
   const auto* culling = world.try_resource<scene_internal::GpuCullingState>();
   const bool use_gpu_driven = culling && culling->created && culling->enabled
