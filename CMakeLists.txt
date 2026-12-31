@@ -143,6 +143,15 @@ if(HIERRO_BUILD_EXAMPLES AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   add_subdirectory(examples)
 endif()
 
+if(HIERRO_BUILD_IPC AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  add_executable(hierro-ctl tools/hierro_ctl.cpp)
+  target_link_libraries(hierro-ctl PRIVATE hierro::ipc)
+  target_compile_options(hierro-ctl PRIVATE
+    ${HIERRO_WARNINGS}
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
+  )
+endif()
+
 # Tests only when this repo is the top-level project: example builds pull
 # this file in via add_subdirectory() and must not inherit our tests.
 if(HIERRO_BUILD_TESTS AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

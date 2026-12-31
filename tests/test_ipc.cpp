@@ -446,9 +446,12 @@ int suite_ipc() {
   return 0;
 }
 
+int suite_remote();
+
 int main(int argc, char** argv) {
-  const std::array<test::Suite, 1> suites {{
+  const std::array<test::Suite, 2> suites {{
     { "ipc", suite_ipc },
+    { "remote", suite_remote },
   }};
   return test::run_suites(suites, argc, argv);
 }

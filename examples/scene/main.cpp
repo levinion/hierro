@@ -3,6 +3,9 @@
 #include <hierro/default_plugins.hpp>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
+#ifdef HIERRO_HAS_IPC
+  #include <hierro/ipc/remote_plugin.hpp>
+#endif
 #include <hierro/ui/ui_components.hpp>
 
 namespace {
@@ -11,6 +14,17 @@ struct Hud {
 };
 
 void setup_scene(hierro::World& world) {
+#ifdef HIERRO_HAS_IPC
+  if (auto* remote = world.try_resource<hierro::RemoteServer>()) {
+    remote->register_component<hierro::Transform>("Transform");
+    remote->register_component<hierro::AmbientOcclusion>("AmbientOcclusion");
+    remote->register_component<hierro::ContactShadows>("ContactShadows");
+    remote->register_component<hierro::ScreenSpaceReflections>("ScreenSpaceReflections");
+    remote->register_component<hierro::ScreenSpaceGi>("ScreenSpaceGi");
+    remote->register_component<hierro::TemporalAntiAliasing>("TemporalAntiAliasing");
+    remote->register_component<hierro::Bloom>("Bloom");
+  }
+#endif
   auto& assets = world.resource<hierro::AssetServer>();
   const auto env =
     assets.load<hierro::EnvironmentMapAsset>(world, "env/venice_sunset_1k.hdr");
@@ -91,6 +105,9 @@ int main() {
   hierro::App app;
   app.add_plugins(std::move(plugins))
     .add_plugin<hierro::FreeCameraPlugin>()
+#ifdef HIERRO_HAS_IPC
+    .add_plugin<hierro::RemotePlugin>()
+#endif
     .add_system(hierro::Stage::Startup, setup_scene)
     .add_system(hierro::Stage::Update, update_hud)
     .add_system(hierro::Stage::Update, quit_on_escape);

@@ -118,7 +118,7 @@ target_compile_definitions(hierro_test_status_macros PRIVATE HIERRO_NO_SHORT_MAC
 hierro_register_test(hierro_test_status_macros)
 
 if(TARGET hierro::ipc)
-  add_executable(hierro_test_ipc test_ipc.cpp)
+  add_executable(hierro_test_ipc test_ipc.cpp test_remote.cpp)
   target_link_libraries(hierro_test_ipc PRIVATE hierro::ipc)
   hierro_register_test(hierro_test_ipc)
 endif()
