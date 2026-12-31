@@ -70,7 +70,7 @@ hierro_compile_slang(hierro_scene_gtao_blur
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_gtao_blur.slang
   ENTRIES vertMain fragMain
   TARGET hierro_scene
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_filter.slang)
 hierro_compile_slang(hierro_scene_contact_shadows
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_contact_shadows.slang
   ENTRIES vertMain fragMain
@@ -112,17 +112,22 @@ foreach(ss_pass ssr ssgi)
     ENTRIES vertMain fragMain
     TARGET hierro_scene
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_ss_trace_common.slang)
-  hierro_compile_slang(hierro_scene_${ss_pass}_denoise
-    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_${ss_pass}_denoise.slang
-    ENTRIES vertMain fragMain
-    TARGET hierro_scene
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
   hierro_compile_slang(hierro_scene_${ss_pass}_composite
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_${ss_pass}_composite.slang
     ENTRIES vertMain fragMain
     TARGET hierro_scene
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang)
 endforeach()
+hierro_compile_slang(hierro_scene_svgf_temporal
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_svgf_temporal.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_filter.slang)
+hierro_compile_slang(hierro_scene_svgf_atrous
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_svgf_atrous.slang
+  ENTRIES vertMain fragMain
+  TARGET hierro_scene
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_screen.slang ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_filter.slang)
 foreach(ss_fallback ssr ssgi)
   hierro_compile_slang(hierro_scene_${ss_fallback}_rt_fallback_sw
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_scene_${ss_fallback}_rt_fallback_sw.slang

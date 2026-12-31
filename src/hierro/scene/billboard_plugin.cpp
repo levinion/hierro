@@ -104,7 +104,7 @@ hierro::Status BillboardPlugin::build(App& app) {
         return hierro::Ok();
       }
     )
-    .after<TransformPlugin>();
+    .after<TransformPropagateSet>();
   return hierro::Ok();
 }
 

@@ -120,7 +120,7 @@ hierro::Status HiZPlugin::build(App& app) {
     return hierro::Ok();
   })
     .in_set<render_startup_sets::PostMain>()
-    .in_set<HiZPlugin>();
+    .in_set<HiZBuildSet>();
   app
     .add_system(
       Stage::RenderExtract,

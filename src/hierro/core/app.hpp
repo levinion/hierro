@@ -79,17 +79,17 @@ public:
     return this->schedule_.add_system(id, std::forward<F>(fn));
   }
 
-  template<typename Tag>
+  template<SystemSetTag Tag>
   SetBuilder configure_set(Stage stage) {
     return this->schedule_.configure_set<Tag>(stage);
   }
 
-  template<typename Tag>
+  template<SystemSetTag Tag>
   SetBuilder configure_set(ScheduleId id) {
     return this->schedule_.configure_set<Tag>(id);
   }
 
-  template<typename Label, typename Tag>
+  template<typename Label, SystemSetTag Tag>
   SetBuilder configure_set() {
     return this->schedule_.configure_set<Label, Tag>();
   }

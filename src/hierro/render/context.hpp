@@ -3,13 +3,26 @@
 #include "hierro/render/resource_id.hpp"
 #include "hierro/core/status.hpp"
 #include "hierro/core/types.hpp"
+#include <concepts>
 #include <cstddef>
 #include <memory>
+#include <type_traits>
 
 namespace hierro {
 
 class Buffer;
 class Pipeline;
+
+template<typename T>
+concept GpuTrivialData =
+  std::is_trivially_copyable_v<T> && std::is_standard_layout_v<T>;
+
+template<typename T>
+concept GpuPushConstant = GpuTrivialData<T> && (sizeof(T) <= 128);
+
+template<typename T>
+concept GpuUniform =
+  GpuTrivialData<T> && (alignof(T) >= 16) && (sizeof(T) % 16 == 0);
 
 struct DrawIndirectCommand {
   uint32_t vertex_count = 0;
@@ -46,15 +59,14 @@ public:
 
   hierro::Status bind_pipeline(Pipeline* pipeline);
 
-  template<typename T>
+  template<GpuPushConstant T>
   void push_data(const T& data) {
-    static_assert(sizeof(T) <= 128, "push data exceeds 128-byte minimum limit");
     this->push_data_bytes(&data, sizeof(T));
   }
 
   hierro::StatusOr<GpuAddress> upload_transient(const void* data, size_t size, size_t align = 16);
 
-  template<typename T>
+  template<GpuTrivialData T>
   hierro::StatusOr<GpuAddress> upload_transient(const T& data) {
     return this->upload_transient(&data, sizeof(T), alignof(T));
   }

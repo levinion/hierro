@@ -197,7 +197,7 @@ hierro::Status HiZCullingPlugin::build(App& app) {
       [this](World& world) -> hierro::Status { return setup_hiz_culling(world, this->state_); }
     )
     .in_set<render_startup_sets::PostMain>()
-    .after<HiZPlugin>();
+    .after<HiZBuildSet>();
   app
     .add_system(
       Stage::RenderExtract,

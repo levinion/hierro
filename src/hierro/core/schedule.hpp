@@ -9,6 +9,7 @@
 #include <functional>
 #include <iterator>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -32,6 +33,9 @@ enum class Stage : uint8_t {
 
 using ScheduleId = entt::id_type;
 using SystemSetId = entt::id_type;
+
+template<typename T>
+concept SystemSetTag = std::is_empty_v<T> && !std::is_polymorphic_v<T>;
 
 struct SystemId {
   ScheduleId schedule = 0;
@@ -204,13 +208,13 @@ public:
   template<typename F>
   SystemBuilder add_system(ScheduleId id, F&& fn);
 
-  template<typename Tag>
+  template<SystemSetTag Tag>
   SetBuilder configure_set(Stage stage);
 
-  template<typename Tag>
+  template<SystemSetTag Tag>
   SetBuilder configure_set(ScheduleId id);
 
-  template<typename Label, typename Tag>
+  template<typename Label, SystemSetTag Tag>
   SetBuilder configure_set();
 
   void set_fixed_time(FixedTimeConfig config) {
@@ -297,11 +301,11 @@ public:
 
   SystemId id() const;
   SystemBuilder& named(std::string name);
-  template<typename SetTag>
+  template<SystemSetTag SetTag>
   SystemBuilder& in_set();
-  template<typename SetTag>
+  template<SystemSetTag SetTag>
   SystemBuilder& before();
-  template<typename SetTag>
+  template<SystemSetTag SetTag>
   SystemBuilder& after();
   SystemBuilder& before(SystemId other);
   SystemBuilder& after(SystemId other);
@@ -338,11 +342,11 @@ class SetBuilder {
 public:
   SetBuilder() = default;
 
-  template<typename Other>
+  template<SystemSetTag Other>
   SetBuilder& before();
-  template<typename Other>
+  template<SystemSetTag Other>
   SetBuilder& after();
-  template<typename ParentSet>
+  template<SystemSetTag ParentSet>
   SetBuilder& in_set();
   template<typename Fn>
   SetBuilder& run_if(Fn&& fn);
@@ -360,7 +364,7 @@ private:
   SystemSetId id_ = 0;
 };
 
-template<typename Tag>
+template<SystemSetTag Tag>
 SetBuilder Schedule::configure_set(Stage stage) {
   if (static_cast<size_t>(stage) >= static_cast<size_t>(Stage::Count)) {
     return {};
@@ -373,12 +377,12 @@ SystemBuilder Schedule::add_system(F&& fn) {
   return this->add_system(schedule_id<Label>(), std::forward<F>(fn));
 }
 
-template<typename Label, typename Tag>
+template<typename Label, SystemSetTag Tag>
 SetBuilder Schedule::configure_set() {
   return this->configure_set<Tag>(schedule_id<Label>());
 }
 
-template<typename Tag>
+template<SystemSetTag Tag>
 SetBuilder Schedule::configure_set(ScheduleId id) {
   const SystemSetId set = system_set_id<Tag>();
   this->sets_[id].try_emplace(set);
@@ -386,7 +390,7 @@ SetBuilder Schedule::configure_set(ScheduleId id) {
   return SetBuilder(this, id, set);
 }
 
-template<typename SetTag>
+template<SystemSetTag SetTag>
 SystemBuilder& SystemBuilder::in_set() {
   if (this->schedule_) {
     this->schedule_->node(this->schedule_id_, this->index_)
@@ -396,7 +400,7 @@ SystemBuilder& SystemBuilder::in_set() {
   return *this;
 }
 
-template<typename SetTag>
+template<SystemSetTag SetTag>
 SystemBuilder& SystemBuilder::before() {
   if (this->schedule_) {
     this->schedule_->node(this->schedule_id_, this->index_)
@@ -406,7 +410,7 @@ SystemBuilder& SystemBuilder::before() {
   return *this;
 }
 
-template<typename SetTag>
+template<SystemSetTag SetTag>
 SystemBuilder& SystemBuilder::after() {
   if (this->schedule_) {
     this->schedule_->node(this->schedule_id_, this->index_)
@@ -416,7 +420,7 @@ SystemBuilder& SystemBuilder::after() {
   return *this;
 }
 
-template<typename Other>
+template<SystemSetTag Other>
 SetBuilder& SetBuilder::before() {
   if (this->schedule_) {
     this->schedule_->sets_[this->schedule_id_][this->id_].before.push_back(system_set_id<Other>());
@@ -425,7 +429,7 @@ SetBuilder& SetBuilder::before() {
   return *this;
 }
 
-template<typename Other>
+template<SystemSetTag Other>
 SetBuilder& SetBuilder::after() {
   if (this->schedule_) {
     this->schedule_->sets_[this->schedule_id_][this->id_].after.push_back(system_set_id<Other>());
@@ -434,7 +438,7 @@ SetBuilder& SetBuilder::after() {
   return *this;
 }
 
-template<typename ParentSet>
+template<SystemSetTag ParentSet>
 SetBuilder& SetBuilder::in_set() {
   if (this->schedule_) {
     this->schedule_->sets_[this->schedule_id_][this->id_].parent_sets.push_back(

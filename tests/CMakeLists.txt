@@ -228,11 +228,11 @@ if(TARGET hierro::app)
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_hiz_cull.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_trace.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_denoise.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssr_composite.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_trace.spv
-    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_denoise.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_ssgi_composite.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_svgf_temporal.spv
+    ${CMAKE_BINARY_DIR}/shaders/hierro_scene_svgf_atrous.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_sw.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_raytrace_copy.spv
     ${CMAKE_BINARY_DIR}/shaders/hierro_scene_skybox.spv
@@ -259,11 +259,11 @@ if(TARGET hierro::app)
     hierro_shader_hierro_scene_hiz
     hierro_shader_hierro_scene_hiz_cull
     hierro_shader_hierro_scene_ssr_trace
-    hierro_shader_hierro_scene_ssr_denoise
     hierro_shader_hierro_scene_ssr_composite
     hierro_shader_hierro_scene_ssgi_trace
-    hierro_shader_hierro_scene_ssgi_denoise
     hierro_shader_hierro_scene_ssgi_composite
+    hierro_shader_hierro_scene_svgf_temporal
+    hierro_shader_hierro_scene_svgf_atrous
     hierro_shader_hierro_scene_raytrace_sw
     hierro_shader_hierro_scene_raytrace_copy
     hierro_shader_hierro_scene_skybox

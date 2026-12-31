@@ -256,7 +256,7 @@ hierro::Status SecondaryCameraPlugin::build(App& app) {
       }
     )
     .in_set<render_startup_sets::Prepare>()
-    .after<CascadedShadowPlugin>();
+    .after<ShadowSetupSet>();
   return hierro::Ok();
 }
 

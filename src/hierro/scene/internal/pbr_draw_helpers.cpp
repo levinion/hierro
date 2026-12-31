@@ -17,7 +17,7 @@
 
 namespace hierro::scene_internal {
 namespace {
-  struct SceneSkyUbo {
+  struct alignas(16) SceneSkyUbo {
     glm::mat4 inv_view_proj { 1.f };
     glm::vec4 camera_pos { 0.f };
     glm::vec4 background_color { 0.08f, 0.10f, 0.14f, 1.f };

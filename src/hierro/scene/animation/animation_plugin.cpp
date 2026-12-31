@@ -433,15 +433,15 @@ hierro::Status AnimationPlugin::build(App& app) {
         }
       }
     )
-    .after<TransformPlugin>();
+    .after<TransformPropagateSet>();
 
   app
     .add_system(
       Stage::TransformPropagate,
       [pool](World& world) { update_joint_matrices(world, pool); }
     )
-    .in_set<TransformPlugin>()
-    .after<TransformPlugin>();
+    .in_set<TransformPropagateSet>()
+    .after<TransformPropagateSet>();
 
   return hierro::Ok();
 }

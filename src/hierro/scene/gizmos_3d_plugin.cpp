@@ -14,7 +14,7 @@
 
 namespace hierro {
 namespace {
-  struct Gizmo3dFrameUbo {
+  struct alignas(16) Gizmo3dFrameUbo {
     glm::mat4 view_proj { 1.f };
   };
 
@@ -177,7 +177,7 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
     return hierro::Ok();
   })
     .in_set<scene_startup_sets::Transparent>()
-    .after<TransparentPbrPlugin>();
+    .after<scene_startup_sets::TransparentDraw>();
   return hierro::Ok();
 }
 

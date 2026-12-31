@@ -39,7 +39,7 @@ struct MaterialMesh {
 template<typename M>
 concept CustomMaterial = requires(const M& material, ResourceManager& resources) {
   typename M::UniformData;
-  requires std::is_trivially_copyable_v<typename M::UniformData>;
+  requires GpuTrivialData<typename M::UniformData>;
   { material.shader_path() } -> std::convertible_to<std::filesystem::path>;
   { material.uniform_data(resources) } -> std::same_as<typename M::UniformData>;
 };

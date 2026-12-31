@@ -498,7 +498,7 @@ hierro::Status CascadedShadowPlugin::build(App& app) {
       return setup_shadow_passes(world, this->config_);
     })
     .in_set<render_startup_sets::Prepare>()
-    .in_set<CascadedShadowPlugin>();
+    .in_set<ShadowSetupSet>();
   return hierro::Ok();
 }
 

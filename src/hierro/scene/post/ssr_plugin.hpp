@@ -37,7 +37,8 @@ struct ScreenSpaceReflections {
 struct SsrConfig {
   Format color_format = Format::eR16G16B16A16F;
   std::filesystem::path trace_shader_path = "shaders/hierro_scene_ssr_trace.spv";
-  std::filesystem::path denoise_shader_path = "shaders/hierro_scene_ssr_denoise.spv";
+  std::filesystem::path svgf_temporal_shader_path = "shaders/hierro_scene_svgf_temporal.spv";
+  std::filesystem::path svgf_atrous_shader_path = "shaders/hierro_scene_svgf_atrous.spv";
   std::filesystem::path composite_shader_path = "shaders/hierro_scene_ssr_composite.spv";
 };
 

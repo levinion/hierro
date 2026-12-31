@@ -17,6 +17,9 @@
 
 #include "check.hpp"
 
+static_assert(hierro::SystemSetTag<hierro::TransformPropagateSet>);
+static_assert(!hierro::SystemSetTag<hierro::TransformPlugin>);
+
 namespace {
 
 struct CountingPlugin final: hierro::Plugin {

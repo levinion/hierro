@@ -340,6 +340,10 @@ hierro::Status run_camera_effect_opt_in() {
   };
   check_disabled("ssr_trace");
   check_disabled("ssgi_trace");
+  check_disabled("ssr_svgf_temporal");
+  check_disabled("ssr_svgf_atrous_0");
+  check_disabled("ssgi_svgf_temporal");
+  check_disabled("ssgi_svgf_atrous_0");
   check_disabled("gtao");
   check_disabled("contact_shadows");
   for (size_t i = 0; i < hiz_targets.passes.size(); ++i) {

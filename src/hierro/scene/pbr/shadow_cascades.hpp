@@ -12,6 +12,8 @@
 
 namespace hierro {
 
+struct ShadowSetupSet {};
+
 struct FrameShadowCascades {
   static constexpr uint32_t kMaxCascades = 4;
   uint32_t count = 0;

@@ -17,7 +17,8 @@ namespace {
       .color_format = source.color_format,
       .raw_divisor = 2,
       .trace_shader_path = source.trace_shader_path,
-      .denoise_shader_path = source.denoise_shader_path,
+      .svgf_temporal_shader_path = source.svgf_temporal_shader_path,
+      .svgf_atrous_shader_path = source.svgf_atrous_shader_path,
       .composite_shader_path = source.composite_shader_path,
     };
   }
@@ -50,22 +51,10 @@ namespace {
         ),
       };
     };
-    params.denoise = [](World& world, const scene_internal::ScreenSpaceFrameInfo& info) {
+    params.svgf = [](World& world) {
       const auto& settings = active_reflections(world);
-      const auto extent = world.resource<RenderDevice>().graph().render_extent();
-      return scene_internal::ScreenSpaceUboPair {
-        glm::vec4(
-          settings.temporal_blend,
-          info.history_valid ? 1.f : 0.f,
-          info.has_normal ? 1.f : 0.f,
-          0.f
-        ),
-        glm::vec4(
-          1.f / float(std::max(extent.width, 1u)),
-          1.f / float(std::max(extent.height, 1u)),
-          1.f / float(std::max(info.pass_extent.width, 1u)),
-          1.f / float(std::max(info.pass_extent.height, 1u))
-        ),
+      return scene_internal::SvgfFrameParams {
+        .min_alpha = settings.temporal_blend,
       };
     };
     params.composite = [](World& world, const scene_internal::ScreenSpaceFrameInfo& info) {
@@ -153,8 +142,7 @@ hierro::Status SsrPlugin::build(App& app) {
     make_params()
   )
     .in_set<SsrTraceSet>()
-    .in_set<scene_startup_sets::ScreenSpace>()
-    .in_set<SsrPlugin>();
+    .in_set<scene_startup_sets::ScreenSpace>();
   scene_internal::build_screen_space_resolve<SsrTargets>(
     app,
     make_config(this->config_),
@@ -163,7 +151,6 @@ hierro::Status SsrPlugin::build(App& app) {
   )
     .in_set<SsrResolveSet>()
     .in_set<scene_startup_sets::ScreenSpace>()
-    .in_set<SsrPlugin>()
     .after<SsrTraceSet>()
     .after<SsrFallbackSet>();
   return hierro::Ok();

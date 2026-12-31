@@ -24,7 +24,7 @@
 
 namespace {
 
-struct SceneUbo {
+struct alignas(16) SceneUbo {
   glm::mat4 model { 1.f };
   glm::mat4 view { 1.f };
   glm::mat4 proj { 1.f };

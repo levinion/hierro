@@ -1,5 +1,5 @@
 #include "bindless.slang"
-#include "hierro_scene_screen.slang"
+#include "hierro_scene_filter.slang"
 
 struct GtaoUbo {
   float4x4 view;
@@ -21,19 +21,6 @@ struct Push {
   uint normal_samp;
   GtaoUbo* ubo;
 };
-
-float3 safe_normalize(float3 v, float3 fallback) {
-  const float len2 = dot(v, v);
-  return (len2 > 1e-8 && isfinite(len2)) ? v / sqrt(len2) : fallback;
-}
-
-float3 unit_normal(float3 v, float3 fallback) {
-  const float len2 = dot(v, v);
-  if (len2 > 0.999 && len2 < 1.001) {
-    return v;
-  }
-  return safe_normalize(v, fallback);
-}
 
 [[vk::push_constant]]
 Push push;
@@ -81,16 +68,20 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       }
       const float neighbor_linear =
         linearize_depth(neighbor_depth, ubo.screen.z, ubo.screen.w);
-      const float depth_weight =
-        exp(-abs(neighbor_linear - center_linear) / max(ubo.params0.x * 0.1, 1e-4));
+      const float depth_weight = bilateral_depth_weight(
+        center_linear,
+        neighbor_linear,
+        ubo.params0.x * 0.1
+      );
       const float3 neighbor_normal = unit_normal(
         normal_texture.SampleLevel(normal_sampler, uv, 0.0).xyz,
         float3(0.0, 1.0, 0.0)
       );
-      float normal_weight = saturate(dot(center_normal, neighbor_normal));
-      normal_weight *= normal_weight;
-      normal_weight *= normal_weight;
-      normal_weight *= normal_weight;
+      const float normal_weight = bilateral_normal_weight(
+        center_normal,
+        neighbor_normal,
+        8.0
+      );
       const float spatial_weight = exp(-0.18 * float(x * x + y * y));
       const float weight = depth_weight * normal_weight * spatial_weight;
       sum += raw.SampleLevel(raw_sampler, uv, 0.0).r * weight;

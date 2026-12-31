@@ -7,6 +7,23 @@
 
 namespace {
 
+struct GpuConceptPush {
+  uint32_t value = 0;
+};
+
+struct GpuConceptOversizedPush {
+  float values[33];
+};
+
+struct alignas(16) GpuConceptUniform {
+  float values[4];
+};
+
+static_assert(hierro::GpuTrivialData<GpuConceptPush>);
+static_assert(hierro::GpuPushConstant<GpuConceptPush>);
+static_assert(!hierro::GpuPushConstant<GpuConceptOversizedPush>);
+static_assert(hierro::GpuUniform<GpuConceptUniform>);
+
 struct FillImagePush {
   uint32_t out_img = 0;
   uint32_t pad0 = 0;

@@ -27,7 +27,7 @@
 
 namespace hierro {
 
-struct Material2dFrameUbo {
+struct alignas(16) Material2dFrameUbo {
   glm::mat4 view_proj { 1.f };
   glm::vec4 viewport_time { 0.f };
 };
@@ -52,7 +52,7 @@ static_assert(sizeof(Material2dPush) == 48);
 template<typename M>
 concept CustomMaterial2d = requires(const M& material, ResourceManager& resources) {
   typename M::UniformData;
-  requires std::is_trivially_copyable_v<typename M::UniformData>;
+  requires GpuTrivialData<typename M::UniformData>;
   requires std::is_default_constructible_v<M>;
   { material.shader_path() } -> std::convertible_to<std::filesystem::path>;
   { material.uniform_data(resources) } -> std::same_as<typename M::UniformData>;

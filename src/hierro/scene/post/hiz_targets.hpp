@@ -5,6 +5,8 @@
 
 namespace hierro {
 
+struct HiZBuildSet {};
+
 struct HiZTargets {
   std::vector<ImageId> levels;
   std::vector<ImageId> prev_levels;

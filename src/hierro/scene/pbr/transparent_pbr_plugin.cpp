@@ -211,7 +211,7 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
     return hierro::Ok();
   })
     .in_set<scene_startup_sets::Transparent>()
-    .in_set<TransparentPbrPlugin>();
+    .in_set<scene_startup_sets::TransparentDraw>();
   return hierro::Ok();
 }
 

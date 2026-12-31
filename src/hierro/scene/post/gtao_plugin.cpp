@@ -282,8 +282,7 @@ hierro::Status GtaoPlugin::build(App& app) {
     }
     return hierro::Ok();
   })
-    .in_set<render_startup_sets::PostMain>()
-    .in_set<GtaoPlugin>();
+    .in_set<render_startup_sets::PostMain>();
   return hierro::Ok();
 }
 

@@ -6,6 +6,8 @@
 
 namespace hierro {
 
+struct TransformPropagateSet {};
+
 class World;
 
 void update_world_transforms(entt::registry& registry);

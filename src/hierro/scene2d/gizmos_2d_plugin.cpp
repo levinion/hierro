@@ -10,7 +10,7 @@
 
 namespace hierro {
 namespace {
-  struct Gizmo2dFrameUbo {
+  struct alignas(16) Gizmo2dFrameUbo {
     glm::mat4 view_proj { 1.f };
   };
 

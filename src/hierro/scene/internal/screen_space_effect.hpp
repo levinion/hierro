@@ -9,6 +9,7 @@
 #include "hierro/scene/color_chain.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/internal/svgf_denoiser.hpp"
 #include "hierro/scene/pbr/gbuffer_targets.hpp"
 #include "hierro/scene/post/hiz_targets.hpp"
 #include "hierro/scene/scene_targets.hpp"
@@ -40,15 +41,11 @@ inline entt::entity find_primary_camera_entity(World& world) {
 }
 
 struct ScreenSpaceEffectState {
-  bool active = false;
   ColorStageHandle stage {};
-  Extent2D extent {};
-  glm::mat4 prev_view_proj { 1.f };
   uint64_t frame_index = 0;
   PassId trace_pass = PassId{};
-  PassId denoise_pass = PassId{};
   PassId composite_pass = PassId{};
-  PassId copy_history_pass = PassId{};
+  SvgfState svgf {};
 };
 
 struct ScreenSpaceUboPair {
@@ -65,10 +62,11 @@ struct ScreenSpaceFrameInfo {
 };
 
 using ScreenSpaceParamsFn = std::function<ScreenSpaceUboPair(World&, const ScreenSpaceFrameInfo&)>;
+using ScreenSpaceSvgfParamsFn = std::function<SvgfFrameParams(World&)>;
 
 struct ScreenSpaceParams {
   ScreenSpaceParamsFn trace;
-  ScreenSpaceParamsFn denoise;
+  ScreenSpaceSvgfParamsFn svgf;
   ScreenSpaceParamsFn composite;
 };
 
@@ -78,7 +76,8 @@ struct ScreenSpaceEffectConfig {
   Format color_format = Format::eR16G16B16A16F;
   uint32_t raw_divisor = 2;
   std::filesystem::path trace_shader_path;
-  std::filesystem::path denoise_shader_path;
+  std::filesystem::path svgf_temporal_shader_path;
+  std::filesystem::path svgf_atrous_shader_path;
   std::filesystem::path composite_shader_path;
 };
 
@@ -107,29 +106,6 @@ namespace detail {
   };
 
   static_assert(sizeof(TracePush) == 40);
-
-  struct alignas(16) DenoiseUbo {
-    glm::mat4 inv_view_proj { 1.f };
-    glm::mat4 prev_view_proj { 1.f };
-    glm::vec4 params0 { 0.f };
-    glm::vec4 params1 { 0.f };
-  };
-
-  static_assert(sizeof(DenoiseUbo) == 160);
-
-  struct DenoisePush {
-    uint32_t raw_tex = UINT32_MAX;
-    uint32_t raw_samp = UINT32_MAX;
-    uint32_t depth_tex = UINT32_MAX;
-    uint32_t depth_samp = UINT32_MAX;
-    uint32_t normal_tex = UINT32_MAX;
-    uint32_t normal_samp = UINT32_MAX;
-    uint32_t history_tex = UINT32_MAX;
-    uint32_t history_samp = UINT32_MAX;
-    GpuAddress ubo = 0;
-  };
-
-  static_assert(sizeof(DenoisePush) == 40);
 
   struct alignas(16) CompositeUbo {
     glm::mat4 inv_view_proj { 1.f };
@@ -366,73 +342,34 @@ inline SystemBuilder build_screen_space_resolve(
       const ImageId raw = raw_found;
       const ImageId hiz_input = hiz;
 
-      const auto history = graph.add_color_target_scaled(config.color_format, config.raw_divisor);
-      const auto denoised = graph.add_color_target_scaled(config.color_format, config.raw_divisor);
-      graph.export_image(history);
       const auto output = graph.add_color_target(config.color_format);
-
-      auto& denoise = graph.add_pass(config.pass_prefix + "_denoise");
-      denoise.set_phase(render_phases::kPostLighting);
-      state_ptr->denoise_pass = denoise.id();
-      denoise.read(raw, hiz_input, history);
-      if (normal != ImageId{}) {
-        denoise.read(normal);
-      }
-      denoise.write_color(ColorAttachment { denoised, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
-      HIERRO_RETURN_IF_ERROR(denoise.attach_pipeline(
-        config.denoise_shader_path,
-        GraphicsPipelineState { .cull_mode = CullMode::eNone }
-      ));
-      denoise.on_execute(
-        [world_ptr, state_ptr, params, raw, hiz_input, normal, history](
-          RenderContext& ctx
-        ) -> hierro::Status {
-          const auto& camera = world_ptr->resource<FrameCamera>();
-          const auto full_extent = world_ptr->resource<RenderDevice>().graph().render_extent();
-          const bool history_valid = state_ptr->active && state_ptr->extent == full_extent;
-          const auto half_extent = ctx.extent();
-          HIERRO_ASSIGN_OR_RETURN(auto raw_image, ctx.sampled(raw));
-          HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(hiz_input));
-          HIERRO_ASSIGN_OR_RETURN(auto history_image, ctx.sampled(history));
-          SampledImage normal_image {};
-          if (normal != ImageId{}) {
-            HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(normal));
-          }
-          const ScreenSpaceFrameInfo info {
-            normal != ImageId{}, false, history_valid, state_ptr->frame_index, half_extent,
-          };
-          const auto params_ubo = params.denoise(*world_ptr, info);
-          detail::DenoiseUbo ubo;
-          ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
-          ubo.prev_view_proj = state_ptr->prev_view_proj;
-          ubo.params0 = params_ubo.params0;
-          ubo.params1 = params_ubo.params1;
-          HIERRO_ASSIGN_OR_RETURN(auto ubo_address, ctx.upload_transient(ubo));
-          ctx.push_data(
-            detail::DenoisePush {
-              raw_image.image,
-              raw_image.sampler,
-              depth_image.image,
-              depth_image.sampler,
-              normal_image.image,
-              normal_image.sampler,
-              history_image.image,
-              history_image.sampler,
-              ubo_address,
-            }
-          );
-          ctx.draw(3);
-          state_ptr->extent = full_extent;
-          state_ptr->prev_view_proj = camera.view_proj_unjittered;
-          state_ptr->active = true;
-          return hierro::Ok();
-        }
+      SvgfConfig svgf_config {
+        .pass_prefix = config.pass_prefix,
+        .color_format = config.color_format,
+        .divisor = config.raw_divisor,
+        .atrous_iterations = 3,
+        .roughness_weight_mode = !config.ssgi,
+        .temporal_shader_path = config.svgf_temporal_shader_path,
+        .atrous_shader_path = config.svgf_atrous_shader_path,
+      };
+      const SvgfInputs svgf_inputs {
+        .raw = raw,
+        .depth = hiz_input,
+        .normal = normal,
+        .phase = render_phases::kPostLighting,
+      };
+      HIERRO_ASSIGN_OR_RETURN(
+        auto svgf_outputs,
+        add_svgf_passes(
+          graph,
+          world,
+          svgf_config,
+          state_ptr->svgf,
+          svgf_inputs,
+          params.svgf
+        )
       );
-
-      auto& copy_history =
-        graph.add_copy_pass(config.pass_prefix + "_copy_history", denoised, history);
-      copy_history.set_phase(render_phases::kPostLighting);
-      state_ptr->copy_history_pass = copy_history.id();
+      const ImageId denoised = svgf_outputs.denoised_color;
 
       auto& composite = graph.add_pass(config.pass_prefix + "_composite");
       composite.set_phase(render_phases::kPostLighting);
@@ -511,12 +448,13 @@ inline SystemBuilder build_screen_space_resolve(
       );
       stage.output = output;
       stage.input_passes = { state_ptr->trace_pass, state_ptr->composite_pass };
-      stage.controlled_passes = {
-        state_ptr->trace_pass,
-        state_ptr->denoise_pass,
-        state_ptr->composite_pass,
-        state_ptr->copy_history_pass,
-      };
+      stage.controlled_passes = { state_ptr->trace_pass };
+      stage.controlled_passes.insert(
+        stage.controlled_passes.end(),
+        svgf_outputs.passes.begin(),
+        svgf_outputs.passes.end()
+      );
+      stage.controlled_passes.push_back(state_ptr->composite_pass);
       const PassId fallback_pass = world.ensure_resource<TargetsT>().rt_fallback_pass;
       if (fallback_pass != PassId{}) {
         stage.controlled_passes.push_back(fallback_pass);

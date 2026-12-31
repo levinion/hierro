@@ -272,7 +272,7 @@ hierro::Status TransformPlugin::build(App& app) {
         return hierro::Ok();
       }
     )
-    .in_set<TransformPlugin>();
+    .in_set<TransformPropagateSet>();
   return hierro::Ok();
 }
 
