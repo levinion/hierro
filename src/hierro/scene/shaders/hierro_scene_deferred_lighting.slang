@@ -110,59 +110,70 @@ Push push;
   );
   const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
 
+  const float view_z = -mul(push.ubo->view, float4(world_pos, 1.0)).z;
   const float3 directional_light_dir = safe_normalize(
     -push.ubo->light_dir.xyz,
     float3(0.0, 1.0, 0.0)
   );
-  const float csm_visibility = cascaded_shadow_factor(
-    push.ubo->cascades,
-    push.ubo->view,
-    world_pos,
-    normal,
-    directional_light_dir,
-    push.ubo->shadow_bias
-  );
+  const float ndotl = dot(normal, directional_light_dir);
   float contact_shadow_visibility = 1.0;
-  if ((push.contact_shadow_flags & 1u) != 0u) {
+  if (
+    (push.contact_shadow_flags & 1u) != 0u
+    && (ndotl > 0.0 || (push.contact_shadow_flags & 2u) != 0u)
+  ) {
     const float raw_cs = hierro_texture(push.contact_shadow_tex)
                            .SampleLevel(hierro_sampler(push.contact_shadow_samp), input.uv, 0.0).r;
     contact_shadow_visibility = isfinite(raw_cs) ? saturate(raw_cs) : 1.0;
   }
-  const float visibility = min(csm_visibility, contact_shadow_visibility);
-  float3 direct = eval_pbr_light(
-    albedo,
-    metallic,
-    roughness,
-    f0,
-    normal,
-    view_dir,
-    directional_light_dir,
-    push.ubo->light_color.rgb * visibility,
-    push.ubo->diffuse_model
-  );
-
-  const float view_z = -mul(push.ubo->view, float4(world_pos, 1.0)).z;
-  direct += eval_local_lights(
-    &push.ubo->local_lights[0],
-    push.ubo->local_light_count,
-    push.cluster_lights,
-    push.cluster_grid,
-    push.cluster_light_indices,
-    push.cluster_light_count,
-    push.cluster_z_scale,
-    push.cluster_z_bias,
-    push.cluster_valid,
-    input.uv,
-    view_z,
-    albedo,
-    metallic,
-    roughness,
-    f0,
-    normal,
-    view_dir,
-    world_pos,
-    push.ubo->diffuse_model
-  );
+  float3 direct = float3(0.0, 0.0, 0.0);
+  if (ndotl > 0.0) {
+    const float csm_visibility = cascaded_shadow_factor_at_depth(
+      push.ubo->cascades,
+      view_z,
+      world_pos,
+      normal,
+      directional_light_dir,
+      push.ubo->shadow_bias
+    );
+    const float visibility = min(csm_visibility, contact_shadow_visibility);
+    direct = eval_pbr_light(
+      albedo,
+      metallic,
+      roughness,
+      f0,
+      normal,
+      view_dir,
+      directional_light_dir,
+      push.ubo->light_color.rgb * visibility,
+      push.ubo->diffuse_model
+    );
+  }
+  if (
+    (push.cluster_valid != 0u && push.cluster_light_count > 0u)
+    || (push.cluster_valid == 0u && push.ubo->local_light_count > 0u)
+  ) {
+    direct += eval_local_lights(
+      &push.ubo->local_lights[0],
+      push.ubo->local_light_count,
+      push.cluster_lights,
+      push.cluster_grid,
+      push.cluster_light_indices,
+      push.cluster_light_count,
+      push.cluster_z_scale,
+      push.cluster_z_bias,
+      push.cluster_valid,
+      input.uv,
+      view_z,
+      albedo,
+      metallic,
+      roughness,
+      f0,
+      normal,
+      view_dir,
+      world_pos,
+      push.ubo->diffuse_model
+    );
+  }
 
   float3 indirect;
   if (push.ubo->env_cubemap_tex != 0xffffffffu) {

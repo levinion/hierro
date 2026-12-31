@@ -17,6 +17,20 @@ struct CascadeData {
   uint debug;
 };
 
+// Fixed 9-tap Vogel disk, precomputed for i = 0..8 from
+// sqrt((i + 0.5) / 9.0) * (cos(i * 2.39996322973), sin(i * 2.39996322973)).
+static const float2 kVogelDisk9[9] = {
+  float2(0.2357022604, 0.0000000000),
+  float2(-0.3010295839, 0.2757677579),
+  float2(0.0460774027, -0.5250282380),
+  float2(0.3794282931, 0.4948970189),
+  float2(-0.6962975830, -0.1231652383),
+  float2(0.6595938554, -0.4195796195),
+  float2(-0.2206212361, 0.8207000015),
+  float2(-0.4207486239, -0.8101258722),
+  float2(0.9128562154, 0.3333736258),
+};
+
 float sample_cascade_pcf(
   CascadeData cascades,
   uint cascade,
@@ -46,10 +60,8 @@ float sample_cascade_pcf(
   float visibility = 0.0;
   [unroll]
   for (int i = 0; i < 9; ++i) {
-    const float r = sqrt((float(i) + 0.5) / 9.0);
-    const float theta = float(i) * 2.39996322973; // golden angle
-    const float2 disk = float2(cos(theta), sin(theta)) * r;
-    const float depth = shadow_map.SampleLevel(shadow_sampler, uv + disk * radius, 0.0).r;
+    const float depth =
+      shadow_map.SampleLevel(shadow_sampler, uv + kVogelDisk9[i] * radius, 0.0).r;
     visibility += (projected.z - slope_bias > depth) ? 0.0 : 1.0;
   }
   const float fade = smoothstep(0.85, 1.0, edge);
@@ -68,15 +80,14 @@ uint cascade_for_depth(CascadeData cascades, float view_depth) {
   return 0xffffffffu;
 }
 
-float cascaded_shadow_factor(
+float cascaded_shadow_factor_at_depth(
   CascadeData cascades,
-  float4x4 view,
+  float view_depth,
   float3 world_pos,
   float3 normal,
   float3 light_dir,
   float shadow_bias
 ) {
-  const float view_depth = -mul(view, float4(world_pos, 1.0)).z;
   const uint cascade = cascade_for_depth(cascades, view_depth);
   if (cascade == 0xffffffffu) {
     return 1.0;
@@ -103,6 +114,25 @@ float cascaded_shadow_factor(
     );
   }
   return saturate(visibility);
+}
+
+float cascaded_shadow_factor(
+  CascadeData cascades,
+  float4x4 view,
+  float3 world_pos,
+  float3 normal,
+  float3 light_dir,
+  float shadow_bias
+) {
+  const float view_depth = -mul(view, float4(world_pos, 1.0)).z;
+  return cascaded_shadow_factor_at_depth(
+    cascades,
+    view_depth,
+    world_pos,
+    normal,
+    light_dir,
+    shadow_bias
+  );
 }
 
 float3 cascade_debug_color(CascadeData cascades, float4x4 view, float3 world_pos) {
@@ -398,7 +428,8 @@ float3 ibl_lighting(
   const float3 reflected = reflect(-view_dir, normal);
   const float3 rotated_reflected = rotate_environment_y(reflected, env_rotation);
   const float ndotv = saturate(dot(normal, view_dir));
-  const float3 specular_energy = saturate(env_brdf_approx(f0, roughness, ndotv));
+  const float3 specular_brdf = env_brdf_approx(f0, roughness, ndotv);
+  const float3 specular_energy = saturate(specular_brdf);
   const float3 diffuse_energy = saturate(float3(1.0, 1.0, 1.0) - specular_energy);
   const float3 irradiance = max(eval_sh9(rotated_normal, sh_irradiance), float3(0.0));
   const float3 diffuse =
@@ -411,7 +442,7 @@ float3 ibl_lighting(
                              roughness * env_max_mip
                            )
                            .rgb;
-  const float3 specular_single = sampled * env_brdf_approx(f0, roughness, ndotv);
+  const float3 specular_single = sampled * specular_brdf;
   const float e_ss = env_brdf_approx(float3(1.0, 1.0, 1.0), roughness, ndotv).x;
   const float e_ms = saturate(1.0 - e_ss);
   const float3 f_avg = f0 + (1.0 - f0) / 21.0;

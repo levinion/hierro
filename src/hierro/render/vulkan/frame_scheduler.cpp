@@ -645,6 +645,32 @@ void FrameScheduler::collect_gpu_timings(uint32_t slot) {
   const vk::Device device = *this->gpu_->device->device;
   constexpr size_t kEntryValues = 2;
   constexpr size_t kStride = kEntryValues * sizeof(uint64_t);
+  std::array<uint64_t, 4> frame_values {};
+  const auto frame_result = device.getQueryPoolResults(
+    *this->timestamp_pools_[slot],
+    kFrameStartQuery,
+    2,
+    frame_values.size() * sizeof(uint64_t),
+    frame_values.data(),
+    kStride,
+    vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWithAvailability
+  );
+  uint64_t frame_start = 0;
+  uint64_t frame_end = 0;
+  bool frame_span_valid = false;
+  if (frame_result == vk::Result::eSuccess || frame_result == vk::Result::eNotReady) {
+    const bool available =
+      (frame_values[1] & 0xffffffffu) != 0 && (frame_values[3] & 0xffffffffu) != 0;
+    frame_start = frame_values[0];
+    frame_end = frame_values[2];
+    frame_span_valid = available && frame_start != 0 && frame_end >= frame_start;
+    this->gpu_frame_ms_ = frame_span_valid
+      ? float(frame_end - frame_start) * this->gpu_->timestamp_period_ns() * 1e-6f
+      : 0.f;
+  } else {
+    this->gpu_frame_ms_ = 0.f;
+  }
+
   const uint32_t pass_count = this->submitted_timestamp_count_[slot];
   if (pass_count > 0) {
     const uint32_t query_count = pass_count * 2u;
@@ -676,10 +702,13 @@ void FrameScheduler::collect_gpu_timings(uint32_t slot) {
       }
       const uint64_t start = values[start_entry];
       const uint64_t end = values[end_entry];
-      // Some drivers return a null start timestamp for the first graphics pass
-      // after a compute dispatch. Do not interpret that absolute end value as a
-      // multi-second pass duration.
-      if (start != 0 && end >= start) {
+      // Some drivers return a null or stale start timestamp for the first
+      // graphics pass after a compute dispatch. Reject timestamps outside the
+      // frame span so stale query-pool values never become multi-second pass
+      // durations after the pass list is reordered.
+      const bool within_frame =
+        !frame_span_valid || (start >= frame_start && end <= frame_end);
+      if (start != 0 && end >= start && within_frame) {
         timings[i].gpu_ms = float(end - start) * this->gpu_->timestamp_period_ns() * 1e-6f;
         total += timings[i].gpu_ms;
       }
@@ -689,28 +718,6 @@ void FrameScheduler::collect_gpu_timings(uint32_t slot) {
   } else {
     this->pass_timings_.clear();
     this->total_gpu_ms_ = 0.f;
-  }
-
-  std::array<uint64_t, 4> frame_values {};
-  const auto frame_result = device.getQueryPoolResults(
-    *this->timestamp_pools_[slot],
-    kFrameStartQuery,
-    2,
-    frame_values.size() * sizeof(uint64_t),
-    frame_values.data(),
-    kStride,
-    vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWithAvailability
-  );
-  if (frame_result == vk::Result::eSuccess || frame_result == vk::Result::eNotReady) {
-    const bool available =
-      (frame_values[1] & 0xffffffffu) != 0 && (frame_values[3] & 0xffffffffu) != 0;
-    const uint64_t start = frame_values[0];
-    const uint64_t end = frame_values[2];
-    this->gpu_frame_ms_ = available && start != 0 && end >= start
-      ? float(end - start) * this->gpu_->timestamp_period_ns() * 1e-6f
-      : 0.f;
-  } else {
-    this->gpu_frame_ms_ = 0.f;
   }
 }
 

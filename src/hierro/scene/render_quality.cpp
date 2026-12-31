@@ -4,6 +4,7 @@
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/post/ssr_plugin.hpp"
+#include "hierro/scene/pbr/shadow_cascades.hpp"
 
 namespace hierro {
 namespace {
@@ -51,6 +52,14 @@ std::optional<RenderQuality> parse_render_quality(std::string_view text) {
 
 void apply_render_quality(World& world, RenderQuality quality) {
   world.ensure_resource<RenderQualityState>().preset = quality;
+  if (auto* shadows = world.try_resource<CascadedShadowSettings>(); shadows) {
+    apply_preset(
+      *shadows,
+      quality == RenderQuality::Low ? ShadowPreset::Low
+        : quality == RenderQuality::Medium ? ShadowPreset::Medium
+                                           : ShadowPreset::High
+    );
+  }
   const auto camera = scene_internal::find_primary_camera_entity(world);
   if (camera == entt::null) {
     return;

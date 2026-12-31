@@ -1,5 +1,6 @@
 #include "scene_test_support.hpp"
 #include "hierro/render/texture.hpp"
+#include "hierro/scene/internal/gpu_culling.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
 #include "hierro/scene/pbr_plugin.hpp"
 #include "hierro/scene/post/gtao_plugin.hpp"
@@ -482,6 +483,37 @@ hierro::Status run_full_deferred_hiz_effects() {
       blur_info && blur_info->reads.size() == 1 && blur_info->reads.front() == raw_ao,
       "GTAO blur reads only the raw AO texture"
     );
+
+    auto* gpu_state = app.world().try_resource<hierro::scene_internal::GpuCullingState>();
+    auto& shadow_settings = app.world().resource<hierro::CascadedShadowSettings>();
+    const std::array<uint32_t, 3> cascade_counts { 1u, 2u, 4u };
+    const std::array<const char*, 3> cascade_messages {
+      "deferred_lighting + CSM + GPU culling renders with 1 cascade",
+      "deferred_lighting + CSM + GPU culling renders with 2 cascades",
+      "deferred_lighting + CSM + GPU culling renders with 4 cascades",
+    };
+    for (size_t index = 0; index < cascade_counts.size(); ++index) {
+      shadow_settings.enabled = true;
+      shadow_settings.cascade_count = cascade_counts[index];
+      HIERRO_RETURN_IF_ERROR(app.update());
+      const auto& frame_cascades = app.world().resource<hierro::FrameShadowCascades>();
+      bool cull_states_ok = gpu_state && gpu_state->created && gpu_state->shadow_cascade_count > 0;
+      if (cull_states_ok) {
+        for (uint32_t cascade = 0; cascade < gpu_state->shadow_cascade_count; ++cascade) {
+          const bool expected = gpu_state->enabled && cascade < cascade_counts[index];
+          const auto& scope = gpu_state->shadow[cascade];
+          auto* reset = graph.pass(scope.reset_pass);
+          auto* cull = graph.pass(scope.cull_pass);
+          cull_states_ok = cull_states_ok && reset && cull
+            && reset->enabled() == expected && cull->enabled() == expected;
+        }
+      }
+      test::check(
+        frame_cascades.count == cascade_counts[index] && cull_states_ok,
+        cascade_messages[index]
+      );
+    }
+    shadow_settings.cascade_count = 4;
   }
   HIERRO_RETURN_IF_ERROR(app.update());
   return hierro::Ok();
@@ -901,6 +933,7 @@ hierro::Status run_render_quality_presets() {
     hierro::Camera { .order = 1 },
     hierro::AmbientOcclusion {}
   );
+  world.ensure_resource<hierro::CascadedShadowSettings>();
   const auto& registry = world.registry();
 
   hierro::apply_render_quality(world, hierro::RenderQuality::Low);
@@ -908,11 +941,13 @@ hierro::Status run_render_quality_presets() {
   const auto& low_shadow = registry.get<hierro::ContactShadows>(primary);
   const auto& low_ssr = registry.get<hierro::ScreenSpaceReflections>(primary);
   const auto& low_ssgi = registry.get<hierro::ScreenSpaceGi>(primary);
+  const auto& low_csm = world.resource<hierro::CascadedShadowSettings>();
   test::check(
     world.resource<hierro::RenderQualityState>().preset == hierro::RenderQuality::Low
       && low_ao.enabled && low_ao.slice_count == 1 && low_ao.steps_per_slice == 3
       && low_ao.bilateral_blur && !low_shadow.enabled && low_ssr.enabled
-      && low_ssr.max_steps == 8 && low_ssr.max_roughness == 0.30f && !low_ssgi.enabled,
+      && low_ssr.max_steps == 8 && low_ssr.max_roughness == 0.30f && !low_ssgi.enabled
+      && low_csm.enabled && low_csm.cascade_count == 1 && low_csm.max_distance == 30.f,
     "Low quality applies the low-cost effect parameters"
   );
   test::check(
@@ -925,12 +960,15 @@ hierro::Status run_render_quality_presets() {
   const auto& medium_shadow = registry.get<hierro::ContactShadows>(primary);
   const auto& medium_ssr = registry.get<hierro::ScreenSpaceReflections>(primary);
   const auto& medium_ssgi = registry.get<hierro::ScreenSpaceGi>(primary);
+  const auto& medium_csm = world.resource<hierro::CascadedShadowSettings>();
   test::check(
     world.resource<hierro::RenderQualityState>().preset == hierro::RenderQuality::Medium
       && medium_ao.slice_count == 2 && medium_ao.steps_per_slice == 3
       && medium_shadow.enabled && medium_shadow.max_steps == 8
       && medium_ssr.max_steps == 12 && medium_ssr.max_roughness == 0.40f
-      && medium_ssgi.enabled && medium_ssgi.max_steps == 8,
+      && medium_ssgi.enabled && medium_ssgi.max_steps == 8
+      && medium_csm.enabled && medium_csm.cascade_count == 2
+      && medium_csm.max_distance == 50.f,
     "Medium quality applies the balanced effect parameters"
   );
 
@@ -939,11 +977,14 @@ hierro::Status run_render_quality_presets() {
   const auto& high_shadow = registry.get<hierro::ContactShadows>(primary);
   const auto& high_ssr = registry.get<hierro::ScreenSpaceReflections>(primary);
   const auto& high_ssgi = registry.get<hierro::ScreenSpaceGi>(primary);
+  const auto& high_csm = world.resource<hierro::CascadedShadowSettings>();
   test::check(
     world.resource<hierro::RenderQualityState>().preset == hierro::RenderQuality::High
       && high_ao.slice_count == 3 && high_ao.steps_per_slice == 4
       && high_shadow.max_steps == 16 && high_ssr.max_steps == 16
-      && high_ssr.max_roughness == 0.55f && high_ssgi.max_steps == 12,
+      && high_ssr.max_roughness == 0.55f && high_ssgi.max_steps == 12
+      && high_csm.enabled && high_csm.cascade_count == 4
+      && high_csm.max_distance == 80.f,
     "High quality applies the full effect parameters"
   );
 
@@ -954,7 +995,8 @@ hierro::Status run_render_quality_presets() {
     sparse.registry().get<hierro::AmbientOcclusion>(sparse_camera).slice_count == 2
       && !sparse.registry().all_of<hierro::ContactShadows>(sparse_camera)
       && !sparse.registry().all_of<hierro::ScreenSpaceReflections>(sparse_camera)
-      && !sparse.registry().all_of<hierro::ScreenSpaceGi>(sparse_camera),
+      && !sparse.registry().all_of<hierro::ScreenSpaceGi>(sparse_camera)
+      && !sparse.has_resource<hierro::CascadedShadowSettings>(),
     "quality presets do not create unmounted effect components"
   );
   return hierro::Ok();

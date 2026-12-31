@@ -673,6 +673,29 @@ hierro::Status update_gpu_culling(World& world) {
   state->mask_count = 0;
   state->shadow_opaque_count = 0;
   state->shadow_mask_count = 0;
+  if (auto* render = world.try_resource<RenderDevice>(); render) {
+    auto& graph = render->graph();
+    const auto* shadow_settings = world.try_resource<CascadedShadowSettings>();
+    const auto* lights = world.try_resource<FrameLights>();
+    const uint32_t active_cascades =
+      (!lights || lights->cast_shadows) && (!shadow_settings || shadow_settings->enabled)
+      ? std::clamp(
+          shadow_settings ? shadow_settings->cascade_count : state->shadow_cascade_count,
+          0u,
+          state->shadow_cascade_count
+        )
+      : 0u;
+    for (uint32_t cascade = 0; cascade < state->shadow_cascade_count; ++cascade) {
+      auto& scope = state->shadow[cascade];
+      const bool pass_enabled = state->enabled && cascade < active_cascades;
+      if (auto* reset = graph.pass(scope.reset_pass); reset) {
+        reset->set_enabled(pass_enabled);
+      }
+      if (auto* cull = graph.pass(scope.cull_pass); cull) {
+        cull->set_enabled(pass_enabled);
+      }
+    }
+  }
   auto* draws = world.try_resource<FrameDraws>();
   auto* camera = world.try_resource<FrameCamera>();
   if (state->hiz_available) {
