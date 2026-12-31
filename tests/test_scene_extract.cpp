@@ -528,7 +528,7 @@ hierro::Status run_render_layers() {
     "the primary camera sees only its RenderLayers mask"
   );
   test::check(
-    views.views.size() == 2 && views.views[0].target.kind == hierro::CameraTargetKind::PrimaryWindow
+    views.views.size() == 2 && views.views[0].target.kind == hierro::CameraTargetKind::PrimarySurface
       && views.views[1].target.kind == hierro::CameraTargetKind::Image
       && views.views[1].layers.intersects(hierro::RenderLayers::layer(1)),
     "FrameViews carries the primary and offscreen camera layers"

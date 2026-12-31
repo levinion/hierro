@@ -201,17 +201,20 @@ struct TestPlugin final: hierro::Plugin {
   std::vector<hierro::PluginId>* built_order = nullptr;
   std::vector<hierro::PluginId> required_plugins;
   std::vector<hierro::PluginId> after_dependencies;
+  std::vector<hierro::PluginId> before_dependencies;
 
   TestPlugin(
     std::string_view label_,
     std::vector<hierro::PluginId>* built_order_,
     std::vector<hierro::PluginId> requires_,
-    std::vector<hierro::PluginId> after_
+    std::vector<hierro::PluginId> after_,
+    std::vector<hierro::PluginId> before_ = {}
   ) :
     label(label_),
     built_order(built_order_),
     required_plugins(std::move(requires_)),
-    after_dependencies(std::move(after_)) {}
+    after_dependencies(std::move(after_)),
+    before_dependencies(std::move(before_)) {}
 
   std::string_view name() const override {
     return this->label;
@@ -223,6 +226,10 @@ struct TestPlugin final: hierro::Plugin {
 
   std::vector<hierro::PluginId> after_plugins() const override {
     return this->after_dependencies;
+  }
+
+  std::vector<hierro::PluginId> before_plugins() const override {
+    return this->before_dependencies;
   }
 
   hierro::Status build(hierro::App&) override {
@@ -353,6 +360,44 @@ hierro::Status run_plugin_dependency_topology() {
                     hierro::plugin_id<TagAfterB>(),
                   },
     "after_plugins soft ordering sorts registered targets first"
+  );
+
+  std::vector<hierro::PluginId> before_order;
+  hierro::App before_app;
+  before_app.add_plugin<TestPlugin<TagAfterA>>(
+    "before_a",
+    &before_order,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> {}
+  );
+  before_app.add_plugin<TestPlugin<TagAfterB>>(
+    "before_b",
+    &before_order,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagAfterA>>() }
+  );
+  HIERRO_RETURN_IF_ERROR(before_app.finish());
+  test::check(
+    before_order == std::vector<hierro::PluginId> {
+                      hierro::plugin_id<TagAfterB>(),
+                      hierro::plugin_id<TagAfterA>(),
+                    },
+    "before_plugins soft ordering overrides registration order"
+  );
+
+  hierro::App soft_missing_app;
+  soft_missing_app.add_plugin<TestPlugin<TagC>>(
+    "soft_before_missing",
+    nullptr,
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> {},
+    std::vector<hierro::PluginId> { hierro::plugin_id<TestPlugin<TagA>>() }
+  );
+  HIERRO_RETURN_IF_ERROR(soft_missing_app.finish());
+  test::check(
+    soft_missing_app.has_plugin<TestPlugin<TagC>>(),
+    "before_plugins ignores unregistered targets as a soft dependency"
   );
 
   hierro::App missing_app;
@@ -1170,8 +1215,70 @@ hierro::Status run_clipboard_gamepad_and_file_drop() {
     events.current().size() == 1 && events.current().front().paths.size() == 2,
     "FileDropEvent is registered and dispatched through Events"
   );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    events.current().empty() && events.previous().size() == 1
+      && events.previous().front().paths.size() == 2,
+    "InputPlugin advances FileDropEvent out of current on the frame it is read"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(events.empty(), "InputPlugin clears FileDropEvent after the following frame");
   return hierro::Ok();
 }
+
+hierro::Status run_headless_surface_provider() {
+  hierro::HeadlessSurfaceProvider provider(hierro::Extent2D { 640, 480 }, 0.f);
+  test::check(
+    provider.is_headless() && provider.backend_name() == "headless" && !provider.is_minimized(),
+    "HeadlessSurfaceProvider reports headless backend state"
+  );
+  test::check(
+    provider.extent().width == 640 && provider.extent().height == 480,
+    "HeadlessSurfaceProvider keeps the configured extent"
+  );
+  test::check(
+    std::abs(provider.content_scale() - 0.0001f) < 1e-6f,
+    "HeadlessSurfaceProvider clamps content scale to a positive minimum"
+  );
+  test::check(
+    !provider.consume_resized(),
+    "HeadlessSurfaceProvider starts without a pending resize"
+  );
+  provider.set_content_scale(2.5f);
+  test::check(
+    std::abs(provider.content_scale() - 2.5f) < 1e-6f,
+    "HeadlessSurfaceProvider stores a positive content scale"
+  );
+  provider.set_content_scale(-4.f);
+  test::check(
+    std::abs(provider.content_scale() - 0.0001f) < 1e-6f,
+    "HeadlessSurfaceProvider clamps negative content scale updates"
+  );
+  provider.set_extent(hierro::Extent2D { 640, 480 });
+  test::check(
+    !provider.consume_resized(),
+    "HeadlessSurfaceProvider ignores unchanged set_extent calls for resize tracking"
+  );
+  provider.set_extent(hierro::Extent2D { 800, 600 });
+  test::check(
+    provider.extent().width == 800 && provider.extent().height == 600 && provider.consume_resized()
+      && !provider.consume_resized(),
+    "HeadlessSurfaceProvider marks and consumes extent changes once"
+  );
+  const auto extensions = provider.vulkan_instance_extensions();
+  test::check(
+    extensions.has_value() && extensions->empty(),
+    "HeadlessSurfaceProvider requests no Vulkan instance extensions"
+  );
+  const auto surface = provider.create_vulkan_surface(nullptr, nullptr);
+  test::check(
+    !surface && surface.error().code == hierro::Code::Unsupported
+      && surface.error().message == "headless surface provider has no native Vulkan surface",
+    "HeadlessSurfaceProvider rejects native Vulkan surface creation"
+  );
+  return hierro::Ok();
+}
+
 
 #ifdef HIERRO_AUDIO
 hierro::Status run_audio_plugin() {
@@ -1645,6 +1752,7 @@ int suite_app_core() {
   HIERRO_EXIT_IF_ERROR(run_deferred_events());
   HIERRO_EXIT_IF_ERROR(run_input_plugin());
   HIERRO_EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());
+  HIERRO_EXIT_IF_ERROR(run_headless_surface_provider());
   HIERRO_EXIT_IF_ERROR(run_config_file());
   HIERRO_EXIT_IF_ERROR(run_rng_and_noise());
 #ifdef HIERRO_AUDIO

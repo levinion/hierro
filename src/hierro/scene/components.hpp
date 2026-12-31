@@ -81,10 +81,10 @@ struct MaterialTint {
   glm::vec4 emissive_add { 0.f, 0.f, 0.f, 0.f };
 };
 
-enum class CameraTargetKind : uint8_t { PrimaryWindow = 0, Image = 1 };
+enum class CameraTargetKind : uint8_t { PrimarySurface = 0, Image = 1 };
 
 struct CameraTarget {
-  CameraTargetKind kind = CameraTargetKind::PrimaryWindow;
+  CameraTargetKind kind = CameraTargetKind::PrimarySurface;
   std::string image_name;
   Extent2D extent { 512, 512 };
   Format format = Format::eR8G8B8A8Srgb;

@@ -197,11 +197,34 @@ StatusOr<IpcJson> IpcClient::call(std::string_view method, const IpcJson& params
     }
     if (!ok->get<bool>()) {
       const auto* error = ipc_detail::object_member(response, "error");
-      return Internal(
-        error && error->is_string()
-          ? error->get<std::string>()
-          : std::string("IPC request failed")
-      );
+      const auto message = error && error->is_string()
+        ? error->get<std::string>()
+        : std::string("IPC request failed");
+      Code code = Code::Internal;
+      if (const auto* encoded = ipc_detail::object_member(response, "code");
+          encoded && encoded->is_string()) {
+        const auto name = encoded->get<std::string>();
+        if (name == "InvalidArgument") {
+          code = Code::InvalidArgument;
+        } else if (name == "NotFound") {
+          code = Code::NotFound;
+        } else if (name == "FailedPrecondition") {
+          code = Code::FailedPrecondition;
+        } else if (name == "IoError") {
+          code = Code::IoError;
+        } else if (name == "Unsupported") {
+          code = Code::Unsupported;
+        } else if (name == "ResourceExhausted") {
+          code = Code::ResourceExhausted;
+        } else if (name == "DeviceError") {
+          code = Code::DeviceError;
+        } else if (name == "NotInitialized") {
+          code = Code::NotInitialized;
+        } else if (name == "DeadlineExceeded") {
+          code = Code::DeadlineExceeded;
+        }
+      }
+      return std::unexpected(Error { code, message });
     }
 
     if (const auto* result = ipc_detail::object_member(response, "result")) {

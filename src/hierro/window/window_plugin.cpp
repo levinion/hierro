@@ -41,8 +41,8 @@ namespace {
     const auto extent = window->extent();
     if (extent != last_extent) {
       last_extent = extent;
-      if (auto* events = world.try_resource<Events<WindowResized>>()) {
-        events->send(WindowResized { extent.width, extent.height });
+      if (auto* events = world.try_resource<Events<SurfaceResized>>()) {
+        events->send(SurfaceResized { extent.width, extent.height });
       }
     }
 
@@ -83,21 +83,16 @@ namespace {
 
   void poll_window_gamepads(World& world) {
     auto* window = world.try_resource<Window>();
-    auto* input = world.try_resource<Input>();
-    if (!window || !input) {
+    if (!window) {
       return;
     }
+    auto& events = world.ensure_resource<Events<GamepadEvent>>();
     for (uint32_t i = 0; i < kMaxGamepads; ++i) {
       GamepadState next;
       if (!window->poll_gamepad(i, next)) {
-        input->gamepad(i) = {};
-        continue;
+        next = {};
       }
-      auto& current = input->gamepad(i);
-      for (size_t button = 0; button < next.buttons.size(); ++button) {
-        next.just_pressed[button] = next.buttons[button] && !current.buttons[button];
-      }
-      current = std::move(next);
+      events.send(GamepadEvent { i, std::move(next) });
     }
   }
 
@@ -110,10 +105,16 @@ namespace {
   }
 } // namespace
 
+class RenderPlugin;
+
 WindowPlugin::WindowPlugin(WindowConfig config) : config_(std::move(config)) {}
 
 std::string_view WindowPlugin::name() const {
   return "window";
+}
+
+std::vector<PluginId> WindowPlugin::before_plugins() const {
+  return { plugin_id<RenderPlugin>() };
 }
 
 hierro::Status WindowPlugin::build(App& app) {
@@ -123,12 +124,13 @@ hierro::Status WindowPlugin::build(App& app) {
   app.insert_resource<Window>(std::move(window));
   app.insert_resource<std::shared_ptr<SurfaceProvider>>(std::move(provider));
   install_window_clipboard(app.world());
-  app.add_event<WindowResized>();
+  app.add_event<SurfaceResized>();
+  app.world().ensure_resource<Events<GamepadEvent>>();
   app.world().ensure_resource<Events<FileDropEvent>>();
   app.add_system(Stage::First, [this](World& world) -> hierro::Status {
     return sync_window_events(world, this->last_extent_);
   });
-  app.add_system(Stage::Update, poll_window_gamepads);
+  app.add_system(Stage::First, poll_window_gamepads);
   app.add_system(Stage::PostUpdate, apply_window_cursor_lock);
   return hierro::Ok();
 }

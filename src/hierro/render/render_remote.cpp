@@ -1,6 +1,8 @@
 #include "hierro/render/render_remote.hpp"
 
 #ifdef HIERRO_HAS_IPC
+#include "hierro/core/events.hpp"
+#include "hierro/core/surface_provider.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/ipc/json_helpers.hpp"
 #include "hierro/ipc/remote_plugin.hpp"
@@ -301,22 +303,67 @@ void register_render_remote_methods(RemoteServer& remote) {
     }
   );
   remote.register_method(
+    "render/resize",
+    [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
+      auto* render = world.try_resource<RenderDevice>();
+      if (!render || !render->renderer) {
+        return FailedPrecondition("render/resize requires RenderDevice");
+      }
+      auto& renderer = render->get_renderer();
+      if (!renderer.is_headless()) {
+        return Unsupported("render/resize requires headless mode");
+      }
+      const auto* width = ipc_json::member(params, "width");
+      const auto* height = ipc_json::member(params, "height");
+      if (!width || !height) {
+        return InvalidArgument("render/resize requires width and height");
+      }
+      const auto parsed_width = ipc_json::uint32(*width);
+      const auto parsed_height = ipc_json::uint32(*height);
+      if (!parsed_width || !parsed_height) {
+        return InvalidArgument("width and height must be non-negative integers");
+      }
+      if (*parsed_width == 0 || *parsed_height == 0) {
+        return InvalidArgument("render/resize width and height must be non-zero");
+      }
+      const Extent2D extent { *parsed_width, *parsed_height };
+      HIERRO_RETURN_IF_ERROR(renderer.resize_headless(extent));
+      if (
+        auto* provider = world.try_resource<std::shared_ptr<SurfaceProvider>>();
+        provider && *provider
+      ) {
+        if (auto* headless = dynamic_cast<HeadlessSurfaceProvider*>(provider->get())) {
+          headless->set_extent(extent);
+        }
+      }
+      world.send_event(SurfaceResized { extent.width, extent.height });
+      IpcJson result;
+      result["ok"] = true;
+      result["width"] = IpcJson(extent.width);
+      result["height"] = IpcJson(extent.height);
+      return result;
+    }
+  );
+  remote.register_method(
     "render/set_scale",
     [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
       auto* render = world.try_resource<RenderDevice>();
       if (!render || !render->renderer) {
         return FailedPrecondition("render/set_scale requires RenderDevice");
       }
-      const auto* scale_value = ipc_json::member(params, "scale");
-      if (!scale_value || !scale_value->is_number()) {
+      HIERRO_ASSIGN_OR_RETURN(
+        const auto scale_value,
+        ipc_json::optional_positive_float(params, "scale")
+      );
+      if (!scale_value) {
         return InvalidArgument("render/set_scale requires a numeric scale");
       }
-      const double scale = scale_value->get<double>();
-      if (!std::isfinite(scale) || scale < 0.25 || scale > 2.0) {
+      const float scale = *scale_value;
+      if (scale < 0.25f || scale > 2.0f) {
         return InvalidArgument("render/set_scale scale must be within [0.25, 2.0]");
       }
       auto& graph = render->graph();
-      graph.set_render_scale(static_cast<float>(scale));
+      graph.set_render_scale(scale);
       IpcJson result;
       result["ok"] = true;
       result["scale"] = double(graph.render_scale());
@@ -331,11 +378,10 @@ void register_render_remote_methods(RemoteServer& remote) {
       if (!render || !render->renderer) {
         return FailedPrecondition("render/set_present_mode requires RenderDevice");
       }
-      const auto* mode_value = ipc_json::member(params, "mode");
-      if (!mode_value || !mode_value->is_string()) {
-        return InvalidArgument("render/set_present_mode requires a string mode");
-      }
-      const auto mode_text = mode_value->get<std::string>();
+      HIERRO_ASSIGN_OR_RETURN(
+        const auto mode_text,
+        ipc_json::required_string(params, "mode")
+      );
       PresentMode mode {};
       if (mode_text == "fifo") {
         mode = PresentMode::eFifo;
@@ -362,13 +408,8 @@ void register_render_remote_methods(RemoteServer& remote) {
       if (!render || !render->renderer) {
         return FailedPrecondition("render/reload_shaders requires RenderDevice");
       }
-      bool force = false;
-      if (const auto* force_value = ipc_json::member(params, "force"); force_value) {
-        if (!force_value->is_boolean()) {
-          return InvalidArgument("render/reload_shaders 'force' must be a boolean");
-        }
-        force = force_value->get<bool>();
-      }
+      HIERRO_ASSIGN_OR_RETURN(const auto force_value, ipc_json::optional_bool(params, "force"));
+      const bool force = force_value.value_or(false);
       auto& renderer = render->get_renderer();
       uint32_t reloaded = 0;
       uint32_t failed = 0;
@@ -403,11 +444,7 @@ void register_render_remote_methods(RemoteServer& remote) {
       if (!render || !render->renderer) {
         return FailedPrecondition("render/screenshot requires RenderDevice");
       }
-      const auto* path_value = ipc_json::member(params, "path");
-      if (!path_value || !path_value->is_string()) {
-        return InvalidArgument("render/screenshot requires a string 'path' parameter");
-      }
-      const std::string path = path_value->get<std::string>();
+      HIERRO_ASSIGN_OR_RETURN(const auto path, ipc_json::required_string(params, "path"));
       if (path.empty()) {
         return InvalidArgument("render/screenshot 'path' must not be empty");
       }
@@ -415,24 +452,19 @@ void register_render_remote_methods(RemoteServer& remote) {
       auto& graph = render->graph();
       std::string image_name = "swapchain";
       ImageId target = ImageId::swapchain();
-      if (const auto* image_value = ipc_json::member(params, "image"); image_value) {
-        if (!image_value->is_string()) {
-          return InvalidArgument("render/screenshot 'image' must be a string");
+      HIERRO_ASSIGN_OR_RETURN(const auto image_value, ipc_json::optional_string(params, "image"));
+      if (image_value && !image_value->empty() && *image_value != "swapchain") {
+        bool found = false;
+        for (const auto& entry : graph.debug_images()) {
+          if (entry.name == *image_value) {
+            target = entry.id;
+            image_name = *image_value;
+            found = true;
+            break;
+          }
         }
-        const std::string requested = image_value->get<std::string>();
-        if (!requested.empty() && requested != "swapchain") {
-          bool found = false;
-          for (const auto& entry : graph.debug_images()) {
-            if (entry.name == requested) {
-              target = entry.id;
-              image_name = requested;
-              found = true;
-              break;
-            }
-          }
-          if (!found) {
-            return InvalidArgument("render/screenshot: unknown image '" + requested + "'");
-          }
+        if (!found) {
+          return InvalidArgument("render/screenshot: unknown image '" + *image_value + "'");
         }
       }
       if (target == ImageId::swapchain() && !renderer.is_headless()) {

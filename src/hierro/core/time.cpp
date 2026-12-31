@@ -71,12 +71,10 @@ hierro::Status TimePlugin::build(App& app) {
   app.add_system(Stage::First, [this](World& world) -> hierro::Status {
     auto& clock = world.resource<Time>();
     const auto now = std::chrono::steady_clock::now();
-    const float unscaled_delta = this->fixed_delta_.has_value()
-      ? *this->fixed_delta_
+    const float unscaled_delta = clock.fixed_delta.has_value()
+      ? *clock.fixed_delta
       : std::chrono::duration<float>(now - this->last_).count();
-    if (!this->fixed_delta_) {
-      this->last_ = now;
-    }
+    this->last_ = now;
     const float scale = std::max(clock.time_scale, 0.f);
     clock.unscaled_delta_seconds = unscaled_delta;
     clock.unscaled_elapsed_seconds += double(unscaled_delta);

@@ -26,6 +26,7 @@ public:
 
   void operator()(const IpcJson& result) const;
   void error(std::string message) const;
+  void error(Code code, std::string message) const;
 
 private:
   friend class IpcServer;
@@ -111,7 +112,7 @@ private:
   void read_client(Client& client);
   void dispatch_line(Client& client, std::string_view line);
   void queue_response(uint64_t client_id, uint64_t request_id, const IpcJson& result);
-  void queue_error(uint64_t client_id, uint64_t request_id, std::string message);
+  void queue_error(uint64_t client_id, uint64_t request_id, Code code, std::string message);
   bool queue_line(Client& client, std::string line);
   bool flush_client(Client& client);
   void notify_write_state(int fd, bool writable);

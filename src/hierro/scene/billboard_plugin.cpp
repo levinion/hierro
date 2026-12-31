@@ -12,7 +12,7 @@ namespace {
     int32_t order = 0;
     for (auto entity : registry.view<const Camera>()) {
       const auto& camera = registry.get<Camera>(entity);
-      if (!camera.active || camera.target.kind != CameraTargetKind::PrimaryWindow) {
+      if (!camera.active || camera.target.kind != CameraTargetKind::PrimarySurface) {
         continue;
       }
       if (result == entt::null || camera.order < order) {

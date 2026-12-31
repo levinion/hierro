@@ -1,6 +1,7 @@
 #include "hierro/ipc.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
@@ -36,6 +37,14 @@ void print_usage() {
     << "                                 call render/screenshot\n"
     << "  bench [--warmup N] [--frames N]\n"
     << "                                 call render/benchmark\n"
+    << "  resize <WxH>                   call render/resize\n"
+    << "  step [frames] [--dt <seconds>] call app/step\n"
+    << "  key <key> [pressed|released|tap]\n"
+    << "                                 call input/key (default tap)\n"
+    << "  click [left|right|middle] [x y]\n"
+    << "                                 call input/mouse_button click (default left)\n"
+    << "  move <x> <y>                   call input/mouse_move\n"
+    << "  text <string>                  call input/text\n"
     << "  quit                           call app/quit\n"
     << "\nraw RPC passthrough (backwards compatible):\n"
     << "  hierro-ctl --socket /tmp/hierro.sock render/stats '{}'\n";
@@ -131,13 +140,15 @@ int call_remote(
   const std::optional<std::string>& socket_path,
   std::string_view method,
   const hierro::IpcJson& params,
-  bool pretty
+  bool pretty,
+  int timeout_ms = 5000
 ) {
   auto client = connect_remote(socket_path);
   if (!client) {
     std::cerr << "error: " << client.error().message << '\n';
     return 1;
   }
+  client->set_timeout(timeout_ms);
   auto result = client->call(method, params);
   if (!result) {
     std::cerr << "error: " << result.error().message << '\n';
@@ -172,6 +183,38 @@ bool parse_double(std::string_view text, double& out) {
   }
   out = parsed;
   return true;
+}
+
+std::string lowercase_ascii(std::string_view text) {
+  std::string result;
+  result.reserve(text.size());
+  for (const char ch : text) {
+    result.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+  }
+  return result;
+}
+
+enum class OptionMatch : uint8_t { None, Value, MissingValue };
+
+OptionMatch consume_option_value(
+  const std::vector<std::string>& args,
+  size_t& index,
+  std::string_view flag,
+  std::string_view& value
+) {
+  const std::string_view arg = args[index];
+  if (arg == flag) {
+    if (index + 1 >= args.size()) {
+      return OptionMatch::MissingValue;
+    }
+    value = args[++index];
+    return OptionMatch::Value;
+  }
+  if (arg.size() > flag.size() && arg.starts_with(flag) && arg[flag.size()] == '=') {
+    value = arg.substr(flag.size() + 1);
+    return OptionMatch::Value;
+  }
+  return OptionMatch::None;
 }
 
 int command_sockets(const std::vector<std::string>& args, bool pretty) {
@@ -228,16 +271,14 @@ int command_screenshot(
   std::optional<std::string> image;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string_view arg = args[i];
-    if (arg == "--image") {
-      if (i + 1 >= args.size()) {
-        std::cerr << "error: --image requires a value\n";
-        return 1;
-      }
-      image = args[++i];
-      continue;
+    std::string_view value;
+    const auto match = consume_option_value(args, i, "--image", value);
+    if (match == OptionMatch::MissingValue) {
+      std::cerr << "error: --image requires a value\n";
+      return 1;
     }
-    if (arg.starts_with("--image=")) {
-      image = std::string(arg.substr(std::string_view("--image=").size()));
+    if (match == OptionMatch::Value) {
+      image = std::string(value);
       continue;
     }
     if (arg.starts_with("--")) {
@@ -269,45 +310,26 @@ int command_bench(
 ) {
   std::optional<uint32_t> warmup;
   std::optional<uint32_t> frames;
-  const auto read_option = [&](std::string_view arg, std::string_view name) -> std::optional<std::string> {
-    if (arg == name) {
-      return std::nullopt;
-    }
-    const std::string prefix = std::string(name) + "=";
-    if (arg.starts_with(prefix)) {
-      return std::string(arg.substr(prefix.size()));
-    }
-    return std::nullopt;
-  };
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string_view arg = args[i];
-    if (arg == "--warmup" || arg == "--frames") {
-      if (i + 1 >= args.size()) {
-        std::cerr << "error: " << arg << " requires a value\n";
-        return 1;
-      }
-      const std::string_view value = args[++i];
+    std::string_view flag = "--warmup";
+    std::string_view value;
+    auto match = consume_option_value(args, i, flag, value);
+    if (match == OptionMatch::None) {
+      flag = "--frames";
+      match = consume_option_value(args, i, flag, value);
+    }
+    if (match == OptionMatch::MissingValue) {
+      std::cerr << "error: " << flag << " requires a value\n";
+      return 1;
+    }
+    if (match == OptionMatch::Value) {
       uint32_t parsed = 0;
       if (!parse_u32(value, parsed)) {
-        std::cerr << "error: invalid " << arg << " value: " << value << '\n';
+        std::cerr << "error: invalid " << flag << " value: " << value << '\n';
         return 1;
       }
-      if (arg == "--warmup") {
-        warmup = parsed;
-      } else {
-        frames = parsed;
-      }
-      continue;
-    }
-    if (arg.starts_with("--warmup=") || arg.starts_with("--frames=")) {
-      const std::string_view name = arg.starts_with("--warmup=") ? "--warmup" : "--frames";
-      const auto value = read_option(arg, name);
-      uint32_t parsed = 0;
-      if (!value || !parse_u32(*value, parsed)) {
-        std::cerr << "error: invalid " << name << " value\n";
-        return 1;
-      }
-      if (name == "--warmup") {
+      if (flag == "--warmup") {
         warmup = parsed;
       } else {
         frames = parsed;
@@ -325,6 +347,182 @@ int command_bench(
     params["frames"] = hierro::IpcJson(*frames);
   }
   return call_remote(socket_path, "render/benchmark", params, pretty);
+}
+
+int command_resize(
+  const std::optional<std::string>& socket_path,
+  const std::vector<std::string>& args,
+  bool pretty
+) {
+  if (args.size() != 1) {
+    std::cerr << "error: resize requires <WxH>\n";
+    return 1;
+  }
+  const std::string_view text = args[0];
+  const auto separator = text.find_first_of("xX");
+  if (separator == std::string_view::npos) {
+    std::cerr << "error: resize requires <WxH>\n";
+    return 1;
+  }
+  uint32_t width = 0;
+  uint32_t height = 0;
+  if (
+    !parse_u32(text.substr(0, separator), width) || !parse_u32(text.substr(separator + 1), height)
+    || width == 0 || height == 0
+  ) {
+    std::cerr << "error: invalid resize extent: " << text << '\n';
+    return 1;
+  }
+  hierro::IpcJson params;
+  params["width"] = hierro::IpcJson(width);
+  params["height"] = hierro::IpcJson(height);
+  return call_remote(socket_path, "render/resize", params, pretty);
+}
+
+int command_step(
+  const std::optional<std::string>& socket_path,
+  const std::vector<std::string>& args,
+  bool pretty
+) {
+  uint32_t frames = 1;
+  bool frames_set = false;
+  std::optional<double> dt;
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string_view arg = args[i];
+    std::string_view value;
+    const auto match = consume_option_value(args, i, "--dt", value);
+    if (match == OptionMatch::MissingValue) {
+      std::cerr << "error: --dt requires a value\n";
+      return 1;
+    }
+    if (match == OptionMatch::Value) {
+      double parsed = 0.0;
+      if (!parse_double(value, parsed) || parsed <= 0.0) {
+        std::cerr << "error: invalid --dt value: " << value << '\n';
+        return 1;
+      }
+      dt = parsed;
+      continue;
+    }
+    if (arg.starts_with("--")) {
+      std::cerr << "error: unknown step option: " << arg << '\n';
+      return 1;
+    }
+    if (frames_set) {
+      std::cerr << "error: step accepts at most one frame count\n";
+      return 1;
+    }
+    uint32_t parsed = 0;
+    if (!parse_u32(arg, parsed) || parsed == 0) {
+      std::cerr << "error: invalid frame count: " << arg << '\n';
+      return 1;
+    }
+    frames = parsed;
+    frames_set = true;
+  }
+  hierro::IpcJson params;
+  params["frames"] = hierro::IpcJson(frames);
+  if (dt) {
+    params["dt"] = *dt;
+  }
+  return call_remote(socket_path, "app/step", params, pretty, 60000);
+}
+
+int command_key(
+  const std::optional<std::string>& socket_path,
+  const std::vector<std::string>& args,
+  bool pretty
+) {
+  if (args.empty() || args.size() > 2) {
+    std::cerr << "error: key requires <key> [pressed|released|tap]\n";
+    return 1;
+  }
+  const std::string state = lowercase_ascii(args.size() == 2 ? args[1] : "tap");
+  if (state != "pressed" && state != "released" && state != "tap") {
+    std::cerr << "error: invalid key state: " << state << '\n';
+    return 1;
+  }
+  hierro::IpcJson params;
+  params["key"] = args[0];
+  params["state"] = state;
+  return call_remote(socket_path, "input/key", params, pretty);
+}
+
+int command_click(
+  const std::optional<std::string>& socket_path,
+  const std::vector<std::string>& args,
+  bool pretty
+) {
+  std::string button = "left";
+  size_t coordinate_index = 0;
+  if (!args.empty()) {
+    const std::string lower = lowercase_ascii(args[0]);
+    if (lower == "left" || lower == "right" || lower == "middle" || lower == "other") {
+      button = lower;
+      coordinate_index = 1;
+    }
+  }
+  const size_t coordinate_count = args.size() - coordinate_index;
+  if (coordinate_count != 0 && coordinate_count != 2) {
+    std::cerr << "error: click requires optional button followed by optional <x> <y>\n";
+    return 1;
+  }
+  hierro::IpcJson params;
+  params["button"] = button;
+  params["state"] = "click";
+  if (coordinate_count == 2) {
+    double x = 0.0;
+    double y = 0.0;
+    if (!parse_double(args[coordinate_index], x) || !parse_double(args[coordinate_index + 1], y)) {
+      std::cerr << "error: click coordinates must be finite numbers\n";
+      return 1;
+    }
+    params["x"] = x;
+    params["y"] = y;
+  }
+  return call_remote(socket_path, "input/mouse_button", params, pretty);
+}
+
+int command_move(
+  const std::optional<std::string>& socket_path,
+  const std::vector<std::string>& args,
+  bool pretty
+) {
+  if (args.size() != 2) {
+    std::cerr << "error: move requires <x> <y>\n";
+    return 1;
+  }
+  double x = 0.0;
+  double y = 0.0;
+  if (!parse_double(args[0], x) || !parse_double(args[1], y)) {
+    std::cerr << "error: move coordinates must be finite numbers\n";
+    return 1;
+  }
+  hierro::IpcJson params;
+  params["x"] = x;
+  params["y"] = y;
+  return call_remote(socket_path, "input/mouse_move", params, pretty);
+}
+
+int command_text(
+  const std::optional<std::string>& socket_path,
+  const std::vector<std::string>& args,
+  bool pretty
+) {
+  if (args.empty()) {
+    std::cerr << "error: text requires <string>\n";
+    return 1;
+  }
+  std::string text;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (i > 0) {
+      text.push_back(' ');
+    }
+    text += args[i];
+  }
+  hierro::IpcJson params;
+  params["text"] = text;
+  return call_remote(socket_path, "input/text", params, pretty);
 }
 
 int run_raw(
@@ -451,6 +649,24 @@ int main(int argc, char** argv) {
   }
   if (command == "bench") {
     return command_bench(socket_path, args, pretty);
+  }
+  if (command == "resize") {
+    return command_resize(socket_path, args, pretty);
+  }
+  if (command == "step") {
+    return command_step(socket_path, args, pretty);
+  }
+  if (command == "key") {
+    return command_key(socket_path, args, pretty);
+  }
+  if (command == "click") {
+    return command_click(socket_path, args, pretty);
+  }
+  if (command == "move") {
+    return command_move(socket_path, args, pretty);
+  }
+  if (command == "text") {
+    return command_text(socket_path, args, pretty);
   }
   if (command == "quit") {
     if (!args.empty()) {

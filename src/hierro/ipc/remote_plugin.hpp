@@ -66,7 +66,7 @@ public:
       std::move(name),
       [this, handler = std::move(handler)](const IpcJson& params, IpcReplyFn reply) mutable {
         if (!this->world_) {
-          reply.error("remote server is not bound to a World");
+          reply.error(Code::FailedPrecondition, "remote server is not bound to a World");
           return;
         }
         handler(*this->world_, params, std::move(reply));

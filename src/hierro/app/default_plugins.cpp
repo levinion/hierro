@@ -16,8 +16,11 @@
   #include "hierro/debug/debug_plugins.hpp"
 #endif
 #include <cctype>
+#include <cerrno>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -69,6 +72,24 @@ namespace {
     return value;
   }
 
+  std::optional<float> parse_positive_float(std::string_view text) {
+    text = trim_ascii(text);
+    if (text.empty()) {
+      return std::nullopt;
+    }
+    const std::string value(text);
+    char* end = nullptr;
+    errno = 0;
+    const double parsed = std::strtod(value.c_str(), &end);
+    if (
+      errno == ERANGE || end != value.c_str() + value.size() || !std::isfinite(parsed)
+      || parsed <= 0.0 || parsed > double(std::numeric_limits<float>::max())
+    ) {
+      return std::nullopt;
+    }
+    return static_cast<float>(parsed);
+  }
+
   class HeadlessFrameLimitPlugin final: public Plugin {
   public:
     explicit HeadlessFrameLimitPlugin(uint32_t frames) : remaining_(frames) {}
@@ -117,6 +138,8 @@ PluginGroupBuilder DefaultPlugins::build() const {
     headless = true;
   }
   Extent2D headless_extent = this->headless_extent_;
+  float headless_scale = 1.f;
+  std::optional<float> headless_dt;
   if (headless) {
     if (const char* env = std::getenv("HIERRO_HEADLESS_EXTENT"); env && *env != '\0') {
       const auto parsed = parse_render_resolution(env);
@@ -135,17 +158,40 @@ PluginGroupBuilder DefaultPlugins::build() const {
       log::warn("app", "Ignoring zero headless extent; using 1280x720");
       headless_extent = Extent2D { 1280, 720 };
     }
+    if (const char* env = std::getenv("HIERRO_HEADLESS_SCALE"); env && *env != '\0') {
+      if (const auto parsed = parse_positive_float(env); parsed) {
+        headless_scale = *parsed;
+      } else {
+        log::warn(
+          "app",
+          "Ignoring invalid HIERRO_HEADLESS_SCALE '{}'; expected a positive number",
+          env
+        );
+      }
+    }
+    if (const char* env = std::getenv("HIERRO_HEADLESS_DT"); env && *env != '\0') {
+      if (const auto parsed = parse_positive_float(env); parsed) {
+        headless_dt = *parsed;
+      } else {
+        log::warn(
+          "app",
+          "Ignoring invalid HIERRO_HEADLESS_DT '{}'; expected a positive number",
+          env
+        );
+      }
+    }
   }
 
   RenderConfig render_config;
   if (headless) {
     render_config.width = headless_extent.width;
     render_config.height = headless_extent.height;
+    render_config.headless_content_scale = headless_scale;
   }
 
   PluginGroupBuilder builder;
   builder.add<LogPlugin>()
-    .add<TimePlugin>()
+    .add<TimePlugin>(headless_dt)
     .add<InputPlugin>()
     .add<AssetPlugin>()
 #ifdef HIERRO_AUDIO

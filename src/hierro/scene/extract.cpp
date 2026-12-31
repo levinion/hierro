@@ -129,7 +129,7 @@ hierro::StatusOr<PrimaryCameraInfo> extract_frame_views(
   int32_t primary_order = 0;
   for (auto entity : registry.view<const Camera>()) {
     const auto& candidate = registry.get<Camera>(entity);
-    if (!candidate.active || candidate.target.kind != CameraTargetKind::PrimaryWindow) {
+    if (!candidate.active || candidate.target.kind != CameraTargetKind::PrimarySurface) {
       continue;
     }
     if (!primary_camera || candidate.order < primary_order) {
@@ -156,7 +156,7 @@ hierro::StatusOr<PrimaryCameraInfo> extract_frame_views(
       continue;
     }
     const auto& camera_world = registry.get<GlobalTransform>(entity).matrix;
-    const float view_aspect = camera.target.kind == CameraTargetKind::PrimaryWindow
+    const float view_aspect = camera.target.kind == CameraTargetKind::PrimarySurface
       ? safe_aspect
       : float(std::max(camera.target.extent.width, 1u))
         / float(std::max(camera.target.extent.height, 1u));

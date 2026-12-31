@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -410,6 +412,538 @@ hierro::Status run_remote_core_methods_memory() {
   return hierro::Ok();
 }
 
+hierro::Status run_remote_input_injection() {
+  hierro::App app;
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .socket_path = "",
+                                                              .enabled = false });
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  auto* remote = app.world().try_resource<hierro::RemoteServer>();
+  test::check(remote != nullptr, "input injection test has RemoteServer");
+  if (!remote) {
+    return hierro::Ok();
+  }
+  auto& world = app.world();
+  auto* input = &world.resource<hierro::Input>();
+
+  const auto bad_key =
+    remote->call("input/key", hierro::IpcJson { { "key", "NotAKey" }, { "state", "pressed" } });
+  test::check(
+    !bad_key && bad_key.error().code == hierro::Code::InvalidArgument,
+    "input/key rejects unknown key names"
+  );
+
+  const auto key_press = remote->call(
+    "input/key",
+    hierro::IpcJson { { "key", "w" }, { "state", "pressed" }, { "repeat", true } }
+  );
+  auto& key_events = world.resource<hierro::Events<hierro::KeyEvent>>();
+  test::check(
+    key_press && (*key_press)["ok"].get<bool>() && key_events.current().size() == 1
+      && key_events.current().front().key == hierro::Key::W
+      && key_events.current().front().state == hierro::ButtonState::Pressed
+      && key_events.current().front().repeat,
+    "input/key resolves enum names case-insensitively and sends pressed events"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->pressed(hierro::Key::W) && input->just_pressed(hierro::Key::W),
+    "input/key pressed event reaches Input on the frame it is sent"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->pressed(hierro::Key::W) && !input->just_pressed(hierro::Key::W),
+    "held injected keys stay pressed without repeating just_pressed"
+  );
+  const auto key_release =
+    remote->call("input/key", hierro::IpcJson { { "key", "W" }, { "state", "released" } });
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    key_release && !input->pressed(hierro::Key::W) && input->just_released(hierro::Key::W),
+    "input/key released event clears the key and reports just_released"
+  );
+
+  const auto shift_press = remote->call(
+    "input/key",
+    hierro::IpcJson { { "key", "left_shift" }, { "state", "pressed" } }
+  );
+  test::check(
+    shift_press && key_events.current().size() == 1
+      && key_events.current().front().key == hierro::Key::LeftShift,
+    "input/key accepts underscored enum names such as left_shift"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->pressed(hierro::Key::LeftShift) && input->just_pressed(hierro::Key::LeftShift),
+    "left_shift key reaches Input on the frame update"
+  );
+  const auto shift_release = remote->call(
+    "input/key",
+    hierro::IpcJson { { "key", "left-shift" }, { "state", "released" } }
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    shift_release && !input->pressed(hierro::Key::LeftShift),
+    "input/key accepts hyphenated enum names such as left-shift"
+  );
+
+  const auto key_tap =
+    remote->call("input/key", hierro::IpcJson { { "key", "Space" }, { "state", "tap" } });
+  test::check(
+    key_tap && key_events.current().size() == 1
+      && key_events.current().front().key == hierro::Key::Space
+      && key_events.current().front().state == hierro::ButtonState::Pressed,
+    "input/key tap sends a pressed event immediately"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->pressed(hierro::Key::Space) && input->just_pressed(hierro::Key::Space),
+    "input/key tap is pressed for one full frame"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    !input->pressed(hierro::Key::Space) && input->just_released(hierro::Key::Space),
+    "input/key tap auto-releases on the next frame Stage::First"
+  );
+
+  const auto move_to =
+    remote->call("input/mouse_move", hierro::IpcJson { { "x", 10.0 }, { "y", 20.0 } });
+  auto& motions = world.resource<hierro::Events<hierro::MouseMotionEvent>>();
+  test::check(
+    move_to && motions.current().size() == 1 && motions.current().front().x == 10.f
+      && motions.current().front().y == 20.f && motions.current().front().dx == 10.f
+      && motions.current().front().dy == 20.f,
+    "input/mouse_move derives deltas from the current input position"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->mouse_position() == glm::vec2(10.f, 20.f)
+      && input->mouse_delta() == glm::vec2(10.f, 20.f),
+    "absolute mouse motion updates position and frame delta"
+  );
+  const auto move_delta =
+    remote->call("input/mouse_move", hierro::IpcJson { { "dx", 5.0 }, { "dy", -4.0 } });
+  test::check(
+    move_delta && motions.current().size() == 1 && motions.current().front().x == 15.f
+      && motions.current().front().y == 16.f && motions.current().front().dx == 5.f
+      && motions.current().front().dy == -4.f,
+    "input/mouse_move derives absolute position from deltas"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->mouse_position() == glm::vec2(15.f, 16.f)
+      && input->mouse_delta() == glm::vec2(5.f, -4.f),
+    "relative mouse motion accumulates into Input"
+  );
+  const auto empty_move = remote->call("input/mouse_move", hierro::IpcJson {});
+  test::check(
+    !empty_move && empty_move.error().code == hierro::Code::InvalidArgument,
+    "input/mouse_move requires position or delta fields"
+  );
+
+  const auto button_click = remote->call(
+    "input/mouse_button",
+    hierro::IpcJson {
+      { "button", "right" },
+      { "state", "click" },
+      { "x", 100.0 },
+      { "y", 50.0 },
+    }
+  );
+  auto& button_events = world.resource<hierro::Events<hierro::MouseButtonEvent>>();
+  test::check(
+    button_click && motions.current().size() == 1 && motions.current().front().x == 100.f
+      && motions.current().front().y == 50.f && motions.current().front().dx == 85.f
+      && motions.current().front().dy == 34.f && button_events.current().size() == 1
+      && button_events.current().front().button == hierro::MouseButton::Right
+      && button_events.current().front().state == hierro::ButtonState::Pressed,
+    "input/mouse_button emits motion before the button event"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->mouse_position() == glm::vec2(100.f, 50.f) && input->pressed(hierro::MouseButton::Right)
+      && input->just_pressed(hierro::MouseButton::Right),
+    "input/mouse_button click presses the button with coordinates"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    !input->pressed(hierro::MouseButton::Right) && input->just_released(hierro::MouseButton::Right),
+    "input/mouse_button click auto-releases on the next frame"
+  );
+
+  const auto scroll =
+    remote->call("input/mouse_scroll", hierro::IpcJson { { "dx", 1.5 }, { "dy", -2.0 } });
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    scroll && input->scroll_delta() == glm::vec2(1.5f, -2.f),
+    "input/mouse_scroll delivers scroll deltas to Input"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->scroll_delta() == glm::vec2(0.f),
+    "mouse scroll delta resets on the following frame"
+  );
+
+  const std::string utf8 = "A\xC3\xA9\xE4\xB8\xAD\xF0\x9F\x9A\x80";
+  auto& text_events = world.resource<hierro::Events<hierro::TextInputEvent>>();
+  const auto text_result = remote->call("input/text", hierro::IpcJson { { "text", utf8 } });
+  const std::vector<uint32_t> expected { 0x41u, 0xE9u, 0x4E2Du, 0x1F680u };
+  bool text_events_match = text_result && text_events.current().size() == expected.size();
+  if (text_events_match) {
+    for (size_t i = 0; i < expected.size(); ++i) {
+      text_events_match = text_events_match && text_events.current()[i].codepoint == expected[i];
+    }
+  }
+  test::check(text_events_match, "input/text decodes multi-byte UTF-8 into Unicode codepoints");
+  HIERRO_RETURN_IF_ERROR(app.update());
+  const auto text_inputs = input->text_inputs();
+  test::check(
+    text_inputs.size() == expected.size()
+      && std::equal(text_inputs.begin(), text_inputs.end(), expected.begin()),
+    "input/text codepoints reach Input::text_inputs"
+  );
+
+  auto& gamepad_events = world.resource<hierro::Events<hierro::GamepadEvent>>();
+  const auto gamepad_press = remote->call(
+    "input/gamepad",
+    hierro::IpcJson {
+      { "index", 0 },
+      { "connected", true },
+      { "name", "Test Pad" },
+      { "buttons", hierro::IpcJson { { "south", true }, { "north", false } } },
+      { "axes", hierro::IpcJson { { "left_x", 0.5 }, { "right_trigger", 1.0 } } },
+    }
+  );
+  test::check(
+    gamepad_press && gamepad_events.current().size() == 1
+      && gamepad_events.current().front().index == 0
+      && gamepad_events.current().front().state.connected
+      && gamepad_events.current().front().state.name == "Test Pad"
+      && gamepad_events.current().front().state.pressed(hierro::GamepadButton::South)
+      && !gamepad_events.current().front().state.pressed(hierro::GamepadButton::North)
+      && std::abs(
+           gamepad_events.current().front().state.axis(hierro::GamepadAxis::LeftX, 0.f) - 0.5f
+         )
+        < 0.001f
+      && std::abs(
+           gamepad_events.current().front().state.axis(hierro::GamepadAxis::RightTrigger, 0.f)
+           - 1.f
+         )
+        < 0.001f,
+    "input/gamepad sends a GamepadEvent snapshot"
+  );
+  test::check(
+    !input->gamepad(0).connected,
+    "input/gamepad defers updating Input until the standard frame update"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->gamepad(0).connected && input->gamepad(0).name == "Test Pad"
+      && input->gamepad(0).pressed(hierro::GamepadButton::South)
+      && input->gamepad(0).was_just_pressed(hierro::GamepadButton::South)
+      && !input->gamepad(0).pressed(hierro::GamepadButton::North)
+      && std::abs(input->gamepad(0).axis(hierro::GamepadAxis::LeftX, 0.f) - 0.5f) < 0.001f
+      && std::abs(input->gamepad(0).axis(hierro::GamepadAxis::RightTrigger, 0.f) - 1.f) < 0.001f,
+    "GamepadEvent updates connection, buttons, axes, and just_pressed on frame update"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->gamepad(0).pressed(hierro::GamepadButton::South)
+      && !input->gamepad(0).was_just_pressed(hierro::GamepadButton::South),
+    "gamepad just_pressed clears after one frame"
+  );
+
+  const auto gamepad_patch_one = remote->call(
+    "input/gamepad",
+    hierro::IpcJson {
+      { "index", 0 },
+      { "connected", true },
+      { "buttons", hierro::IpcJson { { "north", true } } },
+    }
+  );
+  const auto gamepad_patch_two = remote->call(
+    "input/gamepad",
+    hierro::IpcJson {
+      { "index", 0 },
+      { "connected", true },
+      { "buttons", hierro::IpcJson { { "east", true } } },
+    }
+  );
+  test::check(
+    gamepad_patch_one && gamepad_patch_two && gamepad_events.current().size() == 2
+      && gamepad_events.current()[1].state.pressed(hierro::GamepadButton::South)
+      && gamepad_events.current()[1].state.pressed(hierro::GamepadButton::North)
+      && gamepad_events.current()[1].state.pressed(hierro::GamepadButton::East),
+    "multiple input/gamepad patches in one frame inherit the latest pending snapshot"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    input->gamepad(0).pressed(hierro::GamepadButton::South)
+      && input->gamepad(0).pressed(hierro::GamepadButton::North)
+      && input->gamepad(0).pressed(hierro::GamepadButton::East)
+      && !input->gamepad(0).was_just_pressed(hierro::GamepadButton::South)
+      && input->gamepad(0).was_just_pressed(hierro::GamepadButton::North)
+      && input->gamepad(0).was_just_pressed(hierro::GamepadButton::East),
+    "same-frame GamepadEvents preserve just_pressed edges"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    !input->gamepad(0).was_just_pressed(hierro::GamepadButton::North)
+      && !input->gamepad(0).was_just_pressed(hierro::GamepadButton::East),
+    "same-frame gamepad just_pressed clears on the following frame"
+  );
+
+  const auto drop_result = remote->call(
+    "input/file_drop",
+    hierro::IpcJson {
+      { "paths", hierro::IpcJson { "one.gltf", "two.wav" } },
+    }
+  );
+  auto& drop_events = world.resource<hierro::Events<hierro::FileDropEvent>>();
+  test::check(
+    drop_result && drop_events.current().size() == 1
+      && drop_events.current().front().paths.size() == 2
+      && drop_events.current().front().paths[0] == "one.gltf"
+      && drop_events.current().front().paths[1] == "two.wav",
+    "input/file_drop sends FileDropEvent paths"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    drop_events.previous().size() == 1 && drop_events.current().empty(),
+    "FileDropEvent injection feeds InputPlugin frame consumption"
+  );
+
+  const std::string clipboard_text = "hello \xE4\xB8\xAD";
+  const auto clipboard_write =
+    remote->call("input/clipboard", hierro::IpcJson { { "text", clipboard_text } });
+  const auto clipboard_read = remote->call("input/clipboard", hierro::IpcJson {});
+  test::check(
+    clipboard_write && (*clipboard_write)["text"].get<std::string>() == clipboard_text
+      && clipboard_read && (*clipboard_read)["text"].get<std::string>() == clipboard_text
+      && world.resource<hierro::Clipboard>().read() == clipboard_text,
+    "input/clipboard reads and writes the Clipboard resource"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_remote_time_state() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>();
+  app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .socket_path = "",
+                                                              .enabled = false });
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  auto* remote = app.world().try_resource<hierro::RemoteServer>();
+  test::check(remote != nullptr, "app/time test has RemoteServer");
+  if (!remote) {
+    return hierro::Ok();
+  }
+  auto* time = &app.world().resource<hierro::Time>();
+  const auto initial = remote->call("app/time");
+  test::check(
+    initial && (*initial)["paused"].is_boolean() && !(*initial)["paused"].get<bool>()
+      && (*initial)["time_scale"].get<double>() == 1.0 && (*initial)["fixed_delta"].is_null()
+      && (*initial)["frame_count"].is_number() && (*initial)["elapsed_seconds"].is_number()
+      && (*initial)["delta_seconds"].is_number(),
+    "app/time returns the complete Time state"
+  );
+  const auto updated = remote->call(
+    "app/time",
+    hierro::IpcJson {
+      { "paused", true },
+      { "time_scale", 0.5 },
+      { "fixed_delta", 0.02 },
+    }
+  );
+  test::check(
+    updated && (*updated)["paused"].get<bool>()
+      && std::abs((*updated)["time_scale"].get<double>() - 0.5) < 1e-6
+      && std::abs((*updated)["fixed_delta"].get<double>() - 0.02) < 1e-6 && time->paused
+      && std::abs(time->time_scale - 0.5f) < 1e-6f && time->fixed_delta.has_value()
+      && std::abs(*time->fixed_delta - 0.02f) < 1e-6f,
+    "app/time updates paused, time_scale, and fixed_delta"
+  );
+  const auto reset =
+    remote->call("app/time", hierro::IpcJson { { "fixed_delta", hierro::IpcJson(nullptr) } });
+  test::check(
+    reset && (*reset)["paused"].get<bool>()
+      && std::abs((*reset)["time_scale"].get<double>() - 0.5) < 1e-6
+      && (*reset)["fixed_delta"].is_null() && !time->fixed_delta.has_value() && time->paused,
+    "app/time null fixed_delta resets to free-running time"
+  );
+  const auto invalid_scale = remote->call("app/time", hierro::IpcJson { { "time_scale", -1.0 } });
+  const auto invalid_delta = remote->call("app/time", hierro::IpcJson { { "fixed_delta", 0.0 } });
+  test::check(
+    !invalid_scale && invalid_scale.error().code == hierro::Code::InvalidArgument && !invalid_delta
+      && invalid_delta.error().code == hierro::Code::InvalidArgument
+      && std::abs(time->time_scale - 0.5f) < 1e-6f && !time->fixed_delta.has_value(),
+    "app/time rejects invalid values without mutating Time"
+  );
+  const auto fixed_run = remote->call(
+    "app/time",
+    hierro::IpcJson {
+      { "paused", false },
+      { "time_scale", 1.0 },
+      { "fixed_delta", 0.02 },
+    }
+  );
+  const double elapsed_before = time->elapsed_seconds;
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    fixed_run && std::abs((time->elapsed_seconds - elapsed_before) - 0.02) < 1e-4,
+    "TimePlugin honors runtime Time::fixed_delta updates"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_remote_time_step_async() {
+  const auto path = "/tmp/hierro-remote-step-" + std::to_string(::getpid()) + ".sock";
+  std::error_code error;
+  std::filesystem::remove(path, error);
+  {
+    std::atomic<bool> slow_frames { false };
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>();
+    app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .socket_path = path,
+                                                                .enabled = true });
+    app.add_system(hierro::Stage::Update, [&slow_frames](hierro::World&) -> hierro::Status {
+      if (slow_frames.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      return hierro::Ok();
+    });
+    HIERRO_RETURN_IF_ERROR(app.finish());
+    auto* time = &app.world().resource<hierro::Time>();
+    time->paused = true;
+    time->time_scale = 1.f;
+    time->fixed_delta = 0.05f;
+    const double baseline_elapsed = time->elapsed_seconds;
+
+    const auto call_with_frames =
+      [&](const hierro::IpcJson& params) -> hierro::StatusOr<hierro::IpcJson> {
+      std::optional<hierro::StatusOr<hierro::IpcJson>> reply;
+      std::atomic<bool> done { false };
+      std::mutex mutex;
+      std::thread client_thread([&] {
+        auto client = hierro::IpcClient::connect(path);
+        hierro::StatusOr<hierro::IpcJson> result = client
+          ? client->call("app/step", params)
+          : hierro::StatusOr<hierro::IpcJson>(std::unexpected(client.error()));
+        {
+          std::lock_guard lock(mutex);
+          reply = std::move(result);
+        }
+        done.store(true);
+      });
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      bool frame_error = false;
+      hierro::Error error_value {};
+      while (!done.load() && std::chrono::steady_clock::now() < deadline) {
+        auto status = app.schedule().run_frame(app.world());
+        if (!status) {
+          frame_error = true;
+          error_value = status.error();
+          break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      client_thread.join();
+      if (frame_error) {
+        return std::unexpected(error_value);
+      }
+      if (!reply) {
+        return hierro::DeadlineExceeded("app/step test timed out waiting for reply");
+      }
+      return std::move(*reply);
+    };
+
+    const auto invalid_frames = call_with_frames(hierro::IpcJson { { "frames", 0 } });
+    test::check(
+      !invalid_frames && invalid_frames.error().message.find("frames") != std::string::npos,
+      "app/step async handler rejects zero frames"
+    );
+    const auto invalid_dt = call_with_frames(hierro::IpcJson { { "frames", 1 }, { "dt", 0.0 } });
+    test::check(
+      !invalid_dt && invalid_dt.error().message.find("dt") != std::string::npos,
+      "app/step async handler rejects non-positive dt"
+    );
+
+    const auto reply = call_with_frames(hierro::IpcJson { { "frames", 5 }, { "dt", 0.016 } });
+    const bool reply_ok = reply && reply->is_object();
+    test::check(
+      reply_ok && (*reply)["ok"].get<bool>() && (*reply)["frames"].get<double>() == 5.0
+        && (*reply)["frame_count"].is_number(),
+      "app/step replies with ok, frames, and frame_count"
+    );
+    const double expected_elapsed = baseline_elapsed + 5.0 * 0.016;
+    test::check(
+      reply_ok && std::abs((*reply)["elapsed_seconds"].get<double>() - expected_elapsed) < 1e-4,
+      "app/step advances exact time for N frames with temporary dt"
+    );
+    test::check(
+      time->paused && time->fixed_delta.has_value() && std::abs(*time->fixed_delta - 0.05f) < 1e-6f
+        && std::abs(time->elapsed_seconds - expected_elapsed) < 1e-4,
+      "app/step restores fixed_delta and leaves Time paused after completion"
+    );
+
+    slow_frames.store(true);
+    time->paused = true;
+    time->fixed_delta = 0.05f;
+    std::optional<hierro::StatusOr<hierro::IpcJson>> first_reply;
+    std::optional<hierro::StatusOr<hierro::IpcJson>> second_reply;
+    std::atomic<bool> first_done { false };
+    std::atomic<bool> second_done { false };
+    std::mutex first_mutex;
+    std::mutex second_mutex;
+    std::thread first_client([&] {
+      auto client = hierro::IpcClient::connect(path);
+      client->set_timeout(10000);
+      auto result = client->call("app/step", hierro::IpcJson { { "frames", 30 }, { "dt", 0.01 } });
+      {
+        std::lock_guard lock(first_mutex);
+        first_reply = std::move(result);
+      }
+      first_done.store(true);
+    });
+    std::thread second_client([&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      auto client = hierro::IpcClient::connect(path);
+      client->set_timeout(10000);
+      auto result = client->call("app/step", hierro::IpcJson { { "frames", 1 }, { "dt", 0.01 } });
+      {
+        std::lock_guard lock(second_mutex);
+        second_reply = std::move(result);
+      }
+      second_done.store(true);
+    });
+    const auto concurrent_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!(first_done.load() && second_done.load())
+           && std::chrono::steady_clock::now() < concurrent_deadline) {
+      if (auto status = app.schedule().run_frame(app.world()); !status) {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    first_client.join();
+    second_client.join();
+    slow_frames.store(false);
+    test::check(
+      first_reply && first_reply->has_value() && (**first_reply)["ok"].get<bool>()
+        && (**first_reply)["frames"].get<double>() == 30.0,
+      "app/step completes while a concurrent request is rejected"
+    );
+    test::check(
+      second_reply && !second_reply->has_value()
+        && second_reply->error().code == hierro::Code::FailedPrecondition
+        && second_reply->error().message.find("already in progress") != std::string::npos,
+      "app/step rejects a concurrent request with FailedPrecondition"
+    );
+    HIERRO_RETURN_IF_ERROR(app.shutdown());
+  }
+  test::check(!std::filesystem::exists(path), "app/step test shutdown removes the socket file");
+  std::filesystem::remove(path, error);
+  return hierro::Ok();
+}
+
 hierro::Status run_remote_plugin_end_to_end() {
   const auto path = "/tmp/hierro-remote-test-" + std::to_string(::getpid()) + ".sock";
   std::error_code error;
@@ -541,6 +1075,9 @@ hierro::Status run_remote_plugin_end_to_end() {
 int suite_remote() {
   HIERRO_EXIT_IF_ERROR(run_remote_registry_memory());
   HIERRO_EXIT_IF_ERROR(run_remote_core_methods_memory());
+  HIERRO_EXIT_IF_ERROR(run_remote_input_injection());
+  HIERRO_EXIT_IF_ERROR(run_remote_time_state());
+  HIERRO_EXIT_IF_ERROR(run_remote_time_step_async());
   HIERRO_EXIT_IF_ERROR(run_remote_plugin_end_to_end());
   return 0;
 }

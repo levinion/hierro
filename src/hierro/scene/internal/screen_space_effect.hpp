@@ -29,7 +29,7 @@ inline entt::entity find_primary_camera_entity(World& world) {
   int32_t primary_order = 0;
   for (const auto entity : world.registry().view<const Camera>()) {
     const auto& camera = world.registry().get<Camera>(entity);
-    if (!camera.active || camera.target.kind != CameraTargetKind::PrimaryWindow) {
+    if (!camera.active || camera.target.kind != CameraTargetKind::PrimarySurface) {
       continue;
     }
     if (primary == entt::null || camera.order < primary_order) {

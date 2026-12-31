@@ -34,10 +34,11 @@ IpcJson ok_response(const IpcJson& id, const IpcJson& result) {
   };
 }
 
-IpcJson error_response(const IpcJson& id, std::string_view message) {
+IpcJson error_response(const IpcJson& id, Code code, std::string_view message) {
   return IpcJson {
     { "id", id },
     { "ok", false },
+    { "code", std::string(to_string(code)) },
     { "error", std::string(message) },
   };
 }
@@ -324,6 +325,7 @@ void IpcServer::queue_response(
 void IpcServer::queue_error(
   uint64_t client_id,
   uint64_t request_id,
+  Code code,
   std::string message
 ) {
   std::scoped_lock lock(this->mutex_->value);
@@ -332,7 +334,7 @@ void IpcServer::queue_error(
       continue;
     }
     auto line = ipc_detail::stringify_generic_json(
-      error_response(IpcJson(request_id), message)
+      error_response(IpcJson(request_id), code, message)
     );
     if (!line.empty()) {
       this->queue_line(client, std::move(line));
@@ -346,7 +348,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
   if (!ipc_detail::parse_generic_json(line, request) || !request.is_object()) {
     const IpcJson id(uint64_t { 0 });
     auto response = ipc_detail::stringify_generic_json(
-      error_response(id, "invalid JSON request")
+      error_response(id, Code::InvalidArgument, "invalid JSON request")
     );
     if (!response.empty()) {
       this->queue_line(client, std::move(response));
@@ -358,7 +360,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
   const auto* method = ipc_detail::object_member(request, "method");
   if (!method || !method->is_string()) {
     auto response = ipc_detail::stringify_generic_json(
-      error_response(IpcJson(id), "missing method")
+      error_response(IpcJson(id), Code::InvalidArgument, "missing method")
     );
     if (!response.empty()) {
       this->queue_line(client, std::move(response));
@@ -373,7 +375,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
   auto it = this->methods_.find(method_name);
   if (it == this->methods_.end()) {
     auto response = ipc_detail::stringify_generic_json(
-      error_response(IpcJson(id), "unknown method: " + method_name)
+      error_response(IpcJson(id), Code::NotFound, "unknown method: " + method_name)
     );
     if (!response.empty()) {
       this->queue_line(client, std::move(response));
@@ -389,7 +391,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
     if (result) {
       this->queue_response(client.id, id, *result);
     } else {
-      this->queue_error(client.id, id, result.error().message);
+      this->queue_error(client.id, id, result.error().code, result.error().message);
     }
     return;
   }
@@ -405,7 +407,7 @@ void IpcServer::dispatch_line(Client& client, std::string_view line) {
 
   this->active_client_id_ = 0;
   auto response = ipc_detail::stringify_generic_json(
-    error_response(IpcJson(id), "method has no handler")
+    error_response(IpcJson(id), Code::Internal, "method has no handler")
   );
   if (!response.empty()) {
     this->queue_line(client, std::move(response));
@@ -453,7 +455,7 @@ void IpcServer::read_client(Client& client) {
     if (newline == std::string::npos) {
       if (client.input.size() > ipc_detail::max_line_size) {
         auto response = ipc_detail::stringify_generic_json(
-          error_response(IpcJson(uint64_t { 0 }), "request line too large")
+          error_response(IpcJson(uint64_t { 0 }), Code::ResourceExhausted, "request line too large")
         );
         if (!response.empty() && !this->queue_line(client, std::move(response))) {
           return;
@@ -468,7 +470,7 @@ void IpcServer::read_client(Client& client) {
     client.input.erase(0, newline + 1);
     if (line.size() > ipc_detail::max_line_size) {
       auto response = ipc_detail::stringify_generic_json(
-        error_response(IpcJson(uint64_t { 0 }), "request line too large")
+        error_response(IpcJson(uint64_t { 0 }), Code::ResourceExhausted, "request line too large")
       );
       if (!response.empty() && !this->queue_line(client, std::move(response))) {
         return;
@@ -595,10 +597,15 @@ void IpcReplyFn::operator()(const IpcJson& result) const {
 }
 
 void IpcReplyFn::error(std::string message) const {
+  this->error(Code::Internal, std::move(message));
+}
+
+void IpcReplyFn::error(Code code, std::string message) const {
   if (this->server_) {
     this->server_->queue_error(
       this->client_id_,
       this->request_id_,
+      code,
       std::move(message)
     );
   }

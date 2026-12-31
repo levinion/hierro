@@ -13,8 +13,6 @@
 
 namespace hierro {
 
-class WindowPlugin;
-
 RenderPlugin::RenderPlugin(RenderConfig config) : config_(std::move(config)) {}
 
 std::string_view RenderPlugin::name() const {
@@ -22,10 +20,11 @@ std::string_view RenderPlugin::name() const {
 }
 
 std::vector<PluginId> RenderPlugin::after_plugins() const {
-  return { plugin_id<AssetPlugin>(), plugin_id<WindowPlugin>() };
+  return { plugin_id<AssetPlugin>() };
 }
 
 hierro::Status RenderPlugin::build(App& app) {
+  app.add_event<SurfaceResized>();
   app.world().ensure_resource<RenderOutputs>();
   app.configure_set<render_startup_sets::Prepare>(Stage::Startup);
   app.configure_set<render_startup_sets::MainRenderer>(Stage::Startup)
@@ -42,16 +41,26 @@ hierro::Status RenderPlugin::build(App& app) {
   auto* existing = app.world().try_resource<RenderDevice>();
   if (!existing || !existing->renderer) {
     std::unique_ptr<Renderer> renderer;
-    auto* provider = app.world().try_resource<std::shared_ptr<SurfaceProvider>>();
-    if (provider && *provider) {
-      HIERRO_ASSIGN_OR_RETURN(renderer, Renderer::init(*provider));
+    std::shared_ptr<SurfaceProvider> surface_provider;
+    if (
+      auto* provider = app.world().try_resource<std::shared_ptr<SurfaceProvider>>();
+      provider && *provider
+    ) {
+      surface_provider = *provider;
+    }
+    if (surface_provider && !surface_provider->is_headless()) {
+      HIERRO_ASSIGN_OR_RETURN(renderer, Renderer::init(surface_provider));
     } else {
+      if (!surface_provider) {
+        surface_provider = std::make_shared<HeadlessSurfaceProvider>(
+          Extent2D { this->config_.width, this->config_.height },
+          this->config_.headless_content_scale
+        );
+        app.insert_resource<std::shared_ptr<SurfaceProvider>>(surface_provider);
+      }
       HIERRO_ASSIGN_OR_RETURN(
         renderer,
-        Renderer::init_headless(
-          Extent2D { this->config_.width, this->config_.height },
-          this->config_.headless_format
-        )
+        Renderer::init_headless(surface_provider->extent(), this->config_.headless_format)
       );
     }
     app.insert_resource<RenderDevice>(RenderDevice { std::move(renderer) });

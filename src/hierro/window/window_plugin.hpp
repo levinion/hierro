@@ -11,6 +11,7 @@ public:
   explicit WindowPlugin(WindowConfig config = {});
 
   std::string_view name() const override;
+  std::vector<PluginId> before_plugins() const override;
   hierro::Status build(App& app) override;
 
 private:

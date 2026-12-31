@@ -1,5 +1,7 @@
 #include "scene_test_support.hpp"
 #include "default_plugins_test_support.hpp"
+#include "hierro/core/surface_provider.hpp"
+#include "hierro/core/events.hpp"
 using hierro::test_support::DefaultPluginsOptions;
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
@@ -2595,12 +2597,50 @@ hierro::Status run_default_plugins_builder_headless() {
       && render->get_renderer().get_extent().height == 128,
     "DefaultPlugins::headless configures the headless render extent"
   );
+  auto* provider_resource =
+    app.world().try_resource<std::shared_ptr<hierro::SurfaceProvider>>();
+  test::check(
+    provider_resource && *provider_resource && (*provider_resource)->is_headless()
+      && (*provider_resource)->extent().width == 128
+      && (*provider_resource)->extent().height == 128,
+    "headless RenderPlugin registers a HeadlessSurfaceProvider automatically"
+  );
   HIERRO_RETURN_IF_ERROR(app.update());
   HIERRO_RETURN_IF_ERROR(app.update());
   test::check(
     render != nullptr && render->get_renderer().get_extent().width == 128,
     "DefaultPlugins::headless renders without opening a window"
   );
+#if defined(HIERRO_HAS_IPC)
+  if (auto* resize_remote = app.world().try_resource<hierro::RemoteServer>();
+      resize_remote && render && provider_resource && *provider_resource) {
+    const auto resized = resize_remote->call(
+      "render/resize",
+      hierro::IpcJson { { "width", 64 }, { "height", 48 } }
+    );
+    auto* headless_provider =
+      dynamic_cast<hierro::HeadlessSurfaceProvider*>(provider_resource->get());
+    const auto* resize_events = app.world().try_resource<hierro::Events<hierro::SurfaceResized>>();
+    test::check(
+      resized && (*resized)["ok"].get<bool>() && render->get_renderer().get_extent().width == 64
+        && render->get_renderer().get_extent().height == 48 && headless_provider != nullptr
+        && headless_provider->extent().width == 64 && headless_provider->extent().height == 48
+        && headless_provider->consume_resized() && resize_events
+        && resize_events->current().size() == 1
+        && resize_events->current().front().width == 64
+        && resize_events->current().front().height == 48,
+      "render/resize updates the renderer and surface provider and emits SurfaceResized"
+    );
+    const auto bad_resize = resize_remote->call(
+      "render/resize",
+      hierro::IpcJson { { "width", 0 }, { "height", 48 } }
+    );
+    test::check(
+      !bad_resize && bad_resize.error().code == hierro::Code::InvalidArgument,
+      "render/resize rejects zero extents"
+    );
+  }
+#endif
 #if defined(HIERRO_HAS_IPC)
   {
     hierro::App windowless_app;

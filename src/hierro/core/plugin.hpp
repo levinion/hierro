@@ -39,6 +39,11 @@ public:
     return {};
   }
 
+  // Soft ordering: build before the target only when it is registered.
+  virtual std::vector<PluginId> before_plugins() const {
+    return {};
+  }
+
   // A plugin group expands into child plugins during finish().
   virtual bool is_group() const {
     return false;

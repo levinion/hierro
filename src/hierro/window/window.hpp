@@ -19,11 +19,6 @@ struct WindowConfig {
   std::string title = "Hierro";
 };
 
-struct WindowResized {
-  uint32_t width = 0;
-  uint32_t height = 0;
-};
-
 class WindowImpl;
 
 class Window {

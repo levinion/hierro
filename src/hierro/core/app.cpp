@@ -89,6 +89,12 @@ namespace {
           graph.add_edge(found->second, i);
         }
       }
+      for (const auto dependency : plugin.before_plugins()) {
+        const auto found = index_by_id.find(dependency);
+        if (found != index_by_id.end()) {
+          graph.add_edge(i, found->second);
+        }
+      }
     }
 
     // Stable Kahn ordering: registration index breaks ties.

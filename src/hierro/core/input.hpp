@@ -174,6 +174,11 @@ struct GamepadState {
   float axis(GamepadAxis axis, float deadzone = 0.12f) const;
 };
 
+struct GamepadEvent {
+  uint32_t index = 0;
+  GamepadState state {};
+};
+
 // Encodes a valid Unicode scalar value as UTF-8. Invalid scalar values are
 // replaced with U+FFFD so callers never receive malformed text.
 std::string encode_utf8(uint32_t codepoint);
@@ -220,6 +225,7 @@ public:
   void apply(const MouseMotionEvent& event);
   void apply(const MouseScrollEvent& event);
   void apply(const TextInputEvent& event);
+  void apply(const GamepadEvent& event);
 
 private:
   std::unordered_set<Key> pressed_keys_;

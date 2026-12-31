@@ -25,6 +25,7 @@ struct RenderConfig {
   // When true, the host drives frames itself (external targets/interop) and
   // RenderPlugin does not register the automatic Stage::Render submit system.
   bool external_frame_driver = false;
+  float headless_content_scale = 1.f;
 };
 
 class RenderPlugin final: public Plugin {

@@ -3,11 +3,11 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/events.hpp"
 #include "hierro/core/log.hpp"
+#include "hierro/core/time.hpp"
+#include "hierro/ipc/input_remote.hpp"
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,6 +17,30 @@
 
 namespace hierro {
 namespace {
+
+struct StepState {
+  bool active = false;
+  uint32_t frames_remaining = 0;
+  uint32_t total_frames = 0;
+  uint64_t last_counted_frame = 0;
+  std::optional<float> saved_fixed_delta;
+  IpcReplyFn reply;
+};
+
+IpcJson time_json(const Time& time) {
+  IpcJson result;
+  result["paused"] = time.paused;
+  result["time_scale"] = double(time.time_scale);
+  if (time.fixed_delta) {
+    result["fixed_delta"] = double(*time.fixed_delta);
+  } else {
+    result["fixed_delta"] = IpcJson(nullptr);
+  }
+  result["frame_count"] = IpcJson(static_cast<uint64_t>(time.frame_count));
+  result["elapsed_seconds"] = time.elapsed_seconds;
+  result["delta_seconds"] = double(time.delta_seconds);
+  return result;
+}
 
 StatusOr<uint32_t> required_entity_id(const IpcJson& params) {
   const auto* value = ipc_json::member(params, "entity");
@@ -28,38 +52,6 @@ StatusOr<uint32_t> required_entity_id(const IpcJson& params) {
     return InvalidArgument("'entity' parameter must be an unsigned 32-bit integer");
   }
   return *id;
-}
-
-StatusOr<std::string> required_string(const IpcJson& params, std::string_view key) {
-  const auto* value = ipc_json::member(params, key);
-  if (!value || !value->is_string()) {
-    return InvalidArgument("missing string parameter '" + std::string(key) + "'");
-  }
-  return value->get<std::string>();
-}
-
-StatusOr<std::vector<std::string>>
-read_string_list(const IpcJson& params, std::string_view key, bool required = false) {
-  const auto* value = ipc_json::member(params, key);
-  if (!value) {
-    if (required) {
-      return InvalidArgument("missing '" + std::string(key) + "' parameter");
-    }
-    return std::vector<std::string> {};
-  }
-  const auto* array = value->get_if<IpcJson::array_t>();
-  if (!array) {
-    return InvalidArgument("'" + std::string(key) + "' must be an array of strings");
-  }
-  std::vector<std::string> names;
-  names.reserve(array->size());
-  for (const auto& item : *array) {
-    if (!item.is_string()) {
-      return InvalidArgument("'" + std::string(key) + "' must contain only strings");
-    }
-    names.push_back(item.get<std::string>());
-  }
-  return names;
 }
 
 struct ComponentRef {
@@ -130,9 +122,9 @@ StatusOr<IpcJson> world_list(RemoteServer& server, World& world, const IpcJson& 
 
 StatusOr<IpcJson> world_query(RemoteServer& server, World& world, const IpcJson& params) {
   const auto& registry = server.registry();
-  HIERRO_ASSIGN_OR_RETURN(auto with_names, read_string_list(params, "with"));
-  HIERRO_ASSIGN_OR_RETURN(auto without_names, read_string_list(params, "without"));
-  HIERRO_ASSIGN_OR_RETURN(auto component_names, read_string_list(params, "components"));
+  HIERRO_ASSIGN_OR_RETURN(auto with_names, ipc_json::string_list(params, "with", false));
+  HIERRO_ASSIGN_OR_RETURN(auto without_names, ipc_json::string_list(params, "without", false));
+  HIERRO_ASSIGN_OR_RETURN(auto component_names, ipc_json::string_list(params, "components", false));
   HIERRO_ASSIGN_OR_RETURN(auto with_refs, resolve_components(registry, with_names));
   HIERRO_ASSIGN_OR_RETURN(auto without_refs, resolve_components(registry, without_names));
   if (component_names.empty()) {
@@ -189,7 +181,7 @@ StatusOr<IpcJson> world_get(RemoteServer& server, World& world, const IpcJson& p
     return NotFound("entity is not alive");
   }
   const auto& registry = server.registry();
-  HIERRO_ASSIGN_OR_RETURN(auto component_names, read_string_list(params, "components"));
+  HIERRO_ASSIGN_OR_RETURN(auto component_names, ipc_json::string_list(params, "components", false));
   if (component_names.empty()) {
     component_names = registry.component_names();
   }
@@ -207,7 +199,7 @@ StatusOr<IpcJson> world_insert(RemoteServer& server, World& world, const IpcJson
   if (!world.valid(entity)) {
     return NotFound("entity is not alive");
   }
-  HIERRO_ASSIGN_OR_RETURN(const auto component, required_string(params, "component"));
+  HIERRO_ASSIGN_OR_RETURN(const auto component, ipc_json::required_string(params, "component"));
   const auto* value = ipc_json::member(params, "value");
   if (!value) {
     return InvalidArgument("missing 'value' parameter");
@@ -229,7 +221,7 @@ StatusOr<IpcJson> world_remove(RemoteServer& server, World& world, const IpcJson
   if (!world.valid(entity)) {
     return NotFound("entity is not alive");
   }
-  HIERRO_ASSIGN_OR_RETURN(const auto component, required_string(params, "component"));
+  HIERRO_ASSIGN_OR_RETURN(const auto component, ipc_json::required_string(params, "component"));
   const auto* ops = server.registry().find_component(component);
   if (!ops) {
     return InvalidArgument("unknown component: " + component);
@@ -283,7 +275,7 @@ StatusOr<IpcJson> world_despawn(World& world, const IpcJson& params) {
 
 StatusOr<IpcJson>
 world_resource_get(RemoteServer& server, const World& world, const IpcJson& params) {
-  HIERRO_ASSIGN_OR_RETURN(const auto resource, required_string(params, "resource"));
+  HIERRO_ASSIGN_OR_RETURN(const auto resource, ipc_json::required_string(params, "resource"));
   const auto* ops = server.registry().find_resource(resource);
   if (!ops) {
     return InvalidArgument("unknown resource: " + resource);
@@ -300,7 +292,7 @@ world_resource_get(RemoteServer& server, const World& world, const IpcJson& para
 
 hierro::StatusOr<IpcJson>
 world_resource_set(RemoteServer& server, World& world, const IpcJson& params) {
-  HIERRO_ASSIGN_OR_RETURN(const auto resource, required_string(params, "resource"));
+  HIERRO_ASSIGN_OR_RETURN(const auto resource, ipc_json::required_string(params, "resource"));
   const auto* value = ipc_json::member(params, "value");
   if (!value) {
     return InvalidArgument("missing 'value' parameter");
@@ -331,6 +323,87 @@ void register_core_methods(RemoteServer& server) {
       IpcJson result;
       result["ok"] = true;
       return result;
+    }
+  );
+  server.register_method(
+    "app/time",
+    [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
+      auto* time = world.try_resource<Time>();
+      if (!time) {
+        return FailedPrecondition("app/time requires TimePlugin");
+      }
+      bool paused = time->paused;
+      float time_scale = time->time_scale;
+      std::optional<float> fixed_delta = time->fixed_delta;
+      HIERRO_ASSIGN_OR_RETURN(const auto paused_value, ipc_json::optional_bool(params, "paused"));
+      if (paused_value) {
+        paused = *paused_value;
+      }
+      HIERRO_ASSIGN_OR_RETURN(
+        const auto scale_value,
+        ipc_json::optional_float(params, "time_scale")
+      );
+      if (scale_value) {
+        if (*scale_value < 0.f) {
+          return InvalidArgument("app/time 'time_scale' must be a non-negative number");
+        }
+        time_scale = *scale_value;
+      }
+      if (ipc_json::member(params, "fixed_delta")) {
+        HIERRO_ASSIGN_OR_RETURN(
+          const auto delta_value,
+          ipc_json::optional_positive_float(params, "fixed_delta", true)
+        );
+        fixed_delta = delta_value;
+      }
+      time->paused = paused;
+      time->time_scale = time_scale;
+      time->fixed_delta = fixed_delta;
+      return time_json(*time);
+    }
+  );
+  server.register_async_method(
+    "app/step",
+    [](World& world, const IpcJson& params, IpcReplyFn reply) {
+      auto& state = world.ensure_resource<StepState>();
+      if (state.active) {
+        reply.error(Code::FailedPrecondition, "app/step is already in progress");
+        return;
+      }
+      uint32_t frames = 1;
+      if (const auto* value = ipc_json::member(params, "frames"); value) {
+        const auto parsed = ipc_json::uint32(*value);
+        if (!parsed) {
+          reply.error(Code::InvalidArgument, "app/step 'frames' must be a positive integer");
+          return;
+        }
+        frames = *parsed;
+      }
+      if (frames < 1) {
+        reply.error(Code::InvalidArgument, "app/step 'frames' must be at least 1");
+        return;
+      }
+      auto dt_value = ipc_json::optional_positive_float(params, "dt", true);
+      if (!dt_value) {
+        reply.error(dt_value.error().code, dt_value.error().message);
+        return;
+      }
+      std::optional<float> dt_override = *dt_value;
+      auto* time = world.try_resource<Time>();
+      if (!time) {
+        reply.error(Code::FailedPrecondition, "app/step requires TimePlugin");
+        return;
+      }
+      state.active = true;
+      state.frames_remaining = frames;
+      state.total_frames = frames;
+      state.last_counted_frame = time->frame_count;
+      state.saved_fixed_delta = time->fixed_delta;
+      state.reply = std::move(reply);
+      time->paused = false;
+      if (dt_override) {
+        time->fixed_delta = *dt_override;
+      }
     }
   );
   server.register_method(
@@ -390,7 +463,7 @@ void register_core_methods(RemoteServer& server) {
   server.register_method(
     "world/subscribe",
     [&server](World&, const IpcJson& params) -> StatusOr<IpcJson> {
-      HIERRO_ASSIGN_OR_RETURN(auto events, read_string_list(params, "events", true));
+      HIERRO_ASSIGN_OR_RETURN(auto events, ipc_json::string_list(params, "events", true));
       server.ipc().subscribe(server.ipc().current_client_id(), events);
       IpcJson result;
       result["subscribed"] = ipc_json::string_array(events);
@@ -421,6 +494,45 @@ hierro::Status RemotePlugin::build(App& app) {
   auto& server = app.world().ensure_resource<RemoteServer>(&app.world());
   server.bind_world(app.world());
   register_core_methods(server);
+  register_input_remote_methods(server, app);
+  app.add_system(Stage::Last, [](World& world) -> hierro::Status {
+    auto* state = world.try_resource<StepState>();
+    if (!state || !state->active) {
+      return hierro::Ok();
+    }
+    auto* time = world.try_resource<Time>();
+    if (!time) {
+      state->active = false;
+      auto reply = std::move(state->reply);
+      state->reply = IpcReplyFn {};
+      state->saved_fixed_delta.reset();
+      reply.error(Code::FailedPrecondition, "app/step requires TimePlugin");
+      return hierro::Ok();
+    }
+    if (time->frame_count <= state->last_counted_frame) {
+      return hierro::Ok();
+    }
+    state->last_counted_frame = time->frame_count;
+    if (state->frames_remaining > 0) {
+      --state->frames_remaining;
+    }
+    if (state->frames_remaining > 0) {
+      return hierro::Ok();
+    }
+    time->fixed_delta = state->saved_fixed_delta;
+    time->paused = true;
+    IpcJson result;
+    result["ok"] = true;
+    result["frames"] = IpcJson(state->total_frames);
+    result["frame_count"] = IpcJson(static_cast<uint64_t>(time->frame_count));
+    result["elapsed_seconds"] = time->elapsed_seconds;
+    state->active = false;
+    state->saved_fixed_delta.reset();
+    auto reply = std::move(state->reply);
+    state->reply = IpcReplyFn {};
+    reply(result);
+    return hierro::Ok();
+  });
   app.add_system(Stage::First, [](World& world) -> hierro::Status {
     if (auto* remote = world.try_resource<RemoteServer>()) {
       remote->ipc().poll_once(0);

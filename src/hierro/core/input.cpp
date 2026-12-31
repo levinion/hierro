@@ -163,9 +163,35 @@ void Input::apply(const TextInputEvent& event) {
   this->text_inputs_.push_back(event.codepoint);
 }
 
+void Input::apply(const GamepadEvent& event) {
+  if (event.index >= kMaxGamepads) {
+    return;
+  }
+  GamepadState next = event.state;
+  auto& current = this->gamepads_[event.index];
+  for (size_t button = 0; button < next.buttons.size(); ++button) {
+    const bool pressed = next.buttons[button];
+    const bool was_pressed = current.buttons[button];
+    const bool was_just_pressed = current.just_pressed[button] && was_pressed;
+    next.just_pressed[button] = pressed && (!was_pressed || was_just_pressed);
+  }
+  current = std::move(next);
+}
+
 std::string_view InputPlugin::name() const {
   return "input";
 }
+
+namespace {
+  template<typename Event>
+  void drain_input_events(World& world, Input& input) {
+    auto& events = world.resource<Events<Event>>();
+    for (const auto& event : events.current()) {
+      input.apply(event);
+    }
+    events.update();
+  }
+} // namespace
 
 hierro::Status InputPlugin::build(App& app) {
   auto& world = app.world();
@@ -176,37 +202,20 @@ hierro::Status InputPlugin::build(App& app) {
   world.ensure_resource<Events<MouseMotionEvent>>();
   world.ensure_resource<Events<MouseScrollEvent>>();
   world.ensure_resource<Events<TextInputEvent>>();
+  world.ensure_resource<Events<GamepadEvent>>();
   world.ensure_resource<Events<FileDropEvent>>();
   world.ensure_resource<Clipboard>();
 
   app.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
     auto& input = world.resource<Input>();
     input.begin_frame();
-    auto& keys = world.resource<Events<KeyEvent>>();
-    for (const auto& event : keys.current()) {
-      input.apply(event);
-    }
-    keys.update();
-    auto& buttons = world.resource<Events<MouseButtonEvent>>();
-    for (const auto& event : buttons.current()) {
-      input.apply(event);
-    }
-    buttons.update();
-    auto& motions = world.resource<Events<MouseMotionEvent>>();
-    for (const auto& event : motions.current()) {
-      input.apply(event);
-    }
-    motions.update();
-    auto& scrolls = world.resource<Events<MouseScrollEvent>>();
-    for (const auto& event : scrolls.current()) {
-      input.apply(event);
-    }
-    scrolls.update();
-    auto& text_inputs = world.resource<Events<TextInputEvent>>();
-    for (const auto& event : text_inputs.current()) {
-      input.apply(event);
-    }
-    text_inputs.update();
+    drain_input_events<KeyEvent>(world, input);
+    drain_input_events<MouseButtonEvent>(world, input);
+    drain_input_events<MouseMotionEvent>(world, input);
+    drain_input_events<MouseScrollEvent>(world, input);
+    drain_input_events<TextInputEvent>(world, input);
+    drain_input_events<GamepadEvent>(world, input);
+    world.resource<Events<FileDropEvent>>().update();
     return hierro::Ok();
   });
   return hierro::Ok();
