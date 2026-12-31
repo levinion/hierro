@@ -154,18 +154,17 @@ PluginGroupBuilder DefaultPlugins::build() const {
 #ifdef HIERRO_AUDIO
     builder.disable<AudioPlugin>();
 #endif
-  }
-
-  if (const char* frame_env = std::getenv("HIERRO_HEADLESS_FRAMES");
-      frame_env && *frame_env != '\0') {
-    if (const auto frames = parse_positive_u32(frame_env); frames) {
-      builder.add<HeadlessFrameLimitPlugin>(*frames);
-    } else {
-      log::warn(
-        "app",
-        "Ignoring invalid HIERRO_HEADLESS_FRAMES '{}'; expected a positive integer",
-        frame_env
-      );
+    if (const char* frame_env = std::getenv("HIERRO_HEADLESS_FRAMES");
+        frame_env && *frame_env != '\0') {
+      if (const auto frames = parse_positive_u32(frame_env); frames) {
+        builder.add<HeadlessFrameLimitPlugin>(*frames);
+      } else {
+        log::warn(
+          "app",
+          "Ignoring invalid HIERRO_HEADLESS_FRAMES '{}'; expected a positive integer",
+          frame_env
+        );
+      }
     }
   }
   return builder;

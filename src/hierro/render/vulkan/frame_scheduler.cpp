@@ -1101,7 +1101,6 @@ hierro::Status FrameScheduler::render_once(RenderGraph& graph) {
   );
   wait_ms += elapsed_ms(fence_wait_start);
   if (this->gpu_timings_supported()) {
-    this->collect_gpu_timings(this->frame_index_);
     this->submitted_frame_[this->frame_index_] = false;
   }
   this->update_cpu_timings(wait_ms, record_ms, submit_ms, 0.f);
