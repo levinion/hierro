@@ -4,6 +4,7 @@
 #include "hierro/render/context.hpp"
 #include "hierro/render/pass.hpp"
 #include "hierro/render/render_plugin.hpp"
+#include "hierro/scene/color_chain.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
@@ -136,9 +137,7 @@ void draw_post_process_debug_panel(World& world, DebugUi& ui) {
 
 hierro::Status sync_post_process_passes(
   World& world,
-  const std::vector<PassId>& bloom_passes,
-  PassId prefilter_pass,
-  PassId tonemap_pass
+  const std::vector<PassId>& bloom_passes
 ) {
   auto* render = world.try_resource<RenderDevice>();
   if (!render) {
@@ -150,15 +149,6 @@ hierro::Status sync_post_process_passes(
   for (const auto id : bloom_passes) {
     if (auto* pass = graph.pass(id); pass) {
       pass->set_enabled(bloom_enabled);
-    }
-  }
-  const auto& targets = world.ensure_resource<SceneTargets>();
-  if (targets.hdr_color != ImageId{}) {
-    if (auto* pass = graph.pass(prefilter_pass); pass) {
-      pass->set_dynamic_read(targets.hdr_color);
-    }
-    if (auto* pass = graph.pass(tonemap_pass); pass) {
-      pass->set_dynamic_read(targets.hdr_color);
     }
   }
   return hierro::Ok();
@@ -178,7 +168,7 @@ hierro::Status execute_bloom_pass(
   }
   ImageId source_id = src;
   if (scene_input) {
-    source_id = world.ensure_resource<SceneTargets>().hdr_color;
+    source_id = world.ensure_resource<SceneColorChain>().resolved_color();
     if (source_id == ImageId{}) {
       return hierro::NotFound("post_process: missing scene color target");
     }
@@ -315,7 +305,7 @@ hierro::Status execute_tonemap_pass(
 ) {
   const auto* bloom_settings = active_bloom(world);
   const auto* post_settings = active_post_process(world);
-  const auto current = world.ensure_resource<SceneTargets>().hdr_color;
+  const auto current = world.ensure_resource<SceneColorChain>().resolved_color();
   if (current == ImageId{}) {
     return hierro::NotFound("post_process: missing scene color target");
   }
@@ -350,9 +340,7 @@ hierro::Status execute_tonemap_pass(
 hierro::Status setup_post_process_passes(
   World& world,
   const PostProcessConfig& config,
-  std::vector<PassId>& bloom_passes,
-  PassId& prefilter_pass,
-  PassId& tonemap_pass
+  std::vector<PassId>& bloom_passes
 ) {
   auto* render = world.try_resource<RenderDevice>();
   if (!render) {
@@ -360,7 +348,7 @@ hierro::Status setup_post_process_passes(
   }
   auto& graph = render->graph();
   auto& targets = world.ensure_resource<SceneTargets>();
-  const auto input_color = targets.hdr_color;
+  const auto input_color = targets.base_hdr_color;
   if (input_color == ImageId{} || input_color == config.output_target) {
     graph.add_diagnostic(
       input_color == ImageId{}
@@ -376,8 +364,9 @@ hierro::Status setup_post_process_passes(
   auto& outputs = world.ensure_resource<RenderOutputs>();
   outputs.scene_color = config.output_target != ImageId::swapchain()
     ? config.output_target
-    : targets.hdr_color;
+    : input_color;
   bloom_passes.clear();
+  PassId prefilter_pass {};
 
   ImageId bloom_texture {};
   const bool has_bloom = config.enable_bloom;
@@ -397,7 +386,7 @@ hierro::Status setup_post_process_passes(
 
   auto& tonemap = graph.add_pass("post_tonemap");
   tonemap.set_phase(render_phases::kPostProcess);
-  tonemap_pass = tonemap.id();
+  const auto tonemap_pass = tonemap.id();
   tonemap.set_dynamic_read(input_color);
   if (has_bloom) {
     tonemap.read(bloom_texture);
@@ -415,6 +404,11 @@ hierro::Status setup_post_process_passes(
       return execute_tonemap_pass(*world_ptr, ctx, has_bloom, bloom_texture);
     }
   );
+  auto& chain = world.ensure_resource<SceneColorChain>();
+  if (prefilter_pass != PassId{}) {
+    chain.register_consumer(prefilter_pass);
+  }
+  chain.register_consumer(tonemap_pass);
   return hierro::Ok();
 }
 
@@ -435,26 +429,13 @@ hierro::Status PostProcessPlugin::build(App& app) {
     .add_system(
       Stage::RenderExtract,
       [this](World& world) -> hierro::Status {
-        return sync_post_process_passes(
-          world,
-          this->bloom_passes_,
-          this->bloom_prefilter_pass_,
-          this->tonemap_pass_
-        );
+        return sync_post_process_passes(world, this->bloom_passes_);
       }
     )
-    .in_set<ExtractPostProcessSet>()
-    .after<ExtractCoreSet>()
-    .after<ExtractAntiAliasingSet>();
+    .in_set<ExtractEffectsSet>();
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
-    return setup_post_process_passes(
-      world,
-      this->config_,
-      this->bloom_passes_,
-      this->bloom_prefilter_pass_,
-      this->tonemap_pass_
-    );
+    return setup_post_process_passes(world, this->config_, this->bloom_passes_);
   }).in_set<render_startup_sets::PostProcess>();
   return hierro::Ok();
 }

@@ -432,6 +432,50 @@ hierro::Status run_full_deferred_hiz_effects() {
   return hierro::Ok();
 }
 
+struct DeferredAovRequestPlugin final: hierro::Plugin {
+  std::string_view name() const override {
+    return "deferred_aov_request";
+  }
+
+  hierro::Status build(hierro::App& app) override {
+    auto& request = app.world().ensure_resource<hierro::SceneAovRequest>();
+    request.albedo = true;
+    request.normal = true;
+    return hierro::Ok();
+  }
+};
+
+hierro::Status run_deferred_aov_contract() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 16, 16 });
+  app.add_plugin<DeferredAovRequestPlugin>();
+  app.add_system(hierro::Stage::Startup, [](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("deferred AOV test requires RenderPlugin");
+    }
+    (void)render->graph().add_color_target(hierro::Format::eR8G8B8A8Unorm);
+    return hierro::Ok();
+  });
+  app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::TransformPlugin>();
+  hierro::DeferredPbrConfig config;
+  config.target = hierro::ImageId { 1 };
+  config.hdr_target = false;
+  app.add_plugin<hierro::DeferredPbrPlugin>(config);
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  const auto& gbuffer = app.world().resource<hierro::GbufferTargets>();
+  const auto& aov = app.world().resource<hierro::SceneAovTargets>();
+  test::check(
+    aov.albedo != hierro::ImageId{} && aov.normal != hierro::ImageId{}
+      && aov.albedo == gbuffer.albedo && aov.normal == gbuffer.normal,
+    "DeferredPbrPlugin publishes requested G-Buffer albedo and normal AOV targets"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_hdr_chain_wiring() {
   constexpr auto scene_color = hierro::ImageId { 1 };
   constexpr auto output_color = hierro::ImageId { 2 };
@@ -495,6 +539,18 @@ hierro::Status run_hdr_chain_wiring() {
     );
     return found == infos.end() ? nullptr : &*found;
   };
+  const auto check_steady_cache = [&](const char* message) -> hierro::Status {
+    HIERRO_RETURN_IF_ERROR(app.update());
+    HIERRO_RETURN_IF_ERROR(app.update());
+    const auto compiles = render->graph().plan_compile_count();
+    HIERRO_RETURN_IF_ERROR(app.update());
+    test::check(
+      render->graph().last_frame_used_cached_plan()
+        && render->graph().plan_compile_count() == compiles,
+      message
+    );
+    return hierro::Ok();
+  };
 
   HIERRO_RETURN_IF_ERROR(app.update());
   auto camera_view = app.world().registry().view<hierro::Camera>();
@@ -529,6 +585,9 @@ hierro::Status run_hdr_chain_wiring() {
       );
     }
   }
+  HIERRO_RETURN_IF_ERROR(
+    check_steady_cache("steady HDR chain frames reuse the cached FramePlan")
+  );
 
   if (camera_entity != entt::null) {
     app.world().registry().get<hierro::ScreenSpaceReflections>(camera_entity).enabled = false;
@@ -557,6 +616,9 @@ hierro::Status run_hdr_chain_wiring() {
       );
     }
   }
+  HIERRO_RETURN_IF_ERROR(
+    check_steady_cache("steady cached plan survives disabling SSR")
+  );
 
   if (camera_entity != entt::null) {
     app.world().registry().get<hierro::TemporalAntiAliasing>(camera_entity).enabled = false;
@@ -590,6 +652,161 @@ hierro::Status run_hdr_chain_wiring() {
       );
     }
   }
+  HIERRO_RETURN_IF_ERROR(
+    check_steady_cache("steady cached plan survives disabling TAA")
+  );
+
+  if (camera_entity != entt::null) {
+    app.world().registry().get<hierro::ScreenSpaceGi>(camera_entity).enabled = false;
+    HIERRO_RETURN_IF_ERROR(app.update());
+    const auto& targets = app.world().resource<hierro::SceneTargets>();
+    test::check(
+      targets.hdr_color == scene_color,
+      "disabling every HDR effect leaves the chain at base scene color"
+    );
+  }
+  HIERRO_RETURN_IF_ERROR(
+    check_steady_cache("steady cached plan survives disabling all HDR effects")
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_color_chain_resolution() {
+  HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::Renderer::init_headless({ 8, 8 }));
+  auto& graph = renderer->graph();
+  const auto noop = [](hierro::RenderContext&) -> hierro::Status { return hierro::Ok(); };
+  const auto base = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  const auto ssr_out = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  const auto ssgi_out = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  const auto taa_out = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  const auto final_out = graph.add_color_target(hierro::Format::eR8G8B8A8Unorm);
+  auto& ssr_trace = graph.add_pass("chain_ssr_trace").write(ssr_out).on_execute(noop);
+  auto& ssr_composite = graph.add_pass("chain_ssr_composite").read(ssr_out).on_execute(noop);
+  auto& ssgi_trace = graph.add_pass("chain_ssgi_trace").write(ssgi_out).on_execute(noop);
+  auto& ssgi_composite =
+    graph.add_pass("chain_ssgi_composite").read(ssgi_out).on_execute(noop);
+  auto& taa_resolve = graph.add_pass("chain_taa_resolve").write(taa_out).on_execute(noop);
+  auto& taa_copy = graph.add_pass("chain_taa_copy").read(taa_out).on_execute(noop);
+  auto& tonemap = graph.add_pass("chain_tonemap").write(final_out).on_execute(noop);
+
+  hierro::SceneColorChain chain;
+  // Register in reverse stage order to exercise stable ordering by ColorStageOrder.
+  const auto taa = chain.register_stage(hierro::ColorStageDesc {
+    .order = static_cast<int32_t>(hierro::ColorStageOrder::AntiAliasing),
+    .output = taa_out,
+    .input_passes = { taa_resolve.id() },
+    .controlled_passes = { taa_resolve.id(), taa_copy.id() },
+  });
+  const auto ssgi = chain.register_stage(hierro::ColorStageDesc {
+    .order = static_cast<int32_t>(hierro::ColorStageOrder::Ssgi),
+    .output = ssgi_out,
+    .input_passes = { ssgi_trace.id(), ssgi_composite.id() },
+    .controlled_passes = { ssgi_trace.id(), ssgi_composite.id() },
+  });
+  const auto ssr = chain.register_stage(hierro::ColorStageDesc {
+    .order = static_cast<int32_t>(hierro::ColorStageOrder::Ssr),
+    .output = ssr_out,
+    .input_passes = { ssr_trace.id(), ssr_composite.id() },
+    .controlled_passes = { ssr_trace.id(), ssr_composite.id() },
+  });
+  chain.register_consumer(tonemap.id());
+  hierro::SceneTargets targets;
+  targets.base_hdr_color = base;
+
+  const auto reads = [&](hierro::PassId id, hierro::ImageId image) {
+    for (const auto& info : graph.pass_infos()) {
+      if (info.id != id) {
+        continue;
+      }
+      return std::find(info.reads.begin(), info.reads.end(), image) != info.reads.end();
+    }
+    return false;
+  };
+  const auto pass_enabled = [&](hierro::PassId id) {
+    auto* pass = graph.pass(id);
+    return pass && pass->enabled();
+  };
+
+  chain.resolve(graph, targets);
+  test::check(
+    targets.hdr_color == base && chain.active_input(ssr) == base
+      && chain.active_input(ssgi) == base && chain.active_input(taa) == base,
+    "all-disabled color chain resolves to base scene color"
+  );
+  test::check(
+    !pass_enabled(ssr_trace.id()) && !pass_enabled(ssgi_trace.id())
+      && !pass_enabled(taa_resolve.id()) && reads(tonemap.id(), base),
+    "all-disabled color chain disables stage passes and binds consumers to base color"
+  );
+
+  chain.set_enabled(ssr, false);
+  chain.set_enabled(ssgi, false);
+  chain.set_enabled(taa, true);
+  chain.resolve(graph, targets);
+  test::check(
+    chain.active_input(ssr) == base && chain.active_input(ssgi) == base
+      && chain.active_input(taa) == base && targets.hdr_color == taa_out,
+    "enabling TAA with SSR and SSGI off feeds base color into TAA"
+  );
+  test::check(
+    reads(taa_resolve.id(), base) && reads(tonemap.id(), taa_out)
+      && pass_enabled(taa_resolve.id()) && pass_enabled(taa_copy.id())
+      && !pass_enabled(ssr_trace.id()) && !pass_enabled(ssgi_trace.id()),
+    "TAA-only chain wires resolve input and terminal consumer to TAA output"
+  );
+
+  chain.set_enabled(ssr, true);
+  chain.set_enabled(ssgi, true);
+  chain.set_enabled(taa, true);
+  chain.resolve(graph, targets);
+  test::check(
+    chain.active_input(ssr) == base && chain.active_input(ssgi) == ssr_out
+      && chain.active_input(taa) == ssgi_out && targets.hdr_color == taa_out,
+    "out-of-order stage registration resolves in ascending ColorStageOrder"
+  );
+  test::check(
+    reads(ssr_trace.id(), base) && reads(ssr_composite.id(), base)
+      && reads(ssgi_trace.id(), ssr_out) && reads(ssgi_composite.id(), ssr_out)
+      && reads(taa_resolve.id(), ssgi_out) && reads(tonemap.id(), taa_out),
+    "all-enabled chain binds every stage and consumer to its upstream color"
+  );
+
+  chain.set_enabled(ssr, false);
+  chain.set_enabled(ssgi, true);
+  chain.set_enabled(taa, false);
+  chain.resolve(graph, targets);
+  test::check(
+    chain.active_input(ssr) == base && chain.active_input(ssgi) == base
+      && chain.active_input(taa) == ssgi_out && targets.hdr_color == ssgi_out,
+    "SSGI-only chain bypasses disabled stages and resolves to SSGI output"
+  );
+  test::check(
+    reads(ssgi_trace.id(), base) && reads(tonemap.id(), ssgi_out)
+      && pass_enabled(ssgi_trace.id()) && !pass_enabled(taa_resolve.id()),
+    "SSGI-only chain updates dynamic reads after upstream toggles"
+  );
+
+  chain.set_enabled(ssr, false);
+  chain.set_enabled(ssgi, false);
+  chain.set_enabled(taa, false);
+  chain.resolve(graph, targets);
+  test::check(
+    targets.hdr_color == base && chain.resolved_color() == base
+      && chain.active_input(ssr) == base && chain.active_input(ssgi) == base
+      && chain.active_input(taa) == base && reads(tonemap.id(), base)
+      && !pass_enabled(ssgi_trace.id()),
+    "disabling all chain stages restores base color and disables controlled passes"
+  );
+
+  hierro::SceneColorChain sparse_chain;
+  hierro::SceneTargets sparse;
+  sparse.hdr_color = hierro::ImageId { 777 };
+  sparse_chain.resolve(graph, sparse);
+  test::check(
+    sparse.hdr_color == hierro::ImageId { 777 }
+      && sparse_chain.resolved_color() == hierro::ImageId {},
+    "SceneColorChain resolve preserves hdr_color when base_hdr_color is empty"
+  );
   return hierro::Ok();
 }
 
@@ -599,6 +816,8 @@ int suite_deferred_effects() {
   HIERRO_EXIT_IF_ERROR(run_external_gbuffer_effects());
   HIERRO_EXIT_IF_ERROR(run_full_deferred_hiz_effects());
   HIERRO_EXIT_IF_ERROR(run_camera_effect_opt_in());
+  HIERRO_EXIT_IF_ERROR(run_deferred_aov_contract());
   HIERRO_EXIT_IF_ERROR(run_hdr_chain_wiring());
+  HIERRO_EXIT_IF_ERROR(run_color_chain_resolution());
   return 0;
 }

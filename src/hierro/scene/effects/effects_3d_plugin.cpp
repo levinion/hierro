@@ -7,6 +7,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -554,7 +555,7 @@ struct Effects3dPlugin::State {
     }
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
-    const auto color_target = targets.hdr_color;
+    const auto color_target = targets.base_hdr_color;
     if (color_target == ImageId{}) {
       graph.add_diagnostic("effects_3d skipped: missing scene color target");
       return hierro::Ok();
@@ -702,7 +703,7 @@ hierro::Status Effects3dPlugin::build(App& app) {
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
     return this->state_->setup_pass(world, this->pass_);
-  }).in_set<render_startup_sets::Effects>();
+  }).in_set<scene_startup_sets::Effects>();
   return hierro::Ok();
 }
 

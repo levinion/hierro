@@ -48,8 +48,6 @@ public:
 private:
   PostProcessConfig config_;
   std::vector<PassId> bloom_passes_;
-  PassId bloom_prefilter_pass_ = PassId{};
-  PassId tonemap_pass_ = PassId{};
 };
 
 } // namespace hierro

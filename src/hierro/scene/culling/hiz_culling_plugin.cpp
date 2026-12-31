@@ -175,7 +175,7 @@ std::string_view HiZCullingPlugin::name() const {
 }
 
 std::vector<PluginId> HiZCullingPlugin::requires_plugins() const {
-  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>(), plugin_id<HiZPlugin>() };
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
 
 std::vector<PluginId> HiZCullingPlugin::after_plugins() const {

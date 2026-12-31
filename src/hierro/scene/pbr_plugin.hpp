@@ -4,6 +4,7 @@
 #include "hierro/core/plugin_group.hpp"
 #include "hierro/core/types.hpp"
 #include <cstdint>
+#include <utility>
 
 namespace hierro {
 
@@ -36,6 +37,41 @@ public:
   hierro::Status build(App& app) override;
 
   static PluginGroupBuilder build_group(const PbrConfig& config);
+
+  template<typename P, typename... Args>
+  PluginGroupBuilder add(Args&&... args) const {
+    auto builder = PbrPlugin::build_group(this->config_);
+    builder.add<P>(std::forward<Args>(args)...);
+    return builder;
+  }
+
+  template<typename P, typename... Args>
+  PluginGroupBuilder set(Args&&... args) const {
+    auto builder = PbrPlugin::build_group(this->config_);
+    builder.set<P>(std::forward<Args>(args)...);
+    return builder;
+  }
+
+  template<typename P>
+  PluginGroupBuilder disable() const {
+    auto builder = PbrPlugin::build_group(this->config_);
+    builder.disable<P>();
+    return builder;
+  }
+
+  template<typename P>
+  PluginGroupBuilder enable() const {
+    auto builder = PbrPlugin::build_group(this->config_);
+    builder.enable<P>();
+    return builder;
+  }
+
+  template<typename Old, typename New, typename... Args>
+  PluginGroupBuilder replace(Args&&... args) const {
+    auto builder = PbrPlugin::build_group(this->config_);
+    builder.replace<Old, New>(std::forward<Args>(args)...);
+    return builder;
+  }
 
   const PbrConfig& config() const {
     return this->config_;

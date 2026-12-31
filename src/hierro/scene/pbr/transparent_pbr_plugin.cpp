@@ -11,6 +11,7 @@
 #include "hierro/scene/pbr/cluster_light.hpp"
 #include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
@@ -53,7 +54,7 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
     }
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
-    const auto color_target = targets.hdr_color;
+    const auto color_target = targets.base_hdr_color;
     if (color_target == ImageId{}) {
       return hierro::Ok();
     }
@@ -209,7 +210,7 @@ hierro::Status TransparentPbrPlugin::build(App& app) {
     );
     return hierro::Ok();
   })
-    .in_set<render_startup_sets::Transparent>()
+    .in_set<scene_startup_sets::Transparent>()
     .in_set<TransparentPbrPlugin>();
   return hierro::Ok();
 }

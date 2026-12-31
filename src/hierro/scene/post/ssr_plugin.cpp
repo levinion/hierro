@@ -4,7 +4,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/post/hiz_plugin.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -97,7 +97,7 @@ std::string_view SsrPlugin::name() const {
 }
 
 std::vector<PluginId> SsrPlugin::requires_plugins() const {
-  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>(), plugin_id<HiZPlugin>() };
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
 
 hierro::Status SsrPlugin::build(App& app) {
@@ -141,18 +141,11 @@ hierro::Status SsrPlugin::build(App& app) {
           ? world.registry().try_get<ScreenSpaceReflections>(camera)
           : nullptr;
         const bool enabled = reflections && reflections->enabled;
-        scene_internal::set_screen_space_active<SsrTargets>(
-          world,
-          make_config(this->config_),
-          *this->state_,
-          enabled
-        );
+        scene_internal::set_screen_space_active(world, *this->state_, enabled);
         return hierro::Ok();
       }
     )
-    .in_set<ExtractSsrSet>()
-    .after<ExtractCoreSet>()
-    .after<ExtractBaseColorSet>();
+    .in_set<ExtractEffectsSet>();
   scene_internal::build_screen_space_trace<SsrTargets>(
     app,
     make_config(this->config_),
@@ -160,9 +153,8 @@ hierro::Status SsrPlugin::build(App& app) {
     make_params()
   )
     .in_set<SsrTraceSet>()
-    .in_set<render_startup_sets::ScreenSpace>()
-    .in_set<SsrPlugin>()
-    .after<HiZPlugin>();
+    .in_set<scene_startup_sets::ScreenSpace>()
+    .in_set<SsrPlugin>();
   scene_internal::build_screen_space_resolve<SsrTargets>(
     app,
     make_config(this->config_),
@@ -170,7 +162,7 @@ hierro::Status SsrPlugin::build(App& app) {
     make_params()
   )
     .in_set<SsrResolveSet>()
-    .in_set<render_startup_sets::ScreenSpace>()
+    .in_set<scene_startup_sets::ScreenSpace>()
     .in_set<SsrPlugin>()
     .after<SsrTraceSet>()
     .after<SsrFallbackSet>();

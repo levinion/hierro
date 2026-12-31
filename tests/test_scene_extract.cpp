@@ -1928,6 +1928,86 @@ hierro::Status run_alpha_cutoff_extract() {
   return hierro::Ok();
 }
 
+struct AovConsumerPlugin final: hierro::Plugin {
+  std::string_view name() const override {
+    return "aov_consumer";
+  }
+
+  hierro::Status build(hierro::App& app) override {
+    auto& request = app.world().ensure_resource<hierro::SceneAovRequest>();
+    request.albedo = true;
+    request.normal = true;
+    return hierro::Ok();
+  }
+};
+
+struct AovProducerPlugin final: hierro::Plugin {
+  int* responses = nullptr;
+
+  explicit AovProducerPlugin(int* responses_) : responses(responses_) {}
+
+  std::string_view name() const override {
+    return "aov_producer";
+  }
+
+  hierro::Status build(hierro::App&) override {
+    return hierro::Ok();
+  }
+
+  hierro::Status finish(hierro::App& app) override {
+    const auto* request = app.world().try_resource<hierro::SceneAovRequest>();
+    if (!request || (!request->albedo && !request->normal)) {
+      return hierro::Ok();
+    }
+    auto& targets = app.world().ensure_resource<hierro::SceneAovTargets>();
+    if (request->albedo) {
+      targets.albedo = hierro::ImageId { 101 };
+    }
+    if (request->normal) {
+      targets.normal = hierro::ImageId { 102 };
+    }
+    ++*this->responses;
+    return hierro::Ok();
+  }
+};
+
+hierro::Status run_scene_aov_cross_plugin_contract() {
+  test::check(
+    AovConsumerPlugin {}.requires_plugins().empty()
+      && AovProducerPlugin { nullptr }.requires_plugins().empty(),
+    "AOV consumer and producer do not declare requires_plugins dependencies"
+  );
+  bool all_orders_resolved = true;
+  bool all_orders_published = true;
+  for (int order = 0; order < 2; ++order) {
+    int responses = 0;
+    hierro::App app;
+    if (order == 0) {
+      app.add_plugin<AovConsumerPlugin>();
+      app.add_plugin<AovProducerPlugin>(&responses);
+    } else {
+      app.add_plugin<AovProducerPlugin>(&responses);
+      app.add_plugin<AovConsumerPlugin>();
+    }
+    HIERRO_RETURN_IF_ERROR(app.finish());
+    const auto* request = app.world().try_resource<hierro::SceneAovRequest>();
+    const auto* targets = app.world().try_resource<hierro::SceneAovTargets>();
+    all_orders_resolved = all_orders_resolved && request && request->albedo && request->normal;
+    all_orders_published = all_orders_published && responses == 1 && targets
+      && targets->albedo == hierro::ImageId { 101 }
+      && targets->normal == hierro::ImageId { 102 };
+  }
+  test::check(
+    all_orders_resolved,
+    "AOV consumer build request is visible regardless of registration order"
+  );
+  test::check(
+    all_orders_published,
+    "AOV producer finish responds to SceneAovRequest and publishes SceneAovTargets"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_scene_extract() {
@@ -1954,5 +2034,6 @@ int suite_scene_extract() {
   HIERRO_EXIT_IF_ERROR(run_local_lights_and_alpha_modes());
   HIERRO_EXIT_IF_ERROR(run_alpha_cutoff_extract());
   HIERRO_EXIT_IF_ERROR(run_secondary_cameras());
+  HIERRO_EXIT_IF_ERROR(run_scene_aov_cross_plugin_contract());
   return 0;
 }

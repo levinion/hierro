@@ -13,6 +13,7 @@
 #include "hierro/scene/post/ssgi_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -33,7 +34,6 @@ std::vector<PluginId> SsgiRtFallbackPlugin::requires_plugins() const {
     plugin_id<RenderPlugin>(),
     plugin_id<ScenePlugin>(),
     plugin_id<RayTracingScenePlugin>(),
-    plugin_id<SsgiPlugin>(),
   };
 }
 
@@ -160,7 +160,7 @@ hierro::Status SsgiRtFallbackPlugin::build(App& app) {
       }
     )
     .in_set<SsgiFallbackSet>()
-    .in_set<render_startup_sets::ScreenSpace>()
+    .in_set<scene_startup_sets::ScreenSpace>()
     .after<SsgiTraceSet>()
     .before<SsgiResolveSet>();
   return hierro::Ok();

@@ -239,7 +239,7 @@ public:
       }
       auto& graph = render->graph();
       auto& targets = world.ensure_resource<SceneTargets>();
-      const auto hdr = targets.hdr_color;
+      const auto hdr = targets.base_hdr_color;
       if (hdr == ImageId{}) {
         graph.add_diagnostic("custom_material skipped: missing scene color target");
         return hierro::Ok();

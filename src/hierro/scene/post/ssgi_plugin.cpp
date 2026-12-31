@@ -4,8 +4,7 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
-#include "hierro/scene/post/hiz_plugin.hpp"
-#include "hierro/scene/post/ssr_plugin.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -98,7 +97,7 @@ std::string_view SsgiPlugin::name() const {
 }
 
 std::vector<PluginId> SsgiPlugin::requires_plugins() const {
-  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>(), plugin_id<HiZPlugin>() };
+  return { plugin_id<RenderPlugin>(), plugin_id<ScenePlugin>() };
 }
 
 hierro::Status SsgiPlugin::build(App& app) {
@@ -141,18 +140,11 @@ hierro::Status SsgiPlugin::build(App& app) {
           ? world.registry().try_get<ScreenSpaceGi>(camera)
           : nullptr;
         const bool enabled = gi && gi->enabled;
-        scene_internal::set_screen_space_active<SsgiTargets>(
-          world,
-          make_config(this->config_),
-          *this->state_,
-          enabled
-        );
+        scene_internal::set_screen_space_active(world, *this->state_, enabled);
         return hierro::Ok();
       }
     )
-    .in_set<ExtractSsgiSet>()
-    .after<ExtractCoreSet>()
-    .after<ExtractSsrSet>();
+    .in_set<ExtractEffectsSet>();
   scene_internal::build_screen_space_trace<SsgiTargets>(
     app,
     make_config(this->config_),
@@ -160,10 +152,8 @@ hierro::Status SsgiPlugin::build(App& app) {
     make_params()
   )
     .in_set<SsgiTraceSet>()
-    .in_set<render_startup_sets::ScreenSpace>()
-    .in_set<SsgiPlugin>()
-    .after<SsrPlugin>()
-    .after<HiZPlugin>();
+    .in_set<scene_startup_sets::ScreenSpace>()
+    .in_set<SsgiPlugin>();
   scene_internal::build_screen_space_resolve<SsgiTargets>(
     app,
     make_config(this->config_),
@@ -171,7 +161,7 @@ hierro::Status SsgiPlugin::build(App& app) {
     make_params()
   )
     .in_set<SsgiResolveSet>()
-    .in_set<render_startup_sets::ScreenSpace>()
+    .in_set<scene_startup_sets::ScreenSpace>()
     .in_set<SsgiPlugin>()
     .after<SsgiTraceSet>()
     .after<SsgiFallbackSet>();

@@ -10,6 +10,16 @@ using hierro::test_support::DefaultPluginsOptions;
 
 namespace {
 
+struct FluentPbrMarkerPlugin final: hierro::Plugin {
+  std::string_view name() const override {
+    return "fluent_pbr_marker";
+  }
+
+  hierro::Status build(hierro::App&) override {
+    return hierro::Ok();
+  }
+};
+
 hierro::Status setup_pbr_scene(hierro::World& world) {
   world.resource<hierro::Environment>().ambient_intensity = 0.f;
   auto* render = world.try_resource<hierro::RenderDevice>();
@@ -1685,17 +1695,146 @@ hierro::Status run_rt_fallback_combinations() {
   return hierro::Ok();
 }
 
-hierro::Status run_missing_ssr_fallback_prerequisite() {
+hierro::Status run_screen_space_without_hiz_contract() {
+  for (const bool ssgi : { false, true }) {
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>(0.016f);
+    app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+    app.add_plugin<hierro::ScenePlugin>();
+    app.add_plugin<hierro::TransformPlugin>();
+    app.add_plugin<hierro::DeferredPbrPlugin>();
+    if (ssgi) {
+      app.add_plugin<hierro::SsgiPlugin>();
+    } else {
+      app.add_plugin<hierro::SsrPlugin>();
+    }
+    HIERRO_RETURN_IF_ERROR(app.finish());
+    HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+    auto* render = app.world().try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("missing Hi-Z contract test requires RenderDevice");
+    }
+    const std::string expected =
+      std::string(ssgi ? "ssgi" : "ssr") + " skipped: missing scene Hi-Z target";
+    bool diagnosed = false;
+    for (const auto& message : render->graph().diagnostics()) {
+      diagnosed = diagnosed || message == expected;
+    }
+    test::check(
+      diagnosed,
+      ssgi ? "SSGI without HiZPlugin skips gracefully with a missing Hi-Z diagnostic"
+           : "SSR without HiZPlugin skips gracefully with a missing Hi-Z diagnostic"
+    );
+  }
+  return hierro::Ok();
+}
+
+hierro::Status run_hiz_culling_without_hiz_contract() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.016f);
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
   app.add_plugin<hierro::ScenePlugin>();
-  app.add_plugin<hierro::RayTracingScenePlugin>();
-  app.add_plugin<hierro::SsrRtFallbackPlugin>();
-  auto status = app.finish();
+  app.add_plugin<hierro::TransformPlugin>();
+  app.add_plugin<hierro::DeferredPbrPlugin>();
+  app.add_plugin<hierro::HiZCullingPlugin>();
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  if (!render) {
+    return hierro::FailedPrecondition("missing Hi-Z culling contract test requires RenderDevice");
+  }
+  bool diagnosed = false;
+  for (const auto& message : render->graph().diagnostics()) {
+    diagnosed = diagnosed || message.starts_with("hiz_culling skipped:");
+  }
   test::check(
-    !status && status.error().code == hierro::Code::FailedPrecondition,
-    "SsrRtFallbackPlugin requires SsrPlugin"
+    diagnosed,
+    "HiZCullingPlugin without HiZPlugin skips gracefully with a diagnostic"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_missing_rt_fallback_data_contract() {
+  for (const bool ssr : { true, false }) {
+    hierro::App app;
+    app.add_plugin<hierro::TimePlugin>(0.016f);
+    app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+    app.add_plugin<hierro::ScenePlugin>();
+    app.add_plugin<hierro::RayTracingScenePlugin>();
+    if (ssr) {
+      app.add_plugin<hierro::SsrRtFallbackPlugin>();
+    } else {
+      app.add_plugin<hierro::SsgiRtFallbackPlugin>();
+    }
+    HIERRO_RETURN_IF_ERROR(app.finish());
+    test::check(
+      ssr ? app.has_plugin<hierro::SsrRtFallbackPlugin>()
+          : app.has_plugin<hierro::SsgiRtFallbackPlugin>(),
+      ssr ? "SsrRtFallbackPlugin builds without SsrPlugin"
+          : "SsgiRtFallbackPlugin builds without SsgiPlugin"
+    );
+    HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
+    auto* render = app.world().try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("RT fallback contract test requires RenderDevice");
+    }
+    const std::string expected =
+      std::string(ssr ? "ssr_rt_fallback" : "ssgi_rt_fallback")
+      + " skipped: missing ";
+    bool diagnosed = false;
+    for (const auto& message : render->graph().diagnostics()) {
+      diagnosed = diagnosed || message.starts_with(expected);
+    }
+    test::check(
+      diagnosed,
+      ssr ? "SSR RT fallback without SsrPlugin records a diagnostic and skips"
+          : "SSGI RT fallback without SsgiPlugin records a diagnostic and skips"
+    );
+  }
+  return hierro::Ok();
+}
+
+hierro::Status run_pbr_fluent_composition() {
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 8, 8 });
+  hierro::PbrConfig config;
+  config.shadows = false;
+  auto builder = hierro::PbrPlugin(config)
+                   .disable<hierro::TaaPlugin>()
+                   .add<FluentPbrMarkerPlugin>();
+  test::check(
+    builder.contains<hierro::TaaPlugin>() && !builder.is_enabled<hierro::TaaPlugin>()
+      && builder.contains<FluentPbrMarkerPlugin>(),
+    "PbrPlugin fluent disable/add updates the plugin group builder"
+  );
+  auto replaced = hierro::PbrPlugin(config)
+                    .replace<hierro::SkyboxPlugin, FluentPbrMarkerPlugin>();
+  test::check(
+    replaced.contains<FluentPbrMarkerPlugin>()
+      && !replaced.contains<hierro::SkyboxPlugin>(),
+    "PbrPlugin fluent replace swaps a group entry"
+  );
+  auto configured = hierro::PbrPlugin(config).set<hierro::PostProcessPlugin>(
+    hierro::PostProcessConfig { .enable_bloom = false }
+  );
+  test::check(
+    configured.contains<hierro::PostProcessPlugin>(),
+    "PbrPlugin fluent set configures a group entry"
+  );
+  auto reenabled = hierro::PbrPlugin(config)
+                     .disable<hierro::TaaPlugin>()
+                     .enable<hierro::TaaPlugin>();
+  test::check(
+    reenabled.is_enabled<hierro::TaaPlugin>(),
+    "PbrPlugin fluent enable re-enables a group entry"
+  );
+  app.add_plugins(std::move(builder));
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  test::check(
+    !app.has_plugin<hierro::TaaPlugin>() && app.has_plugin<FluentPbrMarkerPlugin>(),
+    "PbrPlugin fluent composition expands into the finished app"
   );
   return hierro::Ok();
 }
@@ -2438,7 +2577,9 @@ int suite_render_plugins() {
   HIERRO_EXIT_IF_ERROR(run_secondary_camera_and_graph_ui());
   HIERRO_EXIT_IF_ERROR(run_shader_hot_reload());
   HIERRO_EXIT_IF_ERROR(run_rt_fallback_combinations());
-  HIERRO_EXIT_IF_ERROR(run_missing_ssr_fallback_prerequisite());
+  HIERRO_EXIT_IF_ERROR(run_missing_rt_fallback_data_contract());
+  HIERRO_EXIT_IF_ERROR(run_screen_space_without_hiz_contract());
+  HIERRO_EXIT_IF_ERROR(run_hiz_culling_without_hiz_contract());
   HIERRO_EXIT_IF_ERROR(run_clustered_light_empty_fast_path());
   HIERRO_EXIT_IF_ERROR(run_clustered_transparent_topology());
   HIERRO_EXIT_IF_ERROR(run_transparent_forward_msaa());
@@ -2452,6 +2593,7 @@ int suite_render_plugins() {
   HIERRO_EXIT_IF_ERROR(run_invalid_default_plugins_modes());
   HIERRO_EXIT_IF_ERROR(run_deferred_taa_topology());
   HIERRO_EXIT_IF_ERROR(run_taa_jitter());
+  HIERRO_EXIT_IF_ERROR(run_pbr_fluent_composition());
   HIERRO_EXIT_IF_ERROR(run_main_renderer_conflict());
   HIERRO_EXIT_IF_ERROR(run_deferred_pbr());
   HIERRO_EXIT_IF_ERROR(run_cascaded_shadow_splits());

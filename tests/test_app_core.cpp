@@ -85,6 +85,95 @@ struct FailingPlugin final: hierro::Plugin {
   }
 };
 
+struct EarlyFinishPlugin final: hierro::Plugin {
+  std::vector<std::string>* events = nullptr;
+  int* observed = nullptr;
+
+  EarlyFinishPlugin(std::vector<std::string>* events_, int* observed_) :
+    events(events_),
+    observed(observed_) {}
+
+  std::string_view name() const override {
+    return "early_finish";
+  }
+
+  hierro::Status build(hierro::App&) override {
+    this->events->push_back("early_build");
+    return hierro::Ok();
+  }
+
+  hierro::Status finish(hierro::App& app) override {
+    this->events->push_back("early_finish");
+    if (const auto* value = app.world().try_resource<int>(); value && this->observed) {
+      *this->observed = *value;
+    }
+    return hierro::Ok();
+  }
+};
+
+struct LateBuildPlugin final: hierro::Plugin {
+  std::vector<std::string>* events = nullptr;
+
+  explicit LateBuildPlugin(std::vector<std::string>* events_) : events(events_) {}
+
+  std::string_view name() const override {
+    return "late_build";
+  }
+
+  hierro::Status build(hierro::App& app) override {
+    this->events->push_back("late_build");
+    app.world().insert_resource<int>(42);
+    return hierro::Ok();
+  }
+
+  hierro::Status finish(hierro::App&) override {
+    this->events->push_back("late_finish");
+    return hierro::Ok();
+  }
+};
+
+struct FinishFailPlugin final: hierro::Plugin {
+  int* builds = nullptr;
+  int* finishes = nullptr;
+
+  FinishFailPlugin(int* builds_, int* finishes_) : builds(builds_), finishes(finishes_) {}
+
+  std::string_view name() const override {
+    return "finish_fail";
+  }
+
+  hierro::Status build(hierro::App&) override {
+    ++*this->builds;
+    return hierro::Ok();
+  }
+
+  hierro::Status finish(hierro::App&) override {
+    ++*this->finishes;
+    return hierro::InvalidArgument("plugin finish failed");
+  }
+};
+
+struct TrailingFinishPlugin final: hierro::Plugin {
+  int* builds = nullptr;
+  int* finishes = nullptr;
+
+  TrailingFinishPlugin(int* builds_, int* finishes_) : builds(builds_), finishes(finishes_) {}
+
+  std::string_view name() const override {
+    return "trailing_finish";
+  }
+
+  hierro::Status build(hierro::App&) override {
+    ++*this->builds;
+    return hierro::Ok();
+  }
+
+  hierro::Status finish(hierro::App&) override {
+    ++*this->finishes;
+    return hierro::Ok();
+  }
+};
+
 struct TagA {};
 
 struct TagB {};
@@ -167,6 +256,54 @@ struct TestGroup final: hierro::Plugin {
     return hierro::Ok();
   }
 };
+
+hierro::Status run_two_phase_plugin_lifecycle() {
+  std::vector<std::string> events;
+  int observed = 0;
+  hierro::App app;
+  app.add_plugin<EarlyFinishPlugin>(&events, &observed);
+  app.add_plugin<LateBuildPlugin>(&events);
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  test::check(
+    events == std::vector<std::string> {
+                "early_build",
+                "late_build",
+                "early_finish",
+                "late_finish",
+              },
+    "all plugin builds run before any plugin finish"
+  );
+  test::check(
+    observed == 42,
+    "an earlier plugin can read a resource written by a later plugin during build"
+  );
+
+  hierro::App failure_app;
+  int builds = 0;
+  int finishes = 0;
+  int trailing_builds = 0;
+  int trailing_finishes = 0;
+  failure_app.add_plugin<FinishFailPlugin>(&builds, &finishes);
+  failure_app.add_plugin<TrailingFinishPlugin>(&trailing_builds, &trailing_finishes);
+  const auto first = failure_app.finish();
+  test::check(
+    !first && first.error().code == hierro::Code::InvalidArgument
+      && first.error().message == "plugin finish failed",
+    "plugin finish errors propagate through App::finish"
+  );
+  test::check(
+    builds == 1 && trailing_builds == 1 && finishes == 1 && trailing_finishes == 0,
+    "a failing finish aborts remaining finish phases after all builds complete"
+  );
+  const auto second = failure_app.finish();
+  test::check(
+    !second && second.error().code == hierro::Code::InvalidArgument
+      && second.error().message == "plugin finish failed" && builds == 1 && trailing_builds == 1
+      && finishes == 1 && trailing_finishes == 0,
+    "finish failure is idempotent and does not rerun plugin phases"
+  );
+  return hierro::Ok();
+}
 
 hierro::Status run_plugin_dependency_topology() {
   std::vector<hierro::PluginId> order;
@@ -1511,6 +1648,7 @@ int suite_app_core() {
   HIERRO_EXIT_IF_ERROR(run_audio_plugin());
 #endif
   HIERRO_EXIT_IF_ERROR(run_plugins_and_errors());
+  HIERRO_EXIT_IF_ERROR(run_two_phase_plugin_lifecycle());
   HIERRO_EXIT_IF_ERROR(run_plugin_dependency_topology());
   HIERRO_EXIT_IF_ERROR(run_plugin_groups());
   HIERRO_EXIT_IF_ERROR(run_debug_panels());

@@ -13,6 +13,7 @@
 #include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/scene/rt/ray_tracing_scene_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -32,7 +33,6 @@ std::vector<PluginId> SsrRtFallbackPlugin::requires_plugins() const {
     plugin_id<RenderPlugin>(),
     plugin_id<ScenePlugin>(),
     plugin_id<RayTracingScenePlugin>(),
-    plugin_id<SsrPlugin>(),
   };
 }
 
@@ -163,7 +163,7 @@ hierro::Status SsrRtFallbackPlugin::build(App& app) {
       }
     )
     .in_set<SsrFallbackSet>()
-    .in_set<render_startup_sets::ScreenSpace>()
+    .in_set<scene_startup_sets::ScreenSpace>()
     .after<SsrTraceSet>()
     .before<SsrResolveSet>();
   return hierro::Ok();

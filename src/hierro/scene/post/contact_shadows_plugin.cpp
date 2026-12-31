@@ -8,8 +8,8 @@
 #include "hierro/scene/internal/math_utils.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
-#include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <glm/glm.hpp>
@@ -222,8 +222,7 @@ hierro::Status ContactShadowsPlugin::build(App& app) {
     }
     return hierro::Ok();
   })
-    .in_set<render_startup_sets::ScreenSpace>()
-    .after<GtaoPlugin>();
+    .in_set<scene_startup_sets::ScreenSpace>();
   return hierro::Ok();
 }
 

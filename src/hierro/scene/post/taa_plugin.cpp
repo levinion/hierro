@@ -7,6 +7,7 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/screen_space_effect.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -63,15 +64,6 @@ std::vector<PluginId> TaaPlugin::requires_plugins() const {
 
 namespace {
 
-struct TaaPassBindings {
-  PassId& resolve_pass;
-  PassId& copy_history_pass;
-  ImageId& input_color;
-  ImageId& output_color;
-  ImageId& active_input;
-  bool& registered;
-};
-
 void draw_taa_debug_panel(World& world, DebugUi& ui) {
   const auto camera = scene_internal::find_primary_camera_entity(world);
   if (camera == entt::null) {
@@ -99,22 +91,8 @@ void draw_taa_debug_panel(World& world, DebugUi& ui) {
   ui.text_muted("Higher history weight is softer; lower is sharper.");
 }
 
-void set_taa_passes_enabled(
-  RenderGraph& graph,
-  PassId resolve_pass,
-  PassId copy_history_pass,
-  bool enabled
-) {
-  if (auto* resolve = graph.pass(resolve_pass); resolve) {
-    resolve->set_enabled(enabled);
-  }
-  if (auto* history = graph.pass(copy_history_pass); history) {
-    history->set_enabled(enabled);
-  }
-}
-
 std::string taa_skip_reason(const SceneTargets& targets) {
-  const auto input_color = targets.hdr_color;
+  const auto input_color = targets.base_hdr_color;
   const auto depth = targets.main_depth;
   if (
     input_color != ImageId{} && depth != ImageId{}
@@ -138,7 +116,7 @@ std::string taa_skip_reason(const SceneTargets& targets) {
   return reason;
 }
 
-hierro::Status extract_taa_frame(World& world, TaaPassBindings& bindings) {
+hierro::Status extract_taa_frame(World& world, ColorStageHandle stage) {
   auto* camera = world.try_resource<FrameCamera>();
   if (!camera) {
     return hierro::Ok();
@@ -153,32 +131,14 @@ hierro::Status extract_taa_frame(World& world, TaaPassBindings& bindings) {
     ? world.registry().try_get<TemporalAntiAliasing>(camera_entity)
     : nullptr;
   auto& temporal = world.resource<FrameTemporalCamera>();
-  auto& graph = render->graph();
-  auto& targets = world.ensure_resource<SceneTargets>();
-  if (bindings.registered) {
-    bindings.active_input = targets.hdr_color;
-    if (auto* resolve = graph.pass(bindings.resolve_pass); resolve) {
-      resolve->set_dynamic_read(bindings.active_input);
-    }
+  const bool enabled = settings && settings->enabled;
+  if (stage.valid()) {
+    auto& chain = world.ensure_resource<SceneColorChain>();
+    chain.set_enabled(stage, enabled);
   }
-  if (!settings || !settings->enabled) {
+  if (!enabled) {
     temporal.history_valid = false;
-    set_taa_passes_enabled(
-      graph,
-      bindings.resolve_pass,
-      bindings.copy_history_pass,
-      false
-    );
     return hierro::Ok();
-  }
-  if (bindings.registered) {
-    targets.hdr_color = bindings.output_color;
-    set_taa_passes_enabled(
-      graph,
-      bindings.resolve_pass,
-      bindings.copy_history_pass,
-      true
-    );
   }
   if (temporal.frame_index == 0) {
     temporal.prev_view_proj_unjittered = camera->view_proj_unjittered;
@@ -206,8 +166,7 @@ hierro::Status extract_taa_frame(World& world, TaaPassBindings& bindings) {
 hierro::Status execute_taa_resolve(
   World& world,
   RenderContext& ctx,
-  const ImageId* active_input,
-  ImageId fallback_input,
+  ImageId active_input,
   ImageId depth,
   ImageId taa_history
 ) {
@@ -226,10 +185,7 @@ hierro::Status execute_taa_resolve(
     state.extent = extent;
     state.valid = true;
   }
-  const ImageId source = active_input && *active_input != ImageId{}
-    ? *active_input
-    : fallback_input;
-  HIERRO_ASSIGN_OR_RETURN(auto current, ctx.sampled(source));
+  HIERRO_ASSIGN_OR_RETURN(auto current, ctx.sampled(active_input));
   HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
   HIERRO_ASSIGN_OR_RETURN(auto history, ctx.sampled(taa_history));
   TaaUbo ubo;
@@ -270,7 +226,7 @@ hierro::Status execute_taa_resolve(
 hierro::Status setup_taa_passes(
   World& world,
   const TaaConfig& config,
-  TaaPassBindings& bindings
+  ColorStageHandle& stage
 ) {
   auto* render = world.try_resource<RenderDevice>();
   if (!render) {
@@ -278,7 +234,7 @@ hierro::Status setup_taa_passes(
   }
   auto& graph = render->graph();
   auto& targets = world.ensure_resource<SceneTargets>();
-  const auto input_color = targets.hdr_color;
+  const auto input_color = targets.base_hdr_color;
   const auto depth = targets.main_depth;
   std::string skip_reason = taa_skip_reason(targets);
   if (!skip_reason.empty()) {
@@ -289,11 +245,9 @@ hierro::Status setup_taa_passes(
   const auto taa_output = graph.add_color_target(config.color_format);
   const auto taa_history = graph.add_color_target(config.color_format);
   graph.export_image(taa_history);
-  targets.hdr_color = taa_output;
 
   auto& resolve = graph.add_pass("taa_resolve");
   resolve.set_phase(render_phases::kPostLighting);
-  bindings.resolve_pass = resolve.id();
   resolve.set_dynamic_read(input_color);
   resolve.read(depth, taa_history);
   resolve.write_color(
@@ -303,30 +257,27 @@ hierro::Status setup_taa_passes(
     config.shader_path,
     GraphicsPipelineState { .cull_mode = CullMode::eNone }
   ));
-  ImageId* active_input_ptr = &bindings.active_input;
+  auto& history = graph.add_copy_pass("taa_copy_history", taa_output, taa_history);
+  history.set_phase(render_phases::kPostLighting);
+  history.set_enabled(false);
+
+  auto& chain = world.ensure_resource<SceneColorChain>();
+  ColorStageDesc desc;
+  desc.order = static_cast<int32_t>(ColorStageOrder::AntiAliasing);
+  desc.output = taa_output;
+  desc.input_passes = { resolve.id() };
+  desc.controlled_passes = { resolve.id(), history.id() };
+  const auto handle = chain.register_stage(std::move(desc));
   resolve.on_execute(
-    [world_ptr, active_input_ptr, input_color, depth, taa_history](
+    [world_ptr, handle, depth, taa_history](
       RenderContext& ctx
     ) -> hierro::Status {
-      return execute_taa_resolve(
-        *world_ptr,
-        ctx,
-        active_input_ptr,
-        input_color,
-        depth,
-        taa_history
-      );
+      const auto source = world_ptr->resource<SceneColorChain>().active_input(handle);
+      return execute_taa_resolve(*world_ptr, ctx, source, depth, taa_history);
     }
   );
 
-  auto& history = graph.add_copy_pass("taa_copy_history", taa_output, taa_history);
-  history.set_phase(render_phases::kPostLighting);
-  bindings.copy_history_pass = history.id();
-  history.set_enabled(false);
-
-  bindings.input_color = input_color;
-  bindings.output_color = taa_output;
-  bindings.registered = true;
+  stage = handle;
   world.resource<TaaState>().active = true;
   return hierro::Ok();
 }
@@ -350,32 +301,14 @@ hierro::Status TaaPlugin::build(App& app) {
     .add_system(
       Stage::RenderExtract,
       [this](World& world) -> hierro::Status {
-        TaaPassBindings bindings {
-          this->resolve_pass_,
-          this->copy_history_pass_,
-          this->input_color_,
-          this->output_color_,
-          this->active_input_,
-          this->registered_,
-        };
-        return extract_taa_frame(world, bindings);
+        return extract_taa_frame(world, this->stage_);
       }
     )
-    .in_set<ExtractAntiAliasingSet>()
-    .after<ExtractCoreSet>()
-    .after<ExtractSsgiSet>();
+    .in_set<ExtractEffectsSet>();
 
   app.add_system(Stage::Startup, [this](World& world) -> hierro::Status {
-    TaaPassBindings bindings {
-      this->resolve_pass_,
-      this->copy_history_pass_,
-      this->input_color_,
-      this->output_color_,
-      this->active_input_,
-      this->registered_,
-    };
-    return setup_taa_passes(world, this->config_, bindings);
-  }).in_set<render_startup_sets::AntiAliasing>();
+    return setup_taa_passes(world, this->config_, this->stage_);
+  }).in_set<scene_startup_sets::AntiAliasing>();
   return hierro::Ok();
 }
 

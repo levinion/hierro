@@ -102,17 +102,17 @@ namespace {
     return std::move(*order);
   }
 
-  template<typename PendingPlugins>
-  hierro::Status build_plugins_in_order(
-    App& app,
+  template<typename PendingPlugins, typename Phase>
+  hierro::Status run_plugin_phase(
     PendingPlugins& plugins,
     const std::vector<size_t>& concrete,
     const std::vector<size_t>& order,
-    const std::optional<hierro::Error>& init_error
+    const std::optional<hierro::Error>& init_error,
+    Phase&& phase
   ) {
     for (const auto index : order) {
       auto* plugin = plugins[concrete[index]].plugin.get();
-      const auto status = plugin->build(app);
+      const auto status = phase(*plugin);
       if (!status) {
         return status;
       }
@@ -203,11 +203,27 @@ hierro::Status App::finish() {
   }
 
   this->building_ = true;
-  const auto build_status =
-    build_plugins_in_order(*this, this->plugins_, concrete, *order, this->init_error_);
-  this->building_ = false;
+  const auto build_status = run_plugin_phase(
+    this->plugins_,
+    concrete,
+    *order,
+    this->init_error_,
+    [this](Plugin& plugin) { return plugin.build(*this); }
+  );
   if (!build_status) {
+    this->building_ = false;
     return fail(build_status.error());
+  }
+  const auto finish_status = run_plugin_phase(
+    this->plugins_,
+    concrete,
+    *order,
+    this->init_error_,
+    [this](Plugin& plugin) { return plugin.finish(*this); }
+  );
+  this->building_ = false;
+  if (!finish_status) {
+    return fail(finish_status.error());
   }
   const auto compile_status = this->schedule_.compile();
   if (!compile_status) {

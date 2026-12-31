@@ -6,6 +6,7 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/pbr/transparent_pbr_plugin.hpp"
 #include "hierro/scene/scene_plugin.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -119,7 +120,7 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
     }
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
-    const auto color_target = targets.hdr_color;
+    const auto color_target = targets.base_hdr_color;
     const auto depth_target = targets.main_depth;
     if (color_target == ImageId{} || depth_target == ImageId{}) {
       graph.add_diagnostic("gizmos_3d skipped: missing scene targets");
@@ -175,7 +176,7 @@ hierro::Status Gizmos3dPlugin::build(App& app) {
     });
     return hierro::Ok();
   })
-    .in_set<render_startup_sets::Transparent>()
+    .in_set<scene_startup_sets::Transparent>()
     .after<TransparentPbrPlugin>();
   return hierro::Ok();
 }

@@ -9,6 +9,8 @@
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/mesh_asset.hpp"
 #include "hierro/scene/extract.hpp"
+#include "hierro/scene/color_chain.hpp"
+#include "hierro/scene/scene_startup_sets.hpp"
 #include "hierro/core/debug_panel.hpp"
 #include <algorithm>
 #include <array>
@@ -433,11 +435,14 @@ hierro::Status run_scene_extract(World& world) {
   return extract_scene(world.registry(), render->resources(), aspect);
 }
 
-hierro::Status reset_hdr_chain(World& world) {
-  auto* targets = world.try_resource<SceneTargets>();
-  if (targets && targets->base_hdr_color != ImageId{}) {
-    targets->hdr_color = targets->base_hdr_color;
+hierro::Status resolve_scene_color_chain(World& world) {
+  auto* render = world.try_resource<RenderDevice>();
+  if (!render) {
+    return hierro::Ok();
   }
+  auto& targets = world.ensure_resource<SceneTargets>();
+  auto& chain = world.ensure_resource<SceneColorChain>();
+  chain.resolve(render->graph(), targets);
   return hierro::Ok();
 }
 
@@ -445,6 +450,17 @@ hierro::Status reset_hdr_chain(World& world) {
 
 hierro::Status ScenePlugin::build(App& app) {
   auto& world = app.world();
+  app.configure_set<scene_startup_sets::ScreenSpace>(Stage::Startup)
+    .after<render_startup_sets::PostMain>();
+  app.configure_set<scene_startup_sets::Transparent>(Stage::Startup)
+    .after<scene_startup_sets::ScreenSpace>();
+  app.configure_set<scene_startup_sets::AntiAliasing>(Stage::Startup)
+    .after<scene_startup_sets::Transparent>();
+  app.configure_set<scene_startup_sets::Effects>(Stage::Startup)
+    .after<scene_startup_sets::AntiAliasing>()
+    .before<render_startup_sets::PostProcess>();
+  app.configure_set<ExtractEffectsSet>(Stage::RenderExtract).after<ExtractCoreSet>();
+  app.configure_set<ExtractColorResolveSet>(Stage::RenderExtract).after<ExtractEffectsSet>();
   world.register_required<MeshRenderer, Transform>();
   world.register_required<MeshRenderer, Visibility>();
   world.register_required<Camera, Transform>();
@@ -471,6 +487,7 @@ hierro::Status ScenePlugin::build(App& app) {
   });
 
   world.ensure_resource<SceneTargets>();
+  world.ensure_resource<SceneColorChain>();
   world.ensure_resource<Environment>();
   world.ensure_resource<FrameCamera>();
   world.ensure_resource<FrameLights>();
@@ -492,11 +509,10 @@ hierro::Status ScenePlugin::build(App& app) {
     .in_set<ExtractCoreSet>();
   app
     .add_system(Stage::RenderExtract, [](World& target) -> hierro::Status {
-      return reset_hdr_chain(target);
+      return resolve_scene_color_chain(target);
     })
-    .named("scene_reset_hdr_chain")
-    .in_set<ExtractBaseColorSet>()
-    .after<ExtractCoreSet>();
+    .named("resolve_scene_color_chain")
+    .in_set<ExtractColorResolveSet>();
   return hierro::Ok();
 }
 

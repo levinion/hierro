@@ -23,6 +23,12 @@ public:
   virtual std::string_view name() const = 0;
   virtual hierro::Status build(App& app) = 0;
 
+  // Second initialization phase: runs after every concrete plugin's build().
+  // Use this to inspect resources or requests registered by other plugins.
+  virtual hierro::Status finish(App&) {
+    return hierro::Ok();
+  }
+
   // Strong dependency: the target must be registered and built first.
   virtual std::vector<PluginId> requires_plugins() const {
     return {};

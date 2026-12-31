@@ -79,7 +79,7 @@ hierro::Status SkyboxPlugin::build(App& app) {
     }
     auto& graph = render->graph();
     auto& targets = world.ensure_resource<SceneTargets>();
-    const auto color_target = targets.hdr_color;
+    const auto color_target = targets.base_hdr_color;
     if (color_target == ImageId{}) {
       return hierro::Ok();
     }

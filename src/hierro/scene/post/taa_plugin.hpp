@@ -3,6 +3,7 @@
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/types.hpp"
 #include "hierro/render/resource_id.hpp"
+#include "hierro/scene/color_chain.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <glm/glm.hpp>
@@ -40,12 +41,7 @@ public:
 
 private:
   TaaConfig config_;
-  ImageId input_color_ = ImageId{};
-  ImageId active_input_ = ImageId{};
-  ImageId output_color_ = ImageId{};
-  PassId resolve_pass_ = PassId{};
-  PassId copy_history_pass_ = PassId{};
-  bool registered_ = false;
+  ColorStageHandle stage_ {};
 };
 
 } // namespace hierro

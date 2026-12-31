@@ -15,6 +15,7 @@
 #include "hierro/scene/pbr/shadow_cascades.hpp"
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/contact_shadows_plugin.hpp"
+#include "hierro/scene/scene_aov.hpp"
 #include "hierro/scene/scene_plugin.hpp"
 #include <algorithm>
 #include <array>
@@ -652,6 +653,16 @@ hierro::Status setup_deferred_pbr(World& world, const DeferredPbrConfig& config)
   gbuffer_targets.albedo = g_albedo;
   gbuffer_targets.normal = g_normal;
   gbuffer_targets.material = g_emissive;
+  if (const auto* request = world.try_resource<SceneAovRequest>();
+      request && (request->albedo || request->normal)) {
+    auto& aov = world.ensure_resource<SceneAovTargets>();
+    if (request->albedo) {
+      aov.albedo = g_albedo;
+    }
+    if (request->normal) {
+      aov.normal = g_normal;
+    }
+  }
   auto& outputs = world.ensure_resource<RenderOutputs>();
   outputs.scene_color = color_target;
 

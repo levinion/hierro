@@ -6,6 +6,7 @@
 #include "hierro/render/render_graph.hpp"
 #include "hierro/render/render_device.hpp"
 #include "hierro/render/render_targets.hpp"
+#include "hierro/scene/color_chain.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/pbr/gbuffer_targets.hpp"
@@ -40,10 +41,7 @@ inline entt::entity find_primary_camera_entity(World& world) {
 
 struct ScreenSpaceEffectState {
   bool active = false;
-  bool registered = false;
-  ImageId input_color = ImageId{};
-  ImageId active_input = ImageId{};
-  ImageId output_color = ImageId{};
+  ColorStageHandle stage {};
   Extent2D extent {};
   glm::mat4 prev_view_proj { 1.f };
   uint64_t frame_index = 0;
@@ -217,39 +215,13 @@ namespace detail {
   }
 } // namespace detail
 
-template <typename TargetsT>
 inline void set_screen_space_active(
   World& world,
-  const ScreenSpaceEffectConfig& config,
   ScreenSpaceEffectState& state,
   bool enabled
 ) {
-  auto* render = world.try_resource<RenderDevice>();
-  if (!render || !state.registered) {
-    return;
-  }
-  auto& graph = render->graph();
-  auto& targets = world.ensure_resource<SceneTargets>();
-  state.active_input = targets.hdr_color;
-  const auto set_enabled = [&](PassId id, bool value) {
-    if (auto* pass = graph.pass(id); pass) {
-      pass->set_enabled(value);
-    }
-  };
-  if (auto* trace = graph.pass(state.trace_pass); trace) {
-    trace->set_dynamic_read(state.active_input);
-  }
-  if (auto* composite = graph.pass(state.composite_pass); composite) {
-    composite->set_dynamic_read(state.active_input);
-  }
-  set_enabled(state.trace_pass, enabled);
-  set_enabled(state.denoise_pass, enabled);
-  set_enabled(state.composite_pass, enabled);
-  set_enabled(state.copy_history_pass, enabled);
-  const PassId fallback_pass = world.ensure_resource<TargetsT>().rt_fallback_pass;
-  set_enabled(fallback_pass, enabled);
-  if (enabled) {
-    targets.hdr_color = state.output_color;
+  if (auto* chain = world.try_resource<SceneColorChain>(); chain && state.stage.valid()) {
+    chain->set_enabled(state.stage, enabled);
   }
 }
 
@@ -274,7 +246,7 @@ inline SystemBuilder build_screen_space_trace(
       auto& targets = world.ensure_resource<SceneTargets>();
       auto& hiz_targets = world.ensure_resource<HiZTargets>();
       auto* gbuffer = world.try_resource<GbufferTargets>();
-      const ImageId input = targets.hdr_color;
+      const ImageId input = targets.base_hdr_color;
       const ImageId depth = targets.main_depth;
       const ImageId hiz = detail::resolve_hiz(hiz_targets, config.ssgi);
       if (!detail::supported(targets, input, depth, hiz)) {
@@ -305,9 +277,8 @@ inline SystemBuilder build_screen_space_trace(
           RenderContext& ctx
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
-          const ImageId source = state_ptr->active_input != ImageId{}
-            ? state_ptr->active_input
-            : state_ptr->input_color;
+          const ImageId source =
+            world_ptr->resource<SceneColorChain>().active_input(state_ptr->stage);
           HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(source));
           HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
           HIERRO_ASSIGN_OR_RETURN(auto hiz_image, ctx.sampled(hiz));
@@ -377,7 +348,7 @@ inline SystemBuilder build_screen_space_resolve(
       auto& targets = world.ensure_resource<SceneTargets>();
       auto& hiz_targets = world.ensure_resource<HiZTargets>();
       auto* gbuffer = world.try_resource<GbufferTargets>();
-      const ImageId input = targets.hdr_color;
+      const ImageId input = targets.base_hdr_color;
       const ImageId depth = targets.main_depth;
       const ImageId hiz = detail::resolve_hiz(hiz_targets, config.ssgi);
       const ImageId raw_found = detail::raw_image<TargetsT>(world);
@@ -399,11 +370,6 @@ inline SystemBuilder build_screen_space_resolve(
       const auto denoised = graph.add_color_target_scaled(config.color_format, config.raw_divisor);
       graph.export_image(history);
       const auto output = graph.add_color_target(config.color_format);
-      targets.hdr_color = output;
-      state_ptr->input_color = input;
-      state_ptr->active_input = input;
-      state_ptr->output_color = output;
-      state_ptr->registered = true;
 
       auto& denoise = graph.add_pass(config.pass_prefix + "_denoise");
       denoise.set_phase(render_phases::kPostLighting);
@@ -490,9 +456,8 @@ inline SystemBuilder build_screen_space_resolve(
         ) -> hierro::Status {
           const auto& camera = world_ptr->resource<FrameCamera>();
           const auto extent = world_ptr->resource<RenderDevice>().graph().render_extent();
-          const ImageId source = state_ptr->active_input != ImageId{}
-            ? state_ptr->active_input
-            : state_ptr->input_color;
+          const ImageId source =
+            world_ptr->resource<SceneColorChain>().active_input(state_ptr->stage);
           HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(source));
           HIERRO_ASSIGN_OR_RETURN(auto effect_image, ctx.sampled(denoised));
           HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(depth));
@@ -539,6 +504,24 @@ inline SystemBuilder build_screen_space_resolve(
           return hierro::Ok();
         }
       );
+      auto& chain = world.ensure_resource<SceneColorChain>();
+      ColorStageDesc stage;
+      stage.order = static_cast<int32_t>(
+        config.ssgi ? ColorStageOrder::Ssgi : ColorStageOrder::Ssr
+      );
+      stage.output = output;
+      stage.input_passes = { state_ptr->trace_pass, state_ptr->composite_pass };
+      stage.controlled_passes = {
+        state_ptr->trace_pass,
+        state_ptr->denoise_pass,
+        state_ptr->composite_pass,
+        state_ptr->copy_history_pass,
+      };
+      const PassId fallback_pass = world.ensure_resource<TargetsT>().rt_fallback_pass;
+      if (fallback_pass != PassId{}) {
+        stage.controlled_passes.push_back(fallback_pass);
+      }
+      state_ptr->stage = chain.register_stage(std::move(stage));
       return hierro::Ok();
     }
   );

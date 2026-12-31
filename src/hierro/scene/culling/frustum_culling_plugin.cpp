@@ -115,10 +115,6 @@ std::vector<PluginId> FrustumCullingPlugin::requires_plugins() const {
   return { plugin_id<ScenePlugin>() };
 }
 
-std::vector<PluginId> FrustumCullingPlugin::after_plugins() const {
-  return { plugin_id<ScenePlugin>() };
-}
-
 hierro::Status FrustumCullingPlugin::build(App& app) {
   app.world().ensure_resource<CullingStats>();
   app.world().ensure_resource<FrustumCullingSettings>();

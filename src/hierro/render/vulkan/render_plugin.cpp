@@ -28,16 +28,8 @@ hierro::Status RenderPlugin::build(App& app) {
     .after<render_startup_sets::Prepare>();
   app.configure_set<render_startup_sets::PostMain>(Stage::Startup)
     .after<render_startup_sets::MainRenderer>();
-  app.configure_set<render_startup_sets::ScreenSpace>(Stage::Startup)
-    .after<render_startup_sets::PostMain>();
-  app.configure_set<render_startup_sets::Transparent>(Stage::Startup)
-    .after<render_startup_sets::ScreenSpace>();
-  app.configure_set<render_startup_sets::AntiAliasing>(Stage::Startup)
-    .after<render_startup_sets::Transparent>();
-  app.configure_set<render_startup_sets::Effects>(Stage::Startup)
-    .after<render_startup_sets::AntiAliasing>();
   app.configure_set<render_startup_sets::PostProcess>(Stage::Startup)
-    .after<render_startup_sets::Effects>();
+    .after<render_startup_sets::PostMain>();
   app.configure_set<render_startup_sets::Ui>(Stage::Startup)
     .after<render_startup_sets::PostProcess>();
 
