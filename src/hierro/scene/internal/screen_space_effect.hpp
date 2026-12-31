@@ -347,7 +347,7 @@ inline SystemBuilder build_screen_space_resolve(
         .pass_prefix = config.pass_prefix,
         .color_format = config.color_format,
         .divisor = config.raw_divisor,
-        .atrous_iterations = 3,
+        .atrous_iterations = 2,
         .roughness_weight_mode = !config.ssgi,
         .temporal_shader_path = config.svgf_temporal_shader_path,
         .atrous_shader_path = config.svgf_atrous_shader_path,

@@ -27,11 +27,16 @@ struct FrameStats {
   float fps_min = 0.f;
   float fps_max = 0.f;
   float frame_ms = 0.f;
+  float cpu_update_ms = 0.f;
+  float cpu_extract_ms = 0.f;
+  float cpu_render_ms = 0.f;
   bool has_sample = false;
 
   // Records one frame delta. Repeated calls for the same frame_count are
   // ignored, and invalid deltas are not sampled.
   void record(float delta_seconds, uint64_t frame_count);
+  // Records this frame's CPU stage timings with light EMA smoothing.
+  void record_cpu_timings(float update_ms, float extract_ms, float render_ms);
 
 private:
   std::deque<float> samples_;
@@ -39,6 +44,7 @@ private:
   float refresh_elapsed_ = 0.f;
   uint64_t last_frame_count_ = 0;
   bool has_frame_ = false;
+  bool cpu_timings_initialized_ = false;
 };
 
 enum class TimerMode : uint8_t { Once, Repeating };

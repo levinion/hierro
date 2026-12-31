@@ -368,10 +368,19 @@ void register_render_remote_methods(RemoteServer& remote) {
       result["fps_min"] = stats ? double(stats->fps_min) : 0.0;
       result["fps_max"] = stats ? double(stats->fps_max) : 0.0;
       result["frame_ms"] = stats ? double(stats->frame_ms) : 0.0;
+      result["cpu_update_ms"] = stats ? double(stats->cpu_update_ms) : 0.0;
+      result["cpu_extract_ms"] = stats ? double(stats->cpu_extract_ms) : 0.0;
+      result["cpu_render_ms"] = stats ? double(stats->cpu_render_ms) : 0.0;
+      const auto cpu_timings = renderer.cpu_timings();
+      result["render_wait_ms"] = double(cpu_timings.wait_ms);
+      result["render_record_ms"] = double(cpu_timings.record_ms);
+      result["render_submit_ms"] = double(cpu_timings.submit_ms);
+      result["render_present_ms"] = double(cpu_timings.present_ms);
       result["display_extent"] = extent_array(renderer.get_extent());
       result["render_extent"] = extent_array(graph.render_extent());
       result["present_mode"] = std::string(present_mode_name(renderer.present_mode()));
       result["gpu_timings_supported"] = renderer.gpu_timings_supported();
+      result["gpu_frame_ms"] = double(renderer.gpu_frame_ms());
       result["total_gpu_ms"] = double(renderer.total_gpu_ms());
       IpcJson::array_t pass_timings;
       for (const auto& timing : renderer.pass_timings()) {

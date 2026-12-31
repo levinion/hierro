@@ -26,7 +26,7 @@ struct SvgfConfig {
   std::string pass_prefix;
   Format color_format = Format::eR16G16B16A16F;
   uint32_t divisor = 2;
-  uint32_t atrous_iterations = 3;
+  uint32_t atrous_iterations = 2;
   bool roughness_weight_mode = false;
   std::filesystem::path temporal_shader_path = "shaders/hierro_scene_svgf_temporal.spv";
   std::filesystem::path atrous_shader_path = "shaders/hierro_scene_svgf_atrous.spv";
@@ -88,22 +88,20 @@ struct SvgfTemporalPush {
 static_assert(sizeof(SvgfTemporalPush) == 56);
 
 struct alignas(16) SvgfAtrousUbo {
-  glm::mat4 inv_view_proj { 1.f };
-  glm::vec4 camera_pos { 0.f };
-  glm::vec4 params0 { 0.f }; // near_plane, far_plane, step_size, roughness_scale_enabled
+  glm::vec4 params0 { 0.f }; // step_size, roughness_scale_enabled, 0, 0
   glm::vec4 params1 { 0.f }; // sigma_depth, sigma_normal, sigma_luma, 0
   glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.f, 0.f };
 };
 
-static_assert(sizeof(SvgfAtrousUbo) == 128);
+static_assert(sizeof(SvgfAtrousUbo) == 48);
 
 struct SvgfAtrousPush {
   uint32_t color_tex = UINT32_MAX;
   uint32_t color_samp = UINT32_MAX;
   uint32_t moments_tex = UINT32_MAX;
   uint32_t moments_samp = UINT32_MAX;
-  uint32_t depth_tex = UINT32_MAX;
-  uint32_t depth_samp = UINT32_MAX;
+  uint32_t geo_tex = UINT32_MAX;
+  uint32_t geo_samp = UINT32_MAX;
   uint32_t normal_tex = UINT32_MAX;
   uint32_t normal_samp = UINT32_MAX;
   GpuAddress ubo = 0;
@@ -124,7 +122,7 @@ namespace svgf_detail {
   struct AtrousImages {
     ImageId color {};
     ImageId moments {};
-    ImageId depth {};
+    ImageId geo {};
     ImageId normal {};
   };
 
@@ -204,24 +202,21 @@ namespace svgf_detail {
     bool roughness_weight_mode,
     const SvgfFrameParams& params
   ) {
-    const auto& camera = world.resource<FrameCamera>();
     const auto pass_extent = ctx.extent();
     HIERRO_ASSIGN_OR_RETURN(auto color_image, ctx.sampled(images.color));
     HIERRO_ASSIGN_OR_RETURN(auto moments_image, ctx.sampled(images.moments));
-    HIERRO_ASSIGN_OR_RETURN(auto depth_image, ctx.sampled(images.depth));
+    HIERRO_ASSIGN_OR_RETURN(auto geo_image, ctx.sampled(images.geo));
     SampledImage normal_image {};
     if (images.normal != ImageId{}) {
       HIERRO_ASSIGN_OR_RETURN(normal_image, ctx.sampled(images.normal));
     }
 
     SvgfAtrousUbo ubo;
-    ubo.inv_view_proj = glm::inverse(camera.proj_unjittered * camera.view);
-    ubo.camera_pos = glm::vec4(camera.camera_pos, 1.f);
     ubo.params0 = glm::vec4(
-      camera.near_plane,
-      camera.far_plane,
       float(step_size),
-      roughness_weight_mode ? 1.f : 0.f
+      roughness_weight_mode ? 1.f : 0.f,
+      0.f,
+      0.f
     );
     ubo.params1 = glm::vec4(
       params.sigma_depth,
@@ -242,8 +237,8 @@ namespace svgf_detail {
         color_image.sampler,
         moments_image.image,
         moments_image.sampler,
-        depth_image.image,
-        depth_image.sampler,
+        geo_image.image,
+        geo_image.sampler,
         normal_image.image,
         normal_image.sampler,
         ubo_address,
@@ -346,8 +341,8 @@ inline hierro::StatusOr<SvgfOutputs> add_svgf_passes(
     auto& atrous =
       graph.add_pass(config.pass_prefix + "_svgf_atrous_" + std::to_string(i));
     atrous.set_phase(inputs.phase);
-    atrous.read(src_color, src_moments, inputs.depth);
-    if (inputs.normal != ImageId{}) {
+    atrous.read(src_color, src_moments, temp_geo);
+    if (config.roughness_weight_mode && inputs.normal != ImageId{}) {
       atrous.read(inputs.normal);
     }
     atrous.write_color(ColorAttachment { dst_color, LoadOp::eClear, { 0.f, 0.f, 0.f, 0.f } });
@@ -361,8 +356,8 @@ inline hierro::StatusOr<SvgfOutputs> add_svgf_passes(
     const svgf_detail::AtrousImages atrous_images {
       .color = src_color,
       .moments = src_moments,
-      .depth = inputs.depth,
-      .normal = inputs.normal,
+      .geo = temp_geo,
+      .normal = config.roughness_weight_mode ? inputs.normal : ImageId{},
     };
     const bool roughness_mode = config.roughness_weight_mode;
     atrous.on_execute(

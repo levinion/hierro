@@ -2,6 +2,7 @@
 #include "hierro/core/time.hpp"
 #include "hierro/core/topo_sort.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
@@ -316,6 +317,27 @@ hierro::Status Schedule::run_schedule(ScheduleId id, World& world) {
 hierro::Status Schedule::run_frame(World& world) {
   HIERRO_RETURN_IF_ERROR(this->compile());
   world.begin_frame_change_tracking();
+  auto* stats = world.try_resource<FrameStats>();
+  float cpu_update_ms = 0.f;
+  float cpu_extract_ms = 0.f;
+  float cpu_render_ms = 0.f;
+  auto stage_start =
+    stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
+  const auto finish_stage_timing = [&](ScheduleId id) {
+    if (!stats) {
+      return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const float elapsed_ms = std::chrono::duration<float, std::milli>(now - stage_start).count();
+    stage_start = now;
+    if (id == stage_schedule_id(Stage::RenderExtract)) {
+      cpu_extract_ms += elapsed_ms;
+    } else if (id == stage_schedule_id(Stage::Render)) {
+      cpu_render_ms += elapsed_ms;
+    } else {
+      cpu_update_ms += elapsed_ms;
+    }
+  };
   for (const ScheduleId id : this->main_order_.schedules()) {
     if (id == stage_schedule_id(Stage::FixedUpdate)) {
       if (auto* time = world.try_resource<Time>()) {
@@ -337,9 +359,15 @@ hierro::Status Schedule::run_frame(World& world) {
           this->fixed_accumulator_ = std::fmod(this->fixed_accumulator_, double(step));
         }
       }
+      finish_stage_timing(id);
       continue;
     }
-    HIERRO_RETURN_IF_ERROR(this->run_compiled(id, world));
+    const auto status = this->run_compiled(id, world);
+    finish_stage_timing(id);
+    HIERRO_RETURN_IF_ERROR(status);
+  }
+  if (stats) {
+    stats->record_cpu_timings(cpu_update_ms, cpu_extract_ms, cpu_render_ms);
   }
   world.advance_change_tick();
   return hierro::Ok();

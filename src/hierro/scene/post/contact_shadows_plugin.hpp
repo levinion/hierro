@@ -16,7 +16,7 @@ struct ContactShadowTargets {
 struct ContactShadows {
   bool enabled = true;
   float max_distance = 4.0f;
-  uint32_t max_steps = 32;
+  uint32_t max_steps = 16;
   float thickness = 0.15f;
   float normal_bias = 0.015f;
   float intensity = 1.0f;

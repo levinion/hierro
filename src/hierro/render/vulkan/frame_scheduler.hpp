@@ -74,7 +74,11 @@ public:
   bool gpu_timings_supported() const;
   const std::vector<PassTiming>& pass_timings() const;
   float total_gpu_ms() const;
+  RenderCpuTimings cpu_timings() const;
+  float gpu_frame_ms() const;
   void reset_gpu_timings(vk::raii::CommandBuffer& cb);
+  void write_gpu_frame_start(vk::raii::CommandBuffer& cb);
+  void write_gpu_frame_end(vk::raii::CommandBuffer& cb);
   uint32_t begin_gpu_pass(
     vk::raii::CommandBuffer& cb,
     std::string_view name,
@@ -183,6 +187,7 @@ private:
   void mark_unusable(std::string_view reason);
   void collect_occlusion_results(uint32_t slot);
   void collect_gpu_timings(uint32_t slot);
+  void update_cpu_timings(float wait_ms, float record_ms, float submit_ms, float present_ms);
 
   GpuContext* gpu_;
   TransferManager* transfer_ = nullptr;
@@ -224,13 +229,19 @@ private:
   OcclusionQueryResults occlusion_results_;
 
   static constexpr uint32_t kTimestampCapacity = 128;
+  static constexpr uint32_t kFrameStartQuery = kTimestampCapacity - 2;
+  static constexpr uint32_t kFrameEndQuery = kTimestampCapacity - 1;
   std::vector<vk::raii::QueryPool> timestamp_pools_;
+  std::array<bool, kMaxFramesInFlight> submitted_frame_ {};
   std::array<uint32_t, kMaxFramesInFlight> submitted_timestamp_count_ {};
   std::array<std::vector<std::string>, kMaxFramesInFlight> submitted_pass_names_;
   std::vector<std::string> current_pass_names_;
   uint32_t current_pass_count_ = 0;
   std::vector<PassTiming> pass_timings_;
   float total_gpu_ms_ = 0.f;
+  float gpu_frame_ms_ = 0.f;
+  RenderCpuTimings cpu_timings_ {};
+  bool cpu_timings_initialized_ = false;
 };
 
 } // namespace hierro

@@ -36,6 +36,13 @@ struct PassTiming {
   float gpu_ms = 0.f;
 };
 
+struct RenderCpuTimings {
+  float wait_ms = 0.f;    // acquireNextImage + begin_frame/image fence waits
+  float record_ms = 0.f;  // RenderGraph::execute command recording
+  float submit_ms = 0.f;  // queue.submit2 submission
+  float present_ms = 0.f; // queue.presentKHR presentation
+};
+
 struct ShaderReloadResult {
   uint32_t reloaded_pipelines = 0;
   uint32_t failed_pipelines = 0;
@@ -90,6 +97,8 @@ public:
   bool gpu_timings_supported() const;
   const std::vector<PassTiming>& pass_timings() const;
   float total_gpu_ms() const;
+  RenderCpuTimings cpu_timings() const;
+  float gpu_frame_ms() const;
 
   // Batch replacement of existing textures (same shape and format) in one submit.
   hierro::Status upload_textures(std::span<const TextureUpload> uploads);

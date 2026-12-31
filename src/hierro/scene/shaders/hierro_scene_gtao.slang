@@ -4,9 +4,7 @@
 struct GtaoUbo {
   float4x4 view;
   float4x4 proj;
-  float4x4 inv_view;
-  float4x4 view_proj;
-  float4x4 inv_view_proj;
+  float4x4 inv_proj;
   float4 params0; // radius, intensity, power, falloff
   float4 params1; // slices, steps, frame, enabled
   float4 screen;  // inv_width, inv_height, near, far
@@ -53,8 +51,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
     return float4(1.0, 1.0, 1.0, 1.0);
   }
 
-  const float4x4 inv_proj = mul(ubo.view, ubo.inv_view_proj);
-  const float3 view_pos = reconstruct_view(inv_proj, input.uv, depth);
+  const float3 view_pos = reconstruct_view(ubo.inv_proj, input.uv, depth);
   const float3 normal = safe_normalize(
     hierro_texture(push.normal_tex)
       .SampleLevel(hierro_sampler(push.normal_samp), input.uv, 0.0).xyz,
@@ -105,7 +102,7 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
       if (scene_depth <= 1e-5) {
         continue;
       }
-      const float3 scene_view = reconstruct_view(inv_proj, sample_uv, scene_depth);
+      const float3 scene_view = reconstruct_view(ubo.inv_proj, sample_uv, scene_depth);
       const float3 delta = scene_view - view_pos;
       const float delta_length = length(delta);
       if (delta_length <= 1e-4 || delta_length > radius * 1.75) {

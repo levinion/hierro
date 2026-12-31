@@ -20,15 +20,13 @@ namespace {
   struct alignas(16) GtaoUbo {
     glm::mat4 view { 1.f };
     glm::mat4 proj { 1.f };
-    glm::mat4 inv_view { 1.f };
-    glm::mat4 view_proj { 1.f };
-    glm::mat4 inv_view_proj { 1.f };
+    glm::mat4 inv_proj { 1.f };
     glm::vec4 params0 { 0.65f, 1.f, 1.25f, 0.75f };
     glm::vec4 params1 { 3.f, 4.f, 0.f, 0.f };
     glm::vec4 screen { 1.f / 800.f, 1.f / 600.f, 0.1f, 100.f };
   };
 
-  static_assert(sizeof(GtaoUbo) == 368);
+  static_assert(sizeof(GtaoUbo) == 240);
 
   struct GtaoPush {
     uint32_t depth_tex = UINT32_MAX;
@@ -62,9 +60,7 @@ namespace {
     GtaoUbo ubo;
     ubo.view = camera.view;
     ubo.proj = camera.proj;
-    ubo.inv_view = glm::inverse(camera.view);
-    ubo.view_proj = camera.proj * camera.view;
-    ubo.inv_view_proj = glm::inverse(ubo.view_proj);
+    ubo.inv_proj = glm::inverse(camera.proj);
     ubo.params0 = glm::vec4(
       std::max(settings.radius, 0.01f),
       std::max(settings.intensity, 0.f),

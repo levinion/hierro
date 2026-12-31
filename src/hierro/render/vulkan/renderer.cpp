@@ -286,6 +286,15 @@ float Renderer::total_gpu_ms() const {
   return this->impl_->scheduler->total_gpu_ms();
 }
 
+RenderCpuTimings Renderer::cpu_timings() const {
+  return this->impl_ && this->impl_->scheduler ? this->impl_->scheduler->cpu_timings()
+                                               : RenderCpuTimings {};
+}
+
+float Renderer::gpu_frame_ms() const {
+  return this->impl_ && this->impl_->scheduler ? this->impl_->scheduler->gpu_frame_ms() : 0.f;
+}
+
 hierro::Status Renderer::upload_textures(std::span<const TextureUpload> uploads) {
   return this->impl_->transfer->upload_textures(uploads, *this->impl_->graph);
 }

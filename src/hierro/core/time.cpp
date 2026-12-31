@@ -47,6 +47,20 @@ void FrameStats::record(float delta_seconds, uint64_t frame_count) {
   this->has_sample = true;
 }
 
+void FrameStats::record_cpu_timings(float update_ms, float extract_ms, float render_ms) {
+  if (!this->cpu_timings_initialized_) {
+    this->cpu_update_ms = update_ms;
+    this->cpu_extract_ms = extract_ms;
+    this->cpu_render_ms = render_ms;
+    this->cpu_timings_initialized_ = true;
+    return;
+  }
+  constexpr float kEmaAlpha = 0.1f;
+  this->cpu_update_ms += (update_ms - this->cpu_update_ms) * kEmaAlpha;
+  this->cpu_extract_ms += (extract_ms - this->cpu_extract_ms) * kEmaAlpha;
+  this->cpu_render_ms += (render_ms - this->cpu_render_ms) * kEmaAlpha;
+}
+
 hierro::Status TimePlugin::build(App& app) {
   app.insert_resource<Time>();
   app.insert_resource<FrameStats>();

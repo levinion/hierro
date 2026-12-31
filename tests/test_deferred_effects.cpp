@@ -210,7 +210,7 @@ hierro::Status run_external_gbuffer_effects() {
   hierro::ContactShadows shadow_defaults;
   test::check(
     shadow_defaults.enabled && shadow_defaults.max_distance == 4.f
-      && shadow_defaults.max_steps == 32 && shadow_defaults.thickness == 0.15f,
+      && shadow_defaults.max_steps == 16 && shadow_defaults.thickness == 0.15f,
     "ContactShadows defaults match the contact shadows contract"
   );
   hierro::Environment environment;

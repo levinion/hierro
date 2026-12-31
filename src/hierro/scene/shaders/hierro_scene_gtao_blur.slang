@@ -4,9 +4,7 @@
 struct GtaoUbo {
   float4x4 view;
   float4x4 proj;
-  float4x4 inv_view;
-  float4x4 view_proj;
-  float4x4 inv_view_proj;
+  float4x4 inv_proj;
   float4 params0; // radius, intensity, power, bilateral_blur
   float4 params1; // slices, steps, frame, enabled
   float4 screen;  // inv_width, inv_height, near, far

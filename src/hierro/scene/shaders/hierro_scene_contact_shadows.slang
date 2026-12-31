@@ -67,15 +67,18 @@ float4 fragMain(FullscreenVSOut input) : SV_Target {
   const float jitter = ign(input.pos.xy, 0.0);
   const uint steps = (uint)clamp(ubo.params1.x, 16.0, 64.0);
   const float max_distance = max(ubo.light_dir.w, 0.01);
+  const float4 clip_start = mul(ubo.view_proj, float4(origin, 1.0));
+  const float4 clip_end =
+    mul(ubo.view_proj, float4(origin + light_direction * max_distance, 1.0));
   float visibility = 1.0;
   float hit_distance = 0.0;
   bool hit = false;
   float previous_ray_linear = -1.0;
   float previous_scene_linear = -1.0;
   for (uint i = 0u; i < steps; ++i) {
-    const float t = ((float(i) + 0.5 + jitter) / float(steps)) * max_distance;
-    const float3 sample_world = origin + light_direction * t;
-    const float4 clip = mul(ubo.view_proj, float4(sample_world, 1.0));
+    const float frac = (float(i) + 0.5 + jitter) / float(steps);
+    const float t = frac * max_distance;
+    const float4 clip = lerp(clip_start, clip_end, frac);
     if (clip.w <= 1e-5) {
       continue;
     }

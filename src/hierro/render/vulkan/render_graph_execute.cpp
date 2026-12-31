@@ -547,6 +547,7 @@ hierro::Status RenderGraph::Impl::execute(
   // Query-pool resets must happen outside dynamic rendering.
   RendererInternal::scheduler(*this->renderer_).reset_occlusion_queries(cb);
   RendererInternal::scheduler(*this->renderer_).reset_gpu_timings(cb);
+  RendererInternal::scheduler(*this->renderer_).write_gpu_frame_start(cb);
   RendererInternal::descriptors(*this->renderer_).on_begin_command_buffer(cb);
 
   // Execution-local initialization view: pass load ops must observe earlier
@@ -598,6 +599,7 @@ hierro::Status RenderGraph::Impl::execute(
     }
   }
 
+  RendererInternal::scheduler(*this->renderer_).write_gpu_frame_end(cb);
   RendererInternal::scheduler(*this->renderer_).finish_gpu_timings();
   if (plan.present_barrier) {
     cb.pipelineBarrier2(vk::DependencyInfo {}.setImageMemoryBarriers(*plan.present_barrier));

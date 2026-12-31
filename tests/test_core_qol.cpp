@@ -990,6 +990,38 @@ hierro::Status run_frame_stats() {
     "FrameStats keeps the latest sample even when it exceeds the window"
   );
 
+  hierro::FrameStats cpu_stats;
+  cpu_stats.record_cpu_timings(10.f, 2.f, 3.f);
+  test::check(
+    approx(cpu_stats.cpu_update_ms, 10.f) && approx(cpu_stats.cpu_extract_ms, 2.f)
+      && approx(cpu_stats.cpu_render_ms, 3.f),
+    "FrameStats assigns first CPU timings directly"
+  );
+  cpu_stats.record_cpu_timings(20.f, 4.f, 13.f);
+  test::check(
+    approx(cpu_stats.cpu_update_ms, 11.f) && approx(cpu_stats.cpu_extract_ms, 2.2f)
+      && approx(cpu_stats.cpu_render_ms, 4.f),
+    "FrameStats smooths CPU timings with a 0.1 EMA"
+  );
+
+  hierro::World timing_world;
+  timing_world.insert_resource<hierro::FrameStats>();
+  hierro::Schedule timing_schedule;
+  const auto spin = [](hierro::World&) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+    while (std::chrono::steady_clock::now() < until) {
+    }
+  };
+  timing_schedule.add_system(hierro::Stage::Update, spin);
+  timing_schedule.add_system(hierro::Stage::RenderExtract, spin);
+  timing_schedule.add_system(hierro::Stage::Render, spin);
+  HIERRO_RETURN_IF_ERROR(timing_schedule.run_frame(timing_world));
+  const auto& timed = timing_world.resource<hierro::FrameStats>();
+  test::check(
+    timed.cpu_update_ms > 0.5f && timed.cpu_extract_ms > 0.5f && timed.cpu_render_ms > 0.5f,
+    "Schedule records per-stage CPU timings"
+  );
+
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>(0.25f);
   HIERRO_RETURN_IF_ERROR(app.finish());
