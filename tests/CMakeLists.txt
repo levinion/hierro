@@ -190,7 +190,7 @@ if(HIERRO_BUILD_UI)
   add_dependencies(hierro_test_ui hierro_stage_ui_test_shaders)
 endif()
 
-if(HIERRO_BUILD_SCENE2D)
+if(HIERRO_BUILD_SCENE2D AND TARGET hierro::ui)
   add_executable(hierro_test_scene2d test_scene2d_main.cpp test_scene2d.cpp)
   target_link_libraries(hierro_test_scene2d PRIVATE hierro::scene2d hierro::ui)
   hierro_register_test(hierro_test_scene2d)

@@ -31,27 +31,45 @@ if(NOT "${_existing_font_header}" STREQUAL "${_font_header}")
   file(WRITE "${HIERRO_DEFAULT_FONT_HEADER}" "${_font_header}")
 endif()
 
-file(GLOB_RECURSE UI_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
-add_library(hierro_ui STATIC ${UI_SRC})
-add_library(hierro::ui ALIAS hierro_ui)
-target_include_directories(hierro_ui PUBLIC ${HIERRO_ROOT_DIR}/src)
-target_include_directories(hierro_ui PUBLIC ${HIERRO_GENERATED_DIR})
-target_include_directories(hierro_ui PRIVATE ${stb_truetype_SOURCE_DIR})
-target_link_libraries(hierro_ui PUBLIC hierro::core hierro)
-target_compile_options(hierro_ui PRIVATE
+file(GLOB_RECURSE UI_CORE_SRC CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+list(REMOVE_ITEM UI_CORE_SRC ${CMAKE_CURRENT_SOURCE_DIR}/ui_render_plugin.cpp)
+add_library(hierro_ui_core STATIC ${UI_CORE_SRC})
+add_library(hierro::ui_core ALIAS hierro_ui_core)
+target_include_directories(hierro_ui_core PUBLIC ${HIERRO_ROOT_DIR}/src)
+target_include_directories(hierro_ui_core PUBLIC ${HIERRO_GENERATED_DIR})
+target_include_directories(hierro_ui_core PRIVATE ${stb_truetype_SOURCE_DIR})
+target_link_libraries(hierro_ui_core PUBLIC hierro::core hierro)
+target_compile_options(hierro_ui_core PRIVATE
   ${HIERRO_WARNINGS}
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
 )
 
 if(HIERRO_ENABLE_PCH)
-  target_precompile_headers(hierro_ui PRIVATE
+  target_precompile_headers(hierro_ui_core PRIVATE
     "<entt/entt.hpp>"
     "<glm/glm.hpp>"
   )
 endif()
-include(${HIERRO_ROOT_DIR}/cmake/HierroSlang.cmake)
-hierro_compile_slang(hierro_ui_blur
-  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_ui_blur.slang
-  ENTRIES vertMain fragMain
-  TARGET hierro_ui)
-hierro_finalize_embedded_shaders(hierro_ui)
+
+if(HIERRO_BUILD_UI)
+  add_library(hierro_ui STATIC ${CMAKE_CURRENT_SOURCE_DIR}/ui_render_plugin.cpp)
+  add_library(hierro::ui ALIAS hierro_ui)
+  target_link_libraries(hierro_ui PUBLIC hierro::ui_core)
+  target_compile_options(hierro_ui PRIVATE
+    ${HIERRO_WARNINGS}
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>
+  )
+
+  if(HIERRO_ENABLE_PCH)
+    target_precompile_headers(hierro_ui PRIVATE
+      "<entt/entt.hpp>"
+      "<glm/glm.hpp>"
+    )
+  endif()
+  include(${HIERRO_ROOT_DIR}/cmake/HierroSlang.cmake)
+  hierro_compile_slang(hierro_ui_blur
+    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/hierro_ui_blur.slang
+    ENTRIES vertMain fragMain
+    TARGET hierro_ui)
+  hierro_finalize_embedded_shaders(hierro_ui)
+endif()

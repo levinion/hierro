@@ -9,6 +9,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -38,6 +40,91 @@ private:
   uint64_t client_id_ = 0;
   uint64_t request_id_ = 0;
 };
+
+namespace ipc_typed_detail {
+
+template<typename T>
+struct ExpectedTraits {
+  static constexpr bool is_expected = false;
+  using value_type = void;
+};
+
+template<typename T>
+struct ExpectedTraits<std::expected<T, Error>> {
+  static constexpr bool is_expected = true;
+  using value_type = T;
+};
+
+template<typename Request>
+inline Status decode_params(const IpcJson& params, Request& request) {
+  const auto encoded = glz::write_json(params);
+  if (!encoded) {
+    return Internal("failed to encode IPC request params");
+  }
+  const auto ec = glz::read<glz::opts { .error_on_unknown_keys = false }>(request, *encoded);
+  if (ec) {
+    std::string message = "invalid IPC request params";
+    if (!ec.custom_error_message.empty()) {
+      message += ": ";
+      message += ec.custom_error_message;
+    }
+    return InvalidArgument(std::move(message));
+  }
+  return Ok();
+}
+
+template<typename Response>
+inline StatusOr<IpcJson> encode_result(const Response& response) {
+  if constexpr (std::is_same_v<std::decay_t<Response>, IpcJson>) {
+    return response;
+  } else {
+    const auto encoded = glz::write_json(response);
+    if (!encoded) {
+      return Internal("failed to encode typed IPC response");
+    }
+    auto parsed = glz::read_json<IpcJson>(*encoded);
+    if (!parsed) {
+      return Internal("failed to decode typed IPC response");
+    }
+    return std::move(*parsed);
+  }
+}
+
+template<typename Response, typename Handler, typename... Args>
+inline StatusOr<IpcJson> invoke_handler(Handler& handler, Args&&... args) {
+  using Return = std::decay_t<std::invoke_result_t<Handler&, Args...>>;
+  using Traits = ExpectedTraits<Return>;
+  using Unwrapped = std::conditional_t<Traits::is_expected, typename Traits::value_type, Return>;
+  if constexpr (std::is_void_v<Response>) {
+    static_assert(
+      std::is_void_v<Unwrapped>,
+      "register_typed<Request, void> handler must return void or Status"
+    );
+  } else {
+    static_assert(
+      !std::is_void_v<Unwrapped> && std::is_convertible_v<Unwrapped, Response>,
+      "register_typed<Request, Response> handler return type must match Response"
+    );
+  }
+  if constexpr (Traits::is_expected) {
+    auto result = std::invoke(handler, std::forward<Args>(args)...);
+    if (!result) {
+      return std::unexpected(result.error());
+    }
+    if constexpr (std::is_void_v<typename Traits::value_type>) {
+      return IpcJson {};
+    } else {
+      return encode_result(static_cast<Response>(std::move(*result)));
+    }
+  } else if constexpr (std::is_void_v<Return>) {
+    std::invoke(handler, std::forward<Args>(args)...);
+    return IpcJson {};
+  } else {
+    return encode_result(static_cast<Response>(std::invoke(handler, std::forward<Args>(args)...)));
+  }
+}
+
+} // namespace ipc_typed_detail
 
 // Line-delimited JSON-RPC server on a caller-supplied Unix domain socket path.
 // Methods are either synchronous (returning a StatusOr<IpcJson>) or
@@ -75,6 +162,30 @@ public:
 
   void register_method(std::string name, SyncHandler handler);
   void register_async_method(std::string name, AsyncHandler handler);
+  void register_builtin_methods(std::string_view version);
+
+  template<typename Request, typename Response, typename Fn>
+  void register_typed(std::string name, Fn&& handler) {
+    using Handler = std::decay_t<Fn>;
+    Handler fn(std::forward<Fn>(handler));
+    this->register_method(
+      std::move(name),
+      [fn = std::move(fn)](const IpcJson& params) mutable -> StatusOr<IpcJson> {
+        if constexpr (std::is_void_v<Request>) {
+          return ipc_typed_detail::invoke_handler<Response>(fn);
+        } else {
+          Request request {};
+          HIERRO_RETURN_IF_ERROR(ipc_typed_detail::decode_params(params, request));
+          if constexpr (std::is_invocable_v<Handler&, Request&>) {
+            return ipc_typed_detail::invoke_handler<Response>(fn, request);
+          } else {
+            return ipc_typed_detail::invoke_handler<Response>(fn, std::move(request));
+          }
+        }
+      }
+    );
+  }
+
   std::vector<std::string> methods() const;
 
   void subscribe(uint64_t client_id, std::vector<std::string> events);
@@ -133,3 +244,5 @@ private:
 };
 
 } // namespace hierro
+
+#include "hierro/ipc/registry.hpp"

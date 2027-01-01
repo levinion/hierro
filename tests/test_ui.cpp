@@ -1425,6 +1425,19 @@ hierro::Status run_ui_element_fluent_api() {
       && transient_element.mut().has<hierro::UiNode>(),
     "UiElement exposes its underlying ECS entity and Transient tag"
   );
+  auto colored = hierro::ui::box(world)
+                   .bg(hierro::Color::white())
+                   .border(1.f, hierro::Color::black())
+                   .text("Colored", hierro::Color::from_rgba8(0x11223344u));
+  const auto* colored_style = world.registry().try_get<hierro::UiStyle>(colored.entity());
+  const auto* colored_text = world.registry().try_get<hierro::UiText>(colored.entity());
+  test::check(
+    colored_style && colored_style->fill == 0xffffffffu
+      && colored_style->border_color == 0x000000ffu && colored_text
+      && colored_text->color == 0x11223344u
+      && hierro::UiStyle::solid(hierro::Color::white()).fill == 0xffffffffu,
+    "UI style and text Color overloads forward to rgba8 values"
+  );
   int empty_clicks = 0;
   hierro::ui::UiElement empty;
   empty.bg(0x112233ffu).text("ignored").interactive().on_click([&] { ++empty_clicks; });

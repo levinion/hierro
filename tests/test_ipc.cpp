@@ -19,7 +19,28 @@
 #include <unistd.h>
 #include <vector>
 
+namespace ipc_test {
+
+struct TypedAddRequest {
+  int a = 0;
+  int b = 0;
+};
+
+struct TypedAddResponse {
+  int sum = 0;
+};
+
+struct TypedVersionResponse {
+  int major = 0;
+};
+
+} // namespace ipc_test
+
 namespace {
+
+using ipc_test::TypedAddRequest;
+using ipc_test::TypedAddResponse;
+using ipc_test::TypedVersionResponse;
 
 std::string socket_path(std::string_view name) {
   return "/tmp/hierro-ipc-test-" + std::to_string(::getpid()) + "-"
@@ -352,6 +373,125 @@ hierro::Status run_events() {
   return hierro::Ok();
 }
 
+hierro::Status run_builtin_typed_and_registry() {
+  const auto path = socket_path("builtin-typed");
+  remove_socket(path);
+
+  hierro::World world;
+  world.insert_resource<int>(42);
+  hierro::IpcServer server;
+  HIERRO_RETURN_IF_ERROR(server.listen(path));
+  server.register_builtin_methods("test-1.0");
+  server.register_typed<TypedAddRequest, TypedAddResponse>(
+    "typed/add",
+    [](const TypedAddRequest& request) -> hierro::StatusOr<TypedAddResponse> {
+      return TypedAddResponse { request.a + request.b };
+    }
+  );
+  server.register_typed<void, TypedVersionResponse>(
+    "typed/version",
+    []() -> TypedVersionResponse { return TypedVersionResponse { 3 }; }
+  );
+  auto& registry = world.ensure_resource<hierro::IpcMethodRegistry>();
+  registry.add_registrar([](hierro::IpcServer& target, hierro::World& current) {
+    auto* value = current.try_resource<int>();
+    target.register_typed<void, TypedVersionResponse>(
+      "registry/value",
+      [value]() -> TypedVersionResponse { return TypedVersionResponse { value ? *value : 0 }; }
+    );
+  });
+  registry.register_all(server, world);
+  Driver driver(server);
+
+  auto client = hierro::IpcClient::connect(path);
+  test::check(client.has_value(), "client connects for builtin/typed IPC test");
+  if (!client) {
+    return std::unexpected(client.error());
+  }
+
+  const auto ping = client->call("ping");
+  test::check(
+    ping && ping->is_object() && (*ping)["pong"].get<bool>()
+      && (*ping)["version"].get<std::string>() == "test-1.0",
+    "register_builtin_methods installs ping with version"
+  );
+
+  const auto methods = client->call("methods");
+  bool has_ping = false;
+  bool has_methods = false;
+  bool has_subscribe = false;
+  bool has_typed = false;
+  bool has_registry = false;
+  if (methods && methods->is_array()) {
+    for (const auto& value : methods->get<hierro::IpcJson::array_t>()) {
+      if (!value.is_string()) {
+        continue;
+      }
+      const auto& name = value.get<std::string>();
+      has_ping = has_ping || name == "ping";
+      has_methods = has_methods || name == "methods";
+      has_subscribe = has_subscribe || name == "subscribe";
+      has_typed = has_typed || name == "typed/add" || name == "typed/version";
+      has_registry = has_registry || name == "registry/value";
+    }
+  }
+  test::check(
+    has_ping && has_methods && has_subscribe && has_typed && has_registry,
+    "builtin methods lists all registered builtin, typed and registry methods"
+  );
+
+  const auto default_subscribe = client->call("subscribe");
+  const auto null_subscribe = client->call(
+    "subscribe",
+    hierro::IpcJson { { "events", hierro::IpcJson(nullptr) } }
+  );
+  test::check(
+    default_subscribe && default_subscribe->is_object()
+      && (*default_subscribe)["subscribed"].is_array()
+      && (*default_subscribe)["subscribed"].get<hierro::IpcJson::array_t>().size() == 1
+      && (*default_subscribe)["subscribed"][0].get<std::string>() == "*"
+      && null_subscribe && (*null_subscribe)["subscribed"][0].get<std::string>() == "*"
+      && server.has_event_subscribers("any.event"),
+    "subscribe defaults missing or null events to a wildcard subscription"
+  );
+  const auto bad_subscribe = client->call(
+    "subscribe",
+    hierro::IpcJson { { "events", 42 } }
+  );
+  test::check(
+    !bad_subscribe && bad_subscribe.error().code == hierro::Code::InvalidArgument,
+    "subscribe rejects non-array events with InvalidArgument"
+  );
+
+  const auto add = client->call(
+    "typed/add",
+    hierro::IpcJson { { "a", 2 }, { "b", 5 } }
+  );
+  test::check(
+    add && add->is_object() && (*add)["sum"].get<double>() == 7.0,
+    "register_typed decodes request and encodes StatusOr response"
+  );
+  const auto wrong = client->call(
+    "typed/add",
+    hierro::IpcJson { { "a", "bad" }, { "b", 5 } }
+  );
+  test::check(
+    !wrong && wrong.error().code == hierro::Code::InvalidArgument,
+    "register_typed rejects malformed params with InvalidArgument"
+  );
+  const auto version = client->call("typed/version");
+  test::check(
+    version && (*version)["major"].get<double>() == 3.0,
+    "register_typed<void, Resp> invokes a zero-argument handler"
+  );
+  const auto registry_value = client->call("registry/value");
+  test::check(
+    registry_value && (*registry_value)["major"].get<double>() == 42.0,
+    "IpcMethodRegistry registers deferred methods from a World resource"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_socket_cleanup() {
   const auto path = socket_path("cleanup");
   remove_socket(path);
@@ -441,6 +581,7 @@ int suite_ipc() {
   HIERRO_EXIT_IF_ERROR(run_malformed_json());
   HIERRO_EXIT_IF_ERROR(run_async_reply());
   HIERRO_EXIT_IF_ERROR(run_events());
+  HIERRO_EXIT_IF_ERROR(run_builtin_typed_and_registry());
   HIERRO_EXIT_IF_ERROR(run_socket_cleanup());
   HIERRO_EXIT_IF_ERROR(run_socket_live_and_stale());
   return 0;

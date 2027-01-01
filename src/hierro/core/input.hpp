@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 namespace hierro {
@@ -86,9 +87,51 @@ enum class Key : uint16_t {
   F10,
   F11,
   F12,
+  PageUp,
+  PageDown,
+  Insert,
+  CapsLock,
+  NumLock,
 };
 
-enum class MouseButton : uint8_t { Left = 0, Right, Middle, Other };
+enum class MouseButton : uint8_t { Left = 0, Right, Middle, Other, Side, Extra };
+
+enum class ScrollDirection : uint8_t { WheelUp = 0, WheelDown, WheelLeft, WheelRight };
+
+enum class KeyModifiers : uint8_t {
+  None = 0,
+  Shift = 1u << 0,
+  Ctrl = 1u << 1,
+  Alt = 1u << 2,
+  Super = 1u << 3,
+};
+
+constexpr KeyModifiers operator|(KeyModifiers lhs, KeyModifiers rhs) {
+  return static_cast<KeyModifiers>(
+    static_cast<uint8_t>(lhs) | static_cast<uint8_t>(rhs)
+  );
+}
+
+constexpr KeyModifiers operator&(KeyModifiers lhs, KeyModifiers rhs) {
+  return static_cast<KeyModifiers>(
+    static_cast<uint8_t>(lhs) & static_cast<uint8_t>(rhs)
+  );
+}
+
+constexpr KeyModifiers& operator|=(KeyModifiers& lhs, KeyModifiers rhs) {
+  lhs = lhs | rhs;
+  return lhs;
+}
+
+constexpr KeyModifiers& operator&=(KeyModifiers& lhs, KeyModifiers rhs) {
+  lhs = lhs & rhs;
+  return lhs;
+}
+
+constexpr bool has_modifier(KeyModifiers value, KeyModifiers required) {
+  return (static_cast<uint8_t>(value) & static_cast<uint8_t>(required))
+    == static_cast<uint8_t>(required);
+}
 
 enum class ButtonState : uint8_t { Released = 0, Pressed };
 
@@ -224,6 +267,22 @@ std::optional<GamepadButton> parse_gamepad_button(std::string_view name);
 std::string_view gamepad_button_name(GamepadButton button);
 std::optional<GamepadAxis> parse_gamepad_axis(std::string_view name);
 std::string_view gamepad_axis_name(GamepadAxis axis);
+std::optional<ScrollDirection> parse_scroll_direction(std::string_view name);
+std::string_view scroll_direction_name(ScrollDirection direction);
+
+struct ChordTokens {
+  KeyModifiers modifiers = KeyModifiers::None;
+  std::string key;
+};
+
+struct InputChord {
+  KeyModifiers modifiers = KeyModifiers::None;
+  std::variant<Key, MouseButton, ScrollDirection> trigger { Key::Unknown };
+};
+
+std::optional<ChordTokens> parse_chord_tokens(std::string_view pattern);
+std::optional<InputChord> parse_chord(std::string_view pattern);
+std::string chord_name(const InputChord& chord);
 
 struct InputBatch {
   std::vector<KeyEvent> keys;
@@ -254,6 +313,7 @@ public:
   bool just_pressed(MouseButton button) const;
   bool just_released(MouseButton button) const;
 
+  KeyModifiers modifiers() const;
   glm::vec2 mouse_position() const;
   glm::vec2 mouse_delta() const;
   glm::vec2 scroll_delta() const;

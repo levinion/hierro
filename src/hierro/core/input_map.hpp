@@ -16,7 +16,8 @@ namespace hierro {
 class World;
 
 struct InputBinding {
-  std::variant<Key, MouseButton, GamepadButton> value { Key::Unknown };
+  std::variant<Key, MouseButton, GamepadButton, ScrollDirection> value { Key::Unknown };
+  KeyModifiers modifiers = KeyModifiers::None;
 
   static InputBinding key(Key key) {
     return InputBinding { key };
@@ -28,6 +29,23 @@ struct InputBinding {
 
   static InputBinding gamepad(GamepadButton button) {
     return InputBinding { button };
+  }
+
+  static InputBinding chord(Key key, KeyModifiers mods = KeyModifiers::None) {
+    InputBinding binding;
+    binding.value = key;
+    binding.modifiers = mods;
+    return binding;
+  }
+
+  static InputBinding from_chord(const InputChord& chord) {
+    InputBinding binding;
+    binding.modifiers = chord.modifiers;
+    std::visit(
+      [&binding](auto trigger) { binding.value = trigger; },
+      chord.trigger
+    );
+    return binding;
   }
 };
 

@@ -1042,6 +1042,189 @@ hierro::Status run_input_plugin() {
   return hierro::Ok();
 }
 
+hierro::Status run_color_and_chords() {
+  const auto hex6 = hierro::Color::from_hex("#336699");
+  const auto hex8 = hierro::Color::from_hex("#11223344");
+  test::check(
+    hex6 && hex8 && hex6->to_rgba8() == 0x336699ffu && hex8->to_rgba8() == 0x11223344u
+      && !hierro::Color::from_hex("336699") && !hierro::Color::from_hex("#12345")
+      && !hierro::Color::from_hex("#GG0000") && !hierro::Color::from_hex("#112233445")
+      && hierro::Color::white().to_rgba8() == 0xffffffffu
+      && hierro::Color::black().to_rgba8() == 0x000000ffu
+      && hierro::Color::transparent().to_rgba8() == 0x00000000u,
+    "Color parses six/eight digit hex strings and rejects malformed input"
+  );
+  const auto sampled = hierro::Color::from_rgba8(0x336699ffu);
+  const auto sampled_vec = sampled.to_vec4();
+  const auto sampled_array = sampled.to_array();
+  const auto faded = sampled.with_alpha(0.25f);
+  test::check(
+    std::abs(sampled_vec.x - 0.2f) < 0.002f && std::abs(sampled_vec.y - 0.4f) < 0.002f
+      && std::abs(sampled_vec.z - 0.6f) < 0.002f && sampled_vec.w == 1.f
+      && sampled_array[0] == sampled.r && sampled_array[1] == sampled.g
+      && sampled_array[2] == sampled.b && sampled_array[3] == sampled.a
+      && std::abs(faded.a - 0.25f) < 0.0001f && sampled.to_rgba8() == 0x336699ffu,
+    "Color converts between rgba8, vec4 and array forms"
+  );
+
+  test::check(
+    has_modifier(hierro::KeyModifiers::Ctrl | hierro::KeyModifiers::Shift, hierro::KeyModifiers::Ctrl)
+      && has_modifier(
+        hierro::KeyModifiers::Ctrl | hierro::KeyModifiers::Shift,
+        hierro::KeyModifiers::Shift
+      )
+      && !has_modifier(hierro::KeyModifiers::Ctrl, hierro::KeyModifiers::Alt)
+      && (hierro::KeyModifiers::Ctrl & hierro::KeyModifiers::Ctrl)
+        == hierro::KeyModifiers::Ctrl,
+    "KeyModifiers bit operators and has_modifier work as expected"
+  );
+
+  const auto tokens = hierro::parse_chord_tokens("  ctrl + SHIFT + Return ");
+  const auto alias_tokens = hierro::parse_chord_tokens("mod1 + logo + esc");
+  const auto page_tokens = hierro::parse_chord_tokens("Ctrl+PgUp");
+  const auto page_down_tokens = hierro::parse_chord_tokens("Ctrl+PageDown");
+  test::check(
+    tokens && tokens->modifiers == (hierro::KeyModifiers::Ctrl | hierro::KeyModifiers::Shift)
+      && tokens->key == "enter" && alias_tokens
+      && alias_tokens->modifiers == (hierro::KeyModifiers::Alt | hierro::KeyModifiers::Super)
+      && alias_tokens->key == "escape" && page_tokens && page_tokens->key == "page_up"
+      && page_down_tokens && page_down_tokens->key == "page_down"
+      && !hierro::parse_chord_tokens("Ctrl+") && !hierro::parse_chord_tokens("Ctrl")
+      && !hierro::parse_chord_tokens("A+B"),
+    "parse_chord_tokens normalizes modifiers, aliases and rejects malformed chords"
+  );
+
+  const auto save_chord = hierro::parse_chord("Ctrl+Shift+S");
+  const auto tab_chord = hierro::parse_chord("Shift+Tab");
+  const auto mouse_chord = hierro::parse_chord("Alt+mouse_side");
+  const auto scroll_chord = hierro::parse_chord("Ctrl+scroll:wheel_down");
+  test::check(
+    save_chord
+      && save_chord->modifiers == (hierro::KeyModifiers::Ctrl | hierro::KeyModifiers::Shift)
+      && std::holds_alternative<hierro::Key>(save_chord->trigger)
+      && std::get<hierro::Key>(save_chord->trigger) == hierro::Key::S
+      && hierro::chord_name(*save_chord) == "Ctrl+Shift+S" && tab_chord
+      && std::get<hierro::Key>(tab_chord->trigger) == hierro::Key::Tab
+      && hierro::chord_name(*tab_chord) == "Shift+Tab" && mouse_chord
+      && std::holds_alternative<hierro::MouseButton>(mouse_chord->trigger)
+      && std::get<hierro::MouseButton>(mouse_chord->trigger) == hierro::MouseButton::Side
+      && hierro::chord_name(*mouse_chord) == "Alt+mouse:side" && scroll_chord
+      && std::holds_alternative<hierro::ScrollDirection>(scroll_chord->trigger)
+      && std::get<hierro::ScrollDirection>(scroll_chord->trigger)
+        == hierro::ScrollDirection::WheelDown
+      && hierro::chord_name(*scroll_chord) == "Ctrl+scroll:wheeldown",
+    "parse_chord and chord_name round-trip key, mouse and scroll chords"
+  );
+  test::check(
+    !hierro::parse_chord("unknown") && !hierro::parse_chord("Ctrl+unknown"),
+    "parse_chord rejects unknown key tokens with and without modifiers"
+  );
+
+  hierro::Input modifiers_input;
+  modifiers_input.apply(
+    hierro::KeyEvent { hierro::Key::LeftShift, hierro::ButtonState::Pressed }
+  );
+  modifiers_input.apply(
+    hierro::KeyEvent { hierro::Key::RightControl, hierro::ButtonState::Pressed }
+  );
+  const auto modifiers = modifiers_input.modifiers();
+  test::check(
+    has_modifier(modifiers, hierro::KeyModifiers::Shift)
+      && has_modifier(modifiers, hierro::KeyModifiers::Ctrl)
+      && !has_modifier(modifiers, hierro::KeyModifiers::Alt),
+    "Input::modifiers aggregates left and right modifier keys"
+  );
+
+  hierro::InputMap chord_map;
+  chord_map.bind("save", hierro::InputBinding::chord(hierro::Key::S, hierro::KeyModifiers::Ctrl));
+  hierro::Input chord_input;
+  chord_input.apply(
+    hierro::KeyEvent { hierro::Key::LeftControl, hierro::ButtonState::Pressed }
+  );
+  chord_input.apply(hierro::KeyEvent { hierro::Key::S, hierro::ButtonState::Pressed });
+  test::check(
+    chord_map.pressed(chord_input, "save") && chord_map.just_pressed(chord_input, "save"),
+    "InputMap chord binding triggers when the required modifier is held"
+  );
+  hierro::Input no_modifier_input;
+  no_modifier_input.apply(hierro::KeyEvent { hierro::Key::S, hierro::ButtonState::Pressed });
+  test::check(
+    !chord_map.pressed(no_modifier_input, "save"),
+    "InputMap chord binding does not trigger without its modifier"
+  );
+  chord_input.begin_frame();
+  chord_input.apply(hierro::KeyEvent { hierro::Key::S, hierro::ButtonState::Released });
+  test::check(
+    chord_map.just_released(chord_input, "save") && !chord_map.pressed(chord_input, "save"),
+    "InputMap chord binding reports just_released with the modifier still held"
+  );
+
+  hierro::InputMap exact_chord_map;
+  exact_chord_map.bind(
+    "save",
+    hierro::InputBinding::chord(hierro::Key::S, hierro::KeyModifiers::Ctrl)
+  );
+  exact_chord_map.bind(
+    "save_all",
+    hierro::InputBinding::chord(
+      hierro::Key::S,
+      hierro::KeyModifiers::Ctrl | hierro::KeyModifiers::Shift
+    )
+  );
+  hierro::Input exact_chord_input;
+  exact_chord_input.apply(
+    hierro::KeyEvent { hierro::Key::LeftControl, hierro::ButtonState::Pressed }
+  );
+  exact_chord_input.apply(
+    hierro::KeyEvent { hierro::Key::LeftShift, hierro::ButtonState::Pressed }
+  );
+  exact_chord_input.apply(
+    hierro::KeyEvent { hierro::Key::S, hierro::ButtonState::Pressed }
+  );
+  test::check(
+    exact_chord_map.pressed(exact_chord_input, "save_all")
+      && exact_chord_map.just_pressed(exact_chord_input, "save_all")
+      && !exact_chord_map.pressed(exact_chord_input, "save")
+      && !exact_chord_map.just_pressed(exact_chord_input, "save"),
+    "InputMap chord bindings require exact modifier sets and do not cross-trigger"
+  );
+
+  const auto chord_doc = hierro::serialize_input_map(chord_map);
+  hierro::InputMap chord_roundtrip;
+  const auto chord_apply =
+    chord_doc ? hierro::apply_input_map_json(chord_roundtrip, *chord_doc) : hierro::Status {};
+  hierro::Input chord_roundtrip_input;
+  chord_roundtrip_input.apply(
+    hierro::KeyEvent { hierro::Key::LeftControl, hierro::ButtonState::Pressed }
+  );
+  chord_roundtrip_input.apply(
+    hierro::KeyEvent { hierro::Key::S, hierro::ButtonState::Pressed }
+  );
+  test::check(
+    chord_doc && chord_apply && (*chord_doc)["actions"]["save"][0].get<std::string>() == "Ctrl+S"
+      && chord_roundtrip.pressed(chord_roundtrip_input, "save"),
+    "InputMap serializes chord bindings as canonical combo strings and round-trips them"
+  );
+  hierro::InputMap parsed_chord_map;
+  hierro::JsonValue chord_actions(hierro::JsonValue::object_t {});
+  chord_actions["tab"] = hierro::JsonValue("Shift+Tab");
+  chord_actions["save"] = hierro::JsonValue("Ctrl+S");
+  hierro::JsonValue chord_document(hierro::JsonValue::object_t {});
+  chord_document["actions"] = std::move(chord_actions);
+  const auto parsed_chord_status =
+    hierro::apply_input_map_json(parsed_chord_map, chord_document);
+  hierro::Input parsed_chord_input;
+  parsed_chord_input.apply(
+    hierro::KeyEvent { hierro::Key::RightShift, hierro::ButtonState::Pressed }
+  );
+  parsed_chord_input.apply(hierro::KeyEvent { hierro::Key::Tab, hierro::ButtonState::Pressed });
+  test::check(
+    parsed_chord_status && parsed_chord_map.pressed(parsed_chord_input, "tab"),
+    "InputMap accepts combo strings in JSON"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_input_names_and_map() {
   test::check(
     hierro::parse_key("W") == hierro::Key::W
@@ -1075,8 +1258,18 @@ hierro::Status run_input_names_and_map() {
       && hierro::parse_gamepad_button("DPAD-UP") == hierro::GamepadButton::DpadUp
       && hierro::parse_gamepad_axis("left_x") == hierro::GamepadAxis::LeftX
       && hierro::gamepad_button_name(hierro::GamepadButton::LeftBumper) == "leftbumper"
-      && hierro::gamepad_axis_name(hierro::GamepadAxis::RightTrigger) == "righttrigger",
-    "mouse and gamepad input names parse and serialize consistently"
+      && hierro::gamepad_axis_name(hierro::GamepadAxis::RightTrigger) == "righttrigger"
+      && hierro::parse_key("PageUp") == hierro::Key::PageUp
+      && hierro::parse_key("page_down") == hierro::Key::PageDown
+      && hierro::parse_key("Insert") == hierro::Key::Insert
+      && hierro::parse_key("caps_lock") == hierro::Key::CapsLock
+      && hierro::parse_key("num_lock") == hierro::Key::NumLock
+      && hierro::parse_mouse_button("mouse_left") == hierro::MouseButton::Left
+      && hierro::parse_mouse_button("mouse_side") == hierro::MouseButton::Side
+      && hierro::parse_mouse_button("mouse_extra") == hierro::MouseButton::Extra
+      && hierro::parse_scroll_direction("wheel_up") == hierro::ScrollDirection::WheelUp
+      && hierro::scroll_direction_name(hierro::ScrollDirection::WheelLeft) == "wheelleft",
+    "mouse, gamepad, scroll and extended key names parse and serialize consistently"
   );
   bool all_gamepad_names_roundtrip = true;
   for (uint8_t value = 0; value < static_cast<uint8_t>(hierro::GamepadButton::Count); ++value) {
@@ -2979,6 +3172,7 @@ int suite_app_core() {
   HIERRO_EXIT_IF_ERROR(run_type_registry_and_scene_io());
   HIERRO_EXIT_IF_ERROR(run_input_plugin());
   HIERRO_EXIT_IF_ERROR(run_input_names_and_map());
+  HIERRO_EXIT_IF_ERROR(run_color_and_chords());
   HIERRO_EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());
   HIERRO_EXIT_IF_ERROR(run_headless_surface_provider());
   HIERRO_EXIT_IF_ERROR(run_config_file());

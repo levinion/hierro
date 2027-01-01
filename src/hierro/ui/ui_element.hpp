@@ -177,6 +177,10 @@ public:
     return *this;
   }
 
+  UiElement& bg(Color color) {
+    return this->bg(color.to_rgba8());
+  }
+
   UiElement& radius(float value) {
     if (this->valid()) {
       this->ensure<UiStyle>().corner_radii = glm::vec4(value);
@@ -191,6 +195,10 @@ public:
       style.border_color = rgba;
     }
     return *this;
+  }
+
+  UiElement& border(float width, Color color) {
+    return this->border(width, color.to_rgba8());
   }
 
   UiElement& shadow(UiShadowStyle value = {}) {
@@ -215,11 +223,19 @@ public:
     return *this;
   }
 
+  UiElement& text(std::string_view value, Color color, float scale = 1.f) {
+    return this->text(value, color.to_rgba8(), scale);
+  }
+
   UiElement& text_color(uint32_t rgba) {
     if (this->valid()) {
       this->ensure<UiText>().color = rgba;
     }
     return *this;
+  }
+
+  UiElement& text_color(Color color) {
+    return this->text_color(color.to_rgba8());
   }
 
   UiElement& text_scale(float value) {
@@ -392,6 +408,7 @@ public:
   UiElement pill() const;
   UiElement card() const;
   UiElement text(std::string_view value, uint32_t color = 0xffffffffu, float scale = 1.f) const;
+  UiElement text(std::string_view value, Color color, float scale = 1.f) const;
   UiElement button(std::string_view label) const;
 
 private:
@@ -434,6 +451,10 @@ text(World& world, std::string_view value, uint32_t color = 0xffffffffu, float s
   return UiElement(world, world.spawn(UiNode {}, std::move(label)));
 }
 
+inline UiElement text(World& world, std::string_view value, Color color, float scale = 1.f) {
+  return ui::text(world, value, color.to_rgba8(), scale);
+}
+
 inline UiElement button(World& world, std::string_view label) {
   UiNode node;
   node.row(0.f).center().pad(UiEdges::symmetric(14.f, 8.f));
@@ -466,6 +487,10 @@ inline UiElement UiChildren::card() const {
 }
 
 inline UiElement UiChildren::text(std::string_view value, uint32_t color, float scale) const {
+  return this->world_ ? this->add(ui::text(*this->world_, value, color, scale)) : UiElement {};
+}
+
+inline UiElement UiChildren::text(std::string_view value, Color color, float scale) const {
   return this->world_ ? this->add(ui::text(*this->world_, value, color, scale)) : UiElement {};
 }
 

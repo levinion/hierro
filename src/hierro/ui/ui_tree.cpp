@@ -1056,8 +1056,9 @@ namespace {
     if (auto* capture = world.try_resource<UiInputCapture>(); capture) {
       capture->want_keyboard = true;
     }
-    const bool command = input->pressed(Key::LeftControl) || input->pressed(Key::RightControl)
-      || input->pressed(Key::LeftSuper) || input->pressed(Key::RightSuper);
+    const auto modifiers = input->modifiers();
+    const bool command = has_modifier(modifiers, KeyModifiers::Ctrl)
+      || has_modifier(modifiers, KeyModifiers::Super);
     auto* clipboard = world.try_resource<Clipboard>();
     if (command && input->just_pressed(Key::C)) {
       if (clipboard) {

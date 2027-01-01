@@ -6,6 +6,7 @@
 #include "hierro/core/scene_io.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/ipc/input_remote.hpp"
+#include "hierro/ipc/registry.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -582,8 +583,14 @@ std::string_view RemotePlugin::name() const {
 
 hierro::Status RemotePlugin::build(App& app) {
   app.world().ensure_resource<TypeRegistry>();
+  app.world().ensure_resource<IpcMethodRegistry>();
   auto& server = app.world().ensure_resource<RemoteServer>(&app.world());
   server.bind_world(app.world());
+#ifdef HIERRO_PROJECT_VERSION
+  server.ipc().register_builtin_methods(HIERRO_PROJECT_VERSION);
+#else
+  server.ipc().register_builtin_methods("hierro");
+#endif
   register_core_methods(server);
   register_input_remote_methods(server, app);
   app.add_system(Stage::Last, [](World& world) -> hierro::Status {
@@ -640,12 +647,15 @@ hierro::Status RemotePlugin::build(App& app) {
 }
 
 hierro::Status RemotePlugin::finish(App& app) {
-  if (!this->config_.enabled) {
-    return hierro::Ok();
-  }
   auto* server = app.world().try_resource<RemoteServer>();
   if (!server) {
     return FailedPrecondition("RemotePlugin requires remote server initialization");
+  }
+  if (auto* registry = app.world().try_resource<IpcMethodRegistry>(); registry) {
+    registry->register_all(server->ipc(), app.world());
+  }
+  if (!this->config_.enabled) {
+    return hierro::Ok();
   }
   const auto path = resolve_socket_path(this->config_);
   HIERRO_RETURN_IF_ERROR(server->ipc().listen(path));

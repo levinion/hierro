@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hierro/core/color.hpp"
 #include "hierro/core/format.hpp"
 #include "hierro/core/handle.hpp"
 #include "hierro/core/types.hpp"
@@ -128,6 +129,10 @@ struct UiStyle {
     return *this;
   }
 
+  UiStyle& with_fill(Color color) {
+    return this->with_fill(color.to_rgba8());
+  }
+
   UiStyle& with_radius(float radius) {
     this->corner_radii = glm::vec4(radius);
     return *this;
@@ -137,6 +142,10 @@ struct UiStyle {
     this->border_width = width;
     this->border_color = rgba;
     return *this;
+  }
+
+  UiStyle& with_border(float width, Color color) {
+    return this->with_border(width, color.to_rgba8());
   }
 
   static UiStyle glass_pill(float radius = 16.f) {
@@ -166,6 +175,10 @@ struct UiStyle {
     style.corner_radii = glm::vec4(radius);
     return style;
   }
+
+  static UiStyle solid(Color color, float radius = 0.f) {
+    return solid(color.to_rgba8(), radius);
+  }
 };
 
 struct UiText {
@@ -189,6 +202,10 @@ struct UiText {
   UiText& with_color(uint32_t rgba) {
     this->color = rgba;
     return *this;
+  }
+
+  UiText& with_color(Color color) {
+    return this->with_color(color.to_rgba8());
   }
 
   UiText& with_scale(float value) {

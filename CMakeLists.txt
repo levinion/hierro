@@ -8,6 +8,7 @@ include(GNUInstallDirs)
 option(HIERRO_BUILD_TESTS "Build unit tests" ON)
 option(HIERRO_BUILD_WINDOW "Build windowing module" ON)
 option(HIERRO_BUILD_UI "Build UI module" ON)
+option(HIERRO_BUILD_UI_CORE "Build CPU UI core (layout, DSL, tree, draw queue)" ON)
 option(HIERRO_BUILD_SCENE2D "Build 2D scene module" ON)
 option(HIERRO_BUILD_SCENE "Build optional EnTT-backed scene module" ON)
 option(HIERRO_BUILD_EXAMPLES "Build example executables" ON)
@@ -40,7 +41,7 @@ find_package(glm REQUIRED)
 include(${HIERRO_ROOT_DIR}/cmake/CPM.cmake)
 CPMAddPackage("gh:skypjack/entt#v3.14.0")
 CPMAddPackage("gh:levinion/stb_image#main")
-if(HIERRO_BUILD_UI OR HIERRO_BUILD_IPC)
+if(HIERRO_BUILD_UI OR HIERRO_BUILD_UI_CORE OR HIERRO_BUILD_IPC)
   CPMAddPackage(
     NAME stb_truetype
     GITHUB_REPOSITORY nothings/stb
@@ -117,7 +118,7 @@ if(HIERRO_BUILD_WINDOW)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/window)
 endif()
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/render)
-if(HIERRO_BUILD_UI)
+if(HIERRO_BUILD_UI OR HIERRO_BUILD_UI_CORE)
   add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/ui)
 endif()
 if(HIERRO_BUILD_SCENE2D)
@@ -166,6 +167,7 @@ set(HIERRO_INSTALL_TARGETS
 foreach(_target
   hierro_scene
   hierro_scene2d
+  hierro_ui_core
   hierro_ui
   hierro_audio
   hierro_window

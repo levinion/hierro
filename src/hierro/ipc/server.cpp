@@ -2,6 +2,7 @@
 
 #include "hierro/ipc/internal/json.hpp"
 #include "hierro/ipc/internal/socket_util.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
@@ -181,6 +182,69 @@ void IpcServer::register_async_method(std::string name, AsyncHandler handler) {
   this->methods_.insert_or_assign(
     std::move(name),
     Method { .sync = nullptr, .async = std::move(handler) }
+  );
+}
+
+void IpcServer::register_builtin_methods(std::string_view version) {
+  const std::string version_text(version);
+  this->register_method(
+    "ping",
+    [version_text](const IpcJson&) -> StatusOr<IpcJson> {
+      return IpcJson {
+        { "pong", true },
+        { "version", version_text },
+      };
+    }
+  );
+  this->register_method(
+    "methods",
+    [this](const IpcJson&) -> StatusOr<IpcJson> {
+      auto names = this->methods();
+      std::sort(names.begin(), names.end());
+      IpcJson::array_t array;
+      array.reserve(names.size());
+      for (auto& name : names) {
+        array.emplace_back(std::move(name));
+      }
+      return IpcJson(std::move(array));
+    }
+  );
+  this->register_method(
+    "subscribe",
+    [this](const IpcJson& params) -> StatusOr<IpcJson> {
+      std::vector<std::string> events;
+      if (params.is_null()) {
+        events.push_back("*");
+      } else if (!params.is_object()) {
+        return InvalidArgument("subscribe 'params' must be an object");
+      } else {
+        const auto* value = ipc_detail::object_member(params, "events");
+        if (!value || value->is_null()) {
+          events.push_back("*");
+        } else {
+          const auto* array = value->get_if<IpcJson::array_t>();
+          if (!array) {
+            return InvalidArgument("subscribe 'events' must be an array of strings");
+          }
+          events.reserve(array->size());
+          for (const auto& item : *array) {
+            if (!item.is_string()) {
+              return InvalidArgument("subscribe 'events' must contain only strings");
+            }
+            events.push_back(item.get<std::string>());
+          }
+        }
+      }
+      this->subscribe(this->current_client_id(), events);
+      IpcJson::array_t subscribed;
+      subscribed.reserve(events.size());
+      for (auto& event : events) {
+        subscribed.emplace_back(std::move(event));
+      }
+      IpcJson result;
+      result["subscribed"] = IpcJson(std::move(subscribed));
+      return result;
+    }
   );
 }
 

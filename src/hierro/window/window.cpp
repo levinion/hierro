@@ -67,6 +67,16 @@ namespace {
         return Key::Home;
       case GLFW_KEY_END:
         return Key::End;
+      case GLFW_KEY_PAGE_UP:
+        return Key::PageUp;
+      case GLFW_KEY_PAGE_DOWN:
+        return Key::PageDown;
+      case GLFW_KEY_INSERT:
+        return Key::Insert;
+      case GLFW_KEY_CAPS_LOCK:
+        return Key::CapsLock;
+      case GLFW_KEY_NUM_LOCK:
+        return Key::NumLock;
       case GLFW_KEY_LEFT_SHIFT:
         return Key::LeftShift;
       case GLFW_KEY_RIGHT_SHIFT:
@@ -104,6 +114,10 @@ namespace {
         return MouseButton::Right;
       case GLFW_MOUSE_BUTTON_MIDDLE:
         return MouseButton::Middle;
+      case GLFW_MOUSE_BUTTON_4:
+        return MouseButton::Side;
+      case GLFW_MOUSE_BUTTON_5:
+        return MouseButton::Extra;
       default:
         return MouseButton::Other;
     }

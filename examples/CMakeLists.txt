@@ -1,4 +1,4 @@
-if(HIERRO_BUILD_SCENE)
+if(HIERRO_BUILD_SCENE AND TARGET hierro::app)
   add_subdirectory(scene)
 endif()
 

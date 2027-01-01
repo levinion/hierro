@@ -32,7 +32,30 @@ namespace {
     return result;
   }
 
+  bool binding_modifiers_match(const Input& input, const InputBinding& binding) {
+    return binding.modifiers == KeyModifiers::None
+      || input.modifiers() == binding.modifiers;
+  }
+
+  bool scroll_matches(const Input& input, ScrollDirection direction) {
+    const auto delta = input.scroll_delta();
+    switch (direction) {
+      case ScrollDirection::WheelUp:
+        return delta.y > 0.f;
+      case ScrollDirection::WheelDown:
+        return delta.y < 0.f;
+      case ScrollDirection::WheelLeft:
+        return delta.x < 0.f;
+      case ScrollDirection::WheelRight:
+        return delta.x > 0.f;
+    }
+    return false;
+  }
+
   bool binding_pressed(const Input& input, const InputBinding& binding, uint32_t gamepad_index) {
+    if (!binding_modifiers_match(input, binding)) {
+      return false;
+    }
     if (const auto* key = std::get_if<Key>(&binding.value); key) {
       return input.pressed(*key);
     }
@@ -42,11 +65,17 @@ namespace {
     if (const auto* gamepad_button = std::get_if<GamepadButton>(&binding.value); gamepad_button) {
       return input.gamepad(gamepad_index).pressed(*gamepad_button);
     }
+    if (const auto* direction = std::get_if<ScrollDirection>(&binding.value); direction) {
+      return scroll_matches(input, *direction);
+    }
     return false;
   }
 
   bool
   binding_just_pressed(const Input& input, const InputBinding& binding, uint32_t gamepad_index) {
+    if (!binding_modifiers_match(input, binding)) {
+      return false;
+    }
     if (const auto* key = std::get_if<Key>(&binding.value); key) {
       return input.just_pressed(*key);
     }
@@ -56,11 +85,17 @@ namespace {
     if (const auto* gamepad_button = std::get_if<GamepadButton>(&binding.value); gamepad_button) {
       return input.gamepad(gamepad_index).was_just_pressed(*gamepad_button);
     }
+    if (const auto* direction = std::get_if<ScrollDirection>(&binding.value); direction) {
+      return scroll_matches(input, *direction);
+    }
     return false;
   }
 
   bool
   binding_just_released(const Input& input, const InputBinding& binding, uint32_t gamepad_index) {
+    if (!binding_modifiers_match(input, binding)) {
+      return false;
+    }
     if (const auto* key = std::get_if<Key>(&binding.value); key) {
       return input.just_released(*key);
     }
@@ -73,7 +108,56 @@ namespace {
     return false;
   }
 
+  std::string trim_ascii(std::string_view text) {
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())) != 0) {
+      text.remove_prefix(1);
+    }
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0) {
+      text.remove_suffix(1);
+    }
+    return std::string(text);
+  }
+
+  std::string modifier_prefix(KeyModifiers modifiers) {
+    std::string prefix;
+    const auto append = [&](KeyModifiers required, std::string_view label) {
+      if (!has_modifier(modifiers, required)) {
+        return;
+      }
+      if (!prefix.empty()) {
+        prefix.push_back('+');
+      }
+      prefix += label;
+    };
+    append(KeyModifiers::Ctrl, "Ctrl");
+    append(KeyModifiers::Alt, "Alt");
+    append(KeyModifiers::Shift, "Shift");
+    append(KeyModifiers::Super, "Super");
+    return prefix;
+  }
+
   std::string binding_to_string(const InputBinding& binding) {
+    if (binding.modifiers != KeyModifiers::None) {
+      InputChord chord;
+      chord.modifiers = binding.modifiers;
+      if (const auto* key = std::get_if<Key>(&binding.value); key) {
+        chord.trigger = *key;
+        return chord_name(chord);
+      }
+      if (const auto* button = std::get_if<MouseButton>(&binding.value); button) {
+        chord.trigger = *button;
+        return chord_name(chord);
+      }
+      if (const auto* direction = std::get_if<ScrollDirection>(&binding.value); direction) {
+        chord.trigger = *direction;
+        return chord_name(chord);
+      }
+      if (const auto* gamepad_button = std::get_if<GamepadButton>(&binding.value);
+          gamepad_button) {
+        const auto prefix = modifier_prefix(binding.modifiers);
+        return prefix + "+gamepad:" + std::string(gamepad_button_name(*gamepad_button));
+      }
+    }
     if (const auto* key = std::get_if<Key>(&binding.value); key) {
       return "key:" + std::string(key_name(*key));
     }
@@ -83,38 +167,66 @@ namespace {
     if (const auto* gamepad_button = std::get_if<GamepadButton>(&binding.value); gamepad_button) {
       return "gamepad:" + std::string(gamepad_button_name(*gamepad_button));
     }
+    if (const auto* direction = std::get_if<ScrollDirection>(&binding.value); direction) {
+      return "scroll:" + std::string(scroll_direction_name(*direction));
+    }
     return {};
   }
 
   StatusOr<InputBinding> parse_binding_string(std::string_view text) {
-    const auto separator = text.find(':');
-    if (separator == std::string_view::npos) {
-      return InvalidArgument("input binding must be '<kind>:<name>': " + std::string(text));
-    }
-    const auto kind = lowercase_ascii(text.substr(0, separator));
-    const auto name = text.substr(separator + 1);
-    if (kind == "key") {
-      const auto parsed = parse_key(name);
-      if (!parsed) {
-        return InvalidArgument("unknown key in binding: " + std::string(text));
+    const auto trimmed = trim_ascii(text);
+    const auto separator = trimmed.find(':');
+    if (separator != std::string::npos) {
+      const auto kind = lowercase_ascii(std::string_view(trimmed).substr(0, separator));
+      if (
+        kind == "key" || kind == "mouse" || kind == "gamepad" || kind == "scroll"
+      ) {
+        const auto name = trim_ascii(std::string_view(trimmed).substr(separator + 1));
+        if (kind == "key") {
+          const auto parsed = parse_key(name);
+          if (!parsed) {
+            return InvalidArgument("unknown key in binding: " + std::string(text));
+          }
+          return InputBinding::key(*parsed);
+        }
+        if (kind == "mouse") {
+          const auto parsed = parse_mouse_button(name);
+          if (!parsed) {
+            return InvalidArgument("unknown mouse button in binding: " + std::string(text));
+          }
+          return InputBinding::mouse(*parsed);
+        }
+        if (kind == "gamepad") {
+          const auto parsed = parse_gamepad_button(name);
+          if (!parsed) {
+            return InvalidArgument("unknown gamepad button in binding: " + std::string(text));
+          }
+          return InputBinding::gamepad(*parsed);
+        }
+        const auto parsed = parse_scroll_direction(name);
+        if (!parsed) {
+          return InvalidArgument("unknown scroll direction in binding: " + std::string(text));
+        }
+        InputBinding binding;
+        binding.value = *parsed;
+        return binding;
       }
-      return InputBinding::key(*parsed);
     }
-    if (kind == "mouse") {
-      const auto parsed = parse_mouse_button(name);
-      if (!parsed) {
-        return InvalidArgument("unknown mouse button in binding: " + std::string(text));
-      }
-      return InputBinding::mouse(*parsed);
-    }
-    if (kind == "gamepad") {
-      const auto parsed = parse_gamepad_button(name);
+    if (const auto tokens = parse_chord_tokens(trimmed); tokens && tokens->key.starts_with("gamepad:")) {
+      const auto parsed = parse_gamepad_button(tokens->key.substr(8));
       if (!parsed) {
         return InvalidArgument("unknown gamepad button in binding: " + std::string(text));
       }
-      return InputBinding::gamepad(*parsed);
+      InputBinding binding;
+      binding.value = *parsed;
+      binding.modifiers = tokens->modifiers;
+      return binding;
     }
-    return InvalidArgument("unknown input binding kind in: " + std::string(text));
+    const auto chord = parse_chord(trimmed);
+    if (!chord) {
+      return InvalidArgument("unknown input binding: " + std::string(text));
+    }
+    return InputBinding::from_chord(*chord);
   }
 
   Status read_optional_float(const JsonValue& object, std::string_view key, float& out) {
