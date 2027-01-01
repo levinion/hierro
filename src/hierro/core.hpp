@@ -5,6 +5,7 @@
 #include "hierro/core/assets.hpp"
 #include "hierro/core/events.hpp"
 #include "hierro/core/input.hpp"
+#include "hierro/core/input_map.hpp"
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/plugin_group.hpp"
 #include "hierro/core/hierarchy.hpp"

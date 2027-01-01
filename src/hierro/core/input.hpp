@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <glm/glm.hpp>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -102,6 +103,36 @@ struct MouseButtonEvent {
   ButtonState state = ButtonState::Released;
 };
 
+struct PointerHit {
+  glm::vec2 screen_position { 0.f };
+  std::optional<glm::vec3> world_position;
+  std::optional<glm::vec3> world_normal;
+  float distance = 0.f;
+};
+
+struct PointerEnter {
+  PointerHit hit {};
+};
+
+struct PointerLeave {
+  PointerHit hit {};
+};
+
+struct PointerDown {
+  MouseButton button = MouseButton::Left;
+  PointerHit hit {};
+};
+
+struct PointerUp {
+  MouseButton button = MouseButton::Left;
+  PointerHit hit {};
+};
+
+struct PointerClick {
+  MouseButton button = MouseButton::Left;
+  PointerHit hit {};
+};
+
 struct MouseMotionEvent {
   float dx = 0.f;
   float dy = 0.f;
@@ -167,10 +198,12 @@ struct GamepadState {
   std::string name;
   std::array<bool, static_cast<size_t>(GamepadButton::Count)> buttons {};
   std::array<bool, static_cast<size_t>(GamepadButton::Count)> just_pressed {};
+  std::array<bool, static_cast<size_t>(GamepadButton::Count)> just_released {};
   std::array<float, static_cast<size_t>(GamepadAxis::Count)> axes {};
 
   bool pressed(GamepadButton button) const;
   bool was_just_pressed(GamepadButton button) const;
+  bool was_just_released(GamepadButton button) const;
   float axis(GamepadAxis axis, float deadzone = 0.12f) const;
 };
 
@@ -182,6 +215,15 @@ struct GamepadEvent {
 // Encodes a valid Unicode scalar value as UTF-8. Invalid scalar values are
 // replaced with U+FFFD so callers never receive malformed text.
 std::string encode_utf8(uint32_t codepoint);
+
+std::optional<Key> parse_key(std::string_view name);
+std::string_view key_name(Key key);
+std::optional<MouseButton> parse_mouse_button(std::string_view name);
+std::string_view mouse_button_name(MouseButton button);
+std::optional<GamepadButton> parse_gamepad_button(std::string_view name);
+std::string_view gamepad_button_name(GamepadButton button);
+std::optional<GamepadAxis> parse_gamepad_axis(std::string_view name);
+std::string_view gamepad_axis_name(GamepadAxis axis);
 
 struct InputBatch {
   std::vector<KeyEvent> keys;

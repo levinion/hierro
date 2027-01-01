@@ -1158,25 +1158,26 @@ namespace {
     collect_pointer_events(registry, previous, pointer_position, events);
   }
 
-  template<typename Event>
-  void dispatch_ui_event_list(
-    World& world,
-    const std::vector<entt::entity>& entities,
-    glm::vec2 position
-  ) {
-    for (const auto entity : entities) {
-      if (world.valid(entity)) {
-        world.trigger_bubbling(entity, Event { position });
-      }
-    }
-  }
-
   void dispatch_ui_pointer_events(World& world, const PendingUiPointerEvents& events) {
-    dispatch_ui_event_list<UiPointerLeave>(world, events.leaves, events.position);
-    dispatch_ui_event_list<UiPointerEnter>(world, events.enters, events.position);
-    dispatch_ui_event_list<UiPointerDown>(world, events.downs, events.position);
-    dispatch_ui_event_list<UiPointerUp>(world, events.ups, events.position);
-    dispatch_ui_event_list<UiClick>(world, events.clicks, events.position);
+    const PointerHit hit { .screen_position = events.position };
+    const auto dispatch = [&](const std::vector<entt::entity>& entities, auto make_event) {
+      for (const auto entity : entities) {
+        if (world.valid(entity)) {
+          world.trigger_bubbling(entity, make_event(hit));
+        }
+      }
+    };
+    dispatch(events.leaves, [](const PointerHit& value) { return PointerLeave { value }; });
+    dispatch(events.enters, [](const PointerHit& value) { return PointerEnter { value }; });
+    dispatch(events.downs, [](const PointerHit& value) {
+      return PointerDown { MouseButton::Left, value };
+    });
+    dispatch(events.ups, [](const PointerHit& value) {
+      return PointerUp { MouseButton::Left, value };
+    });
+    dispatch(events.clicks, [](const PointerHit& value) {
+      return PointerClick { MouseButton::Left, value };
+    });
   }
 } // namespace
 

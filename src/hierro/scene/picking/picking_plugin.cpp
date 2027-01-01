@@ -231,6 +231,15 @@ std::optional<PickingHit> raycast_scene(World& world, const Ray& ray, RenderLaye
 }
 
 namespace {
+  PointerHit pointer_hit_from_picking(const PickingHit& hit, glm::vec2 screen_position) {
+    PointerHit result;
+    result.screen_position = screen_position;
+    result.world_position = hit.point;
+    result.world_normal = hit.normal;
+    result.distance = hit.distance;
+    return result;
+  }
+
   void draw_picking_debug_panel(World& w, DebugUi& ui) {
     auto* state = w.try_resource<PickingState>();
     if (!state) {
@@ -296,20 +305,33 @@ namespace {
   void update_picking(World& world) {
     auto* state = world.try_resource<PickingState>();
     auto* input = world.try_resource<Input>();
-    auto* camera = world.try_resource<FrameCamera>();
-    if (!state || !input || !camera || !state->enabled || !camera->valid) {
-      if (state) {
-        state->hovered.reset();
-      }
+    if (!state || !input) {
       return;
     }
+    const glm::vec2 screen_position = input->mouse_position();
+    const bool left_just_pressed = input->just_pressed(MouseButton::Left);
+    const bool left_just_released = input->just_released(MouseButton::Left);
+    auto* camera = world.try_resource<FrameCamera>();
     const auto* capture = world.try_resource<UiInputCapture>();
-    if (capture && capture->want_mouse) {
-      state->hovered.reset();
+    if (!state->enabled || (capture && capture->want_mouse) || !camera || !camera->valid) {
+      apply_picking_frame(
+        world,
+        std::nullopt,
+        screen_position,
+        left_just_pressed,
+        left_just_released
+      );
       return;
     }
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
+      apply_picking_frame(
+        world,
+        std::nullopt,
+        screen_position,
+        left_just_pressed,
+        left_just_released
+      );
       return;
     }
     const auto display_extent = render->get_renderer().get_extent();
@@ -318,6 +340,13 @@ namespace {
       display_extent.width == 0 || display_extent.height == 0 || target_extent.width == 0
       || target_extent.height == 0
     ) {
+      apply_picking_frame(
+        world,
+        std::nullopt,
+        screen_position,
+        left_just_pressed,
+        left_just_released
+      );
       return;
     }
     float content_scale = 1.f;
@@ -330,17 +359,12 @@ namespace {
       std::max(1.f, float(display_extent.width) / content_scale),
       std::max(1.f, float(display_extent.height) / content_scale)
     );
-    const glm::vec2 target_cursor = input->mouse_position()
+    const glm::vec2 target_cursor = screen_position
       * glm::vec2(float(target_extent.width) / display_logical_extent.x,
                   float(target_extent.height) / display_logical_extent.y);
     const auto ray = screen_point_to_ray(*camera, target_cursor, target_extent);
-    state->hovered = raycast_scene(world, ray, camera->layers);
-    if (input->just_pressed(MouseButton::Left)) {
-      state->selected = state->hovered;
-      if (state->selected) {
-        world.send_event(EntityPickedEvent { *state->selected });
-      }
-    }
+    const auto hovered = raycast_scene(world, ray, camera->layers);
+    apply_picking_frame(world, hovered, screen_position, left_just_pressed, left_just_released);
     if (state->selected) {
       auto* gizmos = world.try_resource<Gizmos3d>();
       auto& registry = world.registry();
@@ -362,6 +386,72 @@ namespace {
   }
 } // namespace
 
+void apply_picking_frame(
+  World& world,
+  const std::optional<PickingHit>& hovered_hit,
+  glm::vec2 screen_position,
+  bool left_just_pressed,
+  bool left_just_released
+) {
+  auto& state = world.ensure_resource<PickingState>();
+  const auto previous_hovered = state.hovered;
+  if (previous_hovered && (!hovered_hit || previous_hovered->entity != hovered_hit->entity)) {
+    if (world.valid(previous_hovered->entity)) {
+      world.trigger_bubbling(
+        previous_hovered->entity,
+        PointerLeave { pointer_hit_from_picking(*previous_hovered, screen_position) }
+      );
+    }
+  }
+  if (hovered_hit && (!previous_hovered || previous_hovered->entity != hovered_hit->entity)) {
+    if (world.valid(hovered_hit->entity)) {
+      world.trigger_bubbling(
+        hovered_hit->entity,
+        PointerEnter { pointer_hit_from_picking(*hovered_hit, screen_position) }
+      );
+    }
+  }
+  state.hovered = hovered_hit;
+
+  if (left_just_pressed) {
+    state.pressed = hovered_hit;
+    state.selected = hovered_hit;
+    if (hovered_hit && world.valid(hovered_hit->entity)) {
+      world.send_event(EntityPickedEvent { *hovered_hit });
+      world.trigger_bubbling(
+        hovered_hit->entity,
+        PointerDown {
+          MouseButton::Left,
+          pointer_hit_from_picking(*hovered_hit, screen_position),
+        }
+      );
+    }
+  }
+  if (left_just_released) {
+    if (state.pressed) {
+      if (world.valid(state.pressed->entity)) {
+        world.trigger_bubbling(
+          state.pressed->entity,
+          PointerUp {
+            MouseButton::Left,
+            pointer_hit_from_picking(*state.pressed, screen_position),
+          }
+        );
+        if (hovered_hit && hovered_hit->entity == state.pressed->entity) {
+          world.trigger_bubbling(
+            hovered_hit->entity,
+            PointerClick {
+              MouseButton::Left,
+              pointer_hit_from_picking(*hovered_hit, screen_position),
+            }
+          );
+        }
+      }
+    }
+    state.pressed.reset();
+  }
+}
+
 std::string_view PickingPlugin::name() const {
   return "picking";
 }
@@ -372,7 +462,7 @@ std::vector<PluginId> PickingPlugin::requires_plugins() const {
 
 hierro::Status PickingPlugin::build(App& app) {
   app.world().ensure_resource<PickingState>();
-  app.world().ensure_resource<Events<EntityPickedEvent>>();
+  app.add_event<EntityPickedEvent>();
   app.add_system(Stage::Startup, [](World& world) { register_picking_debug_panel(world); });
   app.add_system(Stage::Update, [](World& world) { update_picking(world); });
   return hierro::Ok();

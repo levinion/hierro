@@ -1112,22 +1112,22 @@ hierro::Status run_pointer_event_bubbling() {
       child,
       [&, child_name](hierro::World&, hierro::Trigger<Event>& ctx) {
         calls.push_back(child_name);
-        positions.push_back(ctx.event.position);
+        positions.push_back(ctx.event.hit.screen_position);
       }
     );
     world.observe_entity<Event>(
       parent,
       [&, parent_name](hierro::World&, const Event& event) {
         calls.push_back(parent_name);
-        positions.push_back(event.position);
+        positions.push_back(event.hit.screen_position);
       }
     );
   };
-  observe_pair(hierro::UiPointerEnter {}, "child_enter", "parent_enter");
-  observe_pair(hierro::UiPointerLeave {}, "child_leave", "parent_leave");
-  observe_pair(hierro::UiPointerDown {}, "child_down", "parent_down");
-  observe_pair(hierro::UiPointerUp {}, "child_up", "parent_up");
-  observe_pair(hierro::UiClick {}, "child_click", "parent_click");
+  observe_pair(hierro::PointerEnter {}, "child_enter", "parent_enter");
+  observe_pair(hierro::PointerLeave {}, "child_leave", "parent_leave");
+  observe_pair(hierro::PointerDown {}, "child_down", "parent_down");
+  observe_pair(hierro::PointerUp {}, "child_up", "parent_up");
+  observe_pair(hierro::PointerClick {}, "child_click", "parent_click");
 
   auto& input = world.resource<hierro::Input>();
   input.begin_frame();
@@ -1138,7 +1138,7 @@ hierro::Status run_pointer_event_bubbling() {
     calls == std::vector<std::string> { "child_enter", "parent_enter" }
       && positions.size() == 2 && positions[0] == glm::vec2(10.f, 10.f)
       && positions[1] == glm::vec2(10.f, 10.f),
-    "UiPointerEnter bubbles from hovered child to parent"
+    "PointerEnter bubbles from hovered child to parent"
   );
 
   calls.clear();
@@ -1157,7 +1157,7 @@ hierro::Status run_pointer_event_bubbling() {
       == std::vector<std::string> {
         "child_down", "parent_down", "child_click", "parent_click",
       },
-    "UiPointerDown and UiClick bubble in order on pointer press"
+    "PointerDown and PointerClick bubble in order on pointer press"
   );
 
   calls.clear();
@@ -1175,7 +1175,7 @@ hierro::Status run_pointer_event_bubbling() {
       == std::vector<std::string> {
         "child_up", "parent_up", "child_click", "parent_click",
       },
-    "UiPointerUp and UiClick bubble in order on pointer release"
+    "PointerUp and PointerClick bubble in order on pointer release"
   );
 
   calls.clear();
@@ -1187,7 +1187,7 @@ hierro::Status run_pointer_event_bubbling() {
   test::check(
     calls == std::vector<std::string> { "child_leave", "parent_leave" }
       && positions.size() == 2 && positions[0] == glm::vec2(150.f, 150.f),
-    "UiPointerLeave bubbles when the pointer leaves the UI node"
+    "PointerLeave bubbles when the pointer leaves the UI node"
   );
 
   hierro::World stop_world;
@@ -1200,16 +1200,16 @@ hierro::Status run_pointer_event_bubbling() {
   stop_world.set_parent(stop_child, stop_parent);
   int stop_child_clicks = 0;
   int stop_parent_clicks = 0;
-  stop_world.observe_entity<hierro::UiClick>(
+  stop_world.observe_entity<hierro::PointerClick>(
     stop_child,
-    [&](hierro::World&, hierro::Trigger<hierro::UiClick>& ctx) {
+    [&](hierro::World&, hierro::Trigger<hierro::PointerClick>& ctx) {
       ++stop_child_clicks;
       ctx.stop_propagation();
     }
   );
-  stop_world.observe_entity<hierro::UiClick>(
+  stop_world.observe_entity<hierro::PointerClick>(
     stop_parent,
-    [&](hierro::World&, const hierro::UiClick&) { ++stop_parent_clicks; }
+    [&](hierro::World&, const hierro::PointerClick&) { ++stop_parent_clicks; }
   );
   auto& stop_input = stop_world.resource<hierro::Input>();
   stop_input.begin_frame();
@@ -1227,7 +1227,7 @@ hierro::Status run_pointer_event_bubbling() {
   hierro::update_ui_tree(stop_world);
   test::check(
     stop_child_clicks == 1 && stop_parent_clicks == 0,
-    "stop_propagation prevents parent UI nodes from receiving UiClick"
+    "stop_propagation prevents parent UI nodes from receiving PointerClick"
   );
 
   hierro::World despawn_world;
@@ -1240,16 +1240,16 @@ hierro::Status run_pointer_event_bubbling() {
   despawn_world.set_parent(despawn_child, despawn_parent);
   bool despawned_from_observer = false;
   int skipped_clicks = 0;
-  despawn_world.observe_entity<hierro::UiPointerDown>(
+  despawn_world.observe_entity<hierro::PointerDown>(
     despawn_child,
-    [&](hierro::World& target, hierro::Trigger<hierro::UiPointerDown>& ctx) {
+    [&](hierro::World& target, hierro::Trigger<hierro::PointerDown>& ctx) {
       despawned_from_observer = target.valid(ctx.current);
       target.despawn(ctx.current);
     }
   );
-  despawn_world.observe_entity<hierro::UiClick>(
+  despawn_world.observe_entity<hierro::PointerClick>(
     despawn_child,
-    [&](hierro::World&, const hierro::UiClick&) { ++skipped_clicks; }
+    [&](hierro::World&, const hierro::PointerClick&) { ++skipped_clicks; }
   );
   auto& despawn_input = despawn_world.resource<hierro::Input>();
   despawn_input.begin_frame();

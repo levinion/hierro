@@ -18,118 +18,6 @@
 namespace hierro {
 namespace {
 
-  template<typename T>
-  struct NamedValue {
-    std::string_view name;
-    T value;
-  };
-
-  constexpr std::array<NamedValue<Key>, 69> kKeyNames { {
-    { "unknown", Key::Unknown },
-    { "a", Key::A },
-    { "b", Key::B },
-    { "c", Key::C },
-    { "d", Key::D },
-    { "e", Key::E },
-    { "f", Key::F },
-    { "g", Key::G },
-    { "h", Key::H },
-    { "i", Key::I },
-    { "j", Key::J },
-    { "k", Key::K },
-    { "l", Key::L },
-    { "m", Key::M },
-    { "n", Key::N },
-    { "o", Key::O },
-    { "p", Key::P },
-    { "q", Key::Q },
-    { "r", Key::R },
-    { "s", Key::S },
-    { "t", Key::T },
-    { "u", Key::U },
-    { "v", Key::V },
-    { "w", Key::W },
-    { "x", Key::X },
-    { "y", Key::Y },
-    { "z", Key::Z },
-    { "num0", Key::Num0 },
-    { "num1", Key::Num1 },
-    { "num2", Key::Num2 },
-    { "num3", Key::Num3 },
-    { "num4", Key::Num4 },
-    { "num5", Key::Num5 },
-    { "num6", Key::Num6 },
-    { "num7", Key::Num7 },
-    { "num8", Key::Num8 },
-    { "num9", Key::Num9 },
-    { "space", Key::Space },
-    { "escape", Key::Escape },
-    { "enter", Key::Enter },
-    { "tab", Key::Tab },
-    { "backspace", Key::Backspace },
-    { "delete", Key::Delete },
-    { "home", Key::Home },
-    { "end", Key::End },
-    { "leftshift", Key::LeftShift },
-    { "rightshift", Key::RightShift },
-    { "leftcontrol", Key::LeftControl },
-    { "rightcontrol", Key::RightControl },
-    { "leftalt", Key::LeftAlt },
-    { "rightalt", Key::RightAlt },
-    { "leftsuper", Key::LeftSuper },
-    { "rightsuper", Key::RightSuper },
-    { "up", Key::Up },
-    { "down", Key::Down },
-    { "left", Key::Left },
-    { "right", Key::Right },
-    { "f1", Key::F1 },
-    { "f2", Key::F2 },
-    { "f3", Key::F3 },
-    { "f4", Key::F4 },
-    { "f5", Key::F5 },
-    { "f6", Key::F6 },
-    { "f7", Key::F7 },
-    { "f8", Key::F8 },
-    { "f9", Key::F9 },
-    { "f10", Key::F10 },
-    { "f11", Key::F11 },
-    { "f12", Key::F12 },
-  } };
-
-  constexpr std::array<NamedValue<MouseButton>, 4> kMouseButtons { {
-    { "left", MouseButton::Left },
-    { "right", MouseButton::Right },
-    { "middle", MouseButton::Middle },
-    { "other", MouseButton::Other },
-  } };
-
-  constexpr std::array<NamedValue<GamepadButton>, 15> kGamepadButtons { {
-    { "south", GamepadButton::South },
-    { "east", GamepadButton::East },
-    { "west", GamepadButton::West },
-    { "north", GamepadButton::North },
-    { "leftbumper", GamepadButton::LeftBumper },
-    { "rightbumper", GamepadButton::RightBumper },
-    { "back", GamepadButton::Back },
-    { "start", GamepadButton::Start },
-    { "guide", GamepadButton::Guide },
-    { "leftthumb", GamepadButton::LeftThumb },
-    { "rightthumb", GamepadButton::RightThumb },
-    { "dpadup", GamepadButton::DpadUp },
-    { "dpadright", GamepadButton::DpadRight },
-    { "dpaddown", GamepadButton::DpadDown },
-    { "dpadleft", GamepadButton::DpadLeft },
-  } };
-
-  constexpr std::array<NamedValue<GamepadAxis>, 6> kGamepadAxes { {
-    { "leftx", GamepadAxis::LeftX },
-    { "lefty", GamepadAxis::LeftY },
-    { "rightx", GamepadAxis::RightX },
-    { "righty", GamepadAxis::RightY },
-    { "lefttrigger", GamepadAxis::LeftTrigger },
-    { "righttrigger", GamepadAxis::RightTrigger },
-  } };
-
   struct PendingKeyRelease {
     uint64_t release_frame = 0;
     Key key = Key::Unknown;
@@ -158,18 +46,6 @@ namespace {
       result.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
     }
     return result;
-  }
-
-  template<typename T, size_t N>
-  std::optional<T>
-  lookup_named_enum(const std::array<NamedValue<T>, N>& table, std::string_view text) {
-    const auto normalized = normalize_identifier(text);
-    for (const auto& entry : table) {
-      if (entry.name == normalized) {
-        return entry.value;
-      }
-    }
-    return std::nullopt;
   }
 
   void decode_utf8(std::string_view text, std::vector<uint32_t>& out) {
@@ -293,7 +169,7 @@ namespace {
   StatusOr<IpcJson> input_key(World& world, const IpcJson& params) {
     HIERRO_ASSIGN_OR_RETURN(const auto key_name, ipc_json::required_string(params, "key"));
     HIERRO_ASSIGN_OR_RETURN(const auto state_name, ipc_json::required_string(params, "state"));
-    const auto key = lookup_named_enum(kKeyNames, key_name);
+    const auto key = parse_key(key_name);
     if (!key) {
       return InvalidArgument("unknown key: " + key_name);
     }
@@ -320,7 +196,7 @@ namespace {
   StatusOr<IpcJson> input_mouse_button(World& world, const IpcJson& params) {
     HIERRO_ASSIGN_OR_RETURN(const auto button_name, ipc_json::required_string(params, "button"));
     HIERRO_ASSIGN_OR_RETURN(const auto state_name, ipc_json::required_string(params, "state"));
-    const auto button = lookup_named_enum(kMouseButtons, button_name);
+    const auto button = parse_mouse_button(button_name);
     if (!button) {
       return InvalidArgument("unknown mouse button: " + button_name);
     }
@@ -470,7 +346,7 @@ namespace {
       }
       buttons.reserve(object->size());
       for (const auto& [key, value] : *object) {
-        const auto button = lookup_named_enum(kGamepadButtons, key);
+        const auto button = parse_gamepad_button(key);
         if (!button) {
           return InvalidArgument("unknown gamepad button: " + key);
         }
@@ -489,7 +365,7 @@ namespace {
       }
       axes.reserve(object->size());
       for (const auto& [key, value] : *object) {
-        const auto axis = lookup_named_enum(kGamepadAxes, key);
+        const auto axis = parse_gamepad_axis(key);
         if (!axis) {
           return InvalidArgument("unknown gamepad axis: " + key);
         }

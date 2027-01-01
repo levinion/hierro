@@ -1042,6 +1042,251 @@ hierro::Status run_input_plugin() {
   return hierro::Ok();
 }
 
+hierro::Status run_input_names_and_map() {
+  test::check(
+    hierro::parse_key("W") == hierro::Key::W
+      && hierro::parse_key("left_shift") == hierro::Key::LeftShift
+      && hierro::parse_key("LEFT-SHIFT") == hierro::Key::LeftShift
+      && hierro::parse_key("left shift") == hierro::Key::LeftShift
+      && hierro::parse_key("Num1") == hierro::Key::Num1 && !hierro::parse_key("not-a-key")
+      && hierro::key_name(hierro::Key::LeftShift) == "leftshift"
+      && hierro::key_name(hierro::Key::Num1) == "num1",
+    "core input parses Key names case- and separator-insensitively and round-trips names"
+  );
+  bool all_key_names_roundtrip = true;
+  for (uint16_t value = 0; value <= static_cast<uint16_t>(hierro::Key::F12); ++value) {
+    const auto key = static_cast<hierro::Key>(value);
+    all_key_names_roundtrip =
+      all_key_names_roundtrip && hierro::parse_key(hierro::key_name(key)) == key;
+  }
+  test::check(
+    all_key_names_roundtrip,
+    "every Key enum value round-trips through key_name/parse_key"
+  );
+  bool all_mouse_names_roundtrip = true;
+  for (uint8_t value = 0; value < 4; ++value) {
+    const auto button = static_cast<hierro::MouseButton>(value);
+    all_mouse_names_roundtrip = all_mouse_names_roundtrip
+      && hierro::parse_mouse_button(hierro::mouse_button_name(button)) == button;
+  }
+  test::check(
+    all_mouse_names_roundtrip && hierro::parse_mouse_button("Right") == hierro::MouseButton::Right
+      && hierro::parse_gamepad_button("left_bumper") == hierro::GamepadButton::LeftBumper
+      && hierro::parse_gamepad_button("DPAD-UP") == hierro::GamepadButton::DpadUp
+      && hierro::parse_gamepad_axis("left_x") == hierro::GamepadAxis::LeftX
+      && hierro::gamepad_button_name(hierro::GamepadButton::LeftBumper) == "leftbumper"
+      && hierro::gamepad_axis_name(hierro::GamepadAxis::RightTrigger) == "righttrigger",
+    "mouse and gamepad input names parse and serialize consistently"
+  );
+  bool all_gamepad_names_roundtrip = true;
+  for (uint8_t value = 0; value < static_cast<uint8_t>(hierro::GamepadButton::Count); ++value) {
+    const auto button = static_cast<hierro::GamepadButton>(value);
+    all_gamepad_names_roundtrip = all_gamepad_names_roundtrip
+      && hierro::parse_gamepad_button(hierro::gamepad_button_name(button)) == button;
+  }
+  for (uint8_t value = 0; value < static_cast<uint8_t>(hierro::GamepadAxis::Count); ++value) {
+    const auto axis = static_cast<hierro::GamepadAxis>(value);
+    all_gamepad_names_roundtrip = all_gamepad_names_roundtrip
+      && hierro::parse_gamepad_axis(hierro::gamepad_axis_name(axis)) == axis;
+  }
+  test::check(
+    all_gamepad_names_roundtrip,
+    "every gamepad button and axis round-trips through its name helpers"
+  );
+
+  hierro::Input gamepad_input;
+  hierro::GamepadState pressed_state;
+  pressed_state.connected = true;
+  pressed_state.buttons[static_cast<size_t>(hierro::GamepadButton::South)] = true;
+  gamepad_input.apply(hierro::GamepadEvent { 0, pressed_state });
+  test::check(
+    gamepad_input.gamepad(0).was_just_pressed(hierro::GamepadButton::South)
+      && !gamepad_input.gamepad(0).was_just_released(hierro::GamepadButton::South),
+    "GamepadEvent press sets just_pressed without just_released"
+  );
+  gamepad_input.begin_frame();
+  hierro::GamepadState released_state = pressed_state;
+  released_state.buttons[static_cast<size_t>(hierro::GamepadButton::South)] = false;
+  gamepad_input.apply(hierro::GamepadEvent { 0, released_state });
+  gamepad_input.apply(hierro::GamepadEvent { 0, released_state });
+  test::check(
+    !gamepad_input.gamepad(0).pressed(hierro::GamepadButton::South)
+      && gamepad_input.gamepad(0).was_just_released(hierro::GamepadButton::South)
+      && !gamepad_input.gamepad(0).was_just_pressed(hierro::GamepadButton::South),
+    "GamepadEvent release sets just_released and preserves it for same-frame snapshots"
+  );
+  gamepad_input.begin_frame();
+  test::check(
+    !gamepad_input.gamepad(0).was_just_released(hierro::GamepadButton::South),
+    "Gamepad just_released clears on the following frame"
+  );
+
+  hierro::InputMap map;
+  map.bind("jump", hierro::InputBinding::key(hierro::Key::Space))
+    .bind("jump", hierro::InputBinding::mouse(hierro::MouseButton::Left))
+    .bind("jump", hierro::InputBinding::gamepad(hierro::GamepadButton::South));
+  hierro::Input input;
+  input.apply(hierro::KeyEvent { hierro::Key::Space, hierro::ButtonState::Pressed });
+  test::check(
+    map.pressed(input, "jump") && map.just_pressed(input, "jump"),
+    "InputMap actions trigger from keyboard bindings"
+  );
+  input.begin_frame();
+  input.apply(hierro::KeyEvent { hierro::Key::Space, hierro::ButtonState::Released });
+  test::check(
+    map.just_released(input, "jump") && !map.pressed(input, "jump"),
+    "InputMap actions report keyboard just_released"
+  );
+  input.begin_frame();
+  input.apply(hierro::MouseButtonEvent { hierro::MouseButton::Left, hierro::ButtonState::Pressed });
+  test::check(map.pressed(input, "jump"), "InputMap actions trigger from mouse bindings");
+  input.begin_frame();
+  hierro::GamepadState jump_pad;
+  jump_pad.connected = true;
+  jump_pad.buttons[static_cast<size_t>(hierro::GamepadButton::South)] = true;
+  input.apply(hierro::GamepadEvent { 0, jump_pad });
+  test::check(
+    map.pressed(input, "jump") && map.just_pressed(input, "jump"),
+    "InputMap actions trigger from gamepad button bindings"
+  );
+  test::check(!map.pressed(input, "missing"), "InputMap returns false for unknown actions");
+
+  map.bind_axis(
+    "move",
+    hierro::AxisBinding::digital_pair(
+      hierro::InputBinding::key(hierro::Key::A),
+      hierro::InputBinding::key(hierro::Key::D)
+    )
+  );
+  map.bind_axis("look", hierro::AxisBinding::gamepad_axis(hierro::GamepadAxis::LeftX, 0.5f, 0.2f));
+  hierro::Input axis_input;
+  axis_input.apply(hierro::KeyEvent { hierro::Key::D, hierro::ButtonState::Pressed });
+  test::check(
+    std::abs(map.axis(axis_input, "move") - 1.f) < 0.001f,
+    "digital_pair axis returns +1 for the positive binding"
+  );
+  axis_input.apply(hierro::KeyEvent { hierro::Key::A, hierro::ButtonState::Pressed });
+  test::check(
+    std::abs(map.axis(axis_input, "move")) < 0.001f,
+    "digital_pair axis cancels when both directions are pressed"
+  );
+  axis_input.apply(hierro::KeyEvent { hierro::Key::D, hierro::ButtonState::Released });
+  test::check(
+    std::abs(map.axis(axis_input, "move") + 1.f) < 0.001f,
+    "digital_pair axis returns -1 for the negative binding"
+  );
+  hierro::GamepadState look_pad;
+  look_pad.connected = true;
+  look_pad.axes[static_cast<size_t>(hierro::GamepadAxis::LeftX)] = 1.f;
+  axis_input.apply(hierro::GamepadEvent { 0, look_pad });
+  test::check(
+    std::abs(map.axis(axis_input, "look") - 0.5f) < 0.001f,
+    "gamepad axis binding applies scale and deadzone"
+  );
+  hierro::InputMap clamp_map;
+  clamp_map.bind_axis(
+    "x",
+    hierro::AxisBinding::digital_pair(
+      hierro::InputBinding::key(hierro::Key::A),
+      hierro::InputBinding::key(hierro::Key::D)
+    )
+  );
+  clamp_map.bind_axis(
+    "x",
+    hierro::AxisBinding::digital_pair(
+      hierro::InputBinding::key(hierro::Key::Left),
+      hierro::InputBinding::key(hierro::Key::Right)
+    )
+  );
+  hierro::Input clamp_input;
+  clamp_input.apply(hierro::KeyEvent { hierro::Key::D, hierro::ButtonState::Pressed });
+  clamp_input.apply(hierro::KeyEvent { hierro::Key::Right, hierro::ButtonState::Pressed });
+  test::check(
+    std::abs(clamp_map.axis(clamp_input, "x") - 1.f) < 0.001f,
+    "InputMap axis sums bindings and clamps to [-1, 1]"
+  );
+
+  const auto serialized = hierro::serialize_input_map(map);
+  test::check(
+    serialized && serialized->is_object() && (*serialized)["actions"]["jump"].is_array()
+      && (*serialized)["axes"]["move"].is_array(),
+    "serialize_input_map writes actions and axes objects"
+  );
+  hierro::InputMap roundtrip_map;
+  const auto apply_status =
+    serialized ? hierro::apply_input_map_json(roundtrip_map, *serialized) : hierro::Status {};
+  hierro::Input roundtrip_input;
+  roundtrip_input.apply(hierro::KeyEvent { hierro::Key::Space, hierro::ButtonState::Pressed });
+  test::check(
+    serialized && apply_status && roundtrip_map.pressed(roundtrip_input, "jump"),
+    "InputMap JSON serialization round-trips action bindings"
+  );
+  hierro::InputMap snake_map;
+  hierro::JsonValue snake_actions(hierro::JsonValue::object_t {});
+  snake_actions["shoot"] = hierro::JsonValue("gamepad:left_bumper");
+  hierro::JsonValue snake_document(hierro::JsonValue::object_t {});
+  snake_document["actions"] = std::move(snake_actions);
+  const auto snake_status = hierro::apply_input_map_json(snake_map, snake_document);
+  hierro::Input snake_input;
+  hierro::GamepadState snake_pad;
+  snake_pad.connected = true;
+  snake_pad.buttons[static_cast<size_t>(hierro::GamepadButton::LeftBumper)] = true;
+  snake_input.apply(hierro::GamepadEvent { 0, snake_pad });
+  test::check(
+    snake_status && snake_map.pressed(snake_input, "shoot"),
+    "apply_input_map_json accepts gamepad binding names with underscores"
+  );
+
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root =
+    std::filesystem::temp_directory_path() / ("hierro_input_map_" + std::to_string(unique));
+  const auto base = root / "base";
+  const auto overlay = root / "overlay";
+  std::error_code error;
+  if (
+    !std::filesystem::create_directories(base, error)
+    || !std::filesystem::create_directories(overlay, error)
+  ) {
+    return hierro::IoError("failed to create input map test directories");
+  }
+  {
+    std::ofstream output(base / "input.json");
+    output
+      << R"({"actions":{"jump":["key:space"],"other":["key:o"]},"axes":{"move":[{"negative":"key:a","positive":"key:d","scale":1.0}]}})";
+  }
+  {
+    std::ofstream output(overlay / "input.json");
+    output << R"({"actions":{"jump":["key:j"]}})";
+  }
+  hierro::World map_world;
+  auto& server = map_world.ensure_resource<hierro::AssetServer>();
+  server.add_root(base);
+  server.prepend_root(overlay);
+  const auto loaded_map = hierro::load_layered_input_map(map_world, "input.json");
+  test::check(
+    loaded_map && map_world.has_resource<hierro::InputMap>(),
+    "load_layered_input_map loads the merged document"
+  );
+  if (loaded_map && map_world.has_resource<hierro::InputMap>()) {
+    auto& loaded = map_world.resource<hierro::InputMap>();
+    const auto pressed_key = [&](std::string_view action, hierro::Key key) {
+      hierro::Input temp;
+      temp.apply(hierro::KeyEvent { key, hierro::ButtonState::Pressed });
+      return loaded.pressed(temp, action);
+    };
+    hierro::Input temp_axis;
+    temp_axis.apply(hierro::KeyEvent { hierro::Key::D, hierro::ButtonState::Pressed });
+    test::check(
+      pressed_key("jump", hierro::Key::J) && !pressed_key("jump", hierro::Key::Space)
+        && pressed_key("other", hierro::Key::O)
+        && std::abs(loaded.axis(temp_axis, "move") - 1.f) < 0.001f,
+      "load_layered_input_map applies overlay bindings while preserving base actions and axes"
+    );
+  }
+  std::filesystem::remove_all(root, error);
+  return hierro::Ok();
+}
+
 hierro::Status run_commands_entity_commands() {
   hierro::World world;
   hierro::Commands commands(&world);
@@ -2698,6 +2943,7 @@ int suite_app_core() {
   HIERRO_EXIT_IF_ERROR(run_entity_observers());
   HIERRO_EXIT_IF_ERROR(run_type_registry_and_scene_io());
   HIERRO_EXIT_IF_ERROR(run_input_plugin());
+  HIERRO_EXIT_IF_ERROR(run_input_names_and_map());
   HIERRO_EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());
   HIERRO_EXIT_IF_ERROR(run_headless_surface_provider());
   HIERRO_EXIT_IF_ERROR(run_config_file());

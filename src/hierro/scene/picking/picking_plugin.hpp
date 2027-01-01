@@ -33,6 +33,7 @@ struct PickingState {
   bool enabled = true;
   std::optional<PickingHit> hovered;
   std::optional<PickingHit> selected;
+  std::optional<PickingHit> pressed;
 };
 
 struct EntityPickedEvent {
@@ -46,6 +47,14 @@ Ray screen_point_to_ray(
 );
 std::optional<PickingHit>
 raycast_scene(World& world, const Ray& ray, RenderLayers layers = RenderLayers::all());
+
+void apply_picking_frame(
+  World& world,
+  const std::optional<PickingHit>& hovered_hit,
+  glm::vec2 screen_position,
+  bool left_just_pressed,
+  bool left_just_released
+);
 
 class PickingPlugin final: public Plugin {
 public:

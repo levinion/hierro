@@ -3,9 +3,159 @@
 #include "hierro/core/events.hpp"
 #include "hierro/core/world.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace hierro {
+namespace {
+
+  std::string normalize_input_name(std::string_view text) {
+    std::string result;
+    result.reserve(text.size());
+    for (const char ch : text) {
+      if (ch == '_' || ch == '-' || ch == ' ') {
+        continue;
+      }
+      result.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    }
+    return result;
+  }
+
+  template<typename T>
+  struct NamedInput {
+    std::string_view name;
+    T value;
+  };
+
+  constexpr std::array<NamedInput<Key>, 69> kKeyNames { {
+    { "unknown", Key::Unknown },
+    { "a", Key::A },
+    { "b", Key::B },
+    { "c", Key::C },
+    { "d", Key::D },
+    { "e", Key::E },
+    { "f", Key::F },
+    { "g", Key::G },
+    { "h", Key::H },
+    { "i", Key::I },
+    { "j", Key::J },
+    { "k", Key::K },
+    { "l", Key::L },
+    { "m", Key::M },
+    { "n", Key::N },
+    { "o", Key::O },
+    { "p", Key::P },
+    { "q", Key::Q },
+    { "r", Key::R },
+    { "s", Key::S },
+    { "t", Key::T },
+    { "u", Key::U },
+    { "v", Key::V },
+    { "w", Key::W },
+    { "x", Key::X },
+    { "y", Key::Y },
+    { "z", Key::Z },
+    { "num0", Key::Num0 },
+    { "num1", Key::Num1 },
+    { "num2", Key::Num2 },
+    { "num3", Key::Num3 },
+    { "num4", Key::Num4 },
+    { "num5", Key::Num5 },
+    { "num6", Key::Num6 },
+    { "num7", Key::Num7 },
+    { "num8", Key::Num8 },
+    { "num9", Key::Num9 },
+    { "space", Key::Space },
+    { "escape", Key::Escape },
+    { "enter", Key::Enter },
+    { "tab", Key::Tab },
+    { "backspace", Key::Backspace },
+    { "delete", Key::Delete },
+    { "home", Key::Home },
+    { "end", Key::End },
+    { "leftshift", Key::LeftShift },
+    { "rightshift", Key::RightShift },
+    { "leftcontrol", Key::LeftControl },
+    { "rightcontrol", Key::RightControl },
+    { "leftalt", Key::LeftAlt },
+    { "rightalt", Key::RightAlt },
+    { "leftsuper", Key::LeftSuper },
+    { "rightsuper", Key::RightSuper },
+    { "up", Key::Up },
+    { "down", Key::Down },
+    { "left", Key::Left },
+    { "right", Key::Right },
+    { "f1", Key::F1 },
+    { "f2", Key::F2 },
+    { "f3", Key::F3 },
+    { "f4", Key::F4 },
+    { "f5", Key::F5 },
+    { "f6", Key::F6 },
+    { "f7", Key::F7 },
+    { "f8", Key::F8 },
+    { "f9", Key::F9 },
+    { "f10", Key::F10 },
+    { "f11", Key::F11 },
+    { "f12", Key::F12 },
+  } };
+
+  constexpr std::array<NamedInput<MouseButton>, 4> kMouseButtons { {
+    { "left", MouseButton::Left },
+    { "right", MouseButton::Right },
+    { "middle", MouseButton::Middle },
+    { "other", MouseButton::Other },
+  } };
+
+  constexpr std::array<NamedInput<GamepadButton>, 15> kGamepadButtons { {
+    { "south", GamepadButton::South },
+    { "east", GamepadButton::East },
+    { "west", GamepadButton::West },
+    { "north", GamepadButton::North },
+    { "leftbumper", GamepadButton::LeftBumper },
+    { "rightbumper", GamepadButton::RightBumper },
+    { "back", GamepadButton::Back },
+    { "start", GamepadButton::Start },
+    { "guide", GamepadButton::Guide },
+    { "leftthumb", GamepadButton::LeftThumb },
+    { "rightthumb", GamepadButton::RightThumb },
+    { "dpadup", GamepadButton::DpadUp },
+    { "dpadright", GamepadButton::DpadRight },
+    { "dpaddown", GamepadButton::DpadDown },
+    { "dpadleft", GamepadButton::DpadLeft },
+  } };
+
+  constexpr std::array<NamedInput<GamepadAxis>, 6> kGamepadAxes { {
+    { "leftx", GamepadAxis::LeftX },
+    { "lefty", GamepadAxis::LeftY },
+    { "rightx", GamepadAxis::RightX },
+    { "righty", GamepadAxis::RightY },
+    { "lefttrigger", GamepadAxis::LeftTrigger },
+    { "righttrigger", GamepadAxis::RightTrigger },
+  } };
+
+  template<typename T, size_t N>
+  std::optional<T>
+  parse_named_input(const std::array<NamedInput<T>, N>& table, std::string_view name) {
+    const auto normalized = normalize_input_name(name);
+    for (const auto& entry : table) {
+      if (entry.name == normalized) {
+        return entry.value;
+      }
+    }
+    return std::nullopt;
+  }
+
+  template<typename T, size_t N>
+  std::string_view named_input_name(const std::array<NamedInput<T>, N>& table, T value) {
+    for (const auto& entry : table) {
+      if (entry.value == value) {
+        return entry.name;
+      }
+    }
+    return "unknown";
+  }
+
+} // namespace
 
 std::string Clipboard::read() const {
   return this->get_text ? this->get_text() : this->fallback_text;
@@ -26,6 +176,11 @@ bool GamepadState::pressed(GamepadButton button) const {
 bool GamepadState::was_just_pressed(GamepadButton button) const {
   const auto index = static_cast<size_t>(button);
   return index < this->just_pressed.size() && this->just_pressed[index];
+}
+
+bool GamepadState::was_just_released(GamepadButton button) const {
+  const auto index = static_cast<size_t>(button);
+  return index < this->just_released.size() && this->just_released[index];
 }
 
 float GamepadState::axis(GamepadAxis axis, float deadzone) const {
@@ -62,6 +217,38 @@ std::string encode_utf8(uint32_t codepoint) {
     result.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
   }
   return result;
+}
+
+std::optional<Key> parse_key(std::string_view name) {
+  return parse_named_input(kKeyNames, name);
+}
+
+std::string_view key_name(Key key) {
+  return named_input_name(kKeyNames, key);
+}
+
+std::optional<MouseButton> parse_mouse_button(std::string_view name) {
+  return parse_named_input(kMouseButtons, name);
+}
+
+std::string_view mouse_button_name(MouseButton button) {
+  return named_input_name(kMouseButtons, button);
+}
+
+std::optional<GamepadButton> parse_gamepad_button(std::string_view name) {
+  return parse_named_input(kGamepadButtons, name);
+}
+
+std::string_view gamepad_button_name(GamepadButton button) {
+  return named_input_name(kGamepadButtons, button);
+}
+
+std::optional<GamepadAxis> parse_gamepad_axis(std::string_view name) {
+  return parse_named_input(kGamepadAxes, name);
+}
+
+std::string_view gamepad_axis_name(GamepadAxis axis) {
+  return named_input_name(kGamepadAxes, axis);
 }
 
 bool Input::pressed(Key key) const {
@@ -124,6 +311,7 @@ void Input::begin_frame() {
   this->text_inputs_.clear();
   for (auto& gamepad : this->gamepads_) {
     gamepad.just_pressed.fill(false);
+    gamepad.just_released.fill(false);
   }
 }
 
@@ -173,7 +361,9 @@ void Input::apply(const GamepadEvent& event) {
     const bool pressed = next.buttons[button];
     const bool was_pressed = current.buttons[button];
     const bool was_just_pressed = current.just_pressed[button] && was_pressed;
+    const bool was_just_released = current.just_released[button] && !was_pressed;
     next.just_pressed[button] = pressed && (!was_pressed || was_just_pressed);
+    next.just_released[button] = !pressed && (was_pressed || was_just_released);
   }
   current = std::move(next);
 }
