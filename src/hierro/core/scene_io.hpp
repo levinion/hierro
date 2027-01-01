@@ -12,6 +12,8 @@
 
 namespace hierro {
 
+struct Transient {};
+
 StatusOr<JsonValue> serialize_scene(const World& world, std::span<const entt::entity> roots = {});
 StatusOr<std::string> serialize_scene_json(
   const World& world,
@@ -34,6 +36,11 @@ StatusOr<std::vector<entt::entity>> instantiate_scene_json(
 StatusOr<std::vector<entt::entity>> load_scene_file(
   World& world,
   const std::filesystem::path& path,
+  entt::entity attach_parent = entt::null
+);
+StatusOr<std::vector<entt::entity>> load_layered_scene(
+  World& world,
+  const std::filesystem::path& logical_path,
   entt::entity attach_parent = entt::null
 );
 

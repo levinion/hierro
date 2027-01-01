@@ -707,6 +707,266 @@ hierro::Status run_asset_server() {
   return hierro::Ok();
 }
 
+hierro::Status run_asset_server_overlays() {
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root = std::filesystem::temp_directory_path()
+    / ("hierro_asset_overlay_" + std::to_string(unique));
+  const auto base = root / "base";
+  const auto overlay = root / "overlay";
+  std::error_code error;
+  if (
+    !std::filesystem::create_directories(base, error)
+    || !std::filesystem::create_directories(overlay, error)
+  ) {
+    return hierro::IoError("failed to create AssetServer overlay test directories");
+  }
+  const auto payload_name = "payload.txt";
+  const auto base_file = base / payload_name;
+  const auto overlay_file = overlay / payload_name;
+  {
+    std::ofstream output(base_file);
+    output << "base";
+  }
+  const auto canonical = [](const std::filesystem::path& path) {
+    std::error_code canon_error;
+    auto value = std::filesystem::weakly_canonical(path, canon_error);
+    return canon_error ? path.lexically_normal() : value;
+  };
+
+  hierro::World world;
+  hierro::AssetServer server;
+  server.register_loader<AssetPayload>(
+    { ".txt" },
+    [](const std::filesystem::path& path) -> hierro::StatusOr<AssetPayload> {
+      std::ifstream input(path);
+      if (!input) {
+        return hierro::IoError("failed to open payload");
+      }
+      std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+      return AssetPayload { std::move(text) };
+    }
+  );
+  auto& assets = world.ensure_resource<hierro::Assets<AssetPayload>>();
+  server.add_root(base);
+  server.prepend_root(overlay);
+  test::check(
+    server.roots().size() == 2 && server.roots()[0] == overlay && server.roots()[1] == base,
+    "AssetServer::prepend_root places overlay roots ahead of base roots"
+  );
+  server.prepend_root(base);
+  test::check(
+    server.roots()[0] == base && server.roots()[1] == overlay,
+    "AssetServer::prepend_root moves an existing root to the front"
+  );
+  server.prepend_root(overlay);
+  test::check(
+    server.resolve_path(payload_name) == canonical(base_file),
+    "AssetServer resolves relative logical paths through configured roots"
+  );
+  auto layered = server.resolve_layered_paths(payload_name);
+  test::check(
+    layered.size() == 1 && layered[0] == canonical(base_file),
+    "resolve_layered_paths returns the base layer when no overlay file exists"
+  );
+  const auto handle = server.load<AssetPayload>(world, payload_name);
+  test::check(handle.valid(), "AssetServer loads a logical path through roots");
+  test::check(
+    server.path_of(handle) == std::optional<std::string>(std::string(payload_name)),
+    "AssetServer::path_of returns the original logical path"
+  );
+  test::check(
+    server.load<AssetPayload>(world, base_file) == handle,
+    "AssetServer deduplicates relative and absolute paths to the same physical asset"
+  );
+  bool loaded_base = false;
+  for (int attempt = 0; attempt < 2000 && !loaded_base; ++attempt) {
+    server.poll(world);
+    loaded_base = assets.contains(handle) && assets.get(handle)->text == "base";
+    if (!loaded_base) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  test::check(loaded_base, "AssetServer loads the base layer before an overlay exists");
+
+  {
+    std::ofstream output(overlay_file);
+    output << "overlay";
+  }
+  test::check(
+    server.resolve_path(payload_name) == canonical(overlay_file),
+    "prepended overlay roots take priority over base roots"
+  );
+  layered = server.resolve_layered_paths(payload_name);
+  test::check(
+    layered.size() == 2 && layered[0] == canonical(base_file)
+      && layered[1] == canonical(overlay_file),
+    "resolve_layered_paths orders base before overlay layers"
+  );
+
+#if HIERRO_ENABLE_HOT_RELOAD
+  server.set_hot_reload(true, 0.f);
+  bool switched_to_overlay = false;
+  for (int attempt = 0; attempt < 2000 && !switched_to_overlay; ++attempt) {
+    server.poll(world);
+    switched_to_overlay =
+      assets.contains(handle) && assets.get(handle)->text == "overlay";
+    if (!switched_to_overlay) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  test::check(
+    switched_to_overlay,
+    "AssetServer hot-reloads to a newly added higher-priority overlay file"
+  );
+  test::check(
+    server.path_of(handle) == std::optional<std::string>(std::string(payload_name))
+      && server.load<AssetPayload>(world, payload_name) == handle
+      && server.load<AssetPayload>(world, overlay_file) == handle,
+    "overlay hot reload keeps the handle, logical path, and physical dedupe mapping"
+  );
+  std::filesystem::remove(overlay_file, error);
+  bool switched_to_base = false;
+  for (int attempt = 0; attempt < 2000 && !switched_to_base; ++attempt) {
+    server.poll(world);
+    switched_to_base = assets.contains(handle) && assets.get(handle)->text == "base";
+    if (!switched_to_base) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  test::check(
+    switched_to_base && server.path_of(handle) == std::optional<std::string>(std::string(payload_name)),
+    "AssetServer hot-reloads back to the base layer when an overlay file is removed"
+  );
+#endif
+  std::filesystem::remove_all(root, error);
+  return hierro::Ok();
+}
+
+hierro::Status run_merge_json_and_layered_scene() {
+  hierro::JsonValue target = hierro::JsonValue {
+    { "scalar", 1 },
+    { "nested", hierro::JsonValue { { "x", 1 }, { "y", 2 } } },
+    { "keep", true },
+  };
+  const hierro::JsonValue patch = hierro::JsonValue {
+    { "scalar", 2 },
+    { "nested", hierro::JsonValue { { "y", hierro::JsonValue(nullptr) }, { "z", 3 } } },
+    { "added", "value" },
+  };
+  hierro::merge_json(target, patch);
+  const auto& nested = target["nested"];
+  test::check(
+    target["scalar"].get<double>() == 2.0 && target["keep"].get<bool>()
+      && target["added"].get<std::string>() == "value" && nested["x"].get<double>() == 1.0
+      && !nested.contains("y") && nested["z"].get<double>() == 3.0,
+    "merge_json applies RFC 7396 object merge, scalar overwrite, and null deletion"
+  );
+  hierro::merge_json(target, hierro::JsonValue(7));
+  test::check(target.is_number() && target.get<double>() == 7.0, "merge_json replaces non-object targets");
+  hierro::merge_json(target, hierro::JsonValue { { "a", 1 } });
+  test::check(
+    target.is_object() && target["a"].get<double>() == 1.0,
+    "merge_json converts a non-object target when the patch is an object"
+  );
+
+  using namespace app_core_scene_test;
+  hierro::World transient_world;
+  auto& transient_types = transient_world.ensure_resource<hierro::TypeRegistry>();
+  transient_types.register_component<SceneName>("SceneName");
+  const auto keep = transient_world.spawn();
+  transient_world.emplace<SceneName>(keep, SceneName { "Keep" });
+  const auto transient_root = transient_world.spawn();
+  transient_world.emplace<SceneName>(transient_root, SceneName { "TransientRoot" });
+  transient_world.emplace<hierro::Transient>(transient_root);
+  const auto transient_child = transient_world.spawn();
+  transient_world.emplace<SceneName>(transient_child, SceneName { "TransientChild" });
+  transient_world.set_parent(transient_child, transient_root);
+  const auto transient_under_keep = transient_world.spawn();
+  transient_world.emplace<SceneName>(transient_under_keep, SceneName { "TransientChildOfKeep" });
+  transient_world.emplace<hierro::Transient>(transient_under_keep);
+  const auto child_of_transient = transient_world.spawn();
+  transient_world.emplace<SceneName>(child_of_transient, SceneName { "ChildOfTransient" });
+  transient_world.set_parent(child_of_transient, transient_under_keep);
+  transient_world.set_parent(transient_under_keep, keep);
+  const auto transient_scene = hierro::serialize_scene(transient_world);
+  bool transient_skipped = transient_scene && transient_scene->is_object();
+  if (transient_skipped) {
+    const auto& entries = (*transient_scene)["entities"].get<hierro::JsonValue::array_t>();
+    transient_skipped = entries.size() == 1
+      && entries[0]["components"]["SceneName"]["value"].get<std::string>() == "Keep";
+  }
+  test::check(
+    transient_skipped,
+    "serialize_scene skips Transient entities and their entire subtrees"
+  );
+  std::array<entt::entity, 1> transient_root_span { transient_root };
+  auto transient_only =
+    hierro::serialize_scene(transient_world, transient_root_span);
+  test::check(
+    transient_only && transient_only->is_object()
+      && transient_only->get<hierro::JsonValue::object_t>()["entities"]
+           .get<hierro::JsonValue::array_t>()
+           .empty(),
+    "serialize_scene with a Transient root exports no entities"
+  );
+
+  const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root = std::filesystem::temp_directory_path()
+    / ("hierro_layered_scene_" + std::to_string(unique));
+  const auto base = root / "base";
+  const auto overlay = root / "overlay";
+  std::error_code error;
+  if (
+    !std::filesystem::create_directories(base, error)
+    || !std::filesystem::create_directories(overlay, error)
+  ) {
+    return hierro::IoError("failed to create layered scene test directories");
+  }
+  const auto scene_name = "layered.scene.json";
+  {
+    std::ofstream output(base / scene_name);
+    output << R"({"version":1,"entities":[{"parent":null,"components":{"SceneName":{"value":"BaseRoot"},"SceneValue":{"count":1}}},{"parent":0,"components":{"SceneName":{"value":"BaseChild"},"SceneValue":{"count":2}}}]})";
+  }
+  {
+    std::ofstream output(overlay / scene_name);
+    output << R"({"version":1,"entities":[{"parent":null,"components":{"SceneName":{"value":"OverlayRoot"},"SceneValue":{"count":10}}},{"parent":0,"components":{"SceneName":{"value":"OverlayChild"},"SceneValue":{"count":20}}}]})";
+  }
+  hierro::World layered_world;
+  auto& layered_server = layered_world.ensure_resource<hierro::AssetServer>();
+  layered_server.add_root(base);
+  layered_server.prepend_root(overlay);
+  auto& layered_types = layered_world.ensure_resource<hierro::TypeRegistry>();
+  layered_types.register_component<SceneName>("SceneName");
+  layered_types.register_component<SceneValue>("SceneValue");
+  const auto loaded = hierro::load_layered_scene(layered_world, scene_name);
+  test::check(
+    loaded && loaded->size() == 2,
+    "load_layered_scene resolves logical scene files through AssetServer roots"
+  );
+  if (loaded && loaded->size() == 2) {
+    test::check(
+      layered_world.get<SceneName>((*loaded)[0]).value == "OverlayRoot"
+        && layered_world.get<SceneName>((*loaded)[1]).value == "OverlayChild"
+        && layered_world.get<SceneValue>((*loaded)[1]).count == 20
+        && layered_world.registry().get<hierro::Parent>((*loaded)[1]).entity == (*loaded)[0],
+      "load_layered_scene merges base and overlay scene layers from base to overlay"
+    );
+  }
+  hierro::World fallback_world;
+  auto& fallback_types = fallback_world.ensure_resource<hierro::TypeRegistry>();
+  fallback_types.register_component<SceneName>("SceneName");
+  fallback_types.register_component<SceneValue>("SceneValue");
+  const auto fallback_loaded =
+    hierro::load_layered_scene(fallback_world, overlay / scene_name);
+  test::check(
+    fallback_loaded && fallback_loaded->size() == 2
+      && fallback_world.get<SceneName>((*fallback_loaded)[0]).value == "OverlayRoot",
+    "load_layered_scene falls back to direct file loading without AssetServer"
+  );
+  std::filesystem::remove_all(root, error);
+  return hierro::Ok();
+}
+
 hierro::Status run_require_and_each() {
   hierro::App app;
   app.insert_resource<int>(7);
@@ -2224,6 +2484,8 @@ int suite_app_core() {
   HIERRO_EXIT_IF_ERROR(run_stage_order());
   HIERRO_EXIT_IF_ERROR(run_resources_and_events());
   HIERRO_EXIT_IF_ERROR(run_asset_server());
+  HIERRO_EXIT_IF_ERROR(run_asset_server_overlays());
+  HIERRO_EXIT_IF_ERROR(run_merge_json_and_layered_scene());
   HIERRO_EXIT_IF_ERROR(run_require_and_each());
   HIERRO_EXIT_IF_ERROR(run_event_cursors());
   HIERRO_EXIT_IF_ERROR(run_hierarchy_and_change_tracking());

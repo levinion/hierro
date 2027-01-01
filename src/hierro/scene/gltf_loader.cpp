@@ -4,6 +4,7 @@
 #include "hierro/scene/gltf_loader.hpp"
 
 #include "hierro/core/assets.hpp"
+#include "hierro/core/scene_io.hpp"
 #include "hierro/core/world.hpp"
 #include "hierro/render/render_plugin.hpp"
 #include "hierro/render/resource_manager.hpp"
@@ -921,8 +922,11 @@ public:
     this->instance_.meshes = this->asset_.meshes;
     this->instance_.textures = this->asset_.textures;
     this->instance_.materials = this->asset_.materials;
-    this->instance_.root =
-      this->world_.spawn(Transform {}, Name { this->asset_.name_prefix + "_root" });
+    this->instance_.root = this->world_.spawn(
+      Transform {},
+      Name { this->asset_.name_prefix + "_root" },
+      Transient {}
+    );
     this->instance_.entities.push_back(this->instance_.root);
     if (parent_entity != entt::null && registry.valid(parent_entity)) {
       this->world_.set_parent(this->instance_.root, parent_entity);

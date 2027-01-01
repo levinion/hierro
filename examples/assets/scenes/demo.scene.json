@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "parent": null,
+      "components": {
+        "Transform": {
+          "position": [0.0, 2.0, 0.0],
+          "rotation": [0.70710677, 0.0, 0.70710677, 0.0],
+          "scale": [1.0, 1.0, 1.0]
+        },
+        "Camera": {
+          "fov_y_deg": 65.0,
+          "near_plane": 0.1,
+          "far_plane": 120.0
+        },
+        "FreeCamera": {},
+        "Bloom": {},
+        "AmbientOcclusion": {},
+        "ContactShadows": {},
+        "ScreenSpaceReflections": {},
+        "ScreenSpaceGi": {},
+        "TemporalAntiAliasing": {},
+        "Skybox": {},
+        "EnvironmentMap": {
+          "path": "env/venice_sunset_1k.hdr",
+          "intensity": 1.0,
+          "rotation_radians": 0.0
+        }
+      }
+    },
+    {
+      "parent": null,
+      "components": {
+        "Transform": {},
+        "DirectionalLight": {}
+      }
+    },
+    {
+      "parent": null,
+      "components": {
+        "Transform": {},
+        "SceneRoot": {
+          "path": "sponza/Sponza.gltf",
+          "sync": false,
+          "spawn_lights": true,
+          "spawn_cameras": true,
+          "activate_cameras": false
+        }
+      }
+    },
+    {
+      "parent": null,
+      "components": {
+        "Transform": {
+          "position": [-2.1, 0.04, 0.75],
+          "rotation": [1.0, 0.0, 0.0, 0.0],
+          "scale": [0.011, 0.011, 0.011]
+        },
+        "SceneRoot": {
+          "path": "fox/Fox.glb",
+          "sync": false,
+          "spawn_lights": true,
+          "spawn_cameras": true,
+          "activate_cameras": false
+        }
+      }
+    }
+  ]
+}

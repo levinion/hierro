@@ -2,13 +2,62 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/time.hpp"
+#include "hierro/core/type_registry.hpp"
 #include "hierro/scene/components.hpp"
 #include <algorithm>
 #include <cmath>
 #include <glm/gtc/quaternion.hpp>
 
 namespace hierro {
+
+struct FreeCameraConfigData {
+  bool enabled = true;
+  float move_speed = 4.f;
+  float boost_multiplier = 2.5f;
+  float look_sensitivity = 0.0025f;
+  float min_speed = 0.5f;
+  float max_speed = 64.f;
+  float scroll_speed_factor = 1.15f;
+  float damping = 12.f;
+  bool toggle_cursor_lock_with_m = true;
+  glm::vec3 world_up { 0.f, 1.f, 0.f };
+  float yaw = 0.f;
+  float pitch = 0.f;
+};
+
 namespace {
+  FreeCameraConfigData extract_free_camera_config(const FreeCamera& free) {
+    return FreeCameraConfigData {
+      .enabled = free.enabled,
+      .move_speed = free.move_speed,
+      .boost_multiplier = free.boost_multiplier,
+      .look_sensitivity = free.look_sensitivity,
+      .min_speed = free.min_speed,
+      .max_speed = free.max_speed,
+      .scroll_speed_factor = free.scroll_speed_factor,
+      .damping = free.damping,
+      .toggle_cursor_lock_with_m = free.toggle_cursor_lock_with_m,
+      .world_up = free.world_up,
+      .yaw = free.yaw,
+      .pitch = free.pitch,
+    };
+  }
+
+  void apply_free_camera_config(FreeCamera& free, const FreeCameraConfigData& data) {
+    free.enabled = data.enabled;
+    free.move_speed = data.move_speed;
+    free.boost_multiplier = data.boost_multiplier;
+    free.look_sensitivity = data.look_sensitivity;
+    free.min_speed = data.min_speed;
+    free.max_speed = data.max_speed;
+    free.scroll_speed_factor = data.scroll_speed_factor;
+    free.damping = data.damping;
+    free.toggle_cursor_lock_with_m = data.toggle_cursor_lock_with_m;
+    free.world_up = data.world_up;
+    free.yaw = data.yaw;
+    free.pitch = data.pitch;
+  }
+
   glm::vec3 safe_up(const glm::vec3& up) {
     return glm::dot(up, up) > 0.000001f ? glm::normalize(up) : glm::vec3(0.f, 1.f, 0.f);
   }
@@ -157,6 +206,53 @@ std::vector<PluginId> FreeCameraPlugin::requires_plugins() const {
 }
 
 hierro::Status FreeCameraPlugin::build(App& app) {
+  auto& types = app.world().ensure_resource<TypeRegistry>();
+  types.register_component(
+    "FreeCamera",
+    TypeRegistry::ComponentOps {
+      .has =
+        [](const World& world, entt::entity entity) {
+          return world.valid(entity) && world.registry().all_of<FreeCamera>(entity);
+        },
+      .get =
+        [](const World& world, entt::entity entity) -> StatusOr<JsonValue> {
+          if (!world.valid(entity) || !world.registry().all_of<FreeCamera>(entity)) {
+            return NotFound("component 'FreeCamera' is not present on the entity");
+          }
+          return to_json(extract_free_camera_config(world.registry().get<FreeCamera>(entity)));
+        },
+      .insert_or_patch =
+        [](World& world, entt::entity entity, const JsonValue& patch) -> Status {
+          if (!world.valid(entity)) {
+            return NotFound("entity is not alive");
+          }
+          if (!patch.is_object()) {
+            return InvalidArgument("FreeCamera patch must be an object");
+          }
+          auto* existing = world.registry().try_get<FreeCamera>(entity);
+          FreeCameraConfigData data =
+            existing ? extract_free_camera_config(*existing) : FreeCameraConfigData {};
+          HIERRO_RETURN_IF_ERROR(patch_from_json(data, patch));
+          if (existing) {
+            apply_free_camera_config(*existing, data);
+            world.mark_changed<FreeCamera>(entity);
+          } else {
+            FreeCamera free;
+            apply_free_camera_config(free, data);
+            world.emplace<FreeCamera>(entity, free);
+          }
+          return Ok();
+        },
+      .remove =
+        [](World& world, entt::entity entity) {
+          if (!world.valid(entity) || !world.registry().all_of<FreeCamera>(entity)) {
+            return false;
+          }
+          world.registry().remove<FreeCamera>(entity);
+          return true;
+        },
+    }
+  );
   app.add_system(Stage::Update, [this](World& world) -> hierro::Status {
     return update_free_camera(world, this->cursor_locked_);
   });

@@ -78,6 +78,40 @@ Status patch_from_json(T& target, const JsonValue& patch) {
   return Ok();
 }
 
+inline void merge_json(JsonValue& target, const JsonValue& patch) {
+  if (&target == &patch) {
+    return;
+  }
+  const auto* patch_object = patch.get_if<JsonValue::object_t>();
+  if (!patch_object) {
+    target = patch;
+    return;
+  }
+  if (!target.is_object()) {
+    target = JsonValue(JsonValue::object_t {});
+  }
+  auto* target_object = target.get_if<JsonValue::object_t>();
+  for (const auto& [key, patch_value] : *patch_object) {
+    if (patch_value.is_null()) {
+      target_object->erase(key);
+      continue;
+    }
+    auto found = target_object->find(key);
+    if (patch_value.is_object()) {
+      if (found == target_object->end()) {
+        found = target_object->emplace(key, JsonValue(JsonValue::object_t {})).first;
+      }
+      merge_json(found->second, patch_value);
+      continue;
+    }
+    if (found == target_object->end()) {
+      target_object->emplace(key, patch_value);
+    } else {
+      found->second = patch_value;
+    }
+  }
+}
+
 class TypeRegistry {
 public:
   struct ComponentOps {
@@ -131,6 +165,10 @@ public:
           return true;
         },
     };
+    this->register_component(std::move(name), std::move(ops));
+  }
+
+  void register_component(std::string name, ComponentOps ops) {
     this->components_.insert_or_assign(std::move(name), std::move(ops));
   }
 
@@ -158,6 +196,10 @@ public:
         return Ok();
       },
     };
+    this->register_resource(std::move(name), std::move(ops));
+  }
+
+  void register_resource(std::string name, ResourceOps ops) {
     this->resources_.insert_or_assign(std::move(name), std::move(ops));
   }
 

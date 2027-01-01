@@ -27,6 +27,8 @@
 #include "hierro/core/debug_panel.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <unordered_map>
 #include <chrono>
 #include <memory>
@@ -366,6 +368,219 @@ ScenePlugin::~ScenePlugin() = default;
 
 namespace {
 
+const JsonValue* scene_member(const JsonValue& value, std::string_view key) {
+  const auto* object = value.get_if<JsonValue::object_t>();
+  if (!object) {
+    return nullptr;
+  }
+  const auto found = object->find(key);
+  return found == object->end() ? nullptr : &found->second;
+}
+
+Status read_patch_bool(const JsonValue& patch, std::string_view key, bool& out) {
+  const auto* value = scene_member(patch, key);
+  if (!value) {
+    return Ok();
+  }
+  if (!value->is_boolean()) {
+    return InvalidArgument("'" + std::string(key) + "' must be a boolean");
+  }
+  out = value->get<bool>();
+  return Ok();
+}
+
+Status read_patch_float(const JsonValue& patch, std::string_view key, float& out) {
+  const auto* value = scene_member(patch, key);
+  if (!value) {
+    return Ok();
+  }
+  if (!value->is_number()) {
+    return InvalidArgument("'" + std::string(key) + "' must be a number");
+  }
+  const double raw = value->get<double>();
+  if (
+    !std::isfinite(raw) || raw > double(std::numeric_limits<float>::max())
+    || raw < double(std::numeric_limits<float>::lowest())
+  ) {
+    return InvalidArgument("'" + std::string(key) + "' must be a finite number");
+  }
+  out = static_cast<float>(raw);
+  return Ok();
+}
+
+void register_scene_component_hooks(TypeRegistry& types) {
+  types.register_component(
+    "SceneRoot",
+    TypeRegistry::ComponentOps {
+      .has =
+        [](const World& world, entt::entity entity) {
+          return world.valid(entity) && world.registry().all_of<SceneRoot>(entity);
+        },
+      .get =
+        [](const World& world, entt::entity entity) -> StatusOr<JsonValue> {
+          if (!world.valid(entity) || !world.registry().all_of<SceneRoot>(entity)) {
+            return NotFound("component 'SceneRoot' is not present on the entity");
+          }
+          const auto& root = world.registry().get<SceneRoot>(entity);
+          std::string path = root.path.generic_string();
+          if (path.empty() && root.handle.valid()) {
+            if (const auto* server = world.try_resource<AssetServer>(); server) {
+              if (const auto logical = server->path_of(root.handle); logical) {
+                path = *logical;
+              }
+            }
+          }
+          JsonValue result(JsonValue::object_t {});
+          result["path"] = path;
+          result["sync"] = root.sync;
+          result["spawn_lights"] = root.spawn_lights;
+          result["spawn_cameras"] = root.spawn_cameras;
+          result["activate_cameras"] = root.activate_cameras;
+          return result;
+        },
+      .insert_or_patch =
+        [](World& world, entt::entity entity, const JsonValue& patch) -> Status {
+          if (!world.valid(entity)) {
+            return NotFound("entity is not alive");
+          }
+          if (!patch.is_object()) {
+            return InvalidArgument("SceneRoot patch must be an object");
+          }
+          const auto* existing = world.registry().try_get<SceneRoot>(entity);
+          std::filesystem::path path =
+            existing ? existing->path : std::filesystem::path {};
+          if (path.empty() && existing && existing->handle.valid()) {
+            if (const auto* server = world.try_resource<AssetServer>(); server) {
+              if (const auto logical = server->path_of(existing->handle); logical) {
+                path = std::filesystem::path(*logical);
+              }
+            }
+          }
+          bool sync = existing ? existing->sync : false;
+          bool spawn_lights = existing ? existing->spawn_lights : true;
+          bool spawn_cameras = existing ? existing->spawn_cameras : true;
+          bool activate_cameras = existing ? existing->activate_cameras : false;
+          if (const auto* path_value = scene_member(patch, "path"); path_value) {
+            if (!path_value->is_string()) {
+              return InvalidArgument("SceneRoot 'path' must be a string");
+            }
+            path = std::filesystem::path(path_value->get<std::string>());
+          }
+          if (path.empty()) {
+            return InvalidArgument("SceneRoot requires a non-empty 'path'");
+          }
+          HIERRO_RETURN_IF_ERROR(read_patch_bool(patch, "sync", sync));
+          HIERRO_RETURN_IF_ERROR(read_patch_bool(patch, "spawn_lights", spawn_lights));
+          HIERRO_RETURN_IF_ERROR(read_patch_bool(patch, "spawn_cameras", spawn_cameras));
+          HIERRO_RETURN_IF_ERROR(
+            read_patch_bool(patch, "activate_cameras", activate_cameras)
+          );
+          if (
+            existing && existing->instance_root != entt::null
+            && world.valid(existing->instance_root)
+          ) {
+            world.despawn_recursive(existing->instance_root);
+          }
+          SceneRoot updated(path, sync);
+          updated.spawn_lights = spawn_lights;
+          updated.spawn_cameras = spawn_cameras;
+          updated.activate_cameras = activate_cameras;
+          world.emplace_or_replace<SceneRoot>(entity, std::move(updated));
+          world.mark_changed<SceneRoot>(entity);
+          return Ok();
+        },
+      .remove =
+        [](World& world, entt::entity entity) {
+          if (!world.valid(entity) || !world.registry().all_of<SceneRoot>(entity)) {
+            return false;
+          }
+          world.registry().remove<SceneRoot>(entity);
+          return true;
+        },
+    }
+  );
+
+  types.register_component(
+    "EnvironmentMap",
+    TypeRegistry::ComponentOps {
+      .has =
+        [](const World& world, entt::entity entity) {
+          return world.valid(entity) && world.registry().all_of<EnvironmentMap>(entity);
+        },
+      .get =
+        [](const World& world, entt::entity entity) -> StatusOr<JsonValue> {
+          if (!world.valid(entity) || !world.registry().all_of<EnvironmentMap>(entity)) {
+            return NotFound("component 'EnvironmentMap' is not present on the entity");
+          }
+          const auto& environment = world.registry().get<EnvironmentMap>(entity);
+          std::string path;
+          if (environment.asset.valid()) {
+            if (const auto* server = world.try_resource<AssetServer>(); server) {
+              if (const auto logical = server->path_of(environment.asset); logical) {
+                path = *logical;
+              }
+            }
+          }
+          JsonValue result(JsonValue::object_t {});
+          result["path"] = path;
+          result["intensity"] = double(environment.intensity);
+          result["rotation_radians"] = double(environment.rotation_radians);
+          return result;
+        },
+      .insert_or_patch =
+        [](World& world, entt::entity entity, const JsonValue& patch) -> Status {
+          if (!world.valid(entity)) {
+            return NotFound("entity is not alive");
+          }
+          if (!patch.is_object()) {
+            return InvalidArgument("EnvironmentMap patch must be an object");
+          }
+          auto* existing = world.registry().try_get<EnvironmentMap>(entity);
+          EnvironmentMap next = existing ? *existing : EnvironmentMap {};
+          if (const auto* path_value = scene_member(patch, "path"); path_value) {
+            if (!path_value->is_string()) {
+              return InvalidArgument("EnvironmentMap 'path' must be a string");
+            }
+            const auto path = path_value->get<std::string>();
+            if (path.empty()) {
+              return InvalidArgument("EnvironmentMap 'path' must not be empty");
+            }
+            auto* server = world.try_resource<AssetServer>();
+            if (!server) {
+              return FailedPrecondition("EnvironmentMap path requires AssetServer");
+            }
+            const auto handle = server->load<EnvironmentMapAsset>(world, path);
+            if (!handle.valid()) {
+              return InvalidArgument(
+                "AssetServer could not start loading EnvironmentMap '" + path + "'"
+              );
+            }
+            next.asset = handle;
+          }
+          HIERRO_RETURN_IF_ERROR(read_patch_float(patch, "intensity", next.intensity));
+          HIERRO_RETURN_IF_ERROR(
+            read_patch_float(patch, "rotation_radians", next.rotation_radians)
+          );
+          if (existing) {
+            *existing = next;
+            world.mark_changed<EnvironmentMap>(entity);
+          } else {
+            world.emplace<EnvironmentMap>(entity, next);
+          }
+          return Ok();
+        },
+      .remove =
+        [](World& world, entt::entity entity) {
+          if (!world.valid(entity) || !world.registry().all_of<EnvironmentMap>(entity)) {
+            return false;
+          }
+          world.registry().remove<EnvironmentMap>(entity);
+          return true;
+        },
+    }
+  );
+}
+
 void register_scene_asset_loaders(AssetServer& server) {
   server.register_loader<EnvironmentMapAsset, EnvironmentMapCpuData>(
     { ".hdr" },
@@ -499,6 +714,8 @@ hierro::Status ScenePlugin::build(App& app) {
   types.register_component<ScreenSpaceGi>("ScreenSpaceGi");
   types.register_component<TemporalAntiAliasing>("TemporalAntiAliasing");
   types.register_component<Bloom>("Bloom");
+  types.register_component<Skybox>("Skybox");
+  register_scene_component_hooks(types);
   app.configure_set<scene_startup_sets::ScreenSpace>(Stage::Startup)
     .after<render_startup_sets::PostMain>();
   app.configure_set<scene_startup_sets::Transparent>(Stage::Startup)

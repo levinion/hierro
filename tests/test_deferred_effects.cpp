@@ -6,6 +6,9 @@
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/contact_shadows_plugin.hpp"
 #include "hierro/scene/render_quality.hpp"
+#include <chrono>
+#include <filesystem>
+#include <thread>
 #if defined(HIERRO_HAS_IPC)
   #include "hierro/ipc/remote_plugin.hpp"
   #include "hierro/render/shader_hot_reload_plugin.hpp"
@@ -1397,13 +1400,27 @@ hierro::Status run_scene_remote_autoregistration() {
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
   app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::TimePlugin>();
+  app.add_plugin<hierro::FreeCameraPlugin>();
+  auto& asset_server = app.world().ensure_resource<hierro::AssetServer>();
+  asset_server.add_root(std::filesystem::path(HIERRO_EXAMPLE_ASSETS_DIR));
   HIERRO_RETURN_IF_ERROR(app.finish());
+  asset_server.register_loader<hierro::EnvironmentMapAsset>(
+    { ".hdr" },
+    [](const std::filesystem::path& path) -> hierro::StatusOr<hierro::EnvironmentMapAsset> {
+      hierro::EnvironmentMapAsset asset;
+      asset.path = path;
+      return asset;
+    }
+  );
   HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));
   auto* remote = app.world().try_resource<hierro::RemoteServer>();
   if (!remote) {
     test::check(false, "scene remote autoregistration has RemoteServer");
     return hierro::Ok();
   }
+  auto& world = app.world();
   const auto names = remote->registry().component_names();
   const auto has_component = [&](std::string_view name) {
     return std::find(names.begin(), names.end(), name) != names.end();
@@ -1412,8 +1429,9 @@ hierro::Status run_scene_remote_autoregistration() {
     has_component("Transform") && has_component("AmbientOcclusion")
       && has_component("ContactShadows") && has_component("ScreenSpaceReflections")
       && has_component("ScreenSpaceGi") && has_component("TemporalAntiAliasing")
-      && has_component("Bloom"),
-    "ScenePlugin auto-registers core scene components"
+      && has_component("Bloom") && has_component("Skybox") && has_component("SceneRoot")
+      && has_component("EnvironmentMap") && has_component("FreeCamera"),
+    "ScenePlugin auto-registers core scene components including serialization hooks"
   );
   const auto low = remote->call(
     "render/set_quality",
@@ -1434,6 +1452,282 @@ hierro::Status run_scene_remote_autoregistration() {
       && quality_state && quality_state->preset == hierro::RenderQuality::Medium
       && !invalid && invalid.error().code == hierro::Code::InvalidArgument,
     "ScenePlugin auto-registers render/set_quality"
+  );
+
+  const auto scene_root_spawn = remote->call(
+    "world/spawn",
+    hierro::IpcJson {
+      { "components",
+        hierro::IpcJson {
+          { "SceneRoot",
+            hierro::IpcJson {
+              { "path", "sponza/Sponza.gltf" },
+              { "sync", true },
+              { "spawn_lights", false },
+              { "spawn_cameras", true },
+              { "activate_cameras", true },
+            } },
+        } },
+    }
+  );
+  const bool scene_root_spawned =
+    scene_root_spawn && (*scene_root_spawn)["entity"].is_number();
+  test::check(
+    scene_root_spawned,
+    "SceneRoot custom ComponentOps accepts declarative JSON fields"
+  );
+  if (scene_root_spawned) {
+    const auto scene_root_id = static_cast<uint32_t>(
+      (*scene_root_spawn)["entity"].get<double>()
+    );
+    const auto scene_root_entity = static_cast<entt::entity>(scene_root_id);
+    const auto& root = world.registry().get<hierro::SceneRoot>(scene_root_entity);
+    const auto root_get = remote->call(
+      "world/get",
+      hierro::IpcJson {
+        { "entity", hierro::IpcJson(scene_root_id) },
+        { "components", hierro::IpcJson { "SceneRoot" } },
+      }
+    );
+    bool root_json_ok = root_get && root_get->is_object();
+    if (root_json_ok) {
+      const auto& root_json = (*root_get)["components"]["SceneRoot"];
+      const auto* object = root_json.get_if<hierro::IpcJson::object_t>();
+      root_json_ok = object != nullptr && object->find("path") != object->end()
+        && object->find("sync") != object->end()
+        && object->find("spawn_lights") != object->end()
+        && object->find("spawn_cameras") != object->end()
+        && object->find("activate_cameras") != object->end()
+        && object->find("state") == object->end()
+        && object->find("handle") == object->end()
+        && object->find("instance_root") == object->end()
+        && object->find("error") == object->end()
+        && root_json["path"].get<std::string>() == "sponza/Sponza.gltf"
+        && root_json["sync"].get<bool>() && !root_json["spawn_lights"].get<bool>()
+        && root_json["spawn_cameras"].get<bool>()
+        && root_json["activate_cameras"].get<bool>();
+    }
+    test::check(
+      root.path.generic_string() == "sponza/Sponza.gltf" && root.sync
+        && !root.spawn_lights && root.spawn_cameras && root.activate_cameras
+        && root.state == hierro::SceneRootState::Pending && root_json_ok,
+      "SceneRoot JSON round-trips declarative fields without runtime state"
+    );
+    const auto root_patch = remote->call(
+      "world/insert",
+      hierro::IpcJson {
+        { "entity", hierro::IpcJson(scene_root_id) },
+        { "component", "SceneRoot" },
+        { "value", hierro::IpcJson { { "sync", false }, { "activate_cameras", false } } },
+      }
+    );
+    const auto& patched = world.registry().get<hierro::SceneRoot>(scene_root_entity);
+    test::check(
+      root_patch && patched.path.generic_string() == "sponza/Sponza.gltf"
+        && patched.sync == false && patched.spawn_cameras && !patched.activate_cameras,
+      "SceneRoot patch preserves omitted declarative fields"
+    );
+  }
+
+  const auto skybox_spawn = remote->call(
+    "world/spawn",
+    hierro::IpcJson {
+      { "components",
+        hierro::IpcJson {
+          { "Skybox",
+            hierro::IpcJson {
+              { "enabled", false },
+              { "sun_disk", false },
+              { "intensity", 2.5 },
+              { "sun_intensity", 1.75 },
+            } },
+        } },
+    }
+  );
+  const bool skybox_spawned = skybox_spawn && (*skybox_spawn)["entity"].is_number();
+  if (skybox_spawned) {
+    const auto id = static_cast<uint32_t>((*skybox_spawn)["entity"].get<double>());
+    const auto& skybox = world.registry().get<hierro::Skybox>(static_cast<entt::entity>(id));
+    const auto skybox_get = remote->call(
+      "world/get",
+      hierro::IpcJson {
+        { "entity", hierro::IpcJson(id) },
+        { "components", hierro::IpcJson { "Skybox" } },
+      }
+    );
+    test::check(
+      !skybox.enabled && !skybox.sun_disk && std::abs(skybox.intensity - 2.5f) < 0.001f
+        && std::abs(skybox.sun_intensity - 1.75f) < 0.001f && skybox_get
+        && (*skybox_get)["components"]["Skybox"]["intensity"].get<double>() == 2.5,
+      "Skybox JSON serialization round-trips"
+    );
+  }
+
+  const auto free_spawn = remote->call(
+    "world/spawn",
+    hierro::IpcJson {
+      { "components",
+        hierro::IpcJson {
+          { "FreeCamera",
+            hierro::IpcJson {
+              { "enabled", false },
+              { "move_speed", 9.0 },
+              { "boost_multiplier", 3.5 },
+              { "world_up", hierro::IpcJson { 0.0, 0.0, 1.0 } },
+            } },
+        } },
+    }
+  );
+  const bool free_spawned = free_spawn && (*free_spawn)["entity"].is_number();
+  if (free_spawned) {
+    const auto id = static_cast<uint32_t>((*free_spawn)["entity"].get<double>());
+    const auto entity = static_cast<entt::entity>(id);
+    const auto& free = world.registry().get<hierro::FreeCamera>(entity);
+    const auto free_get = remote->call(
+      "world/get",
+      hierro::IpcJson {
+        { "entity", hierro::IpcJson(id) },
+        { "components", hierro::IpcJson { "FreeCamera" } },
+      }
+    );
+    bool free_json_ok = free_get && free_get->is_object();
+    if (free_json_ok) {
+      const auto& object = (*free_get)["components"]["FreeCamera"];
+      const auto* fields = object.get_if<hierro::IpcJson::object_t>();
+      free_json_ok = fields != nullptr && fields->find("move_speed") != fields->end()
+        && fields->find("boost_multiplier") != fields->end()
+        && fields->find("world_up") != fields->end()
+        && fields->find("initialized") == fields->end()
+        && fields->find("velocity") == fields->end()
+        && fields->find("cursor_locked") == fields->end()
+        && fields->find("cursor_lock_toggled") == fields->end()
+        && object["move_speed"].get<double>() == 9.0
+        && object["boost_multiplier"].get<double>() == 3.5
+        && object["world_up"].get<hierro::IpcJson::array_t>()[2].get<double>() == 1.0;
+    }
+    test::check(
+      !free.enabled && std::abs(free.move_speed - 9.f) < 0.001f
+        && std::abs(free.boost_multiplier - 3.5f) < 0.001f
+        && free.world_up == glm::vec3(0.f, 0.f, 1.f) && free_json_ok,
+      "FreeCamera JSON round-trips config fields without transient runtime state"
+    );
+    const auto free_patch = remote->call(
+      "world/insert",
+      hierro::IpcJson {
+        { "entity", hierro::IpcJson(id) },
+        { "component", "FreeCamera" },
+        { "value", hierro::IpcJson { { "enabled", true } } },
+      }
+    );
+    test::check(
+      free_patch && world.registry().get<hierro::FreeCamera>(entity).enabled
+        && std::abs(world.registry().get<hierro::FreeCamera>(entity).move_speed - 9.f) < 0.001f,
+      "FreeCamera patch preserves omitted config fields"
+    );
+  }
+
+  const auto env_spawn = remote->call(
+    "world/spawn",
+    hierro::IpcJson {
+      { "components",
+        hierro::IpcJson {
+          { "EnvironmentMap",
+            hierro::IpcJson {
+              { "path", "env/venice_sunset_1k.hdr" },
+              { "intensity", 1.5 },
+              { "rotation_radians", 0.25 },
+            } },
+        } },
+    }
+  );
+  const bool env_spawned = env_spawn && (*env_spawn)["entity"].is_number();
+  if (env_spawned) {
+    const auto id = static_cast<uint32_t>((*env_spawn)["entity"].get<double>());
+    const auto entity = static_cast<entt::entity>(id);
+    const auto& environment = world.registry().get<hierro::EnvironmentMap>(entity);
+    const auto env_get = remote->call(
+      "world/get",
+      hierro::IpcJson {
+        { "entity", hierro::IpcJson(id) },
+        { "components", hierro::IpcJson { "EnvironmentMap" } },
+      }
+    );
+    const auto path = asset_server.path_of(environment.asset);
+    test::check(
+      environment.asset.valid() && std::abs(environment.intensity - 1.5f) < 0.001f
+        && std::abs(environment.rotation_radians - 0.25f) < 0.001f
+        && path == std::optional<std::string>(std::string("env/venice_sunset_1k.hdr"))
+        && env_get
+        && (*env_get)["components"]["EnvironmentMap"]["path"].get<std::string>()
+             == "env/venice_sunset_1k.hdr"
+        && (*env_get)["components"]["EnvironmentMap"]["intensity"].get<double>() == 1.5
+        && (*env_get)["components"]["EnvironmentMap"]["rotation_radians"].get<double>() == 0.25,
+      "EnvironmentMap JSON round-trips path, intensity, and rotation"
+    );
+    const auto previous_handle = environment.asset;
+    const auto env_patch = remote->call(
+      "world/insert",
+      hierro::IpcJson {
+        { "entity", hierro::IpcJson(id) },
+        { "component", "EnvironmentMap" },
+        { "value", hierro::IpcJson { { "intensity", 2.25 } } },
+      }
+    );
+    const auto& patched = world.registry().get<hierro::EnvironmentMap>(entity);
+    test::check(
+      env_patch && patched.asset == previous_handle
+        && std::abs(patched.intensity - 2.25f) < 0.001f
+        && std::abs(patched.rotation_radians - 0.25f) < 0.001f,
+      "EnvironmentMap intensity patch keeps the loaded asset and rotation"
+    );
+    for (int attempt = 0; attempt < 2000 && asset_server.stats().loading > 0; ++attempt) {
+      asset_server.poll(world);
+      if (asset_server.stats().loading > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+    }
+  }
+
+  const auto demo_loaded =
+    hierro::load_layered_scene(app.world(), "scenes/demo.scene.json");
+  bool demo_ok = demo_loaded && demo_loaded->size() == 4;
+  int demo_cameras = 0;
+  int demo_lights = 0;
+  int demo_roots = 0;
+  bool demo_sponza = false;
+  bool demo_fox = false;
+  bool demo_camera_components = false;
+  if (demo_ok) {
+    for (const auto entity : *demo_loaded) {
+      if (world.registry().all_of<hierro::Camera>(entity)) {
+        ++demo_cameras;
+        demo_camera_components =
+          world.registry().all_of<
+            hierro::Camera,
+            hierro::FreeCamera,
+            hierro::Bloom,
+            hierro::AmbientOcclusion,
+            hierro::ContactShadows,
+            hierro::ScreenSpaceReflections,
+            hierro::ScreenSpaceGi,
+            hierro::TemporalAntiAliasing,
+            hierro::Skybox,
+            hierro::EnvironmentMap>(entity);
+      }
+      if (world.registry().all_of<hierro::DirectionalLight>(entity)) {
+        ++demo_lights;
+      }
+      if (const auto* root = world.registry().try_get<hierro::SceneRoot>(entity); root) {
+        ++demo_roots;
+        demo_sponza = demo_sponza || root->path.generic_string() == "sponza/Sponza.gltf";
+        demo_fox = demo_fox || root->path.generic_string() == "fox/Fox.glb";
+      }
+    }
+  }
+  test::check(
+    demo_ok && demo_cameras == 1 && demo_lights == 1 && demo_roots == 2 && demo_sponza
+      && demo_fox && demo_camera_components,
+    "examples/assets/scenes/demo.scene.json parses and instantiates cleanly"
   );
   return hierro::Ok();
 }

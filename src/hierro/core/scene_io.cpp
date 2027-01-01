@@ -1,5 +1,6 @@
 #include "hierro/core/scene_io.hpp"
 
+#include "hierro/core/asset_server.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -39,6 +40,23 @@ namespace {
       return std::nullopt;
     }
     return static_cast<uint32_t>(raw);
+  }
+
+  bool is_transient(const World& world, entt::entity entity) {
+    return world.valid(entity) && world.registry().all_of<Transient>(entity);
+  }
+
+  bool is_under_transient(const World& world, entt::entity entity) {
+    entt::entity node = entity;
+    std::unordered_set<entt::entity> visited;
+    while (node != entt::null && world.valid(node) && visited.insert(node).second) {
+      if (world.registry().all_of<Transient>(node)) {
+        return true;
+      }
+      const auto* parent = world.registry().try_get<Parent>(node);
+      node = parent ? parent->entity : entt::null;
+    }
+    return false;
   }
 
   bool
@@ -164,14 +182,16 @@ namespace {
     if (!roots.empty()) {
       std::unordered_set<entt::entity> included;
       for (const auto root : roots) {
-        if (root != entt::null && world.valid(root)) {
-          included.insert(root);
+        if (root != entt::null && world.valid(root) && !is_under_transient(world, root)) {
           std::vector<entt::entity> stack { root };
           std::unordered_set<entt::entity> seen;
           while (!stack.empty()) {
             const auto entity = stack.back();
             stack.pop_back();
             if (!world.valid(entity) || !seen.insert(entity).second) {
+              continue;
+            }
+            if (is_transient(world, entity)) {
               continue;
             }
             included.insert(entity);
@@ -197,7 +217,10 @@ namespace {
     const auto* storage = world.registry().storage<entt::entity>();
     if (storage) {
       for (const auto entity : *storage) {
-        if (world.valid(entity) && has_registered_component(world, types, entity)) {
+        if (
+          world.valid(entity) && !is_under_transient(world, entity)
+          && has_registered_component(world, types, entity)
+        ) {
           seeds.insert(entity);
         }
       }
@@ -220,6 +243,9 @@ namespace {
         const auto entity = stack.back();
         stack.pop_back();
         if (!world.valid(entity) || !seen.insert(entity).second) {
+          continue;
+        }
+        if (is_transient(world, entity)) {
           continue;
         }
         included.insert(entity);
@@ -453,32 +479,73 @@ instantiate_scene(World& world, const JsonValue& scene, entt::entity attach_pare
   return created;
 }
 
+namespace {
+
+  Status parse_scene_json(std::string_view json_text, JsonValue& out) {
+    const auto ec = glz::read<glz::opts {}>(out, json_text);
+    if (ec) {
+      std::string message = "failed to parse scene JSON";
+      if (!ec.custom_error_message.empty()) {
+        message += ": ";
+        message += ec.custom_error_message;
+      }
+      return InvalidArgument(std::move(message));
+    }
+    return Ok();
+  }
+
+  StatusOr<std::string> read_text_file(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+      return IoError("failed to open scene file '" + path.string() + "'");
+    }
+    std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (!file && !file.eof()) {
+      return IoError("failed to read scene file '" + path.string() + "'");
+    }
+    return text;
+  }
+
+} // namespace
+
 StatusOr<std::vector<entt::entity>>
 instantiate_scene_json(World& world, std::string_view json_text, entt::entity attach_parent) {
   JsonValue scene;
-  const auto ec = glz::read<glz::opts {}>(scene, json_text);
-  if (ec) {
-    std::string message = "failed to parse scene JSON";
-    if (!ec.custom_error_message.empty()) {
-      message += ": ";
-      message += ec.custom_error_message;
-    }
-    return InvalidArgument(std::move(message));
-  }
+  HIERRO_RETURN_IF_ERROR(parse_scene_json(json_text, scene));
   return instantiate_scene(world, scene, attach_parent);
 }
 
 StatusOr<std::vector<entt::entity>>
 load_scene_file(World& world, const std::filesystem::path& path, entt::entity attach_parent) {
-  std::ifstream file(path, std::ios::binary);
-  if (!file) {
-    return IoError("load_scene_file: failed to open '" + path.string() + "'");
-  }
-  std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-  if (!file && !file.eof()) {
-    return IoError("load_scene_file: failed to read '" + path.string() + "'");
-  }
+  HIERRO_ASSIGN_OR_RETURN(const auto text, read_text_file(path));
   return instantiate_scene_json(world, text, attach_parent);
+}
+
+StatusOr<std::vector<entt::entity>>
+load_layered_scene(World& world, const std::filesystem::path& logical_path, entt::entity attach_parent) {
+  if (logical_path.empty()) {
+    return InvalidArgument("load_layered_scene: logical path must not be empty");
+  }
+  std::vector<std::filesystem::path> layers;
+  if (const auto* server = world.try_resource<AssetServer>(); server) {
+    layers = server->resolve_layered_paths(logical_path);
+    if (layers.empty()) {
+      return IoError(
+        "load_layered_scene: no scene file found for '" + logical_path.string() + "'"
+      );
+    }
+  } else {
+    layers.push_back(logical_path);
+  }
+
+  JsonValue scene(JsonValue::object_t {});
+  for (const auto& layer : layers) {
+    HIERRO_ASSIGN_OR_RETURN(const auto text, read_text_file(layer));
+    JsonValue document;
+    HIERRO_RETURN_IF_ERROR(parse_scene_json(text, document));
+    merge_json(scene, document);
+  }
+  return instantiate_scene(world, scene, attach_parent);
 }
 
 } // namespace hierro

@@ -47,7 +47,8 @@ void setup_scene(hierro::World& world) {
       .pad(hierro::UiEdges::symmetric(14.f, 10.f)),
     hierro::UiStyle::glass_pill(16.f),
     hierro::UiText { "FPS ---" },
-    hierro::UiInteraction {}
+    hierro::UiInteraction {},
+    hierro::Transient {}
   );
 }
 

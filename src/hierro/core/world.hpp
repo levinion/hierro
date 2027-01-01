@@ -171,13 +171,27 @@ public:
   }
 
   template<typename T, typename... Args>
+    requires(!std::is_empty_v<T>)
   T& emplace(entt::entity entity, Args&&... args) {
     return this->registry_.emplace<T>(entity, std::forward<Args>(args)...);
   }
 
   template<typename T, typename... Args>
+    requires std::is_empty_v<T>
+  void emplace(entt::entity entity, Args&&... args) {
+    this->registry_.emplace<T>(entity, std::forward<Args>(args)...);
+  }
+
+  template<typename T, typename... Args>
+    requires(!std::is_empty_v<T>)
   T& emplace_or_replace(entt::entity entity, Args&&... args) {
     return this->registry_.emplace_or_replace<T>(entity, std::forward<Args>(args)...);
+  }
+
+  template<typename T, typename... Args>
+    requires std::is_empty_v<T>
+  void emplace_or_replace(entt::entity entity, Args&&... args) {
+    this->registry_.emplace_or_replace<T>(entity, std::forward<Args>(args)...);
   }
 
   template<typename... Components>

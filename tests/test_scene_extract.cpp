@@ -1416,6 +1416,10 @@ hierro::Status run_async_gltf_loading() {
     inherited != nullptr && !inherited->visible,
     "SceneRoot hierarchy inherits Hidden visibility from its parent"
   );
+  test::check(
+    app.world().registry().all_of<hierro::Transient>(root.instance_root),
+    "SceneRoot instance root is tagged Transient for scene export exclusion"
+  );
   const auto sync_instance_root = root.instance_root;
 
   // The same path is already cached, so a second SceneRoot instantiates

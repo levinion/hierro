@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <system_error>
+#include <unordered_set>
 
 namespace hierro {
 namespace {
@@ -17,6 +18,20 @@ namespace {
       return static_cast<char>(std::tolower(c));
     });
     return extension;
+  }
+
+  std::filesystem::path normalize_resolved_path(const std::filesystem::path& path) {
+    std::error_code error;
+    auto canonical = std::filesystem::weakly_canonical(path, error);
+    if (!error) {
+      return canonical;
+    }
+    return path.lexically_normal();
+  }
+
+  bool is_regular_file_path(const std::filesystem::path& path) {
+    std::error_code error;
+    return std::filesystem::is_regular_file(path, error) && !error;
   }
 } // namespace
 
@@ -84,9 +99,16 @@ AssetServer::Impl::find_handle(size_t type, uint64_t index, uint32_t generation)
   return found == this->records_.end() ? nullptr : &found->second;
 }
 
+const AssetServer::Impl::Record*
+AssetServer::Impl::find_handle(size_t type, uint64_t index, uint32_t generation) const {
+  const auto found = this->records_.find(handle_key(type, index, generation));
+  return found == this->records_.end() ? nullptr : &found->second;
+}
+
 bool AssetServer::Impl::start(
   size_t type,
   const std::filesystem::path& path,
+  const std::filesystem::path& logical_path,
   const std::string& normalized,
   uint64_t index,
   uint32_t generation,
@@ -101,6 +123,7 @@ bool AssetServer::Impl::start(
   record.index = index;
   record.generation = generation;
   record.path = path;
+  record.logical_path = logical_path;
   record.normalized = normalized;
   record.loader = std::move(loader);
   record.state = LoadState::Loading;
@@ -190,7 +213,25 @@ void AssetServer::Impl::poll(World& world) {
     if (record.state != LoadState::Loaded || record.task) {
       continue;
     }
+    std::filesystem::path current_path = record.path;
+    if (!record.logical_path.empty()) {
+      current_path = this->resolve_path(record.logical_path);
+    }
     std::error_code error;
+    if (is_regular_file_path(current_path) && current_path != record.path) {
+      const auto old_path_key = path_key(record.type, record.normalized);
+      if (const auto found = this->records_by_path_.find(old_path_key);
+          found != this->records_by_path_.end() && found->second == key) {
+        this->records_by_path_.erase(found);
+      }
+      record.path = current_path;
+      record.normalized = normalize_path(record.path);
+      this->records_by_path_[path_key(record.type, record.normalized)] = key;
+      const auto mtime = std::filesystem::last_write_time(record.path, error);
+      record.mtime = error ? std::filesystem::file_time_type {} : mtime;
+      this->submit(record);
+      continue;
+    }
     const auto mtime = std::filesystem::last_write_time(record.path, error);
     if (!error && mtime != record.mtime) {
       this->submit(record);
@@ -243,45 +284,44 @@ void AssetServer::add_root(std::filesystem::path root) {
   if (root.empty()) {
     return;
   }
-  if (
-    std::find(this->impl_->roots_.begin(), this->impl_->roots_.end(), root)
-    == this->impl_->roots_.end()
-  ) {
+  const auto normalized = root.lexically_normal();
+  const auto found = std::find_if(
+    this->impl_->roots_.begin(),
+    this->impl_->roots_.end(),
+    [&](const std::filesystem::path& existing) {
+      return existing.lexically_normal() == normalized;
+    }
+  );
+  if (found == this->impl_->roots_.end()) {
     this->impl_->roots_.push_back(std::move(root));
   }
+}
+
+void AssetServer::prepend_root(std::filesystem::path root) {
+  if (root.empty()) {
+    return;
+  }
+  const auto normalized = root.lexically_normal();
+  auto& roots = this->impl_->roots_;
+  std::erase_if(roots, [&](const std::filesystem::path& existing) {
+    return existing.lexically_normal() == normalized;
+  });
+  roots.insert(roots.begin(), std::move(root));
 }
 
 const std::vector<std::filesystem::path>& AssetServer::roots() const {
   return this->impl_->roots_;
 }
 
-std::filesystem::path AssetServer::resolve_path(const std::filesystem::path& requested) const {
-  if (requested.empty()) {
-    return {};
-  }
-  std::error_code error;
-  const auto normalize = [](const std::filesystem::path& path) {
-    std::error_code normalize_error;
-    auto canonical = std::filesystem::weakly_canonical(path, normalize_error);
-    if (!normalize_error) {
-      return canonical;
-    }
-    return path.lexically_normal();
-  };
-  const auto is_file = [&](const std::filesystem::path& candidate) {
-    error.clear();
-    return std::filesystem::is_regular_file(candidate, error) && !error;
-  };
-  if (requested.is_absolute() && is_file(requested)) {
-    return normalize(requested);
-  }
-
+std::vector<std::filesystem::path>
+AssetServer::Impl::search_roots() const {
   std::vector<std::filesystem::path> roots;
   if (const char* environment = std::getenv("HIERRO_ASSET_ROOT");
       environment && environment[0] != '\0') {
     roots.emplace_back(environment);
   }
-  roots.insert(roots.end(), this->impl_->roots_.begin(), this->impl_->roots_.end());
+  roots.insert(roots.end(), this->roots_.begin(), this->roots_.end());
+  std::error_code error;
   const auto cwd = std::filesystem::current_path(error);
   if (!error) {
     roots.push_back(cwd);
@@ -289,16 +329,64 @@ std::filesystem::path AssetServer::resolve_path(const std::filesystem::path& req
     roots.push_back(cwd.parent_path());
     roots.push_back(cwd.parent_path() / "assets");
   }
-  for (const auto& root : roots) {
+  return roots;
+}
+
+std::filesystem::path
+AssetServer::Impl::resolve_path(const std::filesystem::path& requested) const {
+  if (requested.empty()) {
+    return {};
+  }
+  if (requested.is_absolute() && is_regular_file_path(requested)) {
+    return normalize_resolved_path(requested);
+  }
+  for (const auto& root : this->search_roots()) {
     if (root.empty()) {
       continue;
     }
     const auto candidate = root / requested;
-    if (is_file(candidate)) {
-      return normalize(candidate);
+    if (is_regular_file_path(candidate)) {
+      return normalize_resolved_path(candidate);
     }
   }
   return requested;
+}
+
+std::vector<std::filesystem::path>
+AssetServer::Impl::resolve_layered_paths(const std::filesystem::path& requested) const {
+  std::vector<std::filesystem::path> result;
+  if (requested.empty()) {
+    return result;
+  }
+  if (requested.is_absolute() && is_regular_file_path(requested)) {
+    result.push_back(normalize_resolved_path(requested));
+    return result;
+  }
+  const auto high_to_low = this->search_roots();
+  std::unordered_set<std::string> seen;
+  for (auto root = high_to_low.rbegin(); root != high_to_low.rend(); ++root) {
+    if (root->empty()) {
+      continue;
+    }
+    const auto candidate = *root / requested;
+    if (!is_regular_file_path(candidate)) {
+      continue;
+    }
+    auto normalized = normalize_resolved_path(candidate);
+    if (seen.insert(normalized.generic_string()).second) {
+      result.push_back(std::move(normalized));
+    }
+  }
+  return result;
+}
+
+std::filesystem::path AssetServer::resolve_path(const std::filesystem::path& requested) const {
+  return this->impl_->resolve_path(requested);
+}
+
+std::vector<std::filesystem::path>
+AssetServer::resolve_layered_paths(const std::filesystem::path& requested) const {
+  return this->impl_->resolve_layered_paths(requested);
 }
 
 void AssetServer::set_hot_reload(bool enabled, float poll_interval_seconds) {

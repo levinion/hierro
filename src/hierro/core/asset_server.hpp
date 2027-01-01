@@ -69,14 +69,20 @@ public:
   template<typename T>
   std::string last_error(Handle<T> handle) const;
 
+  template<typename T>
+  std::optional<std::string> path_of(Handle<T> handle) const;
+
   void set_hot_reload(bool enabled, float poll_interval_seconds = 0.5f);
   bool hot_reload_enabled() const;
   void poll(World& world);
   AssetServerStats stats() const;
 
   void add_root(std::filesystem::path root);
+  void prepend_root(std::filesystem::path root);
   const std::vector<std::filesystem::path>& roots() const;
   std::filesystem::path resolve_path(const std::filesystem::path& requested) const;
+  std::vector<std::filesystem::path>
+  resolve_layered_paths(const std::filesystem::path& requested) const;
 
   struct Impl;
 
@@ -102,6 +108,7 @@ struct AssetServer::Impl {
     uint64_t index = 0;
     uint32_t generation = 0;
     std::filesystem::path path;
+    std::filesystem::path logical_path;
     std::string normalized;
     Loader loader;
     LoadState state = LoadState::NotLoaded;
@@ -122,9 +129,15 @@ struct AssetServer::Impl {
   Loader* find_loader(size_t type, const std::string& normalized);
   Record* find_path(size_t type, const std::string& normalized);
   Record* find_handle(size_t type, uint64_t index, uint32_t generation);
+  const Record* find_handle(size_t type, uint64_t index, uint32_t generation) const;
+  std::vector<std::filesystem::path> search_roots() const;
+  std::filesystem::path resolve_path(const std::filesystem::path& requested) const;
+  std::vector<std::filesystem::path>
+  resolve_layered_paths(const std::filesystem::path& requested) const;
   bool start(
     size_t type,
     const std::filesystem::path& path,
+    const std::filesystem::path& logical_path,
     const std::string& normalized,
     uint64_t index,
     uint32_t generation,
@@ -266,9 +279,11 @@ Handle<T> AssetServer::load(World& world, const std::filesystem::path& path) {
   auto& assets = world.ensure_resource<Assets<T>>();
   world.ensure_resource<Events<AssetEvent<T>>>();
   const auto handle = assets.reserve();
+  const auto logical_path = path.lexically_normal().generic_string();
   if (!this->impl_->start(
         typeid(T).hash_code(),
         resolved,
+        std::filesystem::path(logical_path),
         normalized,
         handle.index,
         handle.generation,
@@ -291,6 +306,22 @@ std::string AssetServer::last_error(Handle<T> handle) const {
   const auto* record =
     this->impl_->find_handle(typeid(T).hash_code(), handle.index, handle.generation);
   return record ? record->error : std::string {};
+}
+
+template<typename T>
+std::optional<std::string> AssetServer::path_of(Handle<T> handle) const {
+  const auto* record =
+    this->impl_->find_handle(typeid(T).hash_code(), handle.index, handle.generation);
+  if (!record) {
+    return std::nullopt;
+  }
+  if (!record->logical_path.empty()) {
+    return record->logical_path.generic_string();
+  }
+  if (!record->path.empty()) {
+    return record->path.generic_string();
+  }
+  return std::nullopt;
 }
 
 struct AssetConfig {

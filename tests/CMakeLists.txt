@@ -302,6 +302,8 @@ if(TARGET hierro::app)
     target_link_libraries(hierro_test_scene PRIVATE hierro::ipc)
     target_compile_definitions(hierro_test_scene PRIVATE HIERRO_HAS_IPC=1)
   endif()
+  target_compile_definitions(hierro_test_scene PRIVATE
+    HIERRO_EXAMPLE_ASSETS_DIR="${HIERRO_ROOT_DIR}/examples/assets")
   hierro_register_test(hierro_test_scene)
   add_dependencies(hierro_test_scene hierro_stage_scene_test_shaders hierro_shader_indirect_instance)
 endif()
