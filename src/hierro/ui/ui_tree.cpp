@@ -1065,55 +1065,131 @@ namespace {
     }
   }
 
-  void update_interactions(
-    World& world,
+  struct PreviousInteraction {
+    entt::entity entity = entt::null;
+    bool hovered = false;
+    bool pressed = false;
+  };
+
+  struct PendingUiPointerEvents {
+    glm::vec2 position { 0.f };
+    std::vector<entt::entity> leaves;
+    std::vector<entt::entity> enters;
+    std::vector<entt::entity> downs;
+    std::vector<entt::entity> ups;
+    std::vector<entt::entity> clicks;
+  };
+
+  void reset_interactions(
     entt::registry& registry,
-    UiHitTestQueue& hits,
-    float content_scale
+    std::vector<PreviousInteraction>& previous
   ) {
+    previous.clear();
     for (auto [entity, interaction] : registry.view<UiInteraction>().each()) {
-      (void)entity;
+      previous.push_back(
+        PreviousInteraction { entity, interaction.hovered, interaction.pressed }
+      );
       interaction.hovered = false;
       interaction.pressed = false;
       interaction.just_clicked = false;
     }
-    const auto* input = world.try_resource<Input>();
-    if (!input) {
-      return;
-    }
-    const auto hit = hits.hit_test(input->mouse_position() * content_scale);
-    if (!hit) {
-      return;
-    }
-    const auto entity = static_cast<entt::entity>(static_cast<uint32_t>(*hit));
-    if (!registry.valid(entity)) {
-      return;
-    }
-    auto* interaction = registry.try_get<UiInteraction>(entity);
-    if (!interaction) {
-      return;
-    }
-    interaction->hovered = true;
-    interaction->pressed = input->pressed(MouseButton::Left);
-    interaction->just_clicked =
-      input->just_pressed(MouseButton::Left) || input->just_released(MouseButton::Left);
-    if (interaction->block_pointer) {
-      if (auto* capture = world.try_resource<UiInputCapture>(); capture) {
-        capture->want_mouse = true;
+  }
+
+  void collect_pointer_events(
+    entt::registry& registry,
+    const std::vector<PreviousInteraction>& previous,
+    glm::vec2 position,
+    PendingUiPointerEvents& events
+  ) {
+    events.position = position;
+    for (const auto& old : previous) {
+      const auto* current = registry.try_get<UiInteraction>(old.entity);
+      if (!current) {
+        continue;
+      }
+      if (old.hovered && !current->hovered) {
+        events.leaves.push_back(old.entity);
+      }
+      if (!old.hovered && current->hovered) {
+        events.enters.push_back(old.entity);
+      }
+      if (!old.pressed && current->pressed) {
+        events.downs.push_back(old.entity);
+      }
+      if (old.pressed && !current->pressed) {
+        events.ups.push_back(old.entity);
+      }
+      if (current->just_clicked) {
+        events.clicks.push_back(old.entity);
       }
     }
+  }
+
+  void update_interactions(
+    World& world,
+    entt::registry& registry,
+    UiHitTestQueue& hits,
+    float content_scale,
+    PendingUiPointerEvents& events
+  ) {
+    std::vector<PreviousInteraction> previous;
+    reset_interactions(registry, previous);
+    const auto* input = world.try_resource<Input>();
+    const glm::vec2 pointer_position = input ? input->mouse_position() : glm::vec2(0.f);
+    if (input) {
+      const auto hit = hits.hit_test(pointer_position * content_scale);
+      if (hit) {
+        const auto entity = static_cast<entt::entity>(static_cast<uint32_t>(*hit));
+        if (registry.valid(entity)) {
+          if (auto* interaction = registry.try_get<UiInteraction>(entity); interaction) {
+            interaction->hovered = true;
+            interaction->pressed = input->pressed(MouseButton::Left);
+            interaction->just_clicked =
+              input->just_pressed(MouseButton::Left) || input->just_released(MouseButton::Left);
+            if (interaction->block_pointer) {
+              if (auto* capture = world.try_resource<UiInputCapture>(); capture) {
+                capture->want_mouse = true;
+              }
+            }
+          }
+        }
+      }
+    }
+    collect_pointer_events(registry, previous, pointer_position, events);
+  }
+
+  template<typename Event>
+  void dispatch_ui_event_list(
+    World& world,
+    const std::vector<entt::entity>& entities,
+    glm::vec2 position
+  ) {
+    for (const auto entity : entities) {
+      if (world.valid(entity)) {
+        world.trigger_bubbling(entity, Event { position });
+      }
+    }
+  }
+
+  void dispatch_ui_pointer_events(World& world, const PendingUiPointerEvents& events) {
+    dispatch_ui_event_list<UiPointerLeave>(world, events.leaves, events.position);
+    dispatch_ui_event_list<UiPointerEnter>(world, events.enters, events.position);
+    dispatch_ui_event_list<UiPointerDown>(world, events.downs, events.position);
+    dispatch_ui_event_list<UiPointerUp>(world, events.ups, events.position);
+    dispatch_ui_event_list<UiClick>(world, events.clicks, events.position);
   }
 } // namespace
 
 void update_ui_tree(World& world) {
   auto& registry = world.registry();
   if (registry.view<UiNode>().empty()) {
-    for (auto [entity, interaction] : registry.view<UiInteraction>().each()) {
-      (void)entity;
-      interaction.hovered = false;
-      interaction.pressed = false;
-      interaction.just_clicked = false;
-    }
+    PendingUiPointerEvents events;
+    std::vector<PreviousInteraction> previous;
+    reset_interactions(registry, previous);
+    const auto* input = world.try_resource<Input>();
+    const glm::vec2 pointer_position = input ? input->mouse_position() : glm::vec2(0.f);
+    collect_pointer_events(registry, previous, pointer_position, events);
+    dispatch_ui_pointer_events(world, events);
     world.ensure_resource<UiFocusState>().focused = entt::null;
     return;
   }
@@ -1179,7 +1255,9 @@ void update_ui_tree(World& world) {
     emit_node(root, std::nullopt, context);
   }
   process_text_input(world, registry, hits, content_scale);
-  update_interactions(world, registry, hits, content_scale);
+  PendingUiPointerEvents events;
+  update_interactions(world, registry, hits, content_scale, events);
+  dispatch_ui_pointer_events(world, events);
 }
 
 } // namespace hierro

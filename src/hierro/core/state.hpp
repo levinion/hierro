@@ -32,28 +32,47 @@ private:
 };
 
 template<typename S>
+struct StateTransitionEvent {
+  std::optional<S> exited;
+  std::optional<S> entered;
+};
+
+template<typename S>
 class NextState {
 public:
   void set(S next) {
-    this->pending_ = next;
+    this->pending_ = std::move(next);
+    this->force_ = false;
+  }
+
+  void force_set(S next) {
+    this->pending_ = std::move(next);
+    this->force_ = true;
   }
 
   bool has_pending() const {
     return this->pending_.has_value();
   }
 
+  bool forced() const {
+    return this->force_;
+  }
+
   S take() {
-    S value = *this->pending_;
+    S value = std::move(*this->pending_);
     this->pending_.reset();
+    this->force_ = false;
     return value;
   }
 
 private:
   std::optional<S> pending_;
+  bool force_ = false;
 };
 
 template<typename S>
 struct StateHooks {
+  bool started = false;
   std::vector<std::pair<S, std::function<hierro::Status(World&)>>> on_enter;
   std::vector<std::pair<S, std::function<hierro::Status(World&)>>> on_exit;
 };
@@ -111,6 +130,35 @@ void despawn_state_scoped(World& world, const S& state) {
 }
 
 template<typename S>
+hierro::Status emit_state_enter(World& world, std::optional<S> exited, S entered) {
+  if (auto* hooks = world.try_resource<StateHooks<S>>()) {
+    for (const auto& [value, callback] : hooks->on_enter) {
+      if (value == entered) {
+        HIERRO_RETURN_IF_ERROR(callback(world));
+      }
+    }
+  }
+  StateTransitionEvent<S> event { std::move(exited), std::move(entered) };
+  world.send_event(event);
+  world.trigger(event);
+  return hierro::Ok();
+}
+
+template<typename S>
+hierro::Status run_state_startup(World& world) {
+  auto& hooks = world.ensure_resource<StateHooks<S>>();
+  if (hooks.started) {
+    return hierro::Ok();
+  }
+  auto* state = world.try_resource<State<S>>();
+  if (!state) {
+    return hierro::FailedPrecondition("state resource is not registered");
+  }
+  hooks.started = true;
+  return emit_state_enter<S>(world, std::nullopt, state->get());
+}
+
+template<typename S>
 hierro::Status run_state_transition(World& world) {
   auto* next = world.try_resource<NextState<S>>();
   if (!next || !next->has_pending()) {
@@ -121,7 +169,11 @@ hierro::Status run_state_transition(World& world) {
     return hierro::FailedPrecondition("state resource is not registered");
   }
   const S old_state = state->get();
+  const bool force = next->forced();
   const S new_state = next->take();
+  if (!force && new_state == old_state) {
+    return hierro::Ok();
+  }
   if (auto* hooks = world.try_resource<StateHooks<S>>()) {
     for (const auto& [value, callback] : hooks->on_exit) {
       if (value == old_state) {
@@ -131,14 +183,7 @@ hierro::Status run_state_transition(World& world) {
   }
   despawn_state_scoped(world, old_state);
   state->set_internal(new_state);
-  if (auto* hooks = world.try_resource<StateHooks<S>>()) {
-    for (const auto& [value, callback] : hooks->on_enter) {
-      if (value == new_state) {
-        HIERRO_RETURN_IF_ERROR(callback(world));
-      }
-    }
-  }
-  return hierro::Ok();
+  return emit_state_enter<S>(world, old_state, new_state);
 }
 
 template<typename S>
@@ -146,6 +191,14 @@ std::function<bool(const World&)> in_state(S value) {
   return [value](const World& world) {
     const auto* state = world.try_resource<State<S>>();
     return state && state->get() == value;
+  };
+}
+
+template<typename S>
+std::function<bool(const World&)> state_changed() {
+  return [](const World& world) {
+    const auto* events = world.try_resource<Events<StateTransitionEvent<S>>>();
+    return events && !events->empty();
   };
 }
 

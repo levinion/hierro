@@ -149,11 +149,19 @@ public:
 
   template<typename S>
   App& add_state(S initial = S {}) {
+    const auto id = entt::type_hash<S>::value();
+    if (!this->state_hashes_.insert(id).second) {
+      return *this;
+    }
     if (!this->world_.has_resource<State<S>>()) {
       this->world_.insert_resource<State<S>>(initial);
     }
     this->world_.ensure_resource<NextState<S>>();
     this->world_.ensure_resource<StateHooks<S>>();
+    this->add_event<StateTransitionEvent<S>>();
+    this->schedule_.add_system(Stage::Startup, [](World& world) -> hierro::Status {
+      return run_state_startup<S>(world);
+    });
     this->schedule_.add_system(Stage::PreUpdate, [](World& world) -> hierro::Status {
       return run_state_transition<S>(world);
     });
@@ -245,6 +253,7 @@ private:
   std::vector<PendingPlugin> plugins_;
   std::unordered_set<PluginId> plugin_hashes_;
   std::unordered_set<entt::id_type> event_hashes_;
+  std::unordered_set<entt::id_type> state_hashes_;
   std::optional<hierro::Error> init_error_;
   bool started_ = false;
   bool finished_ = false;

@@ -576,6 +576,18 @@ struct Velocity {
   int dx = 0;
 };
 
+struct CommandTag {};
+
+struct CommandMarker {
+  int value = 0;
+};
+
+struct CommandEvent {
+  int value = 0;
+};
+
+enum class CoreState : uint8_t { A, B, C };
+
 struct AssetPayload {
   std::string text;
 };
@@ -1027,6 +1039,198 @@ hierro::Status run_input_plugin() {
   HIERRO_RETURN_IF_ERROR(app.update());
   test::check(input.just_released(hierro::Key::W), "released event is visible once");
   test::check(!input.pressed(hierro::Key::W), "released key is no longer pressed");
+  return hierro::Ok();
+}
+
+hierro::Status run_commands_entity_commands() {
+  hierro::World world;
+  hierro::Commands commands(&world);
+  auto root = commands.spawn(CommandMarker { 10 }, CommandTag {});
+  test::check(
+    root.id() != entt::null && world.valid(root.id()),
+    "Commands::spawn allocates a real entity id immediately"
+  );
+  test::check(
+    !world.registry().all_of<CommandMarker, CommandTag>(root.id()),
+    "Commands::spawn defers component writes until flush"
+  );
+
+  std::vector<entt::entity> children;
+  root.with_children([&](hierro::ChildCommands& parent) {
+    children.push_back(parent.spawn(CommandMarker { 20 }).id());
+    children.push_back(parent.spawn_empty().insert(CommandTag {}).id());
+  });
+  test::check(
+    children.size() == 2 && world.valid(children[0]) && world.valid(children[1])
+      && !world.registry().all_of<hierro::Parent>(children[0])
+      && !world.registry().all_of<hierro::Parent>(children[1]),
+    "ChildCommands::spawn allocates child ids immediately and defers set_parent"
+  );
+
+  auto extra = commands.spawn_empty().insert(CommandMarker { 30 }, CommandTag {});
+  extra.remove<CommandTag>();
+  const auto pre = world.spawn(CommandTag {});
+  auto pre_commands = commands.entity(pre);
+  pre_commands.remove<CommandTag>().insert(CommandMarker { 40 });
+  commands.emplace_or_replace<Position>(root.id(), Position { 5 });
+  world.insert_resource<int>(77);
+  commands.remove_resource<int>();
+
+  int child_hits = 0;
+  int root_hits = 0;
+  entt::entity child_current = entt::null;
+  entt::entity root_current = entt::null;
+  root.observe<CommandEvent>([&](hierro::World&, hierro::Trigger<CommandEvent>& ctx) {
+    ++root_hits;
+    root_current = ctx.current;
+  });
+  auto child_commands = commands.entity(children[0]);
+  child_commands.observe<CommandEvent>(
+    [&](hierro::World&, hierro::Trigger<CommandEvent>& ctx) {
+      ++child_hits;
+      child_current = ctx.current;
+    }
+  );
+  child_commands.trigger_bubbling(CommandEvent { 9 });
+  test::check(
+    root_hits == 0 && child_hits == 0,
+    "EntityCommands::observe and trigger_bubbling are deferred until flush"
+  );
+  commands.flush(world);
+
+  test::check(
+    world.has<CommandMarker, CommandTag>(root.id())
+      && world.get<CommandMarker>(root.id()).value == 10
+      && world.get<Position>(root.id()).x == 5,
+    "Commands::spawn and emplace_or_replace apply deferred components"
+  );
+  test::check(
+    world.registry().get<hierro::Children>(root.id()).entities.size() == 2
+      && world.registry().get<hierro::Parent>(children[0]).entity == root.id()
+      && world.registry().get<hierro::Parent>(children[1]).entity == root.id()
+      && world.has<CommandMarker>(children[0])
+      && world.has<CommandTag>(children[1]),
+    "EntityCommands::with_children builds the deferred hierarchy"
+  );
+  test::check(
+    world.has<CommandMarker>(extra.id()) && !world.has<CommandTag>(extra.id())
+      && !world.has<CommandTag>(pre) && world.get<CommandMarker>(pre).value == 40,
+    "EntityCommands::insert and remove support regular and empty tag components"
+  );
+  test::check(!world.has_resource<int>(), "Commands::remove_resource removes at flush");
+  test::check(
+    child_hits == 1 && root_hits == 1 && child_current == children[0]
+      && root_current == root.id(),
+    "EntityCommands observer and trigger_bubbling run after hierarchy commands"
+  );
+
+  const auto single = commands.spawn(CommandMarker { 60 });
+  auto parent_for_add = commands.spawn_empty();
+  const auto add_child_entity = world.spawn();
+  parent_for_add.add_child(add_child_entity);
+  commands.flush(world);
+  test::check(
+    world.valid(single.id()) && world.valid(parent_for_add.id())
+      && world.registry().get<hierro::Parent>(add_child_entity).entity == parent_for_add.id(),
+    "Commands::entity and EntityCommands::add_child apply deferred hierarchy links"
+  );
+  commands.entity(single.id()).despawn();
+  commands.entity(root.id()).despawn_recursive();
+  test::check(
+    world.valid(single.id()) && world.valid(root.id()),
+    "EntityCommands despawn commands are deferred"
+  );
+  commands.flush(world);
+  test::check(
+    !world.valid(single.id()) && !world.valid(root.id()) && !world.valid(children[0])
+      && !world.valid(children[1]),
+    "EntityCommands::despawn and despawn_recursive remove entities at flush"
+  );
+
+  hierro::World fallback_world;
+  hierro::Commands unbound;
+  auto deferred = unbound.spawn(CommandMarker { 55 });
+  test::check(
+    deferred.id() == entt::null && !deferred.valid(),
+    "Unbound Commands::spawn returns a null EntityCommands handle"
+  );
+  unbound.flush(fallback_world);
+  bool found_deferred = false;
+  for (auto entity : fallback_world.registry().view<CommandMarker>()) {
+    found_deferred = fallback_world.get<CommandMarker>(entity).value == 55;
+  }
+  test::check(found_deferred, "Unbound Commands::spawn falls back to deferred world.spawn");
+  return hierro::Ok();
+}
+
+hierro::Status run_state_machine_semantics() {
+  hierro::App app;
+  std::vector<std::string> sequence;
+  app.add_state(CoreState::A);
+  app.add_state(CoreState::A);
+  app.add_on_enter(CoreState::A, [&](hierro::World&) { sequence.push_back("enter_a"); });
+  app.add_on_exit(CoreState::A, [&](hierro::World&) { sequence.push_back("exit_a"); });
+  app.add_on_enter(CoreState::B, [&](hierro::World&) { sequence.push_back("enter_b"); });
+  app.add_on_exit(CoreState::B, [&](hierro::World&) { sequence.push_back("exit_b"); });
+  std::vector<std::pair<std::optional<CoreState>, std::optional<CoreState>>> observed;
+  app.world().observe<hierro::StateTransitionEvent<CoreState>>(
+    [&](hierro::World&, const hierro::StateTransitionEvent<CoreState>& event) {
+      observed.emplace_back(event.exited, event.entered);
+    }
+  );
+  int changed_runs = 0;
+  app.add_system(hierro::Stage::Update, [&](hierro::World&) { ++changed_runs; })
+    .run_if(hierro::state_changed<CoreState>());
+  HIERRO_RETURN_IF_ERROR(app.update());
+  auto& world = app.world();
+  auto& state = world.resource<hierro::State<CoreState>>();
+  const auto* transition_events =
+    world.try_resource<hierro::Events<hierro::StateTransitionEvent<CoreState>>>();
+  test::check(
+    state.get() == CoreState::A && sequence == std::vector<std::string> { "enter_a" }
+      && observed.size() == 1 && !observed[0].first && observed[0].second == CoreState::A
+      && transition_events && !transition_events->empty() && changed_runs == 1,
+    "add_state runs initial OnEnter and StateTransitionEvent once during Startup"
+  );
+
+  sequence.clear();
+  observed.clear();
+  world.resource<hierro::NextState<CoreState>>().set(CoreState::A);
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    sequence.empty() && observed.empty() && state.get() == CoreState::A && changed_runs == 1,
+    "NextState::set(same) skips exit, despawn, enter, and transition events"
+  );
+
+  const auto scoped = world.spawn(hierro::StateScoped<CoreState> { CoreState::A });
+  world.resource<hierro::NextState<CoreState>>().force_set(CoreState::A);
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    sequence == std::vector<std::string> { "exit_a", "enter_a" } && observed.size() == 1
+      && observed[0].first == CoreState::A && observed[0].second == CoreState::A
+      && !world.registry().valid(scoped) && changed_runs == 2,
+    "NextState::force_set(same) forces exit, despawn, enter, and event dispatch"
+  );
+
+  sequence.clear();
+  observed.clear();
+  world.resource<hierro::NextState<CoreState>>().set(CoreState::B);
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    sequence == std::vector<std::string> { "exit_a", "enter_b" } && observed.size() == 1
+      && observed[0].first == CoreState::A && observed[0].second == CoreState::B
+      && state.get() == CoreState::B,
+    "State transitions dispatch StateTransitionEvent with exited and entered states"
+  );
+
+  hierro::App duplicate_app;
+  int enters = 0;
+  duplicate_app.add_state(CoreState::C);
+  duplicate_app.add_state(CoreState::C);
+  duplicate_app.add_on_enter(CoreState::C, [&](hierro::World&) { ++enters; });
+  HIERRO_RETURN_IF_ERROR(duplicate_app.update());
+  HIERRO_RETURN_IF_ERROR(duplicate_app.update());
+  test::check(enters == 1, "Duplicate add_state registrations do not duplicate initial callbacks");
   return hierro::Ok();
 }
 
@@ -2501,6 +2705,8 @@ int suite_app_core() {
 #ifdef HIERRO_AUDIO
   HIERRO_EXIT_IF_ERROR(run_audio_plugin());
 #endif
+  HIERRO_EXIT_IF_ERROR(run_commands_entity_commands());
+  HIERRO_EXIT_IF_ERROR(run_state_machine_semantics());
   HIERRO_EXIT_IF_ERROR(run_plugins_and_errors());
   HIERRO_EXIT_IF_ERROR(run_two_phase_plugin_lifecycle());
   HIERRO_EXIT_IF_ERROR(run_plugin_dependency_topology());

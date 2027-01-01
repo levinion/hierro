@@ -171,6 +171,26 @@ struct UiInteraction {
   bool block_pointer = true;
 };
 
+struct UiPointerEnter {
+  glm::vec2 position { 0.f };
+};
+
+struct UiPointerLeave {
+  glm::vec2 position { 0.f };
+};
+
+struct UiPointerDown {
+  glm::vec2 position { 0.f };
+};
+
+struct UiPointerUp {
+  glm::vec2 position { 0.f };
+};
+
+struct UiClick {
+  glm::vec2 position { 0.f };
+};
+
 struct UiScroll {
   float offset_y = 0.f; // Logical vertical scroll offset, always >= 0.
   float content_height = 0.f; // Read-only write-back: total logical content height.

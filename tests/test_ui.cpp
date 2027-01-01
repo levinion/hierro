@@ -1092,6 +1092,187 @@ hierro::Status run_ui_text_input() {
   return hierro::Ok();
 }
 
+hierro::Status run_pointer_event_bubbling() {
+  hierro::World world;
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(world, { 200, 200 }));
+  const auto parent = world.spawn(hierro::UiNode {}.size(100.f, 100.f));
+  const auto child = world.spawn(
+    hierro::UiNode {}.size(40.f, 40.f),
+    hierro::UiInteraction {}
+  );
+  world.set_parent(child, parent);
+
+  std::vector<std::string> calls;
+  std::vector<glm::vec2> positions;
+  const auto observe_pair = [&](auto tag, std::string_view child_label, std::string_view parent_label) {
+    using Event = std::decay_t<decltype(tag)>;
+    const std::string child_name(child_label);
+    const std::string parent_name(parent_label);
+    world.observe_entity<Event>(
+      child,
+      [&, child_name](hierro::World&, hierro::Trigger<Event>& ctx) {
+        calls.push_back(child_name);
+        positions.push_back(ctx.event.position);
+      }
+    );
+    world.observe_entity<Event>(
+      parent,
+      [&, parent_name](hierro::World&, const Event& event) {
+        calls.push_back(parent_name);
+        positions.push_back(event.position);
+      }
+    );
+  };
+  observe_pair(hierro::UiPointerEnter {}, "child_enter", "parent_enter");
+  observe_pair(hierro::UiPointerLeave {}, "child_leave", "parent_leave");
+  observe_pair(hierro::UiPointerDown {}, "child_down", "parent_down");
+  observe_pair(hierro::UiPointerUp {}, "child_up", "parent_up");
+  observe_pair(hierro::UiClick {}, "child_click", "parent_click");
+
+  auto& input = world.resource<hierro::Input>();
+  input.begin_frame();
+  input.apply(hierro::MouseMotionEvent { .x = 10.f, .y = 10.f });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(
+    calls == std::vector<std::string> { "child_enter", "parent_enter" }
+      && positions.size() == 2 && positions[0] == glm::vec2(10.f, 10.f)
+      && positions[1] == glm::vec2(10.f, 10.f),
+    "UiPointerEnter bubbles from hovered child to parent"
+  );
+
+  calls.clear();
+  positions.clear();
+  input.begin_frame();
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Pressed,
+    }
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(
+    calls
+      == std::vector<std::string> {
+        "child_down", "parent_down", "child_click", "parent_click",
+      },
+    "UiPointerDown and UiClick bubble in order on pointer press"
+  );
+
+  calls.clear();
+  input.begin_frame();
+  input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Released,
+    }
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(
+    calls
+      == std::vector<std::string> {
+        "child_up", "parent_up", "child_click", "parent_click",
+      },
+    "UiPointerUp and UiClick bubble in order on pointer release"
+  );
+
+  calls.clear();
+  positions.clear();
+  input.begin_frame();
+  input.apply(hierro::MouseMotionEvent { .x = 150.f, .y = 150.f });
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  test::check(
+    calls == std::vector<std::string> { "child_leave", "parent_leave" }
+      && positions.size() == 2 && positions[0] == glm::vec2(150.f, 150.f),
+    "UiPointerLeave bubbles when the pointer leaves the UI node"
+  );
+
+  hierro::World stop_world;
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(stop_world, { 200, 200 }));
+  const auto stop_parent = stop_world.spawn(hierro::UiNode {}.size(100.f, 100.f));
+  const auto stop_child = stop_world.spawn(
+    hierro::UiNode {}.size(40.f, 40.f),
+    hierro::UiInteraction {}
+  );
+  stop_world.set_parent(stop_child, stop_parent);
+  int stop_child_clicks = 0;
+  int stop_parent_clicks = 0;
+  stop_world.observe_entity<hierro::UiClick>(
+    stop_child,
+    [&](hierro::World&, hierro::Trigger<hierro::UiClick>& ctx) {
+      ++stop_child_clicks;
+      ctx.stop_propagation();
+    }
+  );
+  stop_world.observe_entity<hierro::UiClick>(
+    stop_parent,
+    [&](hierro::World&, const hierro::UiClick&) { ++stop_parent_clicks; }
+  );
+  auto& stop_input = stop_world.resource<hierro::Input>();
+  stop_input.begin_frame();
+  stop_input.apply(hierro::MouseMotionEvent { .x = 10.f, .y = 10.f });
+  clear_ui_frame(stop_world);
+  hierro::update_ui_tree(stop_world);
+  stop_input.begin_frame();
+  stop_input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Pressed,
+    }
+  );
+  clear_ui_frame(stop_world);
+  hierro::update_ui_tree(stop_world);
+  test::check(
+    stop_child_clicks == 1 && stop_parent_clicks == 0,
+    "stop_propagation prevents parent UI nodes from receiving UiClick"
+  );
+
+  hierro::World despawn_world;
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(despawn_world, { 200, 200 }));
+  const auto despawn_parent = despawn_world.spawn(hierro::UiNode {}.size(100.f, 100.f));
+  const auto despawn_child = despawn_world.spawn(
+    hierro::UiNode {}.size(40.f, 40.f),
+    hierro::UiInteraction {}
+  );
+  despawn_world.set_parent(despawn_child, despawn_parent);
+  bool despawned_from_observer = false;
+  int skipped_clicks = 0;
+  despawn_world.observe_entity<hierro::UiPointerDown>(
+    despawn_child,
+    [&](hierro::World& target, hierro::Trigger<hierro::UiPointerDown>& ctx) {
+      despawned_from_observer = target.valid(ctx.current);
+      target.despawn(ctx.current);
+    }
+  );
+  despawn_world.observe_entity<hierro::UiClick>(
+    despawn_child,
+    [&](hierro::World&, const hierro::UiClick&) { ++skipped_clicks; }
+  );
+  auto& despawn_input = despawn_world.resource<hierro::Input>();
+  despawn_input.begin_frame();
+  despawn_input.apply(hierro::MouseMotionEvent { .x = 10.f, .y = 10.f });
+  clear_ui_frame(despawn_world);
+  hierro::update_ui_tree(despawn_world);
+  despawn_input.begin_frame();
+  despawn_input.apply(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Pressed,
+    }
+  );
+  clear_ui_frame(despawn_world);
+  hierro::update_ui_tree(despawn_world);
+  test::check(
+    despawned_from_observer && !despawn_world.registry().valid(despawn_child)
+      && skipped_clicks == 0,
+    "UI pointer observers can despawn nodes safely without stale event dispatch"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_ui() {
@@ -1109,5 +1290,6 @@ int suite_ui() {
   HIERRO_EXIT_IF_ERROR(run_declarative_headless_render());
   HIERRO_EXIT_IF_ERROR(run_ui_scroll_container());
   HIERRO_EXIT_IF_ERROR(run_ui_text_input());
+  HIERRO_EXIT_IF_ERROR(run_pointer_event_bubbling());
   return 0;
 }
