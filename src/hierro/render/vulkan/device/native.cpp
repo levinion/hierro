@@ -7,6 +7,7 @@
 #include "hierro/render/vulkan/device/gpu_context.hpp"
 #include "hierro/render/vulkan/graph/frame_scheduler.hpp"
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 namespace hierro::native::vulkan {
@@ -182,6 +183,178 @@ hierro::Status immediate_submit(
       return record(*command_buffer);
     }
   );
+}
+
+std::optional<uint32_t>
+find_memory_type(Renderer& renderer, uint32_t type_bits, vk::MemoryPropertyFlags required) {
+  auto& impl = RendererInternal::get(renderer);
+  if (!impl.gpu || !impl.gpu->device) {
+    return std::nullopt;
+  }
+  const auto properties = impl.gpu->device->physical_device.getMemoryProperties();
+  for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
+    if (
+      ((type_bits >> i) & 1u) != 0u
+      && (properties.memoryTypes[i].propertyFlags & required) == required
+    ) {
+      return i;
+    }
+  }
+  return std::nullopt;
+}
+
+hierro::Status readback_external_image(
+  Renderer& renderer,
+  const ExternalImageReadbackDesc& desc,
+  std::span<uint8_t> dst,
+  uint32_t dst_stride
+) {
+  if (desc.region.width == 0 || desc.region.height == 0) {
+    return hierro::Ok();
+  }
+  if (!desc.image) {
+    return hierro::InvalidArgument("readback_external_image: image is null");
+  }
+  if (desc.region.x < 0 || desc.region.y < 0) {
+    return hierro::InvalidArgument("readback_external_image: region origin must be non-negative");
+  }
+  const auto texel_bytes = texture_data::texel_size(desc.format);
+  if (!texel_bytes) {
+    return hierro::InvalidArgument("readback_external_image: unsupported image format");
+  }
+  const uint64_t row_bytes = uint64_t(desc.region.width) * *texel_bytes;
+  const uint64_t stride = dst_stride == 0 ? row_bytes : uint64_t(dst_stride);
+  if (stride < row_bytes) {
+    return hierro::InvalidArgument(
+      "readback_external_image: dst_stride is smaller than one row of texels"
+    );
+  }
+  const uint64_t required = uint64_t(desc.region.height - 1) * stride + row_bytes;
+  if (uint64_t(dst.size()) < required) {
+    return hierro::InvalidArgument("readback_external_image: destination buffer is too small");
+  }
+  auto& impl = RendererInternal::get(renderer);
+  if (!impl.gpu || !impl.gpu->device) {
+    return hierro::NotInitialized("readback_external_image: renderer device is not initialized");
+  }
+  const vk::DeviceSize staging_size =
+    vk::DeviceSize(row_bytes) * vk::DeviceSize(desc.region.height);
+  HIERRO_ASSIGN_OR_RETURN(
+    auto staging,
+    BufferInternal::init(
+      *impl.gpu,
+      vk::BufferCreateInfo()
+        .setSize(staging_size)
+        .setUsage(vk::BufferUsageFlagBits::eTransferDst),
+      BufferInternal::HostAccess::eRandom
+    )
+  );
+
+  const uint32_t queue_family = impl.gpu->device->queue_index;
+  const bool foreign = desc.foreign_queue_family != VK_QUEUE_FAMILY_IGNORED
+    && desc.foreign_queue_family != queue_family;
+  const uint32_t src_queue = foreign ? desc.foreign_queue_family : VK_QUEUE_FAMILY_IGNORED;
+  const uint32_t dst_queue = foreign ? queue_family : VK_QUEUE_FAMILY_IGNORED;
+  const vk::ImageSubresourceRange range(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
+
+  const bool transition_in = desc.current_layout != vk::ImageLayout::eTransferSrcOptimal || foreign;
+  vk::ImageMemoryBarrier2 enter_barrier;
+  if (transition_in) {
+    const bool from_undefined = desc.current_layout == vk::ImageLayout::eUndefined;
+    enter_barrier =
+      vk::ImageMemoryBarrier2()
+        .setSrcStageMask(
+          from_undefined ? vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eTopOfPipe)
+                         : vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eAllCommands)
+        )
+        .setSrcAccessMask(
+          from_undefined ? vk::AccessFlags2 {} : vk::AccessFlags2(vk::AccessFlagBits2::eMemoryWrite)
+        )
+        .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+        .setDstAccessMask(vk::AccessFlagBits2::eTransferRead)
+        .setOldLayout(desc.current_layout)
+        .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
+        .setSrcQueueFamilyIndex(src_queue)
+        .setDstQueueFamilyIndex(dst_queue)
+        .setImage(desc.image)
+        .setSubresourceRange(range);
+  }
+
+  const bool transition_out = desc.final_layout != vk::ImageLayout::eTransferSrcOptimal || foreign;
+  vk::ImageMemoryBarrier2 leave_barrier;
+  if (transition_out) {
+    leave_barrier =
+      vk::ImageMemoryBarrier2()
+        .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+        .setSrcAccessMask(vk::AccessFlagBits2::eTransferRead)
+        .setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+        .setDstAccessMask(vk::AccessFlagBits2::eMemoryRead)
+        .setOldLayout(vk::ImageLayout::eTransferSrcOptimal)
+        .setNewLayout(desc.final_layout)
+        .setSrcQueueFamilyIndex(dst_queue)
+        .setDstQueueFamilyIndex(src_queue)
+        .setImage(desc.image)
+        .setSubresourceRange(range);
+  }
+
+  const vk::BufferImageCopy copy_region =
+    vk::BufferImageCopy()
+      .setBufferOffset(0)
+      .setBufferRowLength(0)
+      .setBufferImageHeight(0)
+      .setImageSubresource(vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1))
+      .setImageOffset(vk::Offset3D(desc.region.x, desc.region.y, 0))
+      .setImageExtent(
+        vk::Extent3D(desc.region.width, desc.region.height, 1)
+      );
+  const vk::MemoryBarrier2 host_barrier =
+    vk::MemoryBarrier2()
+      .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+      .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+      .setDstStageMask(vk::PipelineStageFlagBits2::eHost)
+      .setDstAccessMask(vk::AccessFlagBits2::eHostRead);
+
+  HIERRO_RETURN_IF_ERROR(immediate_submit(
+    renderer,
+    [&](vk::CommandBuffer command_buffer) -> hierro::Status {
+      if (transition_in) {
+        const std::array<vk::ImageMemoryBarrier2, 1> barriers { enter_barrier };
+        command_buffer.pipelineBarrier2(
+          vk::DependencyInfo().setImageMemoryBarriers(barriers)
+        );
+      }
+      command_buffer.copyImageToBuffer(
+        desc.image,
+        vk::ImageLayout::eTransferSrcOptimal,
+        staging->buffer,
+        copy_region
+      );
+      const std::array<vk::MemoryBarrier2, 1> host_barriers { host_barrier };
+      command_buffer.pipelineBarrier2(
+        vk::DependencyInfo().setMemoryBarriers(host_barriers)
+      );
+      if (transition_out) {
+        const std::array<vk::ImageMemoryBarrier2, 1> barriers { leave_barrier };
+        command_buffer.pipelineBarrier2(
+          vk::DependencyInfo().setImageMemoryBarriers(barriers)
+        );
+      }
+      return hierro::Ok();
+    }
+  ));
+  HIERRO_RETURN_IF_ERROR(staging->invalidate());
+  const auto mapped = staging->mapped();
+  if (mapped.size() < static_cast<size_t>(staging_size)) {
+    return hierro::Internal("readback_external_image: staging buffer is smaller than the copy");
+  }
+  for (uint32_t row = 0; row < desc.region.height; ++row) {
+    std::memcpy(
+      dst.data() + size_t(row) * size_t(stride),
+      mapped.data() + size_t(row) * size_t(row_bytes),
+      size_t(row_bytes)
+    );
+  }
+  return hierro::Ok();
 }
 
 vk::Instance instance(Renderer& renderer) {

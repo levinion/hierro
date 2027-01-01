@@ -323,6 +323,16 @@ size_t Renderer::collect_released() {
   return this->impl_ && this->impl_->scheduler ? this->impl_->scheduler->collect_released() : 0;
 }
 
+size_t Renderer::pending_release_count() const {
+  return this->impl_ && this->impl_->scheduler
+    ? this->impl_->scheduler->pending_release_count()
+    : 0;
+}
+
+bool Renderer::has_pending_releases() const {
+  return this->pending_release_count() != 0;
+}
+
 hierro::Status Renderer::wait_serial(uint64_t serial, uint64_t timeout_ns) {
   if (!this->impl_ || !this->impl_->scheduler) {
     return hierro::NotInitialized("Renderer::wait_serial: renderer is not initialized");

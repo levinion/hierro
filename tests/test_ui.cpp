@@ -4,6 +4,7 @@
 #include "hierro/ui/font.hpp"
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_components.hpp"
+#include "hierro/ui/ui_canvas.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_element.hpp"
 #include "hierro/ui/ui_hit_test.hpp"
@@ -1325,6 +1326,96 @@ hierro::Status run_ui_tree_plugin_cpu_only() {
   return hierro::Ok();
 }
 
+hierro::Status run_ui_canvas_bridge() {
+  constexpr uint32_t W = 96;
+  constexpr uint32_t H = 64;
+  hierro::App app;
+  app.add_plugin<hierro::TimePlugin>(0.016f);
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::RenderPlugin>(
+    hierro::RenderConfig { W, H, hierro::Format::eR8G8B8A8Unorm }
+  );
+  app.add_plugin<hierro::UiTreePlugin>();
+  app.insert_resource<hierro::UiViewport>(
+    hierro::UiViewport { .physical_extent = { W, H }, .content_scale = 1.f }
+  );
+  hierro::ImageId target {};
+  std::unique_ptr<hierro::Canvas2D> canvas;
+  bool pass_installed = false;
+  app.add_system(hierro::Stage::Startup, [&](hierro::World& world) -> hierro::Status {
+    auto* render = world.try_resource<hierro::RenderDevice>();
+    if (!render) {
+      return hierro::FailedPrecondition("ui canvas bridge test requires RenderDevice");
+    }
+    target = render->graph().add_color_target(
+      hierro::Format::eR8G8B8A8Unorm,
+      { W, H }
+    );
+    HIERRO_ASSIGN_OR_RETURN(
+      auto font,
+      hierro::FontAtlas::create_builtin_bitmap(render->resources(), 2)
+    );
+    world.insert_resource<hierro::UiDefaultFont>(hierro::UiDefaultFont { std::move(font) });
+    hierro::ui::card(world)
+      .anchor(hierro::UiAnchor::TopLeft, { 8.f, 8.f })
+      .size(80.f, 48.f)
+      .with_children([](hierro::ui::UiChildren& children) {
+        children.text("HI", hierro::Color::white(), 2.f);
+      });
+    canvas = std::make_unique<hierro::Canvas2D>(render->get_renderer());
+    auto& pass = render->graph()
+                   .add_pass("ui_canvas_bridge")
+                   .write_color(
+                     hierro::ColorAttachment {
+                       target,
+                       hierro::LoadOp::eClear,
+                       { 0.f, 0.f, 0.f, 0.f },
+                     }
+                   );
+    auto* world_ptr = &world;
+    auto* canvas_ptr = canvas.get();
+    pass.on_execute([world_ptr, canvas_ptr](hierro::RenderContext& ctx) -> hierro::Status {
+      hierro::submit_ui_to_canvas(
+        world_ptr->resource<hierro::UiDrawQueue>(),
+        *canvas_ptr,
+        { W, H }
+      );
+      return canvas_ptr->flush(ctx);
+    });
+    pass_installed = true;
+    return hierro::Ok();
+  });
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  test::check(
+    !app.has_plugin<hierro::UiRenderPlugin>(),
+    "ui canvas bridge runs without UiRenderPlugin"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    pass_installed && target != hierro::ImageId{},
+    "ui canvas bridge installs its headless canvas pass"
+  );
+  auto* render = app.world().try_resource<hierro::RenderDevice>();
+  HIERRO_ASSIGN_OR_RETURN(auto readback, render->get_renderer().readback_image(target));
+  uint32_t non_zero = 0;
+  uint32_t bright = 0;
+  for (size_t i = 0; i + 3 < readback.pixels.size(); i += 4) {
+    if (
+      readback.pixels[i] != 0 || readback.pixels[i + 1] != 0 || readback.pixels[i + 2] != 0
+    ) {
+      ++non_zero;
+    }
+    if (readback.pixels[i] > 180 && readback.pixels[i + 1] > 180 && readback.pixels[i + 2] > 180) {
+      ++bright;
+    }
+  }
+  test::check(
+    non_zero > 20 && bright > 0,
+    "UiDrawQueue submits card and text commands through Canvas2D"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_ui_text_bind() {
   hierro::World world;
   HIERRO_RETURN_IF_ERROR(setup_ui_world(world, { 320, 180 }));
@@ -1467,6 +1558,7 @@ int suite_ui() {
   HIERRO_EXIT_IF_ERROR(run_ui_text_input());
   HIERRO_EXIT_IF_ERROR(run_pointer_event_bubbling());
   HIERRO_EXIT_IF_ERROR(run_ui_tree_plugin_cpu_only());
+  HIERRO_EXIT_IF_ERROR(run_ui_canvas_bridge());
   HIERRO_EXIT_IF_ERROR(run_ui_text_bind());
   HIERRO_EXIT_IF_ERROR(run_ui_element_fluent_api());
   return 0;

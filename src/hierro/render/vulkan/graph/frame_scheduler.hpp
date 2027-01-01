@@ -144,6 +144,8 @@ public:
   // invoking any of them (so callbacks may re-enter defer_release_at), then
   // repeats until no completed entries remain. Returns how many ran.
   size_t collect_released();
+  size_t pending_release_count() const;
+  bool has_pending_releases() const;
   // Waits (up to `timeout_ns`) for `serial` via the timeline semaphore,
   // collecting released entries on success. A timeout collects nothing.
   hierro::Status wait_serial(uint64_t serial, uint64_t timeout_ns);

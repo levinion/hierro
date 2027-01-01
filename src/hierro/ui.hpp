@@ -2,6 +2,7 @@
 
 #include "hierro/ui/font.hpp"
 #include "hierro/ui/ui_builder.hpp"
+#include "hierro/ui/ui_canvas.hpp"
 #include "hierro/ui/ui_components.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_element.hpp"

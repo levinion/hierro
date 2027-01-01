@@ -36,6 +36,8 @@ struct Draw2DOptions {
 
 struct TextureDrawOptions {
   std::optional<Rect2DF> src {}; // source sub-rect in texels; full texture when unset
+  // Normalized source UV rect {u0, v0, u1, v1}; takes precedence over src.
+  std::optional<glm::vec4> uv_rect {};
   ImageTransform transform = ImageTransform::eNormal;
   glm::vec4 tint { 1.f, 1.f, 1.f, 1.f }; // premultiplied alpha applied via tint.a (and tint.rgb)
   float corner_radius = 0.f; // uniform corner radius in physical pixels

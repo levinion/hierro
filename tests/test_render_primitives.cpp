@@ -205,6 +205,10 @@ hierro::Status run_deferred_release() {
   test::check(
     renderer->last_submitted_serial() == 0, "no serials before the first frame"
   );
+  test::check(
+    renderer->pending_release_count() == 0 && !renderer->has_pending_releases(),
+    "pending release queue starts empty"
+  );
   HIERRO_RETURN_IF_ERROR(renderer->render_frame());
   const uint64_t first_serial = renderer->last_submitted_serial();
   test::check(first_serial > 0, "first submission gets a serial");
@@ -220,22 +224,36 @@ hierro::Status run_deferred_release() {
     renderer->defer_release(serial, [&]() { inner_ran = true; });
   });
   test::check(!outer_ran && !inner_ran, "callbacks stay queued until collection");
+  test::check(
+    renderer->pending_release_count() == 1 && renderer->has_pending_releases(),
+    "pending_release_count tracks queued callbacks"
+  );
   HIERRO_RETURN_IF_ERROR(renderer->wait_serial(serial, kTimeoutNs));
   test::check(outer_ran, "wait_serial runs the deferred callback");
   test::check(inner_ran, "re-entrant defer_release also runs");
+  test::check(
+    renderer->pending_release_count() == 0 && !renderer->has_pending_releases(),
+    "wait_serial drains the pending release queue"
+  );
 
   // Single-argument form defaults to the last submitted serial.
   bool default_ran = false;
   renderer->defer_release([&]() { default_ran = true; });
+  test::check(renderer->pending_release_count() == 1, "default defer_release is counted");
   HIERRO_RETURN_IF_ERROR(renderer->wait_serial(renderer->last_submitted_serial(), kTimeoutNs));
   test::check(default_ran, "defer_release(callback) uses the last submitted serial");
+  test::check(renderer->pending_release_count() == 0, "completed default defer is consumed");
 
   // Serial 0 is already complete and collectable.
   bool zero_ran = false;
   renderer->defer_release(0, [&]() { zero_ran = true; });
+  test::check(renderer->pending_release_count() == 1, "collectable defer is still counted");
   const size_t collected = renderer->collect_released();
   test::check(collected == 1 && zero_ran, "collect_released runs a serial-0 callback once");
-  test::check(renderer->collect_released() == 0, "collect_released is empty afterwards");
+  test::check(
+    renderer->collect_released() == 0 && renderer->pending_release_count() == 0,
+    "collect_released is empty afterwards"
+  );
   test::check(
     renderer->wait_serial(0, 0).has_value(), "wait_serial(0) is an immediate no-op success"
   );
@@ -244,13 +262,17 @@ hierro::Status run_deferred_release() {
   bool future_ran = false;
   const uint64_t future_serial = serial + 100;
   renderer->defer_release(future_serial, [&]() { future_ran = true; });
+  test::check(renderer->pending_release_count() == 1, "future defer is counted");
   auto timeout_status = renderer->wait_serial(future_serial, 0);
   test::check(
     !timeout_status && timeout_status.error().code == hierro::Code::DeadlineExceeded,
     "waiting on a future serial with no budget returns DeadlineExceeded"
   );
   test::check(!future_ran, "timed-out wait does not run the callback");
-  test::check(renderer->collect_released() == 0, "future callback is not collectable yet");
+  test::check(
+    renderer->collect_released() == 0 && renderer->pending_release_count() == 1,
+    "future callback is not collectable yet"
+  );
   test::check(!future_ran, "future callback stays queued after a dry collect");
 
   // Submitting through the future serial makes it collectable.
@@ -260,6 +282,10 @@ hierro::Status run_deferred_release() {
   HIERRO_RETURN_IF_ERROR(renderer->wait_serial(future_serial, kTimeoutNs));
   test::check(
     future_ran, "callback runs once submissions reach its serial"
+  );
+  test::check(
+    renderer->pending_release_count() == 0 && !renderer->has_pending_releases(),
+    "future callback leaves the pending queue after completion"
   );
   return hierro::Ok();
 }

@@ -86,6 +86,26 @@ namespace native::vulkan {
     const std::function<hierro::Status(vk::CommandBuffer)>& record
   );
 
+  struct ExternalImageReadbackDesc {
+    vk::Image image {};
+    vk::Format format = vk::Format::eB8G8R8A8Unorm;
+    Rect2D region {};
+    vk::ImageLayout current_layout = vk::ImageLayout::eGeneral;
+    vk::ImageLayout final_layout = vk::ImageLayout::eGeneral;
+    uint32_t foreign_queue_family = VK_QUEUE_FAMILY_IGNORED;
+  };
+
+  std::optional<uint32_t>
+  find_memory_type(Renderer& renderer, uint32_t type_bits, vk::MemoryPropertyFlags required);
+  // Copies a region from an externally owned image into caller memory using a
+  // one-shot immediate submission and a host-visible staging buffer.
+  hierro::Status readback_external_image(
+    Renderer& renderer,
+    const ExternalImageReadbackDesc& desc,
+    std::span<uint8_t> dst,
+    uint32_t dst_stride = 0
+  );
+
   vk::Instance instance(Renderer& renderer);
   vk::Device device(Renderer& renderer);
   vk::Queue queue(Renderer& renderer);

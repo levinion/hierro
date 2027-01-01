@@ -18,6 +18,13 @@
 #include "check.hpp"
 
 namespace app_core_scene_test {
+struct HandlePosition {
+  int x = 0;
+  int y = 0;
+};
+
+struct HandlePositionView : hierro::EntityHandle<HandlePositionView, HandlePosition> {};
+
 struct SceneName {
   std::string value;
 };
@@ -1039,6 +1046,80 @@ hierro::Status run_input_plugin() {
   HIERRO_RETURN_IF_ERROR(app.update());
   test::check(input.just_released(hierro::Key::W), "released event is visible once");
   test::check(!input.pressed(hierro::Key::W), "released key is no longer pressed");
+  return hierro::Ok();
+}
+
+hierro::Status run_entity_handle() {
+  hierro::World world;
+  const auto first = world.spawn(app_core_scene_test::HandlePosition { 10, 20 });
+  const auto second = world.spawn(app_core_scene_test::HandlePosition { 30, 40 });
+  const auto unrelated = world.spawn();
+  auto handle = app_core_scene_test::HandlePositionView::from(world, first);
+  test::check(
+    static_cast<bool>(handle) && handle.entity() == first && handle.world() == &world
+      && handle.read() != nullptr && handle.read()->x == 10 && handle.read()->y == 20,
+    "EntityHandle validates live entities with the component contract"
+  );
+  bool callback_ran = false;
+  test::check(
+    handle.with_data([&](app_core_scene_test::HandlePosition& position) {
+      callback_ran = true;
+      position.x = 11;
+    })
+      && callback_ran && handle.data() != nullptr && handle.read()->x == 11,
+    "EntityHandle::with_data exposes mutable component access"
+  );
+  int observed_x = 0;
+  bool read_callback_ran = false;
+  test::check(
+    handle.with_read([&](const app_core_scene_test::HandlePosition& position) {
+      read_callback_ran = true;
+      observed_x = position.x;
+    })
+      && read_callback_ran && observed_x == 11,
+    "EntityHandle::with_read exposes read-only component access"
+  );
+  handle.data()->y = 21;
+  test::check(
+    handle.read_field(&app_core_scene_test::HandlePosition::y, -1) == 21
+      && handle.read_field(&app_core_scene_test::HandlePosition::x, -1) == 11,
+    "EntityHandle::read_field reads member fields with fallback"
+  );
+  auto empty = app_core_scene_test::HandlePositionView {};
+  bool empty_callback_ran = false;
+  test::check(
+    !static_cast<bool>(empty) && empty.entity() == entt::null && empty.world() == nullptr
+      && empty.read() == nullptr && empty.data() == nullptr
+      && !empty.with_data([&](auto&) { empty_callback_ran = true; })
+      && !empty.with_read([&](const auto&) { empty_callback_ran = true; })
+      && !empty_callback_ran
+      && empty.read_field(&app_core_scene_test::HandlePosition::x, -1) == -1,
+    "default EntityHandle safely reports invalid state"
+  );
+  auto missing = app_core_scene_test::HandlePositionView::from(world, unrelated);
+  test::check(
+    !static_cast<bool>(missing) && missing.read() == nullptr && missing.data() == nullptr,
+    "EntityHandle rejects entities missing the component"
+  );
+  const auto same = app_core_scene_test::HandlePositionView::from(world, first);
+  const auto other = app_core_scene_test::HandlePositionView::from(world, second);
+  test::check(
+    handle == same && !(handle == other),
+    "EntityHandle equality compares world and entity identity"
+  );
+  const auto all_handles = app_core_scene_test::HandlePositionView::all(world);
+  test::check(
+    all_handles.size() == 2 && all_handles[0].entity() == first
+      && all_handles[1].entity() == second && all_handles[0].read()->x == 11
+      && all_handles[1].read()->x == 30,
+    "EntityHandle::all returns every handle carrying the component"
+  );
+  world.despawn(first);
+  test::check(
+    !static_cast<bool>(handle) && handle.read() == nullptr && handle.data() == nullptr
+      && app_core_scene_test::HandlePositionView::all(world).size() == 1,
+    "EntityHandle becomes invalid after despawn"
+  );
   return hierro::Ok();
 }
 
@@ -3171,6 +3252,7 @@ int suite_app_core() {
   HIERRO_EXIT_IF_ERROR(run_entity_observers());
   HIERRO_EXIT_IF_ERROR(run_type_registry_and_scene_io());
   HIERRO_EXIT_IF_ERROR(run_input_plugin());
+  HIERRO_EXIT_IF_ERROR(run_entity_handle());
   HIERRO_EXIT_IF_ERROR(run_input_names_and_map());
   HIERRO_EXIT_IF_ERROR(run_color_and_chords());
   HIERRO_EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());

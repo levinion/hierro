@@ -24,6 +24,7 @@
 #include "hierro/core/ecs/state.hpp"
 #include "hierro/core/spatial/time.hpp"
 #include "hierro/core/ecs/world.hpp"
+#include "hierro/core/ecs/entity_handle.hpp"
 #include "hierro/core/base/fs.hpp"
 #include "hierro/core/asset/handle.hpp"
 #include "hierro/core/asset/scene_io.hpp"

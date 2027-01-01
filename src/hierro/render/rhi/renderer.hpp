@@ -113,6 +113,9 @@ public:
   void defer_release(MoveOnlyFunction<void()> callback);
   // Runs every queued callback whose serial has completed; returns how many ran.
   size_t collect_released();
+  // Number of deferred release callbacks that have not executed yet.
+  size_t pending_release_count() const;
+  bool has_pending_releases() const;
   // Waits up to `timeout_ns` for `serial`, then collects released callbacks.
   // Timed-out waits return hierro::DeadlineExceeded and collect nothing.
   hierro::Status wait_serial(uint64_t serial, uint64_t timeout_ns);

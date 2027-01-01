@@ -51,23 +51,6 @@ struct TemporaryResources {
   }
 };
 
-uint32_t find_memory_type(
-  vk::PhysicalDevice physical,
-  uint32_t type_bits,
-  vk::MemoryPropertyFlags required
-) {
-  const auto properties = physical.getMemoryProperties();
-  for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
-    if (
-      (type_bits & (1u << i)) != 0u
-      && (properties.memoryTypes[i].propertyFlags & required) == required
-    ) {
-      return i;
-    }
-  }
-  return UINT32_MAX;
-}
-
 hierro::Status run_native_interop() {
   hierro::native::vulkan::NativeHeadlessDesc desc;
   desc.extent = { 4, 4 };
@@ -77,7 +60,6 @@ hierro::Status run_native_interop() {
     return !physical.getProperties().deviceName.empty();
   };
   HIERRO_ASSIGN_OR_RETURN(auto renderer, hierro::native::vulkan::init_headless(desc));
-  const auto physical = hierro::native::vulkan::physical_device(*renderer);
   const auto device = hierro::native::vulkan::device(*renderer);
   const auto instance = hierro::native::vulkan::instance(*renderer);
   const auto queue = hierro::native::vulkan::queue(*renderer);
@@ -134,19 +116,19 @@ hierro::Status run_native_interop() {
       )
       .value;
   const auto image_requirements = device.getImageMemoryRequirements(resources.image);
-  const auto image_memory_type = find_memory_type(
-    physical,
+  const auto image_memory_type = hierro::native::vulkan::find_memory_type(
+    *renderer,
     image_requirements.memoryTypeBits,
     vk::MemoryPropertyFlagBits::eDeviceLocal
   );
-  if (image_memory_type == UINT32_MAX) {
+  if (!image_memory_type) {
     return hierro::Unsupported("no device-local memory type for external render target");
   }
   resources.image_memory = device
                              .allocateMemory(
                                vk::MemoryAllocateInfo()
                                  .setAllocationSize(image_requirements.size)
-                                 .setMemoryTypeIndex(image_memory_type)
+                                 .setMemoryTypeIndex(*image_memory_type)
                              )
                              .value;
   if (device.bindImageMemory(resources.image, resources.image_memory, 0) != vk::Result::eSuccess) {
@@ -177,19 +159,19 @@ hierro::Status run_native_interop() {
                        )
                        .value;
   const auto buffer_requirements = device.getBufferMemoryRequirements(resources.buffer);
-  const auto buffer_memory_type = find_memory_type(
-    physical,
+  const auto buffer_memory_type = hierro::native::vulkan::find_memory_type(
+    *renderer,
     buffer_requirements.memoryTypeBits,
     vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent
   );
-  if (buffer_memory_type == UINT32_MAX) {
+  if (!buffer_memory_type) {
     return hierro::Unsupported("no host-visible memory type for external readback");
   }
   resources.buffer_memory = device
                               .allocateMemory(
                                 vk::MemoryAllocateInfo()
                                   .setAllocationSize(buffer_requirements.size)
-                                  .setMemoryTypeIndex(buffer_memory_type)
+                                  .setMemoryTypeIndex(*buffer_memory_type)
                               )
                               .value;
   if (
@@ -197,6 +179,18 @@ hierro::Status run_native_interop() {
   ) {
     return hierro::DeviceError("failed to bind external buffer memory");
   }
+
+  test::check(
+    image_memory_type.has_value() && buffer_memory_type.has_value()
+      && !hierro::native::vulkan::find_memory_type(
+             *renderer,
+             0,
+             vk::MemoryPropertyFlagBits::eDeviceLocal
+           )
+            .has_value(),
+    "native::vulkan::find_memory_type resolves physical-device memory types"
+  );
+
 
   auto& graph = renderer->graph();
   auto& external_clear_pass = graph.add_pass("native_external_clear");
@@ -274,6 +268,80 @@ hierro::Status run_native_interop() {
     "pre_render commands are submitted with the external frame"
   );
   device.unmapMemory(resources.buffer_memory);
+
+  std::array<uint8_t, 4 * 4 * 4> external_readback {};
+  hierro::native::vulkan::ExternalImageReadbackDesc readback_desc;
+  readback_desc.image = resources.image;
+  readback_desc.format = vk::Format::eB8G8R8A8Unorm;
+  readback_desc.region = hierro::Rect2D { 0, 0, 4, 4 };
+  readback_desc.current_layout = vk::ImageLayout::eGeneral;
+  readback_desc.final_layout = vk::ImageLayout::eGeneral;
+  HIERRO_RETURN_IF_ERROR(hierro::native::vulkan::readback_external_image(
+    *renderer,
+    readback_desc,
+    external_readback
+  ));
+  const std::array<uint8_t, 4> expected_red { 0, 0, 255, 255 };
+  bool external_readback_ok = true;
+  for (size_t pixel = 0; pixel < 16 && external_readback_ok; ++pixel) {
+    for (size_t channel = 0; channel < 4; ++channel) {
+      external_readback_ok =
+        external_readback_ok && external_readback[pixel * 4 + channel] == expected_red[channel];
+    }
+  }
+  test::check(
+    external_readback_ok,
+    "readback_external_image copies external image pixels accurately"
+  );
+
+  std::array<uint8_t, 24> strided_readback {};
+  strided_readback.fill(0xAAu);
+  hierro::native::vulkan::ExternalImageReadbackDesc strided_desc = readback_desc;
+  strided_desc.region = hierro::Rect2D { 1, 1, 2, 2 };
+  HIERRO_RETURN_IF_ERROR(hierro::native::vulkan::readback_external_image(
+    *renderer,
+    strided_desc,
+    strided_readback,
+    12
+  ));
+  bool strided_ok = true;
+  for (uint32_t row = 0; row < 2; ++row) {
+    for (uint32_t col = 0; col < 2; ++col) {
+      for (uint32_t channel = 0; channel < 4; ++channel) {
+        const size_t offset = size_t(row) * 12 + size_t(col) * 4 + channel;
+        strided_ok = strided_ok && strided_readback[offset] == expected_red[channel];
+      }
+    }
+  }
+  strided_ok = strided_ok && strided_readback[8] == 0xAAu && strided_readback[9] == 0xAAu
+    && strided_readback[20] == 0xAAu && strided_readback[23] == 0xAAu;
+  test::check(
+    strided_ok,
+    "readback_external_image honors sub-regions and destination row stride"
+  );
+  test::check(
+    hierro::native::vulkan::readback_external_image(
+      *renderer,
+      hierro::native::vulkan::ExternalImageReadbackDesc {
+        .image = resources.image,
+        .format = vk::Format::eB8G8R8A8Unorm,
+        .region = hierro::Rect2D { 0, 0, 0, 4 },
+      },
+      {}
+    )
+      .has_value(),
+    "readback_external_image treats zero-area regions as no-ops"
+  );
+  std::array<uint8_t, 4> too_small {};
+  const auto undersized = hierro::native::vulkan::readback_external_image(
+    *renderer,
+    readback_desc,
+    too_small
+  );
+  test::check(
+    !undersized && undersized.error().code == hierro::Code::InvalidArgument,
+    "readback_external_image rejects undersized destination buffers"
+  );
 
   hierro::native::vulkan::ExternalSyncDesc failing_sync;
   failing_sync.wait_idle = true;

@@ -254,6 +254,14 @@ void FrameScheduler::drain_timeline_releases() {
   }
 }
 
+size_t FrameScheduler::pending_release_count() const {
+  return this->timeline_releases_.size();
+}
+
+bool FrameScheduler::has_pending_releases() const {
+  return !this->timeline_releases_.empty();
+}
+
 size_t FrameScheduler::collect_released() {
   size_t released = 0;
   while (!this->timeline_releases_.empty()) {

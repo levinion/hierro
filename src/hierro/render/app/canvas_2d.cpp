@@ -308,29 +308,49 @@ struct Canvas2D::Impl {
     Rect2DF dst,
     const TextureDrawOptions& opts
   ) {
+    const bool has_uv_rect = opts.uv_rect.has_value();
     if (
-      dst.width <= 0.f || dst.height <= 0.f || tex_size.width == 0
-      || tex_size.height == 0 || handles.texture == UINT32_MAX
-      || handles.sampler == UINT32_MAX
+      dst.width <= 0.f || dst.height <= 0.f
+      || (!has_uv_rect && (tex_size.width == 0 || tex_size.height == 0))
+      || handles.texture == UINT32_MAX || handles.sampler == UINT32_MAX
     ) {
       return;
     }
-    const float tex_width = static_cast<float>(tex_size.width);
-    const float tex_height = static_cast<float>(tex_size.height);
-    const Rect2DF src = opts.src.value_or(
-      Rect2DF { 0.f, 0.f, tex_width, tex_height }
-    );
-    const float sx0 = std::clamp(src.x, 0.f, tex_width);
-    const float sy0 = std::clamp(src.y, 0.f, tex_height);
-    const float sx1 = std::clamp(src.x + src.width, 0.f, tex_width);
-    const float sy1 = std::clamp(src.y + src.height, 0.f, tex_height);
-    if (sx1 <= sx0 || sy1 <= sy0) {
-      return;
+    const float tex_width = static_cast<float>(tex_size.width > 0 ? tex_size.width : 1u);
+    const float tex_height = static_cast<float>(tex_size.height > 0 ? tex_size.height : 1u);
+    float su0 = 0.f;
+    float sv0 = 0.f;
+    float du = 1.f;
+    float dv = 1.f;
+    if (has_uv_rect) {
+      const glm::vec4 uv = *opts.uv_rect;
+      const float u0 = std::clamp(uv.x, 0.f, 1.f);
+      const float v0 = std::clamp(uv.y, 0.f, 1.f);
+      const float u1 = std::clamp(uv.z, 0.f, 1.f);
+      const float v1 = std::clamp(uv.w, 0.f, 1.f);
+      if (u1 <= u0 || v1 <= v0) {
+        return;
+      }
+      su0 = u0;
+      sv0 = v0;
+      du = u1 - u0;
+      dv = v1 - v0;
+    } else {
+      const Rect2DF src = opts.src.value_or(
+        Rect2DF { 0.f, 0.f, tex_width, tex_height }
+      );
+      const float sx0 = std::clamp(src.x, 0.f, tex_width);
+      const float sy0 = std::clamp(src.y, 0.f, tex_height);
+      const float sx1 = std::clamp(src.x + src.width, 0.f, tex_width);
+      const float sy1 = std::clamp(src.y + src.height, 0.f, tex_height);
+      if (sx1 <= sx0 || sy1 <= sy0) {
+        return;
+      }
+      su0 = sx0 / tex_width;
+      sv0 = sy0 / tex_height;
+      du = (sx1 - sx0) / tex_width;
+      dv = (sy1 - sy0) / tex_height;
     }
-    const float su0 = sx0 / tex_width;
-    const float sv0 = sy0 / tex_height;
-    const float du = (sx1 - sx0) / tex_width;
-    const float dv = (sy1 - sy0) / tex_height;
     const auto map_uv = [&](float u, float v) -> glm::vec2 {
       apply_image_transform(opts.transform, u, v);
       return glm::vec2 { su0 + du * u, sv0 + dv * v };
