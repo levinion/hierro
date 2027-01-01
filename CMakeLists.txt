@@ -84,28 +84,26 @@ if(HIERRO_BUILD_AUDIO)
     DOWNLOAD_ONLY YES
   )
 endif()
-if(HIERRO_BUILD_IPC)
-  find_package(glaze CONFIG QUIET)
-  if(TARGET glaze::glaze)
-    set(HIERRO_GLAZE_TARGET glaze::glaze)
-  else()
-    find_path(GLAZE_INCLUDE_DIR glaze/glaze.hpp)
-    if(NOT GLAZE_INCLUDE_DIR)
-      CPMAddPackage(
-        NAME glaze
-        GITHUB_REPOSITORY stephenberry/glaze
-        GIT_TAG v9.1.0
-        GIT_SHALLOW TRUE
-        DOWNLOAD_ONLY YES
-      )
-      set(GLAZE_INCLUDE_DIR "${glaze_SOURCE_DIR}/include")
-    endif()
-    add_library(glaze::glaze INTERFACE IMPORTED GLOBAL)
-    set_target_properties(glaze::glaze PROPERTIES
-      INTERFACE_INCLUDE_DIRECTORIES "${GLAZE_INCLUDE_DIR}"
+find_package(glaze CONFIG QUIET)
+if(TARGET glaze::glaze)
+  set(HIERRO_GLAZE_TARGET glaze::glaze)
+else()
+  find_path(GLAZE_INCLUDE_DIR glaze/glaze.hpp)
+  if(NOT GLAZE_INCLUDE_DIR)
+    CPMAddPackage(
+      NAME glaze
+      GITHUB_REPOSITORY stephenberry/glaze
+      GIT_TAG v9.1.0
+      GIT_SHALLOW TRUE
+      DOWNLOAD_ONLY YES
     )
-    set(HIERRO_GLAZE_TARGET glaze::glaze)
+    set(GLAZE_INCLUDE_DIR "${glaze_SOURCE_DIR}/include")
   endif()
+  add_library(glaze::glaze INTERFACE IMPORTED GLOBAL)
+  set_target_properties(glaze::glaze PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${GLAZE_INCLUDE_DIR}"
+  )
+  set(HIERRO_GLAZE_TARGET glaze::glaze)
 endif()
 
 add_subdirectory(${HIERRO_ROOT_DIR}/src/hierro/core)

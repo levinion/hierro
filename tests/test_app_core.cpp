@@ -17,6 +17,32 @@
 
 #include "check.hpp"
 
+namespace app_core_scene_test {
+struct SceneName {
+  std::string value;
+};
+
+struct SceneValue {
+  int count = 0;
+};
+
+struct ObserverEvent {
+  int value = 0;
+};
+
+struct StopEvent {
+  int value = 0;
+};
+
+struct PendingEvent {
+  int value = 0;
+};
+
+struct CleanupEvent {
+  int value = 0;
+};
+} // namespace app_core_scene_test
+
 static_assert(hierro::SystemSetTag<hierro::TransformPropagateSet>);
 static_assert(!hierro::SystemSetTag<hierro::TransformPlugin>);
 
@@ -1140,6 +1166,459 @@ hierro::Status run_deferred_events() {
   return hierro::Ok();
 }
 
+hierro::Status run_entity_observers() {
+  using namespace app_core_scene_test;
+  hierro::World world;
+  const auto root = world.spawn();
+  const auto mid = world.spawn();
+  const auto child = world.spawn();
+  world.set_parent(mid, root);
+  world.set_parent(child, mid);
+
+  std::vector<std::string> order;
+  int global_count = 0;
+  entt::entity last_target = entt::null;
+  entt::entity last_current = entt::null;
+  world.observe_entity<ObserverEvent>(
+    child,
+    [&](hierro::World&, hierro::Trigger<ObserverEvent>&) { order.push_back("child"); }
+  );
+  world.entity(mid).observe<ObserverEvent>(
+    [&](hierro::World&, const ObserverEvent&) { order.push_back("mid"); }
+  );
+  world.observe_entity<ObserverEvent>(
+    root,
+    [&](hierro::World&, const ObserverEvent&) { order.push_back("root"); }
+  );
+  world.observe<ObserverEvent>([&](hierro::World&, hierro::Trigger<ObserverEvent>& ctx) {
+    order.push_back("global");
+    ++global_count;
+    last_target = ctx.target;
+    last_current = ctx.current;
+  });
+
+  world.trigger<ObserverEvent>(child, ObserverEvent { 1 });
+  test::check(
+    order == std::vector<std::string> { "child", "global" } && global_count == 1
+      && last_target == child && last_current == child,
+    "non-bubbling trigger dispatches only the target entity and global observers"
+  );
+
+  order.clear();
+  global_count = 0;
+  last_target = entt::null;
+  last_current = entt::null;
+  world.trigger_bubbling<ObserverEvent>(child, ObserverEvent { 2 });
+  test::check(
+    order == std::vector<std::string> { "child", "mid", "root", "global" }
+      && global_count == 1 && last_target == child && last_current == child,
+    "trigger_bubbling propagates child -> parent -> root then global observers"
+  );
+
+  order.clear();
+  global_count = 0;
+  world.entity(child).trigger_bubbling(ObserverEvent { 3 });
+  test::check(
+    order == std::vector<std::string> { "child", "mid", "root", "global" } && global_count == 1,
+    "EntityMut::trigger_bubbling uses the same bubbling path"
+  );
+
+  int stop_child = 0;
+  int stop_mid = 0;
+  int stop_root = 0;
+  int stop_global = 0;
+  bool stopped_in_global = false;
+  entt::entity stop_global_current = entt::null;
+  world.observe_entity<StopEvent>(
+    child,
+    [&](hierro::World&, hierro::Trigger<StopEvent>&) { ++stop_child; }
+  );
+  world.observe_entity<StopEvent>(mid, [&](hierro::World&, hierro::Trigger<StopEvent>& ctx) {
+    ++stop_mid;
+    ctx.stop_propagation();
+  });
+  world.observe_entity<StopEvent>(
+    root,
+    [&](hierro::World&, hierro::Trigger<StopEvent>&) { ++stop_root; }
+  );
+  world.observe<StopEvent>([&](hierro::World&, hierro::Trigger<StopEvent>& ctx) {
+    ++stop_global;
+    stopped_in_global = ctx.propagation_stopped();
+    stop_global_current = ctx.current;
+  });
+  world.trigger_bubbling<StopEvent>(child, StopEvent {});
+  test::check(
+    stop_child == 1 && stop_mid == 1 && stop_root == 0 && stop_global == 1
+      && stopped_in_global && stop_global_current == child,
+    "stop_propagation halts parent bubbling while still dispatching global observers"
+  );
+
+  int pending_child = 0;
+  int pending_root = 0;
+  const auto pending_parent = world.spawn();
+  const auto pending_child_entity = world.spawn();
+  world.set_parent(pending_child_entity, pending_parent);
+  world.observe_entity<PendingEvent>(
+    pending_child_entity,
+    [&](hierro::World& w, hierro::Trigger<PendingEvent>&) {
+      ++pending_child;
+      w.observe_entity<PendingEvent>(
+        pending_parent,
+        [&](hierro::World&, const PendingEvent&) { ++pending_root; }
+      );
+    }
+  );
+  world.trigger_bubbling<PendingEvent>(pending_child_entity, PendingEvent {});
+  test::check(
+    pending_child == 1 && pending_root == 0,
+    "entity observers added during dispatch do not fire in the same propagation"
+  );
+  world.trigger_bubbling<PendingEvent>(pending_child_entity, PendingEvent {});
+  test::check(
+    pending_child == 2 && pending_root == 1,
+    "entity observers added during dispatch fire on the next propagation"
+  );
+
+  int cycle_a = 0;
+  int cycle_b = 0;
+  const auto cycle_one = world.spawn();
+  const auto cycle_two = world.spawn();
+  world.set_parent(cycle_two, cycle_one);
+  world.registry().emplace_or_replace<hierro::Parent>(cycle_one, hierro::Parent { cycle_two });
+  world.observe_entity<StopEvent>(
+    cycle_one,
+    [&](hierro::World&, hierro::Trigger<StopEvent>&) { ++cycle_a; }
+  );
+  world.observe_entity<StopEvent>(
+    cycle_two,
+    [&](hierro::World&, hierro::Trigger<StopEvent>&) { ++cycle_b; }
+  );
+  world.trigger_bubbling<StopEvent>(cycle_two, StopEvent {});
+  test::check(
+    cycle_a == 1 && cycle_b == 1,
+    "trigger_bubbling terminates on cyclic Parent chains"
+  );
+
+  int invalid_observer = 0;
+  const auto dead = world.spawn();
+  world.despawn(dead);
+  world.observe_entity<ObserverEvent>(
+    dead,
+    [&](hierro::World&, hierro::Trigger<ObserverEvent>&) { ++invalid_observer; }
+  );
+  world.observe_entity<ObserverEvent>(
+    entt::null,
+    [&](hierro::World&, hierro::Trigger<ObserverEvent>&) { ++invalid_observer; }
+  );
+  const int global_before = global_count;
+  world.trigger_bubbling<ObserverEvent>(dead, ObserverEvent {});
+  test::check(
+    invalid_observer == 0 && global_count == global_before,
+    "observing or bubbling an invalid entity is ignored"
+  );
+  world.trigger<ObserverEvent>(dead, ObserverEvent {});
+  test::check(
+    invalid_observer == 0 && global_count == global_before + 1,
+    "non-bubbling trigger on a dead entity skips entity observers but still reaches global observers"
+  );
+
+  int cleanup_hits = 0;
+  const auto cleanup_root = world.spawn();
+  const auto cleanup_child = world.spawn();
+  world.set_parent(cleanup_child, cleanup_root);
+  world.observe_entity<CleanupEvent>(
+    cleanup_root,
+    [&](hierro::World&, hierro::Trigger<CleanupEvent>&) { ++cleanup_hits; }
+  );
+  world.observe_entity<CleanupEvent>(
+    cleanup_child,
+    [&](hierro::World&, hierro::Trigger<CleanupEvent>&) { ++cleanup_hits; }
+  );
+  auto* cleanup_list = world.try_resource<hierro::EntityObserverList<CleanupEvent>>();
+  test::check(
+    cleanup_list != nullptr && cleanup_list->callbacks.size() == 2,
+    "entity observers are stored per event and entity"
+  );
+  world.despawn_recursive(cleanup_root);
+  test::check(
+    cleanup_list != nullptr && cleanup_list->callbacks.empty(),
+    "despawn_recursive clears observers for every destroyed descendant"
+  );
+  const auto reused = world.spawn();
+  world.trigger_bubbling<CleanupEvent>(reused, CleanupEvent {});
+  test::check(
+    cleanup_hits == 0,
+    "reusing an entity slot after destroy does not trigger cleared observers"
+  );
+  world.despawn(reused);
+
+  const auto single = world.spawn();
+  world.observe_entity<CleanupEvent>(
+    single,
+    [&](hierro::World&, hierro::Trigger<CleanupEvent>&) { ++cleanup_hits; }
+  );
+  world.despawn(single);
+  test::check(
+    cleanup_list != nullptr && cleanup_list->callbacks.empty(),
+    "despawn clears observers bound to the destroyed entity"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_type_registry_and_scene_io() {
+  using namespace app_core_scene_test;
+  hierro::World world;
+  auto& types = world.ensure_resource<hierro::TypeRegistry>();
+  types.register_component<SceneName>("SceneName");
+  types.register_component<SceneValue>("SceneValue");
+
+  const auto root = world.spawn();
+  world.emplace<SceneName>(root, SceneName { "Root" });
+  const auto mid = world.spawn();
+  world.emplace<SceneName>(mid, SceneName { "Mid" });
+  world.emplace<SceneValue>(mid, SceneValue { 2 });
+  const auto leaf = world.spawn();
+  world.emplace<SceneValue>(leaf, SceneValue { 3 });
+  const auto sibling = world.spawn();
+  world.emplace<SceneName>(sibling, SceneName { "Sibling" });
+  const auto bare_parent = world.spawn();
+  const auto bare_child = world.spawn();
+  world.emplace<SceneName>(bare_child, SceneName { "BareChild" });
+  world.emplace<SceneValue>(bare_child, SceneValue { 9 });
+  world.set_parent(mid, root);
+  world.set_parent(leaf, mid);
+  world.set_parent(sibling, root);
+  world.set_parent(bare_child, bare_parent);
+
+  const auto scene = hierro::serialize_scene(world);
+  test::check(
+    scene && scene->is_object() && (*scene)["version"].get<double>() == 1.0
+      && (*scene)["entities"].is_array(),
+    "serialize_scene emits versioned entity array JSON"
+  );
+  if (!scene) {
+    return hierro::Ok();
+  }
+  const auto& encoded_entities = (*scene)["entities"].get<hierro::JsonValue::array_t>();
+  test::check(
+    encoded_entities.size() == 6,
+    "serialize_scene includes component entities and bare ancestor entities"
+  );
+  const auto find_name_index = [&](std::string_view name) -> std::optional<size_t> {
+    for (size_t i = 0; i < encoded_entities.size(); ++i) {
+      const auto& components =
+        encoded_entities[i]["components"].get<hierro::JsonValue::object_t>();
+      const auto found = components.find("SceneName");
+      if (found != components.end() && found->second["value"].get<std::string>() == name) {
+        return i;
+      }
+    }
+    return std::nullopt;
+  };
+  const auto root_index = find_name_index("Root");
+  const auto mid_index = find_name_index("Mid");
+  const auto sibling_index = find_name_index("Sibling");
+  const auto bare_child_index = find_name_index("BareChild");
+  std::optional<size_t> leaf_index;
+  std::optional<size_t> bare_parent_index;
+  for (size_t i = 0; i < encoded_entities.size(); ++i) {
+    const auto& components =
+      encoded_entities[i]["components"].get<hierro::JsonValue::object_t>();
+    if (const auto found = components.find("SceneValue");
+        found != components.end() && components.find("SceneName") == components.end()
+        && found->second["count"].get<double>() == 3.0) {
+      leaf_index = i;
+    }
+    if (components.empty() && encoded_entities[i]["parent"].is_null()) {
+      bare_parent_index = i;
+    }
+  }
+  test::check(
+    root_index && mid_index && leaf_index && sibling_index && bare_child_index
+      && bare_parent_index && *root_index < *mid_index && *mid_index < *leaf_index
+      && encoded_entities[*mid_index]["parent"].get<double>() == double(*root_index)
+      && encoded_entities[*leaf_index]["parent"].get<double>() == double(*mid_index)
+      && encoded_entities[*sibling_index]["parent"].get<double>() == double(*root_index)
+      && encoded_entities[*bare_child_index]["parent"].get<double>() == double(*bare_parent_index)
+      && encoded_entities[*bare_parent_index]["components"].is_object(),
+    "serialize_scene orders parents before children and records parent indices"
+  );
+
+  hierro::World loaded_world;
+  auto& loaded_types = loaded_world.ensure_resource<hierro::TypeRegistry>();
+  loaded_types.register_component<SceneName>("SceneName");
+  loaded_types.register_component<SceneValue>("SceneValue");
+  const auto loaded = hierro::instantiate_scene(loaded_world, *scene);
+  test::check(
+    loaded && loaded->size() == encoded_entities.size(),
+    "instantiate_scene recreates every serialized entity"
+  );
+  if (loaded && root_index && mid_index && leaf_index && sibling_index && bare_child_index
+      && bare_parent_index) {
+    test::check(
+      loaded_world.get<SceneName>((*loaded)[*root_index]).value == "Root"
+        && loaded_world.get<SceneName>((*loaded)[*mid_index]).value == "Mid"
+        && loaded_world.get<SceneValue>((*loaded)[*mid_index]).count == 2
+        && loaded_world.get<SceneValue>((*loaded)[*leaf_index]).count == 3
+        && loaded_world.get<SceneValue>((*loaded)[*bare_child_index]).count == 9
+        && loaded_world.registry().get<hierro::Parent>((*loaded)[*mid_index]).entity
+          == (*loaded)[*root_index]
+        && loaded_world.registry().get<hierro::Parent>((*loaded)[*leaf_index]).entity
+          == (*loaded)[*mid_index]
+        && loaded_world.registry().get<hierro::Parent>((*loaded)[*bare_child_index]).entity
+          == (*loaded)[*bare_parent_index],
+      "instantiate_scene restores components and multi-level Parent links"
+    );
+  }
+
+  std::array<entt::entity, 1> partial_roots { mid };
+  const auto partial = hierro::serialize_scene(world, partial_roots);
+  bool partial_ok = partial && partial->is_object();
+  if (partial_ok) {
+    const auto& partial_entities = (*partial)["entities"].get<hierro::JsonValue::array_t>();
+    partial_ok = partial_entities.size() == 2 && partial_entities[0]["parent"].is_null()
+      && partial_entities[1]["parent"].get<double>() == 0.0
+      && partial_entities[1]["components"]["SceneValue"]["count"].get<double>() == 3.0;
+  }
+  test::check(partial_ok, "serialize_scene with roots exports only the subtree");
+
+  if (partial_ok && partial) {
+    const auto attach_parent = loaded_world.spawn();
+    const auto attached = hierro::instantiate_scene(loaded_world, *partial, attach_parent);
+    test::check(
+      attached && attached->size() == 2
+        && loaded_world.registry().get<hierro::Parent>((*attached)[0]).entity == attach_parent
+        && loaded_world.registry().get<hierro::Parent>((*attached)[1]).entity == (*attached)[0]
+        && loaded_world.registry().try_get<hierro::Children>(attach_parent) != nullptr
+        && !loaded_world.registry().get<hierro::Children>(attach_parent).entities.empty(),
+      "instantiate_scene attaches root entities to attach_parent"
+    );
+  }
+
+  const auto json_text = hierro::serialize_scene_json(world, {}, false);
+  test::check(
+    json_text && !json_text->empty(),
+    "serialize_scene_json returns compact JSON text"
+  );
+  if (json_text) {
+    hierro::World json_world;
+    auto& json_types = json_world.ensure_resource<hierro::TypeRegistry>();
+    json_types.register_component<SceneName>("SceneName");
+    json_types.register_component<SceneValue>("SceneValue");
+    const auto json_loaded = hierro::instantiate_scene_json(json_world, *json_text);
+    test::check(
+      json_loaded && json_loaded->size() == encoded_entities.size(),
+      "instantiate_scene_json round-trips serialized scene text"
+    );
+  }
+
+  const auto scene_path =
+    std::filesystem::temp_directory_path() / "hierro-scene-io-test.json";
+  std::error_code remove_error;
+  std::filesystem::remove(scene_path, remove_error);
+  const auto save_status = hierro::save_scene_file(world, scene_path);
+  test::check(
+    save_status && std::filesystem::exists(scene_path),
+    "save_scene_file writes a scene file"
+  );
+  if (save_status) {
+    const auto file_loaded = hierro::load_scene_file(loaded_world, scene_path);
+    test::check(
+      file_loaded && file_loaded->size() == encoded_entities.size(),
+      "load_scene_file instantiates entities from disk"
+    );
+  }
+  std::filesystem::remove(scene_path, remove_error);
+
+  hierro::World transform_world;
+  auto& transform_types = transform_world.ensure_resource<hierro::TypeRegistry>();
+  transform_types.register_component<hierro::Transform>("Transform");
+  transform_types.register_component<hierro::Visibility>("Visibility");
+  const auto transform_entity = transform_world.spawn();
+  transform_world.emplace<hierro::Transform>(
+    transform_entity,
+    hierro::Transform::from_xyz(1.f, 2.f, 3.f).with_scale(2.f)
+  );
+  transform_world.emplace<hierro::Visibility>(transform_entity, hierro::Visibility::Hidden);
+  const auto transform_scene = hierro::serialize_scene(transform_world);
+  hierro::World transform_loaded_world;
+  auto& transform_loaded_types = transform_loaded_world.ensure_resource<hierro::TypeRegistry>();
+  transform_loaded_types.register_component<hierro::Transform>("Transform");
+  transform_loaded_types.register_component<hierro::Visibility>("Visibility");
+  const auto transform_loaded =
+    transform_scene ? hierro::instantiate_scene(transform_loaded_world, *transform_scene)
+                    : hierro::StatusOr<std::vector<entt::entity>>(
+                        std::unexpected(transform_scene.error())
+                      );
+  test::check(
+    transform_loaded && transform_loaded->size() == 1
+      && transform_loaded_world.get<hierro::Transform>((*transform_loaded)[0]).position
+        == glm::vec3(1.f, 2.f, 3.f)
+      && transform_loaded_world.get<hierro::Transform>((*transform_loaded)[0]).scale
+        == glm::vec3(2.f)
+      && transform_loaded_world.get<hierro::Visibility>((*transform_loaded)[0])
+        == hierro::Visibility::Hidden,
+    "scene serialization round-trips core Transform and Visibility components"
+  );
+
+  hierro::World rollback_world;
+  auto& rollback_types = rollback_world.ensure_resource<hierro::TypeRegistry>();
+  rollback_types.register_component<SceneName>("SceneName");
+  rollback_types.register_component<SceneValue>("SceneValue");
+  const auto attach_parent = rollback_world.spawn();
+  const auto count_alive = [](hierro::World& target) {
+    size_t count = 0;
+    for (const auto entity : target.registry().storage<entt::entity>()) {
+      if (target.valid(entity)) {
+        ++count;
+      }
+    }
+    return count;
+  };
+  const size_t alive_before = count_alive(rollback_world);
+  const auto unknown_component = hierro::instantiate_scene_json(
+    rollback_world,
+    R"({"version":1,"entities":[{"parent":null,"components":{"MissingType":{}}}]})"
+  );
+  test::check(
+    !unknown_component && unknown_component.error().code == hierro::Code::InvalidArgument
+      && count_alive(rollback_world) == alive_before,
+    "instantiate_scene rejects unknown components atomically"
+  );
+  const auto invalid_parent = hierro::instantiate_scene_json(
+    rollback_world,
+    R"({"version":1,"entities":[{"parent":4,"components":{}}]})"
+  );
+  test::check(
+    !invalid_parent && invalid_parent.error().code == hierro::Code::InvalidArgument
+      && count_alive(rollback_world) == alive_before,
+    "instantiate_scene rejects out-of-range parent indices atomically"
+  );
+  const auto cyclic_parent = hierro::instantiate_scene_json(
+    rollback_world,
+    R"({"version":1,"entities":[{"parent":1,"components":{}},{"parent":0,"components":{}}]})"
+  );
+  test::check(
+    !cyclic_parent && cyclic_parent.error().code == hierro::Code::InvalidArgument
+      && count_alive(rollback_world) == alive_before,
+    "instantiate_scene rejects cyclic parent references atomically"
+  );
+  const auto failed_component = hierro::instantiate_scene_json(
+    rollback_world,
+    R"({"version":1,"entities":[{"parent":null,"components":{"SceneName":{"value":"ok"}}},{"parent":0,"components":{"SceneValue":{"count":"bad"}}}]})",
+    attach_parent
+  );
+  const auto* rollback_children =
+    rollback_world.registry().try_get<hierro::Children>(attach_parent);
+  test::check(
+    !failed_component && failed_component.error().code == hierro::Code::InvalidArgument
+      && count_alive(rollback_world) == alive_before
+      && (rollback_children == nullptr || rollback_children->entities.empty()),
+    "instantiate_scene rolls back entities and hierarchy after component decode failure"
+  );
+  return hierro::Ok();
+}
+
 hierro::Status run_plugin_groups() {
   GroupPluginA::builds = 0;
   GroupPluginB::builds = 0;
@@ -1750,6 +2229,8 @@ int suite_app_core() {
   HIERRO_EXIT_IF_ERROR(run_hierarchy_and_change_tracking());
   HIERRO_EXIT_IF_ERROR(run_change_cursor_independence());
   HIERRO_EXIT_IF_ERROR(run_deferred_events());
+  HIERRO_EXIT_IF_ERROR(run_entity_observers());
+  HIERRO_EXIT_IF_ERROR(run_type_registry_and_scene_io());
   HIERRO_EXIT_IF_ERROR(run_input_plugin());
   HIERRO_EXIT_IF_ERROR(run_clipboard_gamepad_and_file_drop());
   HIERRO_EXIT_IF_ERROR(run_headless_surface_provider());

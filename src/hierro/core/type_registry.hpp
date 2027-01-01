@@ -2,7 +2,6 @@
 
 #include "hierro/core/status.hpp"
 #include "hierro/core/world.hpp"
-#include "hierro/ipc/server.hpp"
 #include <entt/entity/entity.hpp>
 #include <functional>
 #include <glaze/json/generic.hpp>
@@ -46,13 +45,15 @@ struct meta<glm::quat> {
 
 namespace hierro {
 
+using JsonValue = glz::generic;
+
 template<typename T>
-StatusOr<IpcJson> to_ipc_json(const T& value) {
+StatusOr<JsonValue> to_json(const T& value) {
   const auto encoded = glz::write_json(value);
   if (!encoded) {
     return Internal("failed to encode value as JSON");
   }
-  auto parsed = glz::read_json<IpcJson>(*encoded);
+  auto parsed = glz::read_json<JsonValue>(*encoded);
   if (!parsed) {
     return Internal("failed to parse encoded JSON value");
   }
@@ -60,7 +61,7 @@ StatusOr<IpcJson> to_ipc_json(const T& value) {
 }
 
 template<typename T>
-Status patch_from_ipc_json(T& target, const IpcJson& patch) {
+Status patch_from_json(T& target, const JsonValue& patch) {
   const auto encoded = glz::write_json(patch);
   if (!encoded) {
     return Internal("failed to encode JSON patch");
@@ -77,19 +78,19 @@ Status patch_from_ipc_json(T& target, const IpcJson& patch) {
   return Ok();
 }
 
-class RemoteRegistry {
+class TypeRegistry {
 public:
   struct ComponentOps {
     std::function<bool(const World&, entt::entity)> has;
-    std::function<StatusOr<IpcJson>(const World&, entt::entity)> get;
-    std::function<Status(World&, entt::entity, const IpcJson&)> insert_or_patch;
+    std::function<StatusOr<JsonValue>(const World&, entt::entity)> get;
+    std::function<Status(World&, entt::entity, const JsonValue&)> insert_or_patch;
     std::function<bool(World&, entt::entity)> remove;
   };
 
   struct ResourceOps {
     std::function<bool(const World&)> has;
-    std::function<StatusOr<IpcJson>(const World&)> get;
-    std::function<Status(World&, const IpcJson&)> set_or_patch;
+    std::function<StatusOr<JsonValue>(const World&)> get;
+    std::function<Status(World&, const JsonValue&)> set_or_patch;
   };
 
   template<typename T>
@@ -99,30 +100,28 @@ public:
         [](const World& world, entt::entity entity) {
           return world.valid(entity) && world.registry().all_of<T>(entity);
         },
-      .get =
-        [name](const World& world, entt::entity entity) -> StatusOr<IpcJson> {
-          if (!world.valid(entity) || !world.registry().all_of<T>(entity)) {
-            return NotFound("component '" + name + "' is not present on the entity");
-          }
-          return to_ipc_json(world.registry().get<T>(entity));
-        },
-      .insert_or_patch =
-        [](World& world, entt::entity entity, const IpcJson& value) -> Status {
-          if (!world.valid(entity)) {
-            return NotFound("entity is not alive");
-          }
-          if (auto* existing = world.registry().try_get<T>(entity); existing) {
-            T updated = *existing;
-            HIERRO_RETURN_IF_ERROR(patch_from_ipc_json<T>(updated, value));
-            *existing = std::move(updated);
-            world.mark_changed<T>(entity);
-            return Ok();
-          }
-          T created {};
-          HIERRO_RETURN_IF_ERROR(patch_from_ipc_json<T>(created, value));
-          world.emplace<T>(entity, std::move(created));
+      .get = [name](const World& world, entt::entity entity) -> StatusOr<JsonValue> {
+        if (!world.valid(entity) || !world.registry().all_of<T>(entity)) {
+          return NotFound("component '" + name + "' is not present on the entity");
+        }
+        return to_json(world.registry().get<T>(entity));
+      },
+      .insert_or_patch = [](World& world, entt::entity entity, const JsonValue& value) -> Status {
+        if (!world.valid(entity)) {
+          return NotFound("entity is not alive");
+        }
+        if (auto* existing = world.registry().try_get<T>(entity); existing) {
+          T updated = *existing;
+          HIERRO_RETURN_IF_ERROR(patch_from_json<T>(updated, value));
+          *existing = std::move(updated);
+          world.mark_changed<T>(entity);
           return Ok();
-        },
+        }
+        T created {};
+        HIERRO_RETURN_IF_ERROR(patch_from_json<T>(created, value));
+        world.emplace<T>(entity, std::move(created));
+        return Ok();
+      },
       .remove =
         [](World& world, entt::entity entity) {
           if (!world.valid(entity) || !world.registry().all_of<T>(entity)) {
@@ -138,31 +137,26 @@ public:
   template<typename T>
   void register_resource(std::string name) {
     ResourceOps ops {
-      .has =
-        [](const World& world) {
-          return world.has_resource<T>();
-        },
-      .get =
-        [name](const World& world) -> StatusOr<IpcJson> {
-          const auto* value = world.try_resource<T>();
-          if (!value) {
-            return NotFound("resource '" + name + "' is not present");
-          }
-          return to_ipc_json(*value);
-        },
-      .set_or_patch =
-        [](World& world, const IpcJson& value) -> Status {
-          if (auto* existing = world.try_resource<T>(); existing) {
-            T updated = *existing;
-            HIERRO_RETURN_IF_ERROR(patch_from_ipc_json<T>(updated, value));
-            *existing = std::move(updated);
-            return Ok();
-          }
-          T created {};
-          HIERRO_RETURN_IF_ERROR(patch_from_ipc_json<T>(created, value));
-          world.insert_resource<T>(std::move(created));
+      .has = [](const World& world) { return world.has_resource<T>(); },
+      .get = [name](const World& world) -> StatusOr<JsonValue> {
+        const auto* value = world.try_resource<T>();
+        if (!value) {
+          return NotFound("resource '" + name + "' is not present");
+        }
+        return to_json(*value);
+      },
+      .set_or_patch = [](World& world, const JsonValue& value) -> Status {
+        if (auto* existing = world.try_resource<T>(); existing) {
+          T updated = *existing;
+          HIERRO_RETURN_IF_ERROR(patch_from_json<T>(updated, value));
+          *existing = std::move(updated);
           return Ok();
-        },
+        }
+        T created {};
+        HIERRO_RETURN_IF_ERROR(patch_from_json<T>(created, value));
+        world.insert_resource<T>(std::move(created));
+        return Ok();
+      },
     };
     this->resources_.insert_or_assign(std::move(name), std::move(ops));
   }

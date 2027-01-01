@@ -7,6 +7,7 @@
 #include "hierro/scene/post/ssr_plugin.hpp"
 #include "hierro/scene/post/taa_plugin.hpp"
 #include "hierro/core/transform.hpp"
+#include "hierro/core/type_registry.hpp"
 #ifdef HIERRO_HAS_IPC
   #include "hierro/ipc/json_helpers.hpp"
   #include "hierro/ipc/remote_plugin.hpp"
@@ -449,13 +450,6 @@ hierro::Status run_scene_extract(World& world) {
 
 #ifdef HIERRO_HAS_IPC
 void register_scene_remote_methods(RemoteServer& remote) {
-  remote.register_component<Transform>("Transform");
-  remote.register_component<AmbientOcclusion>("AmbientOcclusion");
-  remote.register_component<ContactShadows>("ContactShadows");
-  remote.register_component<ScreenSpaceReflections>("ScreenSpaceReflections");
-  remote.register_component<ScreenSpaceGi>("ScreenSpaceGi");
-  remote.register_component<TemporalAntiAliasing>("TemporalAntiAliasing");
-  remote.register_component<Bloom>("Bloom");
   remote.register_method(
     "render/set_quality",
     [](World& world, const IpcJson& params) -> StatusOr<IpcJson> {
@@ -493,6 +487,18 @@ hierro::Status resolve_scene_color_chain(World& world) {
 
 hierro::Status ScenePlugin::build(App& app) {
   auto& world = app.world();
+  auto& types = world.ensure_resource<TypeRegistry>();
+  types.register_component<Name>("Name");
+  types.register_component<DirectionalLight>("DirectionalLight");
+  types.register_component<PointLight>("PointLight");
+  types.register_component<SpotLight>("SpotLight");
+  types.register_component<Camera>("Camera");
+  types.register_component<AmbientOcclusion>("AmbientOcclusion");
+  types.register_component<ContactShadows>("ContactShadows");
+  types.register_component<ScreenSpaceReflections>("ScreenSpaceReflections");
+  types.register_component<ScreenSpaceGi>("ScreenSpaceGi");
+  types.register_component<TemporalAntiAliasing>("TemporalAntiAliasing");
+  types.register_component<Bloom>("Bloom");
   app.configure_set<scene_startup_sets::ScreenSpace>(Stage::Startup)
     .after<render_startup_sets::PostMain>();
   app.configure_set<scene_startup_sets::Transparent>(Stage::Startup)

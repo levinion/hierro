@@ -74,9 +74,10 @@ void set_parent(entt::registry& registry, entt::entity child, entt::entity paren
   registry.emplace_or_replace<Parent>(child, Parent { parent });
 }
 
-void despawn_recursive(entt::registry& registry, entt::entity root) {
+std::vector<entt::entity> collect_subtree(entt::registry& registry, entt::entity root) {
+  std::vector<entt::entity> result;
   if (root == entt::null || !registry.valid(root)) {
-    return;
+    return result;
   }
 
   std::unordered_set<entt::entity> collected;
@@ -102,6 +103,22 @@ void despawn_recursive(entt::registry& registry, entt::entity root) {
     if (is_descendant_of(registry, entity, root)) {
       collected.insert(entity);
     }
+  }
+  result.reserve(collected.size());
+  for (const auto entity : collected) {
+    result.push_back(entity);
+  }
+  return result;
+}
+
+void despawn_recursive(entt::registry& registry, entt::entity root) {
+  if (root == entt::null || !registry.valid(root)) {
+    return;
+  }
+
+  std::unordered_set<entt::entity> collected;
+  for (const auto entity : collect_subtree(registry, root)) {
+    collected.insert(entity);
   }
 
   if (

@@ -1395,6 +1395,7 @@ hierro::Status run_scene_remote_autoregistration() {
   hierro::App app;
   app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .enabled = false });
   app.add_plugin<hierro::RenderPlugin>(hierro::RenderConfig { 32, 32 });
+  app.add_plugin<hierro::TransformPlugin>();
   app.add_plugin<hierro::ScenePlugin>();
   HIERRO_RETURN_IF_ERROR(app.finish());
   HIERRO_RETURN_IF_ERROR(app.schedule().run_stage(hierro::Stage::Startup, app.world()));

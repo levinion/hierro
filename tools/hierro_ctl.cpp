@@ -45,6 +45,8 @@ void print_usage() {
     << "                                 call input/mouse_button click (default left)\n"
     << "  move <x> <y>                   call input/mouse_move\n"
     << "  text <string>                  call input/text\n"
+    << "  save-scene <path>              call world/save_scene\n"
+    << "  load-scene <path>              call world/load_scene\n"
     << "  quit                           call app/quit\n"
     << "\nraw RPC passthrough (backwards compatible):\n"
     << "  hierro-ctl --socket /tmp/hierro.sock render/stats '{}'\n";
@@ -504,6 +506,34 @@ int command_move(
   return call_remote(socket_path, "input/mouse_move", params, pretty);
 }
 
+int command_save_scene(
+  const std::optional<std::string>& socket_path,
+  const std::vector<std::string>& args,
+  bool pretty
+) {
+  if (args.size() != 1 || args[0].empty()) {
+    std::cerr << "error: save-scene requires <path>\n";
+    return 1;
+  }
+  hierro::IpcJson params;
+  params["path"] = args[0];
+  return call_remote(socket_path, "world/save_scene", params, pretty);
+}
+
+int command_load_scene(
+  const std::optional<std::string>& socket_path,
+  const std::vector<std::string>& args,
+  bool pretty
+) {
+  if (args.size() != 1 || args[0].empty()) {
+    std::cerr << "error: load-scene requires <path>\n";
+    return 1;
+  }
+  hierro::IpcJson params;
+  params["path"] = args[0];
+  return call_remote(socket_path, "world/load_scene", params, pretty);
+}
+
 int command_text(
   const std::optional<std::string>& socket_path,
   const std::vector<std::string>& args,
@@ -667,6 +697,12 @@ int main(int argc, char** argv) {
   }
   if (command == "text") {
     return command_text(socket_path, args, pretty);
+  }
+  if (command == "save-scene") {
+    return command_save_scene(socket_path, args, pretty);
+  }
+  if (command == "load-scene") {
+    return command_load_scene(socket_path, args, pretty);
   }
   if (command == "quit") {
     if (!args.empty()) {

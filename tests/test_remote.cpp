@@ -44,7 +44,7 @@ using remote_test::RemoteTag;
 
 hierro::Status run_remote_registry_memory() {
   hierro::World world;
-  hierro::RemoteRegistry registry;
+  hierro::TypeRegistry registry;
   registry.register_component<RemoteMotion>("RemoteMotion");
   registry.register_component<RemoteTag>("RemoteTag");
   registry.register_resource<RemoteSettings>("RemoteSettings");
@@ -52,17 +52,17 @@ hierro::Status run_remote_registry_memory() {
   test::check(
     registry.component_names()
       == std::vector<std::string> { "RemoteMotion", "RemoteTag" },
-    "RemoteRegistry exposes sorted component names"
+    "TypeRegistry exposes sorted component names"
   );
   test::check(
     registry.resource_names() == std::vector<std::string> { "RemoteSettings" },
-    "RemoteRegistry exposes resource names"
+    "TypeRegistry exposes resource names"
   );
   test::check(
     registry.find_component("RemoteMotion") != nullptr
       && registry.find_component("Missing") == nullptr
       && registry.find_resource("RemoteSettings") != nullptr,
-    "RemoteRegistry finds registered component/resource contracts"
+    "TypeRegistry finds registered component/resource contracts"
   );
 
   const auto entity = world.spawn();
@@ -218,6 +218,8 @@ hierro::Status run_remote_core_methods_memory() {
       && std::find(names.begin(), names.end(), "world/despawn") != names.end()
       && std::find(names.begin(), names.end(), "world/resource/get") != names.end()
       && std::find(names.begin(), names.end(), "world/resource/set") != names.end()
+      && std::find(names.begin(), names.end(), "world/save_scene") != names.end()
+      && std::find(names.begin(), names.end(), "world/load_scene") != names.end()
       && std::find(names.begin(), names.end(), "world/subscribe") != names.end()
       && std::find(names.begin(), names.end(), "app/quit") != names.end();
   }
@@ -726,6 +728,134 @@ hierro::Status run_remote_input_injection() {
   return hierro::Ok();
 }
 
+hierro::Status run_remote_shared_type_registry() {
+  hierro::App app;
+  app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .enabled = false });
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  auto* remote = app.world().try_resource<hierro::RemoteServer>();
+  auto* types = app.world().try_resource<hierro::TypeRegistry>();
+  test::check(
+    remote != nullptr && types != nullptr && &remote->registry() == types,
+    "RemoteServer uses the World TypeRegistry resource"
+  );
+  if (!remote || !types) {
+    return hierro::Ok();
+  }
+  types->register_component<RemoteMotion>("DirectMotion");
+  const auto spawned = remote->call(
+    "world/spawn",
+    hierro::IpcJson {
+      { "components",
+        hierro::IpcJson {
+          { "DirectMotion", hierro::IpcJson { { "speed", 3.5 } } },
+        } },
+    }
+  );
+  const auto query = remote->call(
+    "world/query",
+    hierro::IpcJson {
+      { "with", hierro::IpcJson { "DirectMotion" } },
+      { "components", hierro::IpcJson { "DirectMotion" } },
+    }
+  );
+  test::check(
+    spawned && query && query->is_array()
+      && query->get<hierro::IpcJson::array_t>().size() == 1
+      && query->get<hierro::IpcJson::array_t>().front()["components"]["DirectMotion"]["speed"]
+           .get<double>()
+        == 3.5,
+    "components registered directly on TypeRegistry are visible through RemoteServer queries"
+  );
+  remote->register_component<RemoteTag>("RemoteTag");
+  test::check(
+    types->find_component("RemoteTag") != nullptr,
+    "RemoteServer::register_component writes through to the shared TypeRegistry"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_remote_scene_io() {
+  const auto path =
+    "/tmp/hierro-remote-scene-" + std::to_string(::getpid()) + ".json";
+  std::error_code error;
+  std::filesystem::remove(path, error);
+  {
+    hierro::App app;
+    app.add_plugin<hierro::RemotePlugin>(hierro::RemoteConfig { .enabled = false });
+    HIERRO_RETURN_IF_ERROR(app.finish());
+    auto* remote = app.world().try_resource<hierro::RemoteServer>();
+    test::check(remote != nullptr, "world/save_scene test has RemoteServer");
+    if (!remote) {
+      return hierro::Ok();
+    }
+    auto& world = app.world();
+    auto& types = world.ensure_resource<hierro::TypeRegistry>();
+    types.register_component<RemoteMotion>("RemoteMotion");
+    types.register_component<RemoteTag>("RemoteTag");
+    const auto root = world.spawn();
+    world.emplace<RemoteMotion>(root, RemoteMotion { 1.5f, true });
+    const auto child = world.spawn();
+    world.emplace<RemoteTag>(child, RemoteTag { 7 });
+    world.set_parent(child, root);
+
+    const auto saved = remote->call("world/save_scene", hierro::IpcJson {});
+    bool saved_shape = saved && saved->is_object()
+      && (*saved)["scene"].is_object()
+      && (*saved)["scene"]["version"].is_number()
+      && (*saved)["scene"]["version"].get<double>() == 1.0
+      && (*saved)["scene"]["entities"].is_array()
+      && (*saved)["scene"]["entities"].get<hierro::IpcJson::array_t>().size() == 2;
+    test::check(saved_shape, "world/save_scene returns an inline scene document");
+    if (!saved_shape) {
+      return hierro::Ok();
+    }
+    const auto loaded = remote->call(
+      "world/load_scene",
+      hierro::IpcJson { { "scene", (*saved)["scene"] } }
+    );
+    bool loaded_shape = loaded && (*loaded)["ok"].get<bool>()
+      && (*loaded)["entities"].is_array()
+      && (*loaded)["entities"].get<hierro::IpcJson::array_t>().size() == 2;
+    test::check(loaded_shape, "world/load_scene instantiates inline scene entities");
+    if (loaded_shape) {
+      const auto& ids = (*loaded)["entities"].get<hierro::IpcJson::array_t>();
+      const auto loaded_root =
+        static_cast<entt::entity>(static_cast<uint32_t>(ids[0].get<double>()));
+      const auto loaded_child =
+        static_cast<entt::entity>(static_cast<uint32_t>(ids[1].get<double>()));
+      test::check(
+        world.valid(loaded_root) && world.valid(loaded_child)
+          && std::abs(world.get<RemoteMotion>(loaded_root).speed - 1.5f) < 0.001f
+          && world.get<RemoteTag>(loaded_child).level == 7
+          && world.registry().try_get<hierro::Parent>(loaded_child) != nullptr
+          && world.registry().get<hierro::Parent>(loaded_child).entity == loaded_root,
+        "world/load_scene restores components and parent hierarchy"
+      );
+    }
+
+    const auto saved_file = remote->call(
+      "world/save_scene",
+      hierro::IpcJson { { "path", path } }
+    );
+    test::check(
+      saved_file && (*saved_file)["ok"].get<bool>() && std::filesystem::exists(path),
+      "world/save_scene writes a scene file when path is provided"
+    );
+    const auto loaded_file = remote->call(
+      "world/load_scene",
+      hierro::IpcJson { { "path", path } }
+    );
+    test::check(
+      loaded_file && (*loaded_file)["ok"].get<bool>()
+        && (*loaded_file)["entities"].is_array()
+        && (*loaded_file)["entities"].get<hierro::IpcJson::array_t>().size() == 4,
+      "world/load_scene loads scene entities from a file"
+    );
+  }
+  std::filesystem::remove(path, error);
+  return hierro::Ok();
+}
+
 hierro::Status run_remote_time_state() {
   hierro::App app;
   app.add_plugin<hierro::TimePlugin>();
@@ -1076,6 +1206,8 @@ int suite_remote() {
   HIERRO_EXIT_IF_ERROR(run_remote_registry_memory());
   HIERRO_EXIT_IF_ERROR(run_remote_core_methods_memory());
   HIERRO_EXIT_IF_ERROR(run_remote_input_injection());
+  HIERRO_EXIT_IF_ERROR(run_remote_shared_type_registry());
+  HIERRO_EXIT_IF_ERROR(run_remote_scene_io());
   HIERRO_EXIT_IF_ERROR(run_remote_time_state());
   HIERRO_EXIT_IF_ERROR(run_remote_time_step_async());
   HIERRO_EXIT_IF_ERROR(run_remote_plugin_end_to_end());

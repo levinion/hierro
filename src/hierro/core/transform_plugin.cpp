@@ -1,6 +1,7 @@
 #include "hierro/core/transform_plugin.hpp"
 #include "hierro/core/app.hpp"
 #include "hierro/core/transform.hpp"
+#include "hierro/core/type_registry.hpp"
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -253,6 +254,9 @@ std::string_view TransformPlugin::name() const {
 }
 
 hierro::Status TransformPlugin::build(App& app) {
+  auto& types = app.world().ensure_resource<TypeRegistry>();
+  types.register_component<Transform>("Transform");
+  types.register_component<Visibility>("Visibility");
   app.world().register_required<Transform, GlobalTransform>();
   app.world().register_required<Visibility, InheritedVisibility>();
   app.world().enable_change_tracking<Transform>();

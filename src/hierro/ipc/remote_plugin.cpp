@@ -3,12 +3,14 @@
 #include "hierro/core/app.hpp"
 #include "hierro/core/events.hpp"
 #include "hierro/core/log.hpp"
+#include "hierro/core/scene_io.hpp"
 #include "hierro/core/time.hpp"
 #include "hierro/ipc/input_remote.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -56,11 +58,11 @@ StatusOr<uint32_t> required_entity_id(const IpcJson& params) {
 
 struct ComponentRef {
   std::string name;
-  const RemoteRegistry::ComponentOps* ops = nullptr;
+  const TypeRegistry::ComponentOps* ops = nullptr;
 };
 
 StatusOr<std::vector<ComponentRef>> resolve_components(
-  const RemoteRegistry& registry,
+  const TypeRegistry& registry,
   const std::vector<std::string>& names
 ) {
   std::vector<ComponentRef> refs;
@@ -273,6 +275,82 @@ StatusOr<IpcJson> world_despawn(World& world, const IpcJson& params) {
   return result;
 }
 
+StatusOr<std::vector<entt::entity>>
+parse_entity_id_list(const IpcJson& params, std::string_view key) {
+  const auto* value = ipc_json::member(params, key);
+  if (!value || value->is_null()) {
+    return std::vector<entt::entity> {};
+  }
+  const auto* array = value->get_if<IpcJson::array_t>();
+  if (!array) {
+    return InvalidArgument("'" + std::string(key) + "' must be an array of entity ids");
+  }
+  std::vector<entt::entity> result;
+  result.reserve(array->size());
+  for (const auto& item : *array) {
+    const auto id = ipc_json::uint32(item);
+    if (!id) {
+      return InvalidArgument("'" + std::string(key) + "' must contain only entity ids");
+    }
+    result.push_back(static_cast<entt::entity>(*id));
+  }
+  return result;
+}
+
+StatusOr<IpcJson> world_save_scene(World& world, const IpcJson& params) {
+  HIERRO_ASSIGN_OR_RETURN(const auto path_value, ipc_json::optional_string(params, "path"));
+  HIERRO_ASSIGN_OR_RETURN(const auto roots, parse_entity_id_list(params, "roots"));
+  const std::span<const entt::entity> root_span(roots);
+  if (path_value) {
+    if (path_value->empty()) {
+      return InvalidArgument("world/save_scene 'path' must not be empty");
+    }
+    HIERRO_RETURN_IF_ERROR(save_scene_file(world, *path_value, root_span));
+    IpcJson result;
+    result["ok"] = true;
+    result["path"] = *path_value;
+    return result;
+  }
+  HIERRO_ASSIGN_OR_RETURN(auto scene, serialize_scene(world, root_span));
+  IpcJson result;
+  result["scene"] = std::move(scene);
+  return result;
+}
+
+StatusOr<IpcJson> world_load_scene(World& world, const IpcJson& params) {
+  entt::entity attach_parent = entt::null;
+  if (const auto* parent_value = ipc_json::member(params, "parent");
+      parent_value && !parent_value->is_null()) {
+    const auto parent_id = ipc_json::uint32(*parent_value);
+    if (!parent_id) {
+      return InvalidArgument("'parent' must be an entity id");
+    }
+    attach_parent = static_cast<entt::entity>(*parent_id);
+  }
+  HIERRO_ASSIGN_OR_RETURN(const auto path_value, ipc_json::optional_string(params, "path"));
+  const auto* scene_value = ipc_json::member(params, "scene");
+  std::vector<entt::entity> created;
+  if (path_value) {
+    if (path_value->empty()) {
+      return InvalidArgument("world/load_scene 'path' must not be empty");
+    }
+    HIERRO_ASSIGN_OR_RETURN(created, load_scene_file(world, *path_value, attach_parent));
+  } else if (scene_value) {
+    HIERRO_ASSIGN_OR_RETURN(created, instantiate_scene(world, *scene_value, attach_parent));
+  } else {
+    return InvalidArgument("world/load_scene requires 'path' or 'scene'");
+  }
+  IpcJson::array_t entities;
+  entities.reserve(created.size());
+  for (const auto entity : created) {
+    entities.emplace_back(static_cast<uint32_t>(entt::to_integral(entity)));
+  }
+  IpcJson result;
+  result["ok"] = true;
+  result["entities"] = IpcJson(std::move(entities));
+  return result;
+}
+
 StatusOr<IpcJson>
 world_resource_get(RemoteServer& server, const World& world, const IpcJson& params) {
   HIERRO_ASSIGN_OR_RETURN(const auto resource, ipc_json::required_string(params, "resource"));
@@ -449,6 +527,18 @@ void register_core_methods(RemoteServer& server) {
     }
   );
   server.register_method(
+    "world/save_scene",
+    [](World& world, const IpcJson& params) {
+      return world_save_scene(world, params);
+    }
+  );
+  server.register_method(
+    "world/load_scene",
+    [](World& world, const IpcJson& params) {
+      return world_load_scene(world, params);
+    }
+  );
+  server.register_method(
     "world/resource/get",
     [&server](World& world, const IpcJson& params) {
       return world_resource_get(server, world, params);
@@ -491,6 +581,7 @@ std::string_view RemotePlugin::name() const {
 }
 
 hierro::Status RemotePlugin::build(App& app) {
+  app.world().ensure_resource<TypeRegistry>();
   auto& server = app.world().ensure_resource<RemoteServer>(&app.world());
   server.bind_world(app.world());
   register_core_methods(server);

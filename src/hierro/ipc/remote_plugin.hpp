@@ -2,9 +2,9 @@
 
 #include "hierro/core/plugin.hpp"
 #include "hierro/core/status.hpp"
+#include "hierro/core/type_registry.hpp"
 #include "hierro/core/world.hpp"
 #include "hierro/ipc/json_helpers.hpp"
-#include "hierro/ipc/remote_registry.hpp"
 #include "hierro/ipc/server.hpp"
 #include <functional>
 #include <map>
@@ -42,12 +42,17 @@ public:
     return this->ipc_;
   }
 
-  RemoteRegistry& registry() {
-    return this->registry_;
+  TypeRegistry& registry() {
+    return this->world_->ensure_resource<TypeRegistry>();
   }
 
-  const RemoteRegistry& registry() const {
-    return this->registry_;
+  const TypeRegistry& registry() const {
+    static const TypeRegistry empty;
+    if (!this->world_) {
+      return empty;
+    }
+    const auto* types = this->world_->try_resource<TypeRegistry>();
+    return types ? *types : empty;
   }
 
   void register_method(std::string name, MethodHandler handler) {
@@ -76,12 +81,12 @@ public:
 
   template<typename T>
   void register_component(std::string name) {
-    this->registry_.register_component<T>(std::move(name));
+    this->registry().register_component<T>(std::move(name));
   }
 
   template<typename T>
   void register_resource(std::string name) {
-    this->registry_.register_resource<T>(std::move(name));
+    this->registry().register_resource<T>(std::move(name));
   }
 
   void publish_event(std::string_view event, const IpcJson& data) {
@@ -113,7 +118,6 @@ private:
   }
 
   IpcServer ipc_;
-  RemoteRegistry registry_;
   std::map<std::string, MethodHandler, std::less<>> methods_;
   World* world_ = nullptr;
 };

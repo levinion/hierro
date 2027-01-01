@@ -1,10 +1,10 @@
 #pragma once
 
 #include "hierro/core/status.hpp"
+#include "hierro/core/type_registry.hpp"
 #include "hierro/core/unique_fd.hpp"
 #include <cstdint>
 #include <functional>
-#include <glaze/json/generic_fwd.hpp>
 #include <memory>
 #include <set>
 #include <string>
@@ -14,7 +14,7 @@
 
 namespace hierro {
 
-using IpcJson = glz::generic;
+using IpcJson = JsonValue;
 
 class IpcServer;
 
