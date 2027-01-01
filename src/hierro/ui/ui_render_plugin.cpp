@@ -88,6 +88,26 @@ namespace {
     return image != ImageId{} && image != ImageId::swapchain() && image != target
       && graph.image_samples(image) == SampleCount::e1;
   }
+
+  void sync_ui_viewport(World& world) {
+    auto* render = world.try_resource<RenderDevice>();
+    if (!render) {
+      return;
+    }
+    float content_scale = 1.f;
+    if (
+      auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>();
+      surface && *surface
+    ) {
+      const float scale = (*surface)->content_scale();
+      if (scale > 0.f) {
+        content_scale = scale;
+      }
+    }
+    auto& viewport = world.ensure_resource<UiViewport>();
+    viewport.physical_extent = render->get_renderer().get_extent();
+    viewport.content_scale = content_scale;
+  }
 } // namespace
 
 struct UiRenderPlugin::State {
@@ -118,33 +138,25 @@ std::vector<PluginId> UiRenderPlugin::requires_plugins() const {
   return { plugin_id<RenderPlugin>() };
 }
 
+std::vector<PluginId> UiRenderPlugin::after_plugins() const {
+  return { plugin_id<UiTreePlugin>() };
+}
+
 hierro::Status UiRenderPlugin::build(App& app) {
   World& world = app.world();
-  world.ensure_resource<UiDrawQueue>();
+  if (!app.has_plugin<UiTreePlugin>()) {
+    detail::install_ui_tree_systems(app);
+  }
   world.ensure_resource<Assets<FontAtlas>>();
   if (auto* server = world.try_resource<AssetServer>(); server) {
     this->register_font_loader(*server);
   }
-  world.ensure_resource<UiInputCapture>();
-  world.ensure_resource<UiHitTestQueue>();
-  world.ensure_resource<UiFocusState>();
 
+  sync_ui_viewport(world);
   app.add_system(Stage::Startup, [this](World& target) -> hierro::Status {
     return this->load_default_font(target);
   });
-  app.add_system(Stage::First, [](World& target) {
-    target.resource<UiDrawQueue>().clear();
-    target.resource<UiHitTestQueue>().clear();
-    if (auto* capture = target.try_resource<UiInputCapture>(); capture) {
-      capture->want_mouse = false;
-      const auto* focus = target.try_resource<UiFocusState>();
-      capture->want_keyboard = focus && focus->focused != entt::null;
-    }
-  });
-  app.add_system(Stage::PostUpdate, [](World& target) { update_ui_tree(target); });
-  app.add_system(Stage::PostUpdate, [this](World& target) {
-    this->update_hit_test_capture(target);
-  });
+  app.add_system(Stage::First, [](World& target) { sync_ui_viewport(target); });
   app.add_system(Stage::PostUpdate, [this](World& target) {
     this->sync_blur_pass_state(target);
   });
@@ -252,23 +264,6 @@ hierro::Status UiRenderPlugin::load_default_font(World& world) {
   return hierro::Ok();
 }
 
-void UiRenderPlugin::update_hit_test_capture(World& world) {
-  auto* input = world.try_resource<Input>();
-  auto* hits = world.try_resource<UiHitTestQueue>();
-  auto* capture = world.try_resource<UiInputCapture>();
-  float content_scale = 1.f;
-  if (
-    auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>(); surface && *surface
-  ) {
-    content_scale = std::max((*surface)->content_scale(), 0.0001f);
-  }
-  if (
-    input && hits && capture
-    && hits->hit_test(input->mouse_position() * content_scale).has_value()
-  ) {
-    capture->want_mouse = true;
-  }
-}
 
 void UiRenderPlugin::sync_blur_pass_state(World& world) {
   if (!this->state_) {

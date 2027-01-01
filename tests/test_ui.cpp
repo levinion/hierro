@@ -5,6 +5,7 @@
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_components.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
+#include "hierro/ui/ui_element.hpp"
 #include "hierro/ui/ui_hit_test.hpp"
 #include "hierro/ui/ui_layout.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
@@ -14,6 +15,8 @@
 #include <filesystem>
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <span>
+#include <string>
 #include <string_view>
 #include <memory>
 #include <utility>
@@ -1273,6 +1276,165 @@ hierro::Status run_pointer_event_bubbling() {
   return hierro::Ok();
 }
 
+hierro::Status run_ui_tree_plugin_cpu_only() {
+  hierro::App app;
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::UiTreePlugin>();
+  app.insert_resource<hierro::UiViewport>(
+    hierro::UiViewport {
+      .physical_extent = { 400, 200 },
+      .content_scale = 2.f,
+    }
+  );
+  const auto node = app.world().spawn(
+    hierro::UiNode::anchored(hierro::UiAnchor::TopLeft, { 10.f, 20.f }).size(40.f, 20.f),
+    hierro::UiStyle::solid(0xff0000ffu, 6.f),
+    hierro::UiInteraction {}
+  );
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  auto& world = app.world();
+  world.resource<hierro::Input>().apply(hierro::MouseMotionEvent { .x = 30.f, .y = 30.f });
+  test::check(
+    !world.has_resource<hierro::RenderDevice>()
+      && !world.has_resource<std::shared_ptr<hierro::SurfaceProvider>>(),
+    "UiTreePlugin runs without RenderDevice or SurfaceProvider"
+  );
+  test::check(
+    world.has_resource<hierro::UiViewport>() && world.has_resource<hierro::UiDrawQueue>()
+      && world.has_resource<hierro::UiHitTestQueue>()
+      && world.has_resource<hierro::UiInputCapture>()
+      && world.has_resource<hierro::UiFocusState>(),
+    "UiTreePlugin registers the CPU UI tree resources"
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  const auto& rect = world.registry().get<hierro::UiComputedRect>(node).physical;
+  test::check(
+    rect.x == 20 && rect.y == 40 && rect.width == 80 && rect.height == 40,
+    "UiViewport physical extent and content scale drive pure CPU layout"
+  );
+  test::check(
+    !world.resource<hierro::UiDrawQueue>().batches.empty()
+      && !world.resource<hierro::UiDrawQueue>().batches.front().list.commands.empty(),
+    "UiTreePlugin emits layout draw commands into UiDrawQueue without a renderer"
+  );
+  test::check(
+    world.resource<hierro::UiInputCapture>().want_mouse
+      && world.registry().get<hierro::UiInteraction>(node).hovered,
+    "UiViewport content scale drives pointer hit testing and capture in UiTreePlugin"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_ui_text_bind() {
+  hierro::World world;
+  HIERRO_RETURN_IF_ERROR(setup_ui_world(world, { 320, 180 }));
+  world.insert_resource<std::string>("A");
+  const auto node = world.spawn(hierro::UiNode {});
+  world.emplace<hierro::UiTextBind>(
+    node,
+    hierro::UiTextBind { [](const hierro::World& current) {
+      const auto* label = current.try_resource<std::string>();
+      return hierro::format("{}", label ? *label : std::string {});
+    } }
+  );
+  test::check(
+    !world.registry().all_of<hierro::UiText>(node),
+    "UiTextBind nodes do not require a pre-existing UiText component"
+  );
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto* text = world.registry().try_get<hierro::UiText>(node);
+  const auto first_rect = world.registry().get<hierro::UiComputedRect>(node).physical;
+  test::check(
+    text && text->text == "A",
+    "UiTextBind creates UiText and evaluates on the first layout pass"
+  );
+  world.resource<std::string>() = "WWW";
+  clear_ui_frame(world);
+  hierro::update_ui_tree(world);
+  const auto* updated = world.registry().try_get<hierro::UiText>(node);
+  const auto second_rect = world.registry().get<hierro::UiComputedRect>(node).physical;
+  test::check(
+    updated && updated->text == "WWW" && second_rect.width > first_rect.width,
+    "UiTextBind updates UiText before layout measurement on resource changes"
+  );
+  return hierro::Ok();
+}
+
+hierro::Status run_ui_element_fluent_api() {
+  hierro::App app;
+  app.add_plugin<hierro::InputPlugin>();
+  app.add_plugin<hierro::UiTreePlugin>();
+  app.insert_resource<hierro::UiViewport>(
+    hierro::UiViewport { .physical_extent = { 400, 300 }, .content_scale = 1.f }
+  );
+  int clicks = 0;
+  int simple_clicks = 0;
+  entt::entity root_entity = entt::null;
+  entt::entity button_entity = entt::null;
+  app.add_system(hierro::Stage::Startup, [&](hierro::World& world) {
+    auto root = hierro::ui::column(world, 8.f);
+    root_entity = root.entity();
+    root.with_children([&](hierro::ui::UiChildren& children) {
+      children.text("Title");
+      auto button = children.button("Click me");
+      button.on_click(
+        [&](hierro::World&, const hierro::PointerClick&) { ++clicks; }
+      );
+      button.on_click([&] { ++simple_clicks; });
+      button_entity = button.entity();
+    });
+  });
+  HIERRO_RETURN_IF_ERROR(app.finish());
+  HIERRO_RETURN_IF_ERROR(app.update());
+  auto& world = app.world();
+  const auto* children = world.registry().try_get<hierro::Children>(root_entity);
+  const auto* parent = world.registry().try_get<hierro::Parent>(button_entity);
+  const auto* button_style = world.registry().try_get<hierro::UiStyle>(button_entity);
+  const auto* button_text = world.registry().try_get<hierro::UiText>(button_entity);
+  const auto* interaction = world.registry().try_get<hierro::UiInteraction>(button_entity);
+  test::check(
+    children && children->entities.size() == 2 && parent && parent->entity == root_entity
+      && button_style && button_style->fill != 0u && button_text && button_text->text == "Click me"
+      && interaction && interaction->block_pointer,
+    "ui::column with_children and ui::button build a real ECS hierarchy"
+  );
+  const auto rect = world.registry().get<hierro::UiComputedRect>(button_entity).physical;
+  const glm::vec2 center(
+    float(rect.x) + float(rect.width) * 0.5f,
+    float(rect.y) + float(rect.height) * 0.5f
+  );
+  world.resource<hierro::Events<hierro::MouseMotionEvent>>().send(
+    hierro::MouseMotionEvent { .x = center.x, .y = center.y }
+  );
+  world.resource<hierro::Events<hierro::MouseButtonEvent>>().send(
+    hierro::MouseButtonEvent {
+      .button = hierro::MouseButton::Left,
+      .state = hierro::ButtonState::Pressed,
+    }
+  );
+  HIERRO_RETURN_IF_ERROR(app.update());
+  test::check(
+    clicks > 0 && simple_clicks > 0
+      && world.registry().get<hierro::UiInteraction>(button_entity).hovered,
+    "ui::button on_click receives bubbled PointerClick through the UI tree"
+  );
+  auto transient_element = hierro::ui::box(world).transient();
+  test::check(
+    world.registry().all_of<hierro::Transient>(transient_element.entity())
+      && transient_element.mut().has<hierro::UiNode>(),
+    "UiElement exposes its underlying ECS entity and Transient tag"
+  );
+  int empty_clicks = 0;
+  hierro::ui::UiElement empty;
+  empty.bg(0x112233ffu).text("ignored").interactive().on_click([&] { ++empty_clicks; });
+  test::check(
+    !empty.valid() && empty.entity() == entt::null && empty_clicks == 0,
+    "default-constructed UiElement chained calls are safe no-ops"
+  );
+  return hierro::Ok();
+}
+
 } // namespace
 
 int suite_ui() {
@@ -1291,5 +1453,8 @@ int suite_ui() {
   HIERRO_EXIT_IF_ERROR(run_ui_scroll_container());
   HIERRO_EXIT_IF_ERROR(run_ui_text_input());
   HIERRO_EXIT_IF_ERROR(run_pointer_event_bubbling());
+  HIERRO_EXIT_IF_ERROR(run_ui_tree_plugin_cpu_only());
+  HIERRO_EXIT_IF_ERROR(run_ui_text_bind());
+  HIERRO_EXIT_IF_ERROR(run_ui_element_fluent_api());
   return 0;
 }

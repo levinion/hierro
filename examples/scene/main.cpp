@@ -1,15 +1,10 @@
-#include <cstdio>
 #include <utility>
 #include <hierro/default_plugins.hpp>
 #include <hierro/hierro.hpp>
 #include <hierro/scene.hpp>
-#include <hierro/ui/ui_components.hpp>
+#include <hierro/ui/ui_element.hpp>
 
 namespace {
-struct Hud {
-  entt::entity fps = entt::null;
-};
-
 void setup_scene(hierro::World& world) {
   auto& assets = world.resource<hierro::AssetServer>();
   const auto env =
@@ -39,17 +34,16 @@ void setup_scene(hierro::World& world) {
   );
   hierro::apply_render_quality(world, hierro::RenderQuality::High);
 
-  auto& hud = world.ensure_resource<Hud>();
-  hud.fps = world.spawn(
-    hierro::UiNode::anchored(hierro::UiAnchor::TopRight, { 20.f, 18.f })
-      .row()
-      .center()
-      .pad(hierro::UiEdges::symmetric(14.f, 10.f)),
-    hierro::UiStyle::glass_pill(16.f),
-    hierro::UiText { "FPS ---" },
-    hierro::UiInteraction {},
-    hierro::Transient {}
-  );
+  hierro::ui::pill(world)
+    .anchor(hierro::UiAnchor::TopLeft, { 16.f, 16.f })
+    .bind_text([](const hierro::World& current) -> std::string {
+      const auto* stats = current.try_resource<hierro::FrameStats>();
+      if (!stats || !stats->has_sample) {
+        return "FPS ---";
+      }
+      return hierro::format("FPS {:3.0f}", stats->fps_avg);
+    })
+    .transient();
 }
 
 void quit_on_escape(hierro::World& world) {
@@ -63,22 +57,6 @@ void quit_on_escape(hierro::World& world) {
   }
 }
 
-void update_hud(hierro::World& world) {
-  auto* hud = world.try_resource<Hud>();
-  if (!hud)
-    return;
-  auto* text = world.registry().try_get<hierro::UiText>(hud->fps);
-  if (!text)
-    return;
-  const auto* stats = world.try_resource<hierro::FrameStats>();
-  if (!stats || !stats->has_sample) {
-    text->text = "FPS ---";
-    return;
-  }
-  char label[32];
-  std::snprintf(label, sizeof(label), "FPS %3.0f", stats->fps_avg);
-  text->text = label;
-}
 } // namespace
 
 int main() {
@@ -94,7 +72,6 @@ int main() {
   app.add_plugins(std::move(plugins))
     .add_plugin<hierro::FreeCameraPlugin>()
     .add_system(hierro::Stage::Startup, setup_scene)
-    .add_system(hierro::Stage::Update, update_hud)
     .add_system(hierro::Stage::Update, quit_on_escape);
   HIERRO_EXIT_IF_ERROR(app.run());
 }

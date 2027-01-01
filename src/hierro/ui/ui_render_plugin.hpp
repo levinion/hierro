@@ -36,12 +36,12 @@ public:
 
   std::string_view name() const override;
   std::vector<PluginId> requires_plugins() const override;
+  std::vector<PluginId> after_plugins() const override;
   hierro::Status build(App& app) override;
 
 private:
   void register_font_loader(AssetServer& server);
   hierro::Status load_default_font(World& world);
-  void update_hit_test_capture(World& world);
   void sync_blur_pass_state(World& world);
   hierro::Status setup_render_passes(World& world);
   hierro::Status add_blur_pass(

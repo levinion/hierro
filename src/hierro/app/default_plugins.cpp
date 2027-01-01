@@ -11,6 +11,7 @@
 #include "hierro/render/shader_hot_reload_plugin.hpp"
 #include "hierro/scene/pbr_plugin.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
+#include "hierro/ui/ui_tree.hpp"
 #include "hierro/window/window_plugin.hpp"
 #ifdef HIERRO_DEBUG_UI
   #include "hierro/debug/debug_plugins.hpp"
@@ -201,6 +202,7 @@ PluginGroupBuilder DefaultPlugins::build() const {
     .add<RenderPlugin>(render_config)
     .add<ShaderHotReloadPlugin>()
     .add<PbrPlugin>()
+    .add<UiTreePlugin>()
     .add<UiRenderPlugin>();
 #ifdef HIERRO_HAS_IPC
   RemoteConfig remote_config = this->remote_config_;

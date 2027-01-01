@@ -4,6 +4,7 @@
 #include "hierro/core/asset_server.hpp"
 #include "hierro/core/assets.hpp"
 #include "hierro/core/events.hpp"
+#include "hierro/core/format.hpp"
 #include "hierro/core/input.hpp"
 #include "hierro/core/input_map.hpp"
 #include "hierro/core/plugin.hpp"

@@ -1,4 +1,5 @@
 #include "hierro/ui/ui_tree.hpp"
+#include "hierro/core/app.hpp"
 #include "hierro/core/assets.hpp"
 #include "hierro/core/hierarchy.hpp"
 #include "hierro/core/input.hpp"
@@ -883,6 +884,11 @@ namespace {
   }
 
   float surface_content_scale(World& world) {
+    if (auto* viewport = world.try_resource<UiViewport>(); viewport) {
+      if (viewport->content_scale > 0.f) {
+        return viewport->content_scale;
+      }
+    }
     auto* surface = world.try_resource<std::shared_ptr<SurfaceProvider>>();
     if (!surface || !*surface) {
       return 1.f;
@@ -892,6 +898,11 @@ namespace {
   }
 
   Extent2D viewport_extent(World& world) {
+    if (auto* viewport = world.try_resource<UiViewport>(); viewport) {
+      if (viewport->physical_extent.width > 0 && viewport->physical_extent.height > 0) {
+        return viewport->physical_extent;
+      }
+    }
     if (auto* render = world.try_resource<RenderDevice>(); render) {
       const auto extent = render->get_renderer().get_extent();
       if (extent.width > 0 && extent.height > 0) {
@@ -899,6 +910,44 @@ namespace {
       }
     }
     return Extent2D { 800, 600 };
+  }
+
+  void evaluate_text_bindings(World& world, entt::registry& registry) {
+    std::vector<std::pair<entt::entity, std::string>> updates;
+    for (auto [entity, binding] : registry.view<UiTextBind>().each()) {
+      std::string value;
+      if (binding.eval) {
+        value = binding.eval(static_cast<const World&>(world));
+      }
+      updates.emplace_back(entity, std::move(value));
+    }
+    for (auto& [entity, value] : updates) {
+      if (!registry.valid(entity)) {
+        continue;
+      }
+      if (auto* text = registry.try_get<UiText>(entity); text) {
+        if (text->text != value) {
+          text->text = std::move(value);
+        }
+      } else {
+        UiText created;
+        created.text = std::move(value);
+        registry.emplace<UiText>(entity, std::move(created));
+      }
+    }
+  }
+
+  void update_hit_test_capture(World& world) {
+    auto* input = world.try_resource<Input>();
+    auto* hits = world.try_resource<UiHitTestQueue>();
+    auto* capture = world.try_resource<UiInputCapture>();
+    if (!input || !hits || !capture) {
+      return;
+    }
+    const float content_scale = surface_content_scale(world);
+    if (hits->hit_test(input->mouse_position() * content_scale).has_value()) {
+      capture->want_mouse = true;
+    }
   }
 
   void ensure_font_text(World& world, FontAtlas& font, std::string_view text) {
@@ -1183,6 +1232,7 @@ namespace {
 
 void update_ui_tree(World& world) {
   auto& registry = world.registry();
+  evaluate_text_bindings(world, registry);
   if (registry.view<UiNode>().empty()) {
     PendingUiPointerEvents events;
     std::vector<PreviousInteraction> previous;
@@ -1259,6 +1309,45 @@ void update_ui_tree(World& world) {
   PendingUiPointerEvents events;
   update_interactions(world, registry, hits, content_scale, events);
   dispatch_ui_pointer_events(world, events);
+}
+
+
+namespace detail {
+  void install_ui_tree_systems(App& app) {
+    World& world = app.world();
+    world.ensure_resource<UiViewport>();
+    world.ensure_resource<UiDrawQueue>();
+    world.ensure_resource<UiHitTestQueue>();
+    world.ensure_resource<UiInputCapture>();
+    world.ensure_resource<UiFocusState>();
+
+    app.add_system(Stage::First, [](World& target) {
+      target.resource<UiDrawQueue>().clear();
+      target.resource<UiHitTestQueue>().clear();
+      if (auto* capture = target.try_resource<UiInputCapture>(); capture) {
+        capture->want_mouse = false;
+        const auto* focus = target.try_resource<UiFocusState>();
+        capture->want_keyboard = focus && focus->focused != entt::null;
+      }
+    });
+    app.add_system(Stage::PostUpdate, [](World& target) {
+      update_ui_tree(target);
+      update_hit_test_capture(target);
+    });
+  }
+} // namespace detail
+
+std::string_view UiTreePlugin::name() const {
+  return "ui_tree";
+}
+
+std::vector<PluginId> UiTreePlugin::requires_plugins() const {
+  return { plugin_id<InputPlugin>() };
+}
+
+hierro::Status UiTreePlugin::build(App& app) {
+  detail::install_ui_tree_systems(app);
+  return hierro::Ok();
 }
 
 } // namespace hierro

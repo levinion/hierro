@@ -1,6 +1,8 @@
 #pragma once
 
+#include "hierro/core/format.hpp"
 #include "hierro/core/handle.hpp"
+#include "hierro/core/types.hpp"
 #include "hierro/render/texture.hpp"
 #include "hierro/render/texture_asset.hpp"
 #include "hierro/ui/font.hpp"
@@ -9,11 +11,15 @@
 #include <cstddef>
 #include <entt/entity/entity.hpp>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <glm/glm.hpp>
 
 namespace hierro {
+
+class World;
 
 enum class UiAnchor : uint8_t {
   TopLeft = 0,
@@ -117,6 +123,22 @@ struct UiStyle {
   std::optional<UiShadowStyle> shadow;
   std::optional<UiBlurStyle> backdrop_blur;
 
+  UiStyle& with_fill(uint32_t rgba) {
+    this->fill = rgba;
+    return *this;
+  }
+
+  UiStyle& with_radius(float radius) {
+    this->corner_radii = glm::vec4(radius);
+    return *this;
+  }
+
+  UiStyle& with_border(float width, uint32_t rgba) {
+    this->border_width = width;
+    this->border_color = rgba;
+    return *this;
+  }
+
   static UiStyle glass_pill(float radius = 16.f) {
     UiStyle style;
     style.fill = 0x0f141cc8u;
@@ -152,6 +174,36 @@ struct UiText {
   float scale = 1.f;
   FontAtlas* font = nullptr; // nullptr = UiDefaultFont; may rasterize missing glyphs.
   Handle<FontAtlas> font_handle {}; // Takes priority once the asset is loaded.
+
+  UiText& set(std::string_view value) {
+    this->text.assign(value);
+    return *this;
+  }
+
+  template<typename... Args>
+  UiText& set_fmt(std::string_view fmt, const Args&... args) {
+    this->text = hierro::format(fmt, args...);
+    return *this;
+  }
+
+  UiText& with_color(uint32_t rgba) {
+    this->color = rgba;
+    return *this;
+  }
+
+  UiText& with_scale(float value) {
+    this->scale = value;
+    return *this;
+  }
+};
+
+struct UiTextBind {
+  std::function<std::string(const World&)> eval;
+};
+
+struct UiViewport {
+  Extent2D physical_extent {};
+  float content_scale = 1.f;
 };
 
 struct UiImage {
@@ -198,8 +250,6 @@ struct UiTextInput {
 struct UiDefaultFont {
   FontAtlas font;
 };
-
-class World;
 
 // Updates layout, draws and interaction state for every UiNode hierarchy.
 void update_ui_tree(World& world);

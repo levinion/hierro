@@ -2734,6 +2734,41 @@ hierro::Status run_debug_panels() {
   return hierro::Ok();
 }
 
+hierro::Status run_format() {
+  test::check(
+    hierro::format("{:3.0f}", 7.6f) == "  8"
+      && hierro::format("{:.2f}", 3.14159) == "3.14"
+      && hierro::format("{:6.2f}", 3.14159) == "  3.14"
+      && hierro::format("{:.1f}", 3.14159) == "3.1"
+      && hierro::format("{:.3e}", 1000.0) == "1.000e+03",
+    "format supports floating width, alignment zero-padding and precision"
+  );
+  test::check(
+    hierro::format("{:04d}", 7) == "0007" && hierro::format("{:x}", 255) == "ff"
+      && hierro::format("{:08X}", 0xAB) == "000000AB"
+      && hierro::format("{:6d}", 42) == "    42",
+    "format supports integer zero-padding, width and hexadecimal radix"
+  );
+  test::check(
+    hierro::format("{:>6}", "hi") == "    hi"
+      && hierro::format("{:<6}", std::string_view("hi")) == "hi    "
+      && hierro::format("{:>5}", true) == " true"
+      && hierro::format("{:<5}", false) == "false",
+    "format supports string, string_view and bool minimum widths"
+  );
+  test::check(
+    hierro::format("{{x}} {} {:.1f}", 3, 2.34) == "{x} 3 2.3"
+      && hierro::format("{:bogus}", 42) == "42"
+      && hierro::format("{:.}", 1.5) == "1.5"
+      && hierro::format("{}", 1, 2) == "1",
+    "format preserves brace escapes and degrades invalid specs without throwing"
+  );
+  std::string output = "pre:";
+  hierro::format_to(output, "{:04d}", 5);
+  test::check(output == "pre:0005", "format_to appends formatted values to an output string");
+  return hierro::Ok();
+}
+
 hierro::Status run_logging() {
   using hierro::LogLevel;
 #ifdef _WIN32
@@ -2958,6 +2993,7 @@ int suite_app_core() {
   HIERRO_EXIT_IF_ERROR(run_plugin_dependency_topology());
   HIERRO_EXIT_IF_ERROR(run_plugin_groups());
   HIERRO_EXIT_IF_ERROR(run_debug_panels());
+  HIERRO_EXIT_IF_ERROR(run_format());
   HIERRO_EXIT_IF_ERROR(run_logging());
   HIERRO_EXIT_IF_ERROR(run_time_and_exit());
   return 0;
