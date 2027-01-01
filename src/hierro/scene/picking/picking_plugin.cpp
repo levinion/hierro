@@ -314,24 +314,12 @@ namespace {
     auto* camera = world.try_resource<FrameCamera>();
     const auto* capture = world.try_resource<UiInputCapture>();
     if (!state->enabled || (capture && capture->want_mouse) || !camera || !camera->valid) {
-      apply_picking_frame(
-        world,
-        std::nullopt,
-        screen_position,
-        left_just_pressed,
-        left_just_released
-      );
+      apply_picking_frame(world, std::nullopt, screen_position, false, left_just_released);
       return;
     }
     auto* render = world.try_resource<RenderDevice>();
     if (!render) {
-      apply_picking_frame(
-        world,
-        std::nullopt,
-        screen_position,
-        left_just_pressed,
-        left_just_released
-      );
+      apply_picking_frame(world, std::nullopt, screen_position, false, left_just_released);
       return;
     }
     const auto display_extent = render->get_renderer().get_extent();
@@ -340,13 +328,7 @@ namespace {
       display_extent.width == 0 || display_extent.height == 0 || target_extent.width == 0
       || target_extent.height == 0
     ) {
-      apply_picking_frame(
-        world,
-        std::nullopt,
-        screen_position,
-        left_just_pressed,
-        left_just_released
-      );
+      apply_picking_frame(world, std::nullopt, screen_position, false, left_just_released);
       return;
     }
     float content_scale = 1.f;
@@ -428,27 +410,29 @@ void apply_picking_frame(
     }
   }
   if (left_just_released) {
-    if (state.pressed) {
-      if (world.valid(state.pressed->entity)) {
+    const auto pressed = state.pressed;
+    state.pressed.reset();
+    if (pressed && world.valid(pressed->entity)) {
+      world.trigger_bubbling(
+        pressed->entity,
+        PointerUp {
+          MouseButton::Left,
+          pointer_hit_from_picking(*pressed, screen_position),
+        }
+      );
+      if (
+        hovered_hit && hovered_hit->entity == pressed->entity
+        && world.valid(hovered_hit->entity)
+      ) {
         world.trigger_bubbling(
-          state.pressed->entity,
-          PointerUp {
+          hovered_hit->entity,
+          PointerClick {
             MouseButton::Left,
-            pointer_hit_from_picking(*state.pressed, screen_position),
+            pointer_hit_from_picking(*hovered_hit, screen_position),
           }
         );
-        if (hovered_hit && hovered_hit->entity == state.pressed->entity) {
-          world.trigger_bubbling(
-            hovered_hit->entity,
-            PointerClick {
-              MouseButton::Left,
-              pointer_hit_from_picking(*hovered_hit, screen_position),
-            }
-          );
-        }
       }
     }
-    state.pressed.reset();
   }
 }
 

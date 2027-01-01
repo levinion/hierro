@@ -334,6 +334,37 @@ hierro::Status run_pointer_event_bubbling() {
     child_clicks == 1 && parent_clicks == 0,
     "stop_propagation prevents parent entities from receiving PointerClick"
   );
+
+  hierro::World despawn_world;
+  const auto despawn_child = despawn_world.spawn();
+  int ups = 0;
+  int clicks_after_despawn = 0;
+  bool pressed_cleared_in_up = false;
+  despawn_world.observe_entity<hierro::PointerUp>(
+    despawn_child,
+    [&](hierro::World& target, const hierro::PointerUp&) {
+      ++ups;
+      pressed_cleared_in_up = !target.resource<hierro::PickingState>().pressed.has_value();
+      target.despawn(despawn_child);
+    }
+  );
+  despawn_world.observe<hierro::PointerClick>(
+    [&](hierro::World&, const hierro::PointerClick&) { ++clicks_after_despawn; }
+  );
+  const hierro::PickingHit despawn_hit {
+    despawn_child,
+    { 0.f, 0.f, 0.f },
+    { 0.f, 1.f, 0.f },
+    1.f,
+  };
+  hierro::apply_picking_frame(despawn_world, despawn_hit, { 0.f, 0.f }, false, false);
+  hierro::apply_picking_frame(despawn_world, despawn_hit, { 0.f, 0.f }, true, false);
+  hierro::apply_picking_frame(despawn_world, despawn_hit, { 0.f, 0.f }, false, true);
+  test::check(
+    ups == 1 && clicks_after_despawn == 0 && pressed_cleared_in_up
+      && !despawn_world.valid(despawn_child),
+    "PointerUp observer despawning the target suppresses PointerClick"
+  );
   return hierro::Ok();
 }
 
