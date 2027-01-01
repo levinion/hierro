@@ -51,7 +51,7 @@ function(hierro_generate_embedded_shader_source output_file function_name logica
   string(REPLACE "\\" "\\\\" _spv_literal "${_spv_literal}")
   string(REPLACE "\"" "\\\"" _spv_literal "${_spv_literal}")
 
-  set(_content "#include \"hierro/render/embedded_shaders.hpp\"\n")
+  set(_content "#include \"hierro/render/rhi/embedded_shaders.hpp\"\n")
   string(APPEND _content "#include <cstdint>\n")
   string(APPEND _content "#include <span>\n\n")
   string(APPEND _content "namespace hierro::detail {\n")

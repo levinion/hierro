@@ -2,7 +2,7 @@
 
 #include "hierro/default_plugins.hpp"
 #include "hierro/scene.hpp"
-#include "hierro/core/function.hpp"
+#include "hierro/core/base/function.hpp"
 
 namespace hierro::test_support {
 

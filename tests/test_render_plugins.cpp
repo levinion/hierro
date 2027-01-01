@@ -1,12 +1,12 @@
 #include "scene_test_support.hpp"
 #include "default_plugins_test_support.hpp"
-#include "hierro/core/surface_provider.hpp"
-#include "hierro/core/events.hpp"
+#include "hierro/core/input/surface_provider.hpp"
+#include "hierro/core/ecs/events.hpp"
 using hierro::test_support::DefaultPluginsOptions;
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
-#include "hierro/render/texture.hpp"
-#include "hierro/core/debug_panel.hpp"
+#include "hierro/render/rhi/texture.hpp"
+#include "hierro/core/base/debug_panel.hpp"
 #include "hierro/scene.hpp"
 #include "hierro/debug/debug_overlay_plugin.hpp"
 #if defined(HIERRO_HAS_IPC)

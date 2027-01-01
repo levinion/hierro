@@ -1,6 +1,6 @@
 #include "hierro/hierro.hpp"
-#include "hierro/core/surface_provider.hpp"
-#include "hierro/render/resource_manager.hpp"
+#include "hierro/core/input/surface_provider.hpp"
+#include "hierro/render/rhi/resource_manager.hpp"
 #include "hierro/ui/font.hpp"
 #include "hierro/ui/ui_builder.hpp"
 #include "hierro/ui/ui_components.hpp"

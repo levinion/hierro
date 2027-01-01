@@ -1,6 +1,6 @@
-#include "hierro/core/app.hpp"
-#include "hierro/core/events.hpp"
-#include "hierro/core/time.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/ecs/events.hpp"
+#include "hierro/core/spatial/time.hpp"
 #include "hierro/physics2d.hpp"
 #include <cmath>
 #include <cstdint>

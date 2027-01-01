@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include "hierro/core/status.hpp"
+#include "hierro/core/ecs/plugin.hpp"
+#include "hierro/core/base/status.hpp"
 #include "hierro/scene2d/components_2d.hpp"
 #include <entt/entity/entity.hpp>
 #include <cstdint>

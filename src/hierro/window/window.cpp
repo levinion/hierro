@@ -1,6 +1,6 @@
 #include "hierro/window/window.hpp"
-#include "hierro/core/log.hpp"
-#include "hierro/core/status.hpp"
+#include "hierro/core/base/log.hpp"
+#include "hierro/core/base/status.hpp"
 #include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
 #include <cstdint>

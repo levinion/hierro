@@ -1,11 +1,11 @@
 #pragma once
 
-#include "hierro/core/handle.hpp"
-#include "hierro/core/hierarchy.hpp"
-#include "hierro/core/transform.hpp"
-#include "hierro/core/types.hpp"
-#include "hierro/render/texture_asset.hpp"
-#include "hierro/render/mesh_asset.hpp"
+#include "hierro/core/asset/handle.hpp"
+#include "hierro/core/spatial/hierarchy.hpp"
+#include "hierro/core/spatial/transform.hpp"
+#include "hierro/core/base/types.hpp"
+#include "hierro/render/app/texture_asset.hpp"
+#include "hierro/render/app/mesh_asset.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>

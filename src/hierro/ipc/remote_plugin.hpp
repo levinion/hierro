@@ -1,9 +1,9 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include "hierro/core/status.hpp"
-#include "hierro/core/type_registry.hpp"
-#include "hierro/core/world.hpp"
+#include "hierro/core/ecs/plugin.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/core/asset/type_registry.hpp"
+#include "hierro/core/ecs/world.hpp"
 #include "hierro/ipc/json_helpers.hpp"
 #include "hierro/ipc/server.hpp"
 #include <functional>

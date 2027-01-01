@@ -1,5 +1,5 @@
 #include "hierro/ipc.hpp"
-#include "hierro/core/unique_fd.hpp"
+#include "hierro/core/base/unique_fd.hpp"
 
 #include "check.hpp"
 #include "test_runner.hpp"

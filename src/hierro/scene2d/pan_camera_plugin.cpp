@@ -1,7 +1,7 @@
 #include "hierro/scene2d/pan_camera_plugin.hpp"
-#include "hierro/core/app.hpp"
-#include "hierro/core/input.hpp"
-#include "hierro/core/time.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/input/input.hpp"
+#include "hierro/core/spatial/time.hpp"
 #include "hierro/scene2d/components_2d.hpp"
 #include <algorithm>
 #include <cmath>

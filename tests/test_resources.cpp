@@ -1,5 +1,5 @@
 #include "hierro/hierro.hpp"
-#include "hierro/core/surface_provider.hpp"
+#include "hierro/core/input/surface_provider.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>

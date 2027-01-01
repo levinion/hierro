@@ -1,8 +1,8 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include "hierro/core/types.hpp"
-#include "hierro/render/resource_id.hpp"
+#include "hierro/core/ecs/plugin.hpp"
+#include "hierro/core/base/types.hpp"
+#include "hierro/render/rhi/resource_id.hpp"
 #include "hierro/scene/color_chain.hpp"
 #include <cstdint>
 #include <filesystem>

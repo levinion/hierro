@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include "hierro/core/types.hpp"
+#include "hierro/core/ecs/plugin.hpp"
+#include "hierro/core/base/types.hpp"
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>

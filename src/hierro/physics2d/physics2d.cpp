@@ -1,9 +1,9 @@
 #include "hierro/physics2d/physics2d.hpp"
-#include "hierro/core/app.hpp"
-#include "hierro/core/debug_panel.hpp"
-#include "hierro/core/events.hpp"
-#include "hierro/core/time.hpp"
-#include "hierro/core/world.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/base/debug_panel.hpp"
+#include "hierro/core/ecs/events.hpp"
+#include "hierro/core/spatial/time.hpp"
+#include "hierro/core/ecs/world.hpp"
 #include <box2d/box2d.h>
 
 #include <algorithm>

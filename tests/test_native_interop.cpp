@@ -1,8 +1,8 @@
 #include "check.hpp"
 #include "hierro/hierro.hpp"
 #include "hierro/native/vulkan.hpp"
-#include "hierro/render/vulkan/format.hpp"
-#include "hierro/render/vulkan/texture_data.hpp"
+#include "hierro/render/vulkan/device/format.hpp"
+#include "hierro/render/vulkan/resource/texture_data.hpp"
 #include <array>
 #include <cstdint>
 #include <cstring>

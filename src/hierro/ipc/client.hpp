@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hierro/core/status.hpp"
-#include "hierro/core/unique_fd.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/core/base/unique_fd.hpp"
 #include "hierro/ipc/server.hpp"
 #include <cstdint>
 #include <deque>

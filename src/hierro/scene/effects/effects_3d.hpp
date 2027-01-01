@@ -1,8 +1,8 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include "hierro/core/status.hpp"
-#include "hierro/render/resource_id.hpp"
+#include "hierro/core/ecs/plugin.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/render/rhi/resource_id.hpp"
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <memory>

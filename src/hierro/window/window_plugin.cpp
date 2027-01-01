@@ -1,6 +1,6 @@
 #include "hierro/window/window_plugin.hpp"
-#include "hierro/core/app.hpp"
-#include "hierro/core/input.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/input/input.hpp"
 #include <array>
 #include <utility>
 

@@ -1,8 +1,8 @@
 #include "scene_test_support.hpp"
-#include "hierro/render/texture.hpp"
+#include "hierro/render/rhi/texture.hpp"
 #include "hierro/scene/internal/gpu_culling.hpp"
 #include "hierro/scene/pbr/deferred_pbr_plugin.hpp"
-#include "hierro/scene/pbr_plugin.hpp"
+#include "hierro/scene/pbr/pbr_plugin.hpp"
 #include "hierro/scene/post/gtao_plugin.hpp"
 #include "hierro/scene/post/contact_shadows_plugin.hpp"
 #include "hierro/scene/render_quality.hpp"
@@ -11,7 +11,7 @@
 #include <thread>
 #if defined(HIERRO_HAS_IPC)
   #include "hierro/ipc/remote_plugin.hpp"
-  #include "hierro/render/shader_hot_reload_plugin.hpp"
+  #include "hierro/render/app/shader_hot_reload_plugin.hpp"
   #include <unistd.h>
 #endif
 

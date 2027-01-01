@@ -1,5 +1,5 @@
 #include "check.hpp"
-#include "hierro/render/present_mode.hpp"
+#include "hierro/render/app/present_mode.hpp"
 #include <array>
 
 int suite_present_mode() {

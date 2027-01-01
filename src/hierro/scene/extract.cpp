@@ -1,11 +1,11 @@
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/animation/animation_plugin.hpp"
-#include "hierro/core/change_tracking.hpp"
+#include "hierro/core/ecs/change_tracking.hpp"
 #include "hierro/scene/components.hpp"
-#include "hierro/scene/environment_map.hpp"
+#include "hierro/scene/asset/environment_map.hpp"
 #include "hierro/scene/scene.hpp"
-#include "hierro/render/geometry.hpp"
-#include "hierro/render/texture.hpp"
+#include "hierro/render/app/geometry.hpp"
+#include "hierro/render/rhi/texture.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numeric>

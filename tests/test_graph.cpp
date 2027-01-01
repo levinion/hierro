@@ -1,5 +1,5 @@
 #include "hierro/hierro.hpp"
-#include "hierro/render/render_resolution.hpp"
+#include "hierro/render/app/render_resolution.hpp"
 #include "check.hpp"
 #include <algorithm>
 #include <limits>

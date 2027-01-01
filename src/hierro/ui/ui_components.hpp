@@ -1,11 +1,11 @@
 #pragma once
 
-#include "hierro/core/color.hpp"
-#include "hierro/core/format.hpp"
-#include "hierro/core/handle.hpp"
-#include "hierro/core/types.hpp"
-#include "hierro/render/texture.hpp"
-#include "hierro/render/texture_asset.hpp"
+#include "hierro/core/base/color.hpp"
+#include "hierro/core/base/format.hpp"
+#include "hierro/core/asset/handle.hpp"
+#include "hierro/core/base/types.hpp"
+#include "hierro/render/rhi/texture.hpp"
+#include "hierro/render/app/texture_asset.hpp"
 #include "hierro/ui/font.hpp"
 #include "hierro/ui/ui_draw_list.hpp"
 #include "hierro/ui/ui_layout.hpp"

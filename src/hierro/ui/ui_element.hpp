@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hierro/core/scene_io.hpp"
-#include "hierro/core/world.hpp"
+#include "hierro/core/asset/scene_io.hpp"
+#include "hierro/core/ecs/world.hpp"
 #include "hierro/ui/ui_components.hpp"
 #include <concepts>
 #include <entt/entity/entity.hpp>

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "hierro/core/status.hpp"
-#include "hierro/render/buffer.hpp"
-#include "hierro/render/resource_id.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/render/rhi/buffer.hpp"
+#include "hierro/render/rhi/resource_id.hpp"
 #include "hierro/scene/internal/gpu_scene_draw.hpp"
 #include <array>
 #include <cstdint>

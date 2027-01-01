@@ -1,10 +1,10 @@
 #include "hierro/debug/debug_overlay_plugin.hpp"
-#include "hierro/core/app.hpp"
-#include "hierro/core/debug_panel.hpp"
-#include "hierro/core/input.hpp"
-#include "hierro/core/time.hpp"
-#include "hierro/render/render_plugin.hpp"
-#include "hierro/render/shader_hot_reload_plugin.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/base/debug_panel.hpp"
+#include "hierro/core/input/input.hpp"
+#include "hierro/core/spatial/time.hpp"
+#include "hierro/render/app/render_plugin.hpp"
+#include "hierro/render/app/shader_hot_reload_plugin.hpp"
 #include "hierro/ui/ui_render_plugin.hpp"
 #include <algorithm>
 #include <array>

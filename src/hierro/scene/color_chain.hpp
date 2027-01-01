@@ -1,8 +1,8 @@
 #pragma once
 
-#include "hierro/render/pass.hpp"
-#include "hierro/render/render_graph.hpp"
-#include "hierro/render/resource_id.hpp"
+#include "hierro/render/rhi/pass.hpp"
+#include "hierro/render/rhi/render_graph.hpp"
+#include "hierro/render/rhi/resource_id.hpp"
 #include "hierro/scene/scene_targets.hpp"
 #include <algorithm>
 #include <cstdint>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hierro/render/resource_id.hpp"
+#include "hierro/render/rhi/resource_id.hpp"
 
 namespace hierro {
 

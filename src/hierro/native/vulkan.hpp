@@ -1,14 +1,14 @@
 #pragma once
 
 // Explicit native escape hatch. Ordinary consumers should use hierro.hpp only.
-#include "hierro/render/buffer.hpp"
-#include "hierro/render/context.hpp"
-#include "hierro/render/acceleration_structure.hpp"
-#include "hierro/render/geometry.hpp"
-#include "hierro/render/renderer.hpp"
-#include "hierro/render/resource_manager.hpp"
-#include "hierro/render/resource_id.hpp"
-#include "hierro/core/types.hpp"
+#include "hierro/render/rhi/buffer.hpp"
+#include "hierro/render/rhi/context.hpp"
+#include "hierro/render/rhi/acceleration_structure.hpp"
+#include "hierro/render/app/geometry.hpp"
+#include "hierro/render/rhi/renderer.hpp"
+#include "hierro/render/rhi/resource_manager.hpp"
+#include "hierro/render/rhi/resource_id.hpp"
+#include "hierro/core/base/types.hpp"
 #include <array>
 #include <cstdint>
 #include <functional>

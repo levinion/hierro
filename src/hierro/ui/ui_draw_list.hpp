@@ -1,8 +1,8 @@
 #pragma once
 
-#include "hierro/core/input.hpp"
-#include "hierro/render/resource_id.hpp"
-#include "hierro/render/texture.hpp"
+#include "hierro/core/input/input.hpp"
+#include "hierro/render/rhi/resource_id.hpp"
+#include "hierro/render/rhi/texture.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <glm/glm.hpp>

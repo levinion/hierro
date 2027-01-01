@@ -1,0 +1,454 @@
+#pragma once
+
+#include "hierro/core/ecs/commands.hpp"
+#include "hierro/core/base/function.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/core/ecs/world.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace hierro {
+
+enum class Stage : uint8_t {
+  Startup = 0,
+  First,
+  PreUpdate,
+  FixedUpdate,
+  Update,
+  PostUpdate,
+  TransformPropagate,
+  RenderExtract,
+  Render,
+  Last,
+  Shutdown,
+  Count,
+};
+
+using ScheduleId = entt::id_type;
+using SystemSetId = entt::id_type;
+
+template<typename T>
+concept SystemSetTag = std::is_empty_v<T> && !std::is_polymorphic_v<T>;
+
+struct SystemId {
+  ScheduleId schedule = 0;
+  uint32_t index = UINT32_MAX;
+
+  bool valid() const noexcept {
+    return this->index != UINT32_MAX;
+  }
+
+  explicit operator bool() const noexcept {
+    return this->valid();
+  }
+
+  bool operator==(const SystemId&) const noexcept = default;
+};
+
+template<typename Tag>
+constexpr SystemSetId system_set_id() {
+  return entt::type_hash<Tag>::value();
+}
+
+template<typename Label>
+constexpr ScheduleId schedule_id() {
+  return entt::type_hash<Label>::value();
+}
+
+namespace detail {
+  template<Stage S>
+  struct StageScheduleLabel {};
+} // namespace detail
+
+// Deterministic built-in ids. Each Stage owns a distinct label type, so these
+// ids cannot collide with application-defined schedule labels.
+constexpr ScheduleId stage_schedule_id(Stage stage) {
+  switch (stage) {
+    case Stage::Startup:
+      return schedule_id<detail::StageScheduleLabel<Stage::Startup>>();
+    case Stage::First:
+      return schedule_id<detail::StageScheduleLabel<Stage::First>>();
+    case Stage::PreUpdate:
+      return schedule_id<detail::StageScheduleLabel<Stage::PreUpdate>>();
+    case Stage::FixedUpdate:
+      return schedule_id<detail::StageScheduleLabel<Stage::FixedUpdate>>();
+    case Stage::Update:
+      return schedule_id<detail::StageScheduleLabel<Stage::Update>>();
+    case Stage::PostUpdate:
+      return schedule_id<detail::StageScheduleLabel<Stage::PostUpdate>>();
+    case Stage::TransformPropagate:
+      return schedule_id<detail::StageScheduleLabel<Stage::TransformPropagate>>();
+    case Stage::RenderExtract:
+      return schedule_id<detail::StageScheduleLabel<Stage::RenderExtract>>();
+    case Stage::Render:
+      return schedule_id<detail::StageScheduleLabel<Stage::Render>>();
+    case Stage::Last:
+      return schedule_id<detail::StageScheduleLabel<Stage::Last>>();
+    case Stage::Shutdown:
+      return schedule_id<detail::StageScheduleLabel<Stage::Shutdown>>();
+    case Stage::Count:
+      break;
+  }
+  return 0;
+}
+
+constexpr ScheduleId schedule_id(Stage stage) {
+  return stage_schedule_id(stage);
+}
+
+// Ordering for the per-frame schedules driven by Schedule::run_frame(). Startup
+// and Shutdown are intentionally absent: they are lifecycle hooks owned by App.
+class MainScheduleOrder {
+public:
+  MainScheduleOrder() :
+    order_ {
+      stage_schedule_id(Stage::First),
+      stage_schedule_id(Stage::PreUpdate),
+      stage_schedule_id(Stage::FixedUpdate),
+      stage_schedule_id(Stage::Update),
+      stage_schedule_id(Stage::PostUpdate),
+      stage_schedule_id(Stage::TransformPropagate),
+      stage_schedule_id(Stage::RenderExtract),
+      stage_schedule_id(Stage::Render),
+      stage_schedule_id(Stage::Last),
+    } {}
+
+  const std::vector<ScheduleId>& schedules() const {
+    return this->order_;
+  }
+
+  bool contains(ScheduleId id) const {
+    return std::find(this->order_.begin(), this->order_.end(), id) != this->order_.end();
+  }
+
+  bool insert_after(ScheduleId anchor, ScheduleId id) {
+    return this->insert(anchor, id, true);
+  }
+
+  bool insert_before(ScheduleId anchor, ScheduleId id) {
+    return this->insert(anchor, id, false);
+  }
+
+  bool insert_after(Stage anchor, ScheduleId id) {
+    return this->insert_after(stage_schedule_id(anchor), id);
+  }
+
+  bool insert_before(Stage anchor, ScheduleId id) {
+    return this->insert_before(stage_schedule_id(anchor), id);
+  }
+
+  template<typename Anchor, typename NewLabel>
+  bool insert_after() {
+    return this->insert_after(schedule_id<Anchor>(), schedule_id<NewLabel>());
+  }
+
+  template<typename Anchor, typename NewLabel>
+  bool insert_before() {
+    return this->insert_before(schedule_id<Anchor>(), schedule_id<NewLabel>());
+  }
+
+  template<Stage Anchor, typename NewLabel>
+  bool insert_after() {
+    return this->insert_after(Anchor, schedule_id<NewLabel>());
+  }
+
+  template<Stage Anchor, typename NewLabel>
+  bool insert_before() {
+    return this->insert_before(Anchor, schedule_id<NewLabel>());
+  }
+
+private:
+  bool insert(ScheduleId anchor, ScheduleId id, bool after) {
+    if (anchor == id || this->contains(id)) {
+      return false;
+    }
+    const auto found = std::find(this->order_.begin(), this->order_.end(), anchor);
+    if (found == this->order_.end()) {
+      return false;
+    }
+    this->order_.insert(after ? std::next(found) : found, id);
+    return true;
+  }
+
+  std::vector<ScheduleId> order_;
+};
+
+struct FixedTimeConfig {
+  float step_seconds = 1.f / 60.f;
+  uint32_t max_steps_per_frame = 4;
+};
+
+template<typename T>
+std::function<bool(const World&)> resource_exists() {
+  return [](const World& world) { return world.template has_resource<T>(); };
+}
+
+class SystemBuilder;
+class SetBuilder;
+
+class Schedule {
+public:
+  Schedule() = default;
+  Schedule(const Schedule&) = delete;
+  Schedule& operator=(const Schedule&) = delete;
+
+  template<typename F>
+  SystemBuilder add_system(Stage stage, F&& fn);
+
+  template<typename Label, typename F>
+  SystemBuilder add_system(F&& fn);
+
+  template<typename F>
+  SystemBuilder add_system(ScheduleId id, F&& fn);
+
+  template<SystemSetTag Tag>
+  SetBuilder configure_set(Stage stage);
+
+  template<SystemSetTag Tag>
+  SetBuilder configure_set(ScheduleId id);
+
+  template<typename Label, SystemSetTag Tag>
+  SetBuilder configure_set();
+
+  void set_fixed_time(FixedTimeConfig config) {
+    this->fixed_time_ = config;
+  }
+
+  FixedTimeConfig fixed_time() const {
+    return this->fixed_time_;
+  }
+
+  MainScheduleOrder& main_order() {
+    return this->main_order_;
+  }
+
+  const MainScheduleOrder& main_order() const {
+    return this->main_order_;
+  }
+
+  hierro::Status compile();
+  hierro::Status run_stage(Stage stage, World& world);
+  hierro::Status run_schedule(ScheduleId id, World& world);
+
+  template<typename Label>
+  hierro::Status run_schedule(World& world) {
+    return this->run_schedule(schedule_id<Label>(), world);
+  }
+
+  hierro::Status run_frame(World& world);
+
+private:
+  struct SetConfig {
+    std::vector<SystemSetId> parent_sets;
+    std::vector<SystemSetId> before;
+    std::vector<SystemSetId> after;
+    std::vector<std::function<bool(const World&)>> run_if;
+  };
+
+  struct SystemNode {
+    std::string name;
+    ScheduleId schedule = 0;
+    MoveOnlyFunction<hierro::Status(World&, Commands&)> call;
+    bool uses_commands = false;
+    std::vector<SystemSetId> sets;
+    std::vector<SystemSetId> before_sets;
+    std::vector<SystemSetId> after_sets;
+    std::vector<uint32_t> before_nodes;
+    std::vector<uint32_t> after_nodes;
+    std::vector<std::function<bool(const World&)>> run_if;
+  };
+
+  struct CompiledSchedule {
+    std::vector<size_t> order;
+    std::vector<std::vector<SystemSetId>> effective_sets;
+    bool valid = false;
+  };
+
+  struct ScheduleStorage {
+    std::vector<SystemNode> systems;
+    CompiledSchedule compiled;
+  };
+
+  friend class SystemBuilder;
+  friend class SetBuilder;
+
+  SystemNode& node(ScheduleId id, size_t index);
+  const SystemNode& node(ScheduleId id, size_t index) const;
+  void invalidate();
+
+  hierro::Status compile_schedule(ScheduleId id);
+  hierro::Status run_compiled(ScheduleId id, World& world);
+  bool condition_passes(ScheduleId id, size_t node_index, const World& world) const;
+
+  std::unordered_map<ScheduleId, ScheduleStorage> schedules_;
+  std::unordered_map<ScheduleId, std::unordered_map<SystemSetId, SetConfig>> sets_;
+  MainScheduleOrder main_order_;
+  bool compiled_ = false;
+  FixedTimeConfig fixed_time_;
+  double fixed_accumulator_ = 0.0;
+};
+
+class SystemBuilder {
+public:
+  SystemBuilder() = default;
+
+  SystemId id() const;
+  SystemBuilder& named(std::string name);
+  template<SystemSetTag SetTag>
+  SystemBuilder& in_set();
+  template<SystemSetTag SetTag>
+  SystemBuilder& before();
+  template<SystemSetTag SetTag>
+  SystemBuilder& after();
+  SystemBuilder& before(SystemId other);
+  SystemBuilder& after(SystemId other);
+  template<typename F>
+  SystemBuilder then(F&& fn);
+  template<typename Fn>
+  SystemBuilder& run_if(Fn&& fn);
+
+  template<typename F>
+  SystemBuilder add_system(Stage stage, F&& fn);
+
+  template<typename Label, typename F>
+  SystemBuilder add_system(F&& fn) {
+    return this->add_system(schedule_id<Label>(), std::forward<F>(fn));
+  }
+
+  template<typename F>
+  SystemBuilder add_system(ScheduleId id, F&& fn);
+
+private:
+  friend class Schedule;
+
+  SystemBuilder(Schedule* schedule, ScheduleId schedule_id, size_t index) :
+    schedule_(schedule),
+    schedule_id_(schedule_id),
+    index_(index) {}
+
+  Schedule* schedule_ = nullptr;
+  ScheduleId schedule_id_ = 0;
+  size_t index_ = 0;
+};
+
+class SetBuilder {
+public:
+  SetBuilder() = default;
+
+  template<SystemSetTag Other>
+  SetBuilder& before();
+  template<SystemSetTag Other>
+  SetBuilder& after();
+  template<SystemSetTag ParentSet>
+  SetBuilder& in_set();
+  template<typename Fn>
+  SetBuilder& run_if(Fn&& fn);
+
+private:
+  friend class Schedule;
+
+  SetBuilder(Schedule* schedule, ScheduleId schedule_id, SystemSetId id) :
+    schedule_(schedule),
+    schedule_id_(schedule_id),
+    id_(id) {}
+
+  Schedule* schedule_ = nullptr;
+  ScheduleId schedule_id_ = 0;
+  SystemSetId id_ = 0;
+};
+
+template<SystemSetTag Tag>
+SetBuilder Schedule::configure_set(Stage stage) {
+  if (static_cast<size_t>(stage) >= static_cast<size_t>(Stage::Count)) {
+    return {};
+  }
+  return this->configure_set<Tag>(stage_schedule_id(stage));
+}
+
+template<typename Label, typename F>
+SystemBuilder Schedule::add_system(F&& fn) {
+  return this->add_system(schedule_id<Label>(), std::forward<F>(fn));
+}
+
+template<typename Label, SystemSetTag Tag>
+SetBuilder Schedule::configure_set() {
+  return this->configure_set<Tag>(schedule_id<Label>());
+}
+
+template<SystemSetTag Tag>
+SetBuilder Schedule::configure_set(ScheduleId id) {
+  const SystemSetId set = system_set_id<Tag>();
+  this->sets_[id].try_emplace(set);
+  this->invalidate();
+  return SetBuilder(this, id, set);
+}
+
+template<SystemSetTag SetTag>
+SystemBuilder& SystemBuilder::in_set() {
+  if (this->schedule_) {
+    this->schedule_->node(this->schedule_id_, this->index_)
+      .sets.push_back(system_set_id<SetTag>());
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+template<SystemSetTag SetTag>
+SystemBuilder& SystemBuilder::before() {
+  if (this->schedule_) {
+    this->schedule_->node(this->schedule_id_, this->index_)
+      .before_sets.push_back(system_set_id<SetTag>());
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+template<SystemSetTag SetTag>
+SystemBuilder& SystemBuilder::after() {
+  if (this->schedule_) {
+    this->schedule_->node(this->schedule_id_, this->index_)
+      .after_sets.push_back(system_set_id<SetTag>());
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+template<SystemSetTag Other>
+SetBuilder& SetBuilder::before() {
+  if (this->schedule_) {
+    this->schedule_->sets_[this->schedule_id_][this->id_].before.push_back(system_set_id<Other>());
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+template<SystemSetTag Other>
+SetBuilder& SetBuilder::after() {
+  if (this->schedule_) {
+    this->schedule_->sets_[this->schedule_id_][this->id_].after.push_back(system_set_id<Other>());
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+template<SystemSetTag ParentSet>
+SetBuilder& SetBuilder::in_set() {
+  if (this->schedule_) {
+    this->schedule_->sets_[this->schedule_id_][this->id_].parent_sets.push_back(
+      system_set_id<ParentSet>()
+    );
+    this->schedule_->invalidate();
+  }
+  return *this;
+}
+
+} // namespace hierro
+
+#include "hierro/core/ecs/schedule_add_system.hpp"

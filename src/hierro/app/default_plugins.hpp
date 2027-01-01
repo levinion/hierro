@@ -1,10 +1,10 @@
 #pragma once
 
-#include "hierro/core/log.hpp"
-#include "hierro/core/plugin_group.hpp"
-#include "hierro/core/types.hpp"
-#include "hierro/render/render_plugin.hpp"
-#include "hierro/scene/pbr_plugin.hpp"
+#include "hierro/core/base/log.hpp"
+#include "hierro/core/ecs/plugin_group.hpp"
+#include "hierro/core/base/types.hpp"
+#include "hierro/render/app/render_plugin.hpp"
+#include "hierro/scene/pbr/pbr_plugin.hpp"
 #include "hierro/window/window_plugin.hpp"
 #ifdef HIERRO_HAS_IPC
   #include "hierro/ipc/remote_plugin.hpp"

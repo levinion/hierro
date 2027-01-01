@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hierro/core/assets.hpp"
-#include "hierro/core/plugin.hpp"
+#include "hierro/core/asset/assets.hpp"
+#include "hierro/core/ecs/plugin.hpp"
 #include "hierro/scene/components.hpp"
 #include <cstdint>
 #include <entt/entity/fwd.hpp>

@@ -1,10 +1,10 @@
 #include "hierro/ipc/remote_plugin.hpp"
 
-#include "hierro/core/app.hpp"
-#include "hierro/core/events.hpp"
-#include "hierro/core/log.hpp"
-#include "hierro/core/scene_io.hpp"
-#include "hierro/core/time.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/ecs/events.hpp"
+#include "hierro/core/base/log.hpp"
+#include "hierro/core/asset/scene_io.hpp"
+#include "hierro/core/spatial/time.hpp"
 #include "hierro/ipc/input_remote.hpp"
 #include "hierro/ipc/registry.hpp"
 #include <algorithm>

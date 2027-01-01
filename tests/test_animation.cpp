@@ -1,6 +1,6 @@
 #include "scene_test_support.hpp"
 #include "hierro/scene/animation/animation_plugin.hpp"
-#include "hierro/scene/gltf_loader.hpp"
+#include "hierro/scene/asset/gltf_loader.hpp"
 #include "hierro/scene/pbr/secondary_camera_plugin.hpp"
 #include <chrono>
 #include <cstring>

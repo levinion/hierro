@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include "hierro/core/status.hpp"
+#include "hierro/core/ecs/plugin.hpp"
+#include "hierro/core/base/status.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>

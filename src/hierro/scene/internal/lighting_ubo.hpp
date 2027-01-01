@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hierro/core/types.hpp"
+#include "hierro/core/base/types.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/pbr/shadow_cascades.hpp"
 #include <algorithm>

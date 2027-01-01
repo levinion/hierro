@@ -1,9 +1,9 @@
 #pragma once
 
-#include "hierro/core/handle.hpp"
-#include "hierro/core/status.hpp"
-#include "hierro/core/types.hpp"
-#include "hierro/render/texture.hpp"
+#include "hierro/core/asset/handle.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/core/base/types.hpp"
+#include "hierro/render/rhi/texture.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <memory>

@@ -1,8 +1,8 @@
 #include "hierro/scene2d/gizmos_2d_plugin.hpp"
-#include "hierro/core/app.hpp"
-#include "hierro/render/context.hpp"
-#include "hierro/render/pass.hpp"
-#include "hierro/render/render_plugin.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/render/rhi/context.hpp"
+#include "hierro/render/rhi/pass.hpp"
+#include "hierro/render/app/render_plugin.hpp"
 #include <algorithm>
 #include <cmath>
 #include <utility>

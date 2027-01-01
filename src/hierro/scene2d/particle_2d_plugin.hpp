@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include "hierro/render/pipeline.hpp"
+#include "hierro/core/ecs/plugin.hpp"
+#include "hierro/render/rhi/pipeline.hpp"
 #include "hierro/scene2d/components_2d.hpp"
 #include "hierro/scene2d/sprite_2d_plugin.hpp"
 #include <cstdint>

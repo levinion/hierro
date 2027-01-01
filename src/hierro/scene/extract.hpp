@@ -1,12 +1,12 @@
 #pragma once
 
-#include "hierro/core/assets.hpp"
-#include "hierro/render/resource_manager.hpp"
-#include "hierro/render/texture.hpp"
+#include "hierro/core/asset/assets.hpp"
+#include "hierro/render/rhi/resource_manager.hpp"
+#include "hierro/render/rhi/texture.hpp"
 #include "hierro/scene/components.hpp"
-#include "hierro/scene/environment_map.hpp"
+#include "hierro/scene/asset/environment_map.hpp"
 #include <entt/entity/entity.hpp>
-#include "hierro/core/status.hpp"
+#include "hierro/core/base/status.hpp"
 #include <cstdint>
 #include <array>
 #include <string>

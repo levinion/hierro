@@ -1,9 +1,9 @@
 #pragma once
 
-#include "hierro/core/input.hpp"
-#include "hierro/core/status.hpp"
-#include "hierro/core/surface_provider.hpp"
-#include "hierro/core/types.hpp"
+#include "hierro/core/input/input.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/core/input/surface_provider.hpp"
+#include "hierro/core/base/types.hpp"
 #include <glm/glm.hpp>
 #include <array>
 #include <cstdint>

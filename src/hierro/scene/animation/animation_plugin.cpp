@@ -1,10 +1,10 @@
 #include "hierro/scene/animation/animation_plugin.hpp"
-#include "hierro/core/app.hpp"
-#include "hierro/core/debug_panel.hpp"
-#include "hierro/core/parallel.hpp"
-#include "hierro/core/time.hpp"
-#include "hierro/core/world.hpp"
-#include "hierro/core/transform_plugin.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/base/debug_panel.hpp"
+#include "hierro/core/base/parallel.hpp"
+#include "hierro/core/spatial/time.hpp"
+#include "hierro/core/ecs/world.hpp"
+#include "hierro/core/spatial/transform_plugin.hpp"
 #include <algorithm>
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>

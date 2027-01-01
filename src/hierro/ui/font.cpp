@@ -1,7 +1,7 @@
 #include "hierro/ui/font.hpp"
-#include "hierro/core/fs.hpp"
-#include "hierro/render/resource_manager.hpp"
-#include "hierro/render/texture.hpp"
+#include "hierro/core/base/fs.hpp"
+#include "hierro/render/rhi/resource_manager.hpp"
+#include "hierro/render/rhi/texture.hpp"
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>

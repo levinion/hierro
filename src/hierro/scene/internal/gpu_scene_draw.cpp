@@ -1,6 +1,6 @@
 #include "hierro/scene/internal/gpu_scene_draw.hpp"
-#include "hierro/core/world.hpp"
-#include "hierro/render/context.hpp"
+#include "hierro/core/ecs/world.hpp"
+#include "hierro/render/rhi/context.hpp"
 
 namespace hierro::scene_internal {
 

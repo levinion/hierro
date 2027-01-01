@@ -1,8 +1,8 @@
 #include "hierro/hierro.hpp"
 #include "hierro/native/vulkan.hpp"
-#include "hierro/render/vulkan/device.hpp"
-#include "hierro/render/vulkan/renderer_internal.hpp"
-#include "hierro/render/vulkan/vulkan_internal.hpp"
+#include "hierro/render/vulkan/device/device.hpp"
+#include "hierro/render/vulkan/graph/renderer_internal.hpp"
+#include "hierro/render/vulkan/device/vulkan_internal.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdlib>

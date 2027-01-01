@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
+#include "hierro/core/ecs/plugin.hpp"
 #include <string_view>
 
 namespace hierro {

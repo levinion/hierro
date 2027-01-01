@@ -1,9 +1,9 @@
 #include "hierro/scene2d/particle_2d_plugin.hpp"
-#include "hierro/core/app.hpp"
-#include "hierro/core/time.hpp"
-#include "hierro/render/render_plugin.hpp"
-#include "hierro/render/resource_manager.hpp"
-#include "hierro/render/texture_asset.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/spatial/time.hpp"
+#include "hierro/render/app/render_plugin.hpp"
+#include "hierro/render/rhi/resource_manager.hpp"
+#include "hierro/render/app/texture_asset.hpp"
 #include <algorithm>
 #include <cmath>
 #include <utility>

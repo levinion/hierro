@@ -1,6 +1,6 @@
 #include "hierro/core.hpp"
-#include "hierro/core/parallel.hpp"
-#include "hierro/core/state.hpp"
+#include "hierro/core/base/parallel.hpp"
+#include "hierro/core/ecs/state.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdint>

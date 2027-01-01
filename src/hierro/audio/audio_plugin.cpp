@@ -1,8 +1,8 @@
 #include "hierro/audio/audio_plugin.hpp"
-#include "hierro/core/app.hpp"
-#include "hierro/core/asset_server.hpp"
-#include "hierro/core/debug_panel.hpp"
-#include "hierro/core/world.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/asset/asset_server.hpp"
+#include "hierro/core/base/debug_panel.hpp"
+#include "hierro/core/ecs/world.hpp"
 
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>

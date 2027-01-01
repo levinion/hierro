@@ -1,8 +1,8 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include "hierro/core/status.hpp"
-#include "hierro/render/vertex.hpp"
+#include "hierro/core/ecs/plugin.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/render/app/vertex.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/scene_targets.hpp"
 #include <entt/entity/fwd.hpp>

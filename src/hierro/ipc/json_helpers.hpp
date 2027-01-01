@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hierro/core/status.hpp"
+#include "hierro/core/base/status.hpp"
 #include "hierro/ipc/server.hpp"
 #include <cmath>
 #include <cstdint>

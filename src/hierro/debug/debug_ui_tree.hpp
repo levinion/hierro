@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hierro/core/debug_panel.hpp"
+#include "hierro/core/base/debug_panel.hpp"
 #include <memory>
 #include <span>
 

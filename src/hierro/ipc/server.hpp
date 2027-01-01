@@ -1,8 +1,8 @@
 #pragma once
 
-#include "hierro/core/status.hpp"
-#include "hierro/core/type_registry.hpp"
-#include "hierro/core/unique_fd.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/core/asset/type_registry.hpp"
+#include "hierro/core/base/unique_fd.hpp"
 #include <cstdint>
 #include <functional>
 #include <memory>

@@ -1,5 +1,5 @@
 #include "scene_test_support.hpp"
-#include "hierro/core/asset_server.hpp"
+#include "hierro/core/asset/asset_server.hpp"
 #include <thread>
 #include "hierro/scene.hpp"
 

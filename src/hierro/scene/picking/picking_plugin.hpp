@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hierro/core/plugin.hpp"
-#include "hierro/core/types.hpp"
+#include "hierro/core/ecs/plugin.hpp"
+#include "hierro/core/base/types.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include <entt/entity/entity.hpp>

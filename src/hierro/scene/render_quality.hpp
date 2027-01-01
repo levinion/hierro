@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hierro/core/world.hpp"
+#include "hierro/core/ecs/world.hpp"
 #include <cstdint>
 #include <optional>
 #include <string_view>

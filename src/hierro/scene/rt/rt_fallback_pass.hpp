@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hierro/render/context.hpp"
+#include "hierro/render/rhi/context.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"
 #include "hierro/scene/internal/math_utils.hpp"

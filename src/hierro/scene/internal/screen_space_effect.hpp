@@ -1,11 +1,11 @@
 #pragma once
 
-#include "hierro/core/app.hpp"
-#include "hierro/render/context.hpp"
-#include "hierro/render/pass.hpp"
-#include "hierro/render/render_graph.hpp"
-#include "hierro/render/render_device.hpp"
-#include "hierro/render/render_targets.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/render/rhi/context.hpp"
+#include "hierro/render/rhi/pass.hpp"
+#include "hierro/render/rhi/render_graph.hpp"
+#include "hierro/render/app/render_device.hpp"
+#include "hierro/render/app/render_targets.hpp"
 #include "hierro/scene/color_chain.hpp"
 #include "hierro/scene/components.hpp"
 #include "hierro/scene/extract.hpp"

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hierro/core/status.hpp"
-#include "hierro/core/types.hpp"
+#include "hierro/core/base/status.hpp"
+#include "hierro/core/base/types.hpp"
 #include "hierro/scene/extract.hpp"
 #include <cstdint>
 #include <glm/glm.hpp>

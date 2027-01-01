@@ -1,8 +1,8 @@
 #include "hierro/ipc/input_remote.hpp"
 
-#include "hierro/core/app.hpp"
-#include "hierro/core/events.hpp"
-#include "hierro/core/input.hpp"
+#include "hierro/core/ecs/app.hpp"
+#include "hierro/core/ecs/events.hpp"
+#include "hierro/core/input/input.hpp"
 #include "hierro/ipc/json_helpers.hpp"
 #include <algorithm>
 #include <array>
